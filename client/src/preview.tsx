@@ -99,6 +99,55 @@ function Frame({ label, ratio = "4/3" }: { label: string; ratio?: string }) {
 // pillarbox, no inset gap — whatever the source format. The poster
 // image (the video's own thumbnail, same aspect) seeds the ratio
 // before the video metadata arrives.
+// Start an ambient (decorative) video the way the source pages'
+// own JS-driven constructs do (Stepprs: an <internal-video
+// data-autoplay> element whose script starts playback). The
+// `autoplay` ATTRIBUTE alone is not enough: autoplay policies
+// (embedded app shells, low-engagement browsers, headless) silently
+// ignore it and the frame freezes on its poster forever — the
+// 2026-11-27 production defect, where the analyzer data and the
+// poster→video binding were both right yet the rendered video sat
+// paused at t=0 in the user's editor while harness markup checks
+// passed. So: set the muted PROPERTY, call play() explicitly,
+// retry when the frame scrolls into view, and if the browser still
+// refuses, arm a one-time first-interaction unlock (any pointer or
+// key press retries play — in the editor and on a storefront the
+// visitor interacts constantly, so the loop starts at first touch).
+function startAmbientVideo(el: HTMLVideoElement): void {
+  el.muted = true;
+  const flagged = el as HTMLVideoElement & { __cspUnlock?: boolean };
+  function armUnlock() {
+    if (flagged.__cspUnlock) return;
+    flagged.__cspUnlock = true;
+    document.addEventListener("pointerdown", attempt, { once: true });
+    document.addEventListener("keydown", attempt, { once: true });
+  }
+  function attempt() {
+    if (!el.paused) return;
+    try {
+      const p = el.play();
+      if (p && typeof p.catch === "function") p.catch(() => armUnlock());
+    } catch {
+      armUnlock();
+    }
+  }
+  attempt();
+  if (typeof IntersectionObserver !== "undefined") {
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) {
+          if (e.isIntersecting) {
+            attempt();
+            io.disconnect();
+          }
+        }
+      },
+      { threshold: 0.25 },
+    );
+    io.observe(el);
+  }
+}
+
 function AdaptiveMediaFrame({
   frameName,
   fallbackRatio,
@@ -3640,7 +3689,7 @@ export function Preview({
               {({ onVideo }) => (
                 <video
                   ref={(el) => {
-                    if (el) el.muted = true;
+                    if (el) startAmbientVideo(el);
                   }}
                   src={introAmbient.src}
                   poster={introImg}

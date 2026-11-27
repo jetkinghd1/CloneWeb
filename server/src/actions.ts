@@ -412,6 +412,13 @@ export const formDraftSchema = z.object({
   ratingText: z.string().max(120).default(""),
   priceBadge: z.string().max(60).default(""),
   benefits: z.array(z.string().max(200)).max(8),
+  // The icon for each benefit line, aligned by index with
+  // `benefits`, derived from the bullet glyph the source printed in
+  // front of that line (see extractBuyBoxBenefitIcons). "" = the
+  // line has no glyph provenance (inference-pass copy) and the
+  // client's keyword default may apply. `.default([])` keeps older
+  // analyses parseable.
+  benefitIcons: z.array(z.string().max(80)).max(8).default([]),
   bundleTiers: z.array(bundleTier).max(5),
   guaranteeDays: z.number().int().min(0).max(3650),
   shippingNote: z.string().max(300),
@@ -788,6 +795,17 @@ export const formDraftSchema = z.object({
   headingRecords: z
     .record(z.string(), headingRecordSchema)
     .default({}),
+  // Modules whose source section was checked and carries NO
+  // heading of its own (see computeHeadingAbsent). This is what
+  // distinguishes "the source has no heading" from "no record was
+  // captured": renderers must emit NO heading for these modules —
+  // the module default inventions ("Frequently Asked Questions",
+  // "See Why Experts Recommend Us", …) may never fill an extracted
+  // module. Absent from older analyses (they predate the field);
+  // the grounding gate treats that case as unverified and checks
+  // the would-be default text instead. `.default([])` keeps older
+  // saves parseable.
+  headingAbsent: z.array(z.enum(MODULE_IDS)).max(24).default([]),
   // Extra marquee/ticker strips beyond the top announcement strip:
   // the module ids a repeated strip directly FOLLOWS (marqueeAfter)
   // or directly PRECEDES (marqueeBefore) on the source page, read
@@ -1794,10 +1812,74 @@ export function splitDescriptionBenefits(
 // (a stray checkmark proves nothing) and yields []. Pure +
 // exported for the test suite.
 export function extractBuyBoxBenefits(html: string): string[] {
-  const out: string[] = [];
+  return extractBuyBoxBenefitLines(html).map((l) => l.text);
+}
+
+// The store's declared currency, read from the page itself:
+// `Shopify.currency = {"active":"VND",...}` (every Shopify
+// storefront prints it), else the money_format's currency symbol,
+// else a "currency":"XXX" field in the page's shop JSON. Null when
+// the page declares nothing — callers keep their default rather
+// than guessing (an inference guess is how a VND store's prices
+// came to render as "$526000": the deterministic pass never read
+// the currency at all, so the wizard's first-applied draft said
+// USD — FeetyFirst F3, 2026-11-27).
+export function extractSourceCurrency(html: string): string | null {
+  if (!html) return null;
+  const active = /Shopify\.currency\s*=\s*\{[^}]*"active"\s*:\s*"([A-Z]{3})"/.exec(
+    html,
+  );
+  if (active?.[1]) return active[1];
+  const rawFormat = /money_format\s*=\s*"([^"]*)"/.exec(html)?.[1] ?? "";
+  const format = rawFormat.replace(/\\u([0-9a-f]{4})/gi, (_, h: string) =>
+    String.fromCharCode(parseInt(h, 16)),
+  );
+  const bySymbol: [string, string][] = [
+    ["₫", "VND"],
+    ["€", "EUR"],
+    ["£", "GBP"],
+    ["¥", "JPY"],
+    ["$", "USD"],
+  ];
+  for (const [sym, code] of bySymbol) {
+    if (format.includes(sym)) return code;
+  }
+  const blob = /"currency"\s*:\s*"([A-Z]{3})"/.exec(html);
+  if (blob?.[1]) return blob[1];
+  return null;
+}
+
+// One extracted benefit line WITH the bullet glyph the source
+// actually printed in front of it. The glyph is provenance, not
+// decoration: the clone's icon for the line must come from THIS
+// glyph, never from a keyword guess over the line's words (the
+// 2026-11-27 defect: Stepprs prints the same heavy check "✔" before
+// all three lines, but the text-only extraction dropped the glyph
+// and the client's keyword default assigned a sparkle to the first
+// two lines and a check to the third).
+export interface BuyBoxBenefitLine {
+  glyph: string;
+  text: string;
+}
+
+// The glyph class THIS construct owns: checkmark lines. (Widening
+// it to ★ pulled a "★ Reviews" rating line into the Stepprs list —
+// other glyphs belong to other constructs and are not benefit
+// bullets here. benefitIconForGlyph still maps the wider set so a
+// future construct extractor reuses the same glyph→icon rule.)
+const BENEFIT_GLYPHS = "✔✓";
+
+export function extractBuyBoxBenefitLines(
+  html: string,
+): BuyBoxBenefitLine[] {
+  const out: BuyBoxBenefitLine[] = [];
   const seen = new Set<string>();
-  for (const m of html.matchAll(/[✔✓]\s*([^<✔✓\n"'>=]{2,60})/g)) {
-    const text = (m[1] ?? "")
+  const re = new RegExp(
+    `([${BENEFIT_GLYPHS}])\\s*([^<${BENEFIT_GLYPHS}\\n"'>=]{2,60})`,
+    "g",
+  );
+  for (const m of html.matchAll(re)) {
+    const text = (m[2] ?? "")
       .replace(/&[a-z]+;/gi, " ")
       .replace(/\s+/g, " ")
       .trim()
@@ -1806,10 +1888,49 @@ export function extractBuyBoxBenefits(html: string): string[] {
     const key = text.toLowerCase();
     if (text.length < 2 || seen.has(key)) continue;
     seen.add(key);
-    out.push(text);
+    out.push({ glyph: m[1] ?? "", text });
     if (out.length >= 6) break;
   }
   return out.length >= 2 ? out : [];
+}
+
+// The icon a source bullet glyph maps to ("" = the glyph carries no
+// icon of its own; the renderer's module fallback applies). One
+// glyph → one icon, always: a list printed with a single repeated
+// glyph extracts as a single repeated icon, and per-line icons
+// appear only when the source genuinely prints different glyphs.
+export function benefitIconForGlyph(glyph: string): string {
+  switch (glyph) {
+    case "✔":
+    case "✓":
+      return "check";
+    case "★":
+    case "☆":
+      return "star";
+    case "✦":
+    case "✧":
+      return "flare";
+    case "♥":
+      return "favorite";
+    case "➤":
+      return "play_arrow";
+    default:
+      return "";
+  }
+}
+
+// The benefit icons aligned by index with extractBuyBoxBenefits:
+// each line's icon derives from the glyph the source printed in
+// front of THAT line. Zero silent substitution: a glyph with no
+// icon mapping is preserved as the original Unicode character
+// (a "glyph:<char>" sentinel the renderers paint as text), never
+// silently swapped for a different icon.
+export function extractBuyBoxBenefitIcons(html: string): string[] {
+  return extractBuyBoxBenefitLines(html).map((l) => {
+    const icon = benefitIconForGlyph(l.glyph);
+    if (icon) return icon;
+    return l.glyph ? `glyph:${l.glyph}` : "";
+  });
 }
 
 // The product description's bullet block, read deterministically
@@ -1978,7 +2099,7 @@ export function extractSourceQuoteCards(
     if (typeof m.index === "number") starts.push(m.index);
   }
   for (const m of html.matchAll(
-    /<(?:div|article|figure|blockquote)\b[^>]*class=["'][^"']*(?:review-item|testimonial-card|testimonial-item|quote-card|review-card)(?=["'\s]|--)[^"']*["']/gi,
+    /<(?:div|article|figure|blockquote)\b[^>]*class=["'][^"']*(?:review-item|testimonial-card|testimonial-item|quote-card|review-card)(?=["'\s-])[^"']*["']/gi,
   )) {
     if (typeof m.index === "number") starts.push(m.index);
   }
@@ -1999,9 +2120,37 @@ export function extractSourceQuoteCards(
         textIdx = m.index ?? -1;
       }
     }
+    // A <blockquote> is a quote by semantics — AI-generated
+    // testimonial blocks (and many themes) put the quote there
+    // with no <p> at all. A blockquote that begins before the
+    // chosen paragraph wins over it: the last card's chunk runs
+    // past the card into the following section, whose long prose
+    // <p> would otherwise out-length the card's own quote.
+    // Provenance is tracked because a nameless card is only
+    // credible when its quote is a real blockquote.
+    let fromBlockquote = false;
+    {
+      let bqText = "";
+      let bqIdx = -1;
+      for (const m of chunk.matchAll(/<blockquote\b[^>]*>([\s\S]*?)<\/blockquote>/gi)) {
+        const t = htmlToText(m[1] ?? "").replace(/\s+/g, " ").trim();
+        if (t.length > bqText.length) {
+          bqText = t;
+          bqIdx = m.index ?? -1;
+        }
+      }
+      if (
+        bqText.length >= 30 &&
+        (text.length < 30 || (bqIdx >= 0 && (textIdx < 0 || bqIdx < textIdx)))
+      ) {
+        text = bqText;
+        textIdx = bqIdx;
+        fromBlockquote = true;
+      }
+    }
     if (text.length < 30) {
       for (const m of chunk.matchAll(
-        /<(?:div|blockquote)\b[^>]*class=["'][^"']*(?:rte|__text|quote-text|review-text)[^"']*["'][^>]*>([\s\S]*?)<\/(?:div|blockquote)>/gi,
+        /<(?:div|blockquote)\b[^>]*class=["'][^"']*(?:rte|__text|__quote|quote-text|review-text)[^"']*["'][^>]*>([\s\S]*?)<\/(?:div|blockquote)>/gi,
       )) {
         const t = htmlToText(m[1] ?? "").replace(/\s+/g, " ").trim();
         if (t.length > text.length) {
@@ -2015,10 +2164,20 @@ export function extractSourceQuoteCards(
     // (star SVGs strip out, leaving e.g. "- James"), else nothing —
     // matching by quote text alone still works.
     let name = "";
+    // A dedicated name element first (BEM __name — the shape
+    // AI-generated testimonial blocks and many themes emit: an
+    // <h3 class="...__name-…">Ethan Cole</h3> beside the avatar).
+    const nameEl = chunk.match(
+      /<(?:h3|h4|div|p|span)\b[^>]*class=["'][^"']*__name(?=["'\s-])[^"']*["'][^>]*>([\s\S]*?)<\/(?:h3|h4|div|p|span)>/i,
+    );
+    if (nameEl?.[1]) {
+      const t = htmlToText(nameEl[1]).replace(/\s+/g, " ").trim();
+      if (t.length >= 2 && t.length <= 60 && !/[.!?"]/.test(t)) name = t;
+    }
     const authorTag = chunk.match(
       /<(?:div|p|span|footer)\b[^>]*class=["'][^"']*(?:author|byline|reviewer)[^"']*["'][^>]*>/i,
     );
-    if (authorTag && typeof authorTag.index === "number") {
+    if (!name && authorTag && typeof authorTag.index === "number") {
       const region = chunk.slice(
         authorTag.index + authorTag[0].length,
         authorTag.index + authorTag[0].length + 6000,
@@ -2041,6 +2200,7 @@ export function extractSourceQuoteCards(
       url: string;
       idx: number;
       wrapped: boolean;
+      alt: string;
     }
     const cands: Cand[] = [];
     for (const m of chunk.matchAll(/<img\b[^>]*>/gi)) {
@@ -2059,7 +2219,8 @@ export function extractSourceQuoteCards(
       const wrapped =
         /class=["'][^"']*(?:avatar|author|photo|portrait|profile|image)[^"']*["']/i.test(before) ||
         /class=["'][^"']*(?:avatar|author|photo|portrait|profile)[^"']*["']/i.test(tag);
-      cands.push({ url, idx: m.index ?? 0, wrapped });
+      const alt = (tag.match(/\balt=["']([^"']*)["']/i)?.[1] ?? "").trim();
+      cands.push({ url, idx: m.index ?? 0, wrapped, alt });
     }
     let avatar = "";
     const wrappedCand = cands.find((c) => c.wrapped);
@@ -2070,6 +2231,25 @@ export function extractSourceQuoteCards(
     } else {
       avatar = cands[0]?.url ?? "";
     }
+    // Last name source: the avatar image's own alt, when it is a
+    // person name ("Ethan Cole") — file-ish alts ("files/Wilson
+    // .jpg") and brand alts ("FeetyFirst™ Cloud Insoles") reject.
+    if (!name && wrappedCand?.alt) {
+      const alt = wrappedCand.alt;
+      if (
+        alt.length <= 40 &&
+        /^[A-Z][\w.'’-]*(?:\s+(?:[A-Z][\w.'’-]*|Jr\.?|Sr\.?|MD)){0,2}$/.test(alt)
+      ) {
+        name = alt;
+      }
+    }
+    // A card with no author name and no blockquote quote is
+    // indistinguishable from ordinary section prose (feature
+    // blurbs, shipping text): the pre-fix read collected exactly
+    // those as fake "cards" on pages whose real testimonial cards
+    // it had missed, polluting the gate's avatar inventory while
+    // the real cards went unfilled.
+    if (!name && !fromBlockquote) continue;
     const dedupeKey = text.slice(0, 80).toLowerCase();
     if (seen.has(dedupeKey)) continue;
     seen.add(dedupeKey);
@@ -2110,6 +2290,137 @@ export function quoteCardMatches(
     return false;
   }
   return true;
+}
+
+export interface UseCaseSlide {
+  label: string;
+  image: string;
+}
+
+// Use-case slides, read deterministically from the page's own
+// slide construct: a slider/grid whose every slide pairs ONE image
+// with ONE short label inside the same slide element (the sample:
+// Splide <li class="splide__slide"> carrying an <img> and an
+// .image-slide__desc caption). The pairing IS the extraction — a
+// label with no slide of its own is not a use case. Pages whose
+// prose merely MENTIONS activities ("long hours on your feet,
+// daily walking, and an active lifestyle…") have no such construct
+// and yield []: the inference pass once split exactly that sentence
+// from an Image-with-Text paragraph into five slides on FeetyFirst
+// (F1, 2026-11-27), and the gate then demanded images for slides
+// that never existed, so the analysis could never converge.
+// The end offset of the element opening at `start`, by balancing
+// its own tag name (slide markup nests slide-named containers —
+// <li class="splide__slide"> wraps .splide__slide__container wraps
+// .image-slide — so a chunk cut at the next slide-named start
+// would amputate the slide before its image and caption).
+function elementSpanEnd(html: string, start: number, tag: string): number {
+  const re = new RegExp(`<(/?)${tag}\\b[^>]*>`, "gi");
+  re.lastIndex = start;
+  let depth = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(html))) {
+    if (m[1] === "/") {
+      depth--;
+      if (depth === 0) return m.index + m[0].length;
+    } else if (!/\/>$/.test(m[0])) {
+      depth++;
+    }
+  }
+  return html.length;
+}
+
+export function extractUseCaseSlides(
+  html: string,
+  baseUrl: string,
+): UseCaseSlide[] {
+  if (!html) return [];
+  const starts: { index: number; tag: string }[] = [];
+  for (const m of html.matchAll(
+    /<(li|div)\b[^>]*class=["'][^"']*(?:slide|usecase|use-case)[^"']*["']/gi,
+  )) {
+    if (typeof m.index === "number")
+      starts.push({ index: m.index, tag: (m[1] ?? "div").toLowerCase() });
+  }
+  starts.sort((a, b) => a.index - b.index);
+  // Read each slide element on its own: an image plus a label that
+  // lives in a desc/caption element (never the img alt — the buy-box
+  // gallery's slides would otherwise read as use cases named after
+  // the product). A slide carrying a price is a product card, not a
+  // use case.
+  interface RawSlide {
+    start: number;
+    label: string;
+    image: string;
+  }
+  const raw: RawSlide[] = [];
+  let coveredUntil = -1;
+  for (const s of starts) {
+    const start = s.index;
+    if (start < coveredUntil) continue; // nested inside the previous slide
+    const spanEnd = elementSpanEnd(html, start, s.tag);
+    // A slide element is a few thousand chars at most; a span that
+    // runs farther means the tag balance never closed inside the
+    // construct (a wrapper div, an unclosed template div) — such a
+    // boundary must not swallow the real slides that follow it.
+    if (spanEnd - start > 12000) continue;
+    const end = spanEnd;
+    coveredUntil = end;
+    const chunk = html.slice(start, end);
+    if (/class=["'][^"']*(?:price|money)[^"']*["']|\$\s?\d|€\s?\d|\d[\d.,]*\s?₫/.test(chunk))
+      continue;
+    let image = "";
+    for (const m of chunk.matchAll(/<img\b[^>]*>/gi)) {
+      const raw2 = bestImageSrc(m[0]).trim();
+      if (!raw2 || /^data:/i.test(raw2)) continue;
+      const file = (raw2.split("?")[0] ?? raw2).split("/").pop() ?? "";
+      if (/\.svg$/i.test(file)) continue;
+      if (
+        /star|icon|check|logo|badge|pixel|spacer|arrow|placeholder/i.test(file)
+      )
+        continue;
+      const u = resolveUrl(raw2, baseUrl);
+      if (!u) continue;
+      image = u;
+      break;
+    }
+    if (!image) continue;
+    const desc = chunk.match(
+      /<(?:div|p|span|figcaption)\b[^>]*class=["'][^"']*(?:__desc|desc\b|caption|__label)[^"']*["'][^>]*>([\s\S]*?)<\/(?:div|p|span|figcaption)>/i,
+    );
+    const label = desc?.[1]
+      ? htmlToText(desc[1]).replace(/\s+/g, " ").trim()
+      : "";
+    if (label.length < 2 || label.length > 40) continue;
+    raw.push({ start, label, image });
+  }
+  // Slides qualify as a use-case rail only as a CLUSTER: at least
+  // three labelled image slides from the same track (starts close
+  // together). A lone labelled slide somewhere on the page is a
+  // feature card, not this construct.
+  let best: RawSlide[] = [];
+  let cluster: RawSlide[] = [];
+  const flush = () => {
+    if (cluster.length > best.length) best = cluster;
+    cluster = [];
+  };
+  for (const s of raw) {
+    const prev = cluster[cluster.length - 1];
+    if (prev && s.start - prev.start > 15000) flush();
+    cluster.push(s);
+  }
+  flush();
+  if (best.length < 3) return [];
+  const out: UseCaseSlide[] = [];
+  const seen = new Set<string>();
+  for (const s of best) {
+    const key = s.label.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ label: s.label, image: s.image });
+    if (out.length >= 8) break;
+  }
+  return out;
 }
 
 // Copy each matching source card's avatar onto the draft items
@@ -2223,9 +2534,36 @@ export function mapHeadingsToModules(
     detected: readonly string[];
     knownTexts: Partial<Record<string, string>>;
     faqTexts?: readonly string[];
+    faqOffset?: number;
   },
 ): Map<string, PageHeading> {
   return mapHeadingsDetailed(headings, opts).map;
+}
+
+// The offset of the first FAQ question in the page, used to anchor
+// the FAQ section's own heading (the heading the questions sit
+// under). Question headings collected as h1/h2 are located exactly;
+// otherwise the question text is searched in the raw markup (full
+// text first, then a prefix — the extracted text is entity-decoded,
+// the markup may not be). -1 when no question can be located.
+export function faqQuestionsOffset(
+  html: string,
+  questions: readonly string[],
+): number {
+  // Case-insensitive: one caller passes the questions lowercased
+  // (the gate inventory's dedupe set) while the raw HTML keeps its
+  // original casing — a case-sensitive indexOf silently missed and
+  // the two mapping paths disagreed about the FAQ heading.
+  const lower = html.toLowerCase();
+  let best = -1;
+  for (const q of questions) {
+    const t = q.replace(/\s+/g, " ").trim().toLowerCase();
+    if (!t) continue;
+    let i = lower.indexOf(t);
+    if (i < 0 && t.length > 24) i = lower.indexOf(t.slice(0, 24));
+    if (i >= 0 && (best < 0 || i < best)) best = i;
+  }
+  return best;
 }
 
 /** The mapping plus which assignments are FIRM: steps 1–2
@@ -2243,6 +2581,7 @@ export function mapHeadingsDetailed(
     detected: readonly string[];
     knownTexts: Partial<Record<string, string>>;
     faqTexts?: readonly string[];
+    faqOffset?: number;
   },
 ): { map: Map<string, PageHeading>; firm: Set<string> } {
   const out = new Map<string, PageHeading>();
@@ -2295,6 +2634,49 @@ export function mapHeadingsDetailed(
     ),
     true,
   );
+  // 2b. The FAQ section's own heading: the heading the questions
+  // sit under. Until 2026-11-27 the FAQ was never mapped at all, so
+  // it never carried a heading record and every renderer fell back
+  // to an invented "Frequently Asked Questions" — on pages whose
+  // FAQ has NO heading (Stepprs: the questions start directly under
+  // the previous block) that invention is fabricated copy. A
+  // heading counts as the FAQ's own only when it directly precedes
+  // the first question: a construct-titled heading ("Frequently
+  // Asked Questions", "FAQ", "Questions & Answers") within a
+  // generous window is firm; the immediately preceding heading
+  // within a tight window is a soft positional claim. Anything
+  // farther away is NOT the FAQ's heading — the module then has
+  // none, and headingAbsent records that (see computeHeadingAbsent).
+  if (opts.detected.includes("faq") && !out.has("faq")) {
+    let qOff = opts.faqOffset;
+    if (qOff == null || qOff < 0) {
+      const qHeads = headings.filter((h) =>
+        faqSet.has(normHeadingText(h.text)),
+      );
+      qOff =
+        qHeads.length > 0
+          ? Math.min(...qHeads.map((h) => h.offset))
+          : undefined;
+    }
+    if (qOff != null && qOff >= 0) {
+      const before = candidates
+        .filter((h) => h.offset < qOff && !used.has(h))
+        .sort((a, b) => b.offset - a.offset);
+      const construct = before.find(
+        (h) =>
+          qOff - h.offset <= 20000 &&
+          /frequently asked questions|^\s*faqs?\s*$|questions?\s*(?:&|and)\s*answers?/i.test(
+            h.text,
+          ),
+      );
+      if (construct) {
+        take("faq", construct, true);
+      } else {
+        const nearest = before[0];
+        if (nearest && qOff - nearest.offset <= 8000) take("faq", nearest);
+      }
+    }
+  }
   // 3. Document order for the rest — bounded by the modules
   // already placed: a leftover heading may only fill a module when
   // it sits between that module's placed neighbours in the detected
@@ -2310,6 +2692,14 @@ export function mapHeadingsDetailed(
     let lo = -1;
     let hi = Infinity;
     for (const [m2, h2] of out) {
+      // The FAQ placement (step 2b) never bounds another module:
+      // it is itself a positional claim anchored to the questions,
+      // and the detected order is a canonical module order, not
+      // document order — using it as a neighbour bound pushed the
+      // intro of a page whose FAQ section sits after its intro
+      // section (MUD\WTR: "Common Questions" @386k vs the intro
+      // heading @265k) onto a heading from after the FAQ.
+      if (m2 === "faq") continue;
       const i2 = detIdx.get(m2) ?? 0;
       if (i2 < mi) lo = Math.max(lo, h2.offset);
       if (i2 > mi) hi = Math.min(hi, h2.offset);
@@ -2363,6 +2753,33 @@ export function headingRecordsForModules(
     if (rec) out[mod] = rec;
   }
   return out;
+}
+
+// The modules whose renderers carry an INVENTED default heading
+// (client defaultHeadingFor): a fixed string, or — for difference —
+// a brand-constructed one, used when the module has no captured
+// heading. For an ANALYZED module that invention is fabrication
+// whenever the source section has no heading; the analyzer
+// therefore records heading absence explicitly for every detected
+// module in this set that earned no heading record, and renderers
+// honour the absence (no heading emitted). Keep in sync with
+// defaultHeadingFor in client/src/clone-shared.ts.
+export const DEFAULT_HEADING_MODULES = [
+  "faq",
+  "use_cases",
+  "difference",
+  "expert",
+  "ebook",
+  "sale_banner",
+] as const;
+
+export function computeHeadingAbsent(
+  detected: readonly string[],
+  records: Record<string, HeadingRecord>,
+): string[] {
+  return DEFAULT_HEADING_MODULES.filter(
+    (mod) => detected.includes(mod) && !records[mod]?.text?.trim(),
+  );
 }
 
 // Align layout hints with record-measured heading sizes: when the
@@ -3968,6 +4385,7 @@ function basicDraft(facts: ShopifyFacts): FormDraft {
     // benefits (see splitDescriptionBenefits) — the fallback draft
     // keeps them apart the same way.
     benefits: [],
+    benefitIcons: [],
     descriptionPoints: bullets.slice(1, 6),
     bundleTiers: [],
     guaranteeDays: 0,
@@ -3993,6 +4411,7 @@ function basicDraft(facts: ShopifyFacts): FormDraft {
     introText: "",
     headingHighlights: {},
     headingRecords: {},
+    headingAbsent: [],
     marqueeAfter: [],
     marqueeBefore: [],
     promoImage: "",
@@ -5029,6 +5448,7 @@ export function buildSourceInventory(
         testimonials: "",
       },
       faqTexts: [...questions],
+      faqOffset: faqQuestionsOffset(html, [...questions]),
     });
     inv.headingRecords = headingRecordsForModules(html, detailed.map, {
       stylesheets,
@@ -5370,6 +5790,42 @@ export function collectGroundingBlocks(draft: FormDraft): GroundingBlock[] {
     if (rec?.text && !seenHeads.has(rec.text.toLowerCase())) {
       seenHeads.add(rec.text.toLowerCase());
       head(rec.text);
+    }
+  }
+  // Renderer-synthesized module headings are gate-checked text like
+  // everything else (Simulation Drift leak, 2026-11-27): the
+  // renderers resolve a module heading as override → heading record
+  // → INVENTED DEFAULT, and the invented default used to bypass
+  // this inventory entirely because it exists nowhere in the draft
+  // (the FAQ's "Frequently Asked Questions" shipped on a page whose
+  // FAQ has no heading while the gate passed the model). Mirror the
+  // resolution here: a detected default-heading module with NEITHER
+  // a record NOR a recorded absence would render its default, so
+  // the default text joins the inventory and must ground against
+  // the source lexicon. Post-fix drafts always carry one of the two
+  // (record or headingAbsent), so this fires only on legacy drafts
+  // and future extraction gaps — exactly the cases that must not
+  // pass silently.
+  const INVENTED_HEADINGS: Record<string, string> = {
+    faq: "Frequently Asked Questions",
+    use_cases: "Built for All Purposes",
+    expert: "See Why Experts Recommend Us",
+    ebook: "Free eBook Offer",
+    sale_banner: "Bundle & Save",
+  };
+  for (const mod of DEFAULT_HEADING_MODULES) {
+    if (!draft.detectedSections?.includes(mod)) continue;
+    if (draft.headingRecords?.[mod]?.text?.trim()) continue;
+    if (draft.headingAbsent?.includes(mod)) continue;
+    const invented =
+      mod === "difference"
+        ? draft.comparisonTitle?.trim()
+          ? ""
+          : `The ${draft.brand?.trim() || "Our"} Difference`
+        : (INVENTED_HEADINGS[mod] ?? "");
+    if (invented && !seenHeads.has(invented.toLowerCase())) {
+      seenHeads.add(invented.toLowerCase());
+      head(invented);
     }
   }
   for (const b of draft.benefits ?? []) body(b);
@@ -6231,6 +6687,14 @@ export function buildDeterministicDraft(
     draft.brand = facts.vendor;
     draft.price = facts.priceMajor;
     draft.compareAtPrice = facts.compareMajor;
+    // The store's own declared currency (Shopify.currency /
+    // money_format in the page) wins over the USD schema default:
+    // a VND store's prices shown as "$526000" was the FeetyFirst
+    // F3 defect — the deterministic pass never read the currency,
+    // so the wizard's first-applied draft said USD and only the
+    // later inference guess corrected the saved row.
+    const srcCurrency = extractSourceCurrency(html);
+    if (srcCurrency) draft.currency = srcCurrency;
     draft.colors = facts.colorValues.map((name) => ({
       name,
       hex: hexForColor(name, ""),
@@ -6334,7 +6798,20 @@ export function buildDeterministicDraft(
   draft.benefits = (
     buyBoxBenefits.length >= 2 ? buyBoxBenefits : benefitSplit.benefits
   ).slice(0, 8);
+  // Glyph provenance rides only with the deterministic markup read;
+  // inference-split lines have none (empty icons → keyword default).
+  draft.benefitIcons =
+    buyBoxBenefits.length >= 2
+      ? extractBuyBoxBenefitIcons(html).slice(0, draft.benefits.length)
+      : [];
   draft.descriptionPoints = benefitSplit.descriptionPoints;
+
+  // Use-case slides from the page's own slide construct (label +
+  // image paired inside each slide element). No construct → no
+  // slides: prose that merely mentions activities is not a
+  // use-case section (FeetyFirst F1).
+  const ucSlides = extractUseCaseSlides(html, url);
+  draft.useCases = ucSlides.map((s) => s.label);
 
   // Stage 0.5 hydration verdict (before module assembly).
   const hydration = detectHydration(
@@ -6391,6 +6868,22 @@ export function buildDeterministicDraft(
       ...detected.filter((s) => s !== "trust_marquee"),
     ];
   }
+  if (ucSlides.length >= 2 && !detected.includes("use_cases")) {
+    const anchor =
+      detected.indexOf("ugc") >= 0
+        ? detected.indexOf("ugc")
+        : detected.indexOf("features") >= 0
+          ? detected.indexOf("features") + 1
+          : detected.length;
+    detected = [
+      ...detected.slice(0, anchor),
+      "use_cases",
+      ...detected.slice(anchor),
+    ];
+  }
+  if (ucSlides.length < 2) {
+    detected = detected.filter((s) => s !== "use_cases");
+  }
   draft.detectedSections = normalizeDetectedSections(
     detected,
   ) as FormDraft["detectedSections"];
@@ -6408,6 +6901,7 @@ export function buildDeterministicDraft(
       testimonials: draft.testimonialsHeading,
     },
     faqTexts: faqQuestions,
+    faqOffset: faqQuestionsOffset(html, faqQuestions),
   });
   const designTokens = extractDesignTokens(html);
   draft.designTokens = designTokens;
@@ -6416,6 +6910,10 @@ export function buildDeterministicDraft(
     baseUrl: url,
     accentFallback: designTokens.accentColor,
   });
+  draft.headingAbsent = computeHeadingAbsent(
+    draft.detectedSections,
+    draft.headingRecords,
+  ) as FormDraft["headingAbsent"];
   const highlights: Record<string, string> = {};
   for (const [mod, h] of headingMap) {
     if (h.highlight) highlights[mod] = h.highlight;
@@ -7328,12 +7826,22 @@ export const Actions = {
       // while the rendered block is exact.
       if (pageHtml) {
         const detBenefits = extractBuyBoxBenefits(pageHtml);
-        if (detBenefits.length >= 2) draft.benefits = detBenefits;
-        else if (hydrationDiag?.buyBoxHydrationRequired) {
+        if (detBenefits.length >= 2) {
+          draft.benefits = detBenefits;
+          draft.benefitIcons = extractBuyBoxBenefitIcons(pageHtml).slice(
+            0,
+            detBenefits.length,
+          );
+        } else if (hydrationDiag?.buyBoxHydrationRequired) {
           // Hydration-claimed buy box: unprovable benefit lines are
           // inference copy in an unreadable region — drop them.
           draft.benefits = [];
+          draft.benefitIcons = [];
         }
+        // The page's own declared currency wins over the inference
+        // pass's guess (which defaults to USD when unsure).
+        const srcCurrency = extractSourceCurrency(pageHtml);
+        if (srcCurrency) draft.currency = srcCurrency;
       }
       // Same rescue for the description points: when the pass's
       // split found fewer than 3, read the description's own bullet
@@ -7351,6 +7859,7 @@ export const Actions = {
       // clears them when it can prove nothing; it cannot, so they
       // stay as the pass left them).
       const foundRegions = new Set<string>();
+      let ucSlides: UseCaseSlide[] | null = null;
       if (pageHtml) {
         draft.marqueeItems = extractMarqueeItems(pageHtml);
         // Source video players, SANITIZED to URL + poster only
@@ -7390,6 +7899,15 @@ export const Actions = {
           draft.ugcImages = ugc.images;
           foundRegions.add("ugc");
         }
+        // Use-case slides: the markup read wins over the inference
+        // pass's list, unconditionally — the pass once split an
+        // Image-with-Text paragraph into five slides on a page with
+        // no use-case construct at all (FeetyFirst F1). The
+        // construct's labels replace the list; no construct clears
+        // it, and the phantom module is dropped after assembly
+        // below (same pattern as sale_banner).
+        ucSlides = extractUseCaseSlides(pageHtml, url);
+        draft.useCases = ucSlides.map((s) => s.label);
         // The profession-reviews carousel under the UGC section,
         // read verbatim from its testimonial-card markup (photo,
         // stars, role, text, name) — wins over the inference pass's
@@ -7540,9 +8058,13 @@ export const Actions = {
           const trustLabels = new Set(
             draft.trustItems.map((t) => t.label.trim().toLowerCase()),
           );
-          draft.benefits = draft.benefits.filter(
-            (b) => !trustLabels.has(b.trim().toLowerCase()),
-          );
+          // Filter lines and their glyph-provenance icons together —
+          // the two arrays are index-aligned.
+          const keptPairs = draft.benefits
+            .map((b, i) => ({ b, icon: draft.benefitIcons[i] ?? "" }))
+            .filter(({ b }) => !trustLabels.has(b.trim().toLowerCase()));
+          draft.benefits = keptPairs.map((p) => p.b);
+          draft.benefitIcons = keptPairs.map((p) => p.icon);
         }
         draft.ebookPoints = extractEbookPoints(pageHtml);
         const detStats = extractStats(pageHtml);
@@ -7612,6 +8134,25 @@ export const Actions = {
           (s) => s !== "sale_banner",
         ) as FormDraft["detectedSections"];
       }
+      // The use_cases phantom drop, companion to the overwrite
+      // above: the module survives only when the page's slide
+      // construct produced real slides.
+      if (ucSlides !== null) {
+        if (ucSlides.length >= 2 && !draft.detectedSections.includes("use_cases")) {
+          const anchor = draft.detectedSections.indexOf("ugc");
+          const at = anchor >= 0 ? anchor : draft.detectedSections.length;
+          draft.detectedSections = [
+            ...draft.detectedSections.slice(0, at),
+            "use_cases",
+            ...draft.detectedSections.slice(at),
+          ] as FormDraft["detectedSections"];
+        }
+        if (ucSlides.length < 2) {
+          draft.detectedSections = draft.detectedSections.filter(
+            (s) => s !== "use_cases",
+          ) as FormDraft["detectedSections"];
+        }
+      }
       // Layout hints: merge whatever the inference pass proposed with the
       // deterministic read of the page HTML (slider/carousel/grid facts),
       // computed against the final detected sections + media counts.
@@ -7676,6 +8217,10 @@ export const Actions = {
             testimonials: draft.testimonialsHeading,
           },
           faqTexts: draft.faqs.map((f) => f.q),
+          faqOffset: faqQuestionsOffset(
+            pageHtml,
+            draft.faqs.map((f) => f.q),
+          ),
         });
         const highlights: Record<string, string> = {};
         for (const [mod, h] of mapped) {
@@ -7692,6 +8237,10 @@ export const Actions = {
           baseUrl: url,
           accentFallback: draft.designTokens?.accentColor ?? "",
         });
+        draft.headingAbsent = computeHeadingAbsent(
+          draft.detectedSections,
+          draft.headingRecords,
+        ) as FormDraft["headingAbsent"];
         for (const [mod, rec] of Object.entries(draft.headingRecords)) {
           const first = rec.spans[0];
           if (first && !highlights[mod]) highlights[mod] = first.text;
@@ -7941,18 +8490,23 @@ export const Actions = {
         if (codes.has("buybox_description_leak")) {
           const descNorm = new Set(draft.descriptionPoints.map(normCmp));
           const kept: string[] = [];
+          const keptIcons: string[] = [];
           const moved: string[] = [];
-          for (const b of draft.benefits) {
+          draft.benefits.forEach((b, bi) => {
             const n = normCmp(b);
             const isDesc = [...descNorm].some(
               (d) => d && (d.includes(n) || n.includes(d)),
             );
             if (isDesc) moved.push(b);
-            else kept.push(b);
-          }
+            else {
+              kept.push(b);
+              keptIcons.push(draft.benefitIcons[bi] ?? "");
+            }
+          });
           draft = {
             ...draft,
             benefits: kept,
+            benefitIcons: keptIcons,
             descriptionPoints: [
               ...draft.descriptionPoints,
               ...moved.filter((m) => !draft.descriptionPoints.includes(m)),
@@ -7962,18 +8516,22 @@ export const Actions = {
         if (codes.has("dead_media")) {
           const dead = new Set(await deadMediaOf(draft));
           if (dead.size > 0) {
-            const galleryAlive = draft.images.filter(
-              (im) => (im.origin ?? "gallery") === "gallery" && !dead.has(im.url),
-            );
             draft = {
               ...draft,
               images: draft.images.filter((im) => {
                 if (!dead.has(im.url)) return true;
-                // Keep at most the first gallery image when every
-                // gallery file is dead (flagged, better than none).
-                if ((im.origin ?? "gallery") === "gallery" && galleryAlive.length === 0) {
-                  return draft.images.find((x) => (x.origin ?? "gallery") === "gallery") === im;
-                }
+                // Gallery images are NEVER dropped on a probe
+                // verdict: the gallery is the source product's own
+                // media list, and a liveness probe fails for
+                // transport reasons (timeouts, TLS fingerprint
+                // blocks) as readily as for genuinely dead files —
+                // dropping on it shrank a 10-image gallery to 7 in
+                // production while the files were alive (FeetyFirst
+                // F2, 2026-11-27). A gallery file that truly cannot
+                // be fetched is flagged downstream by the mirror
+                // step (mirrorFailed + mediaGaps + partial), never
+                // silently deleted here.
+                if ((im.origin ?? "gallery") === "gallery") return true;
                 return false;
               }),
               ugcImages: draft.ugcImages.filter(

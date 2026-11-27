@@ -31,6 +31,20 @@ export function SlotIcon({
       />
     );
   }
+  // A preserved source glyph ("glyph:<char>") renders as the
+  // original character itself — zero silent icon substitution.
+  if (slot.icon.startsWith("glyph:")) {
+    return (
+      <span
+        data-icon-glyph
+        aria-hidden="true"
+        className="inline-flex flex-none items-center justify-center"
+        style={{ fontSize: w, lineHeight: 1, color }}
+      >
+        {slot.icon.slice("glyph:".length)}
+      </span>
+    );
+  }
   const id = iconDef(slot.icon) ? slot.icon : fallback;
   if (!id) return null;
   return (

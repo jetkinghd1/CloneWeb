@@ -904,6 +904,334 @@ try {
   } catch (e) {
     check("wizard step 2 upload-from-device flow", false, String(e));
   }
+
+  // ---------------------------------------------------------------
+  // Flow 9: the icon picker must render VISIBLE glyphs (user
+  // report 2026-11-27 18:29 — "đổi icon này mất hết hình"): every
+  // grid tile carried a real inline SVG, but IconField painted
+  // the glyphs in the dark shell's foreground #f4f6f8 while the
+  // inspector subtree is light-themed (#f6f6f7 / white surfaces),
+  // so the whole grid looked like empty tiles. These checks pin
+  // content AND contrast: a tile passes only when its SVG has
+  // real path data, a non-zero rendered box, and a glyph colour
+  // that clearly differs from the surface behind it — a
+  // content-only check would have passed the broken state.
+  try {
+    const trustRow = page.locator('[data-rail-node="details:trust"]');
+    if (!(await trustRow.count())) {
+      const expand = page.getByRole("button", { name: "Expand Product Details" });
+      if (await expand.count()) await expand.first().click();
+      await page.waitForTimeout(300);
+    }
+    check("tree has a Trust Row block (icon picker flow)", (await trustRow.count()) > 0);
+    await trustRow.getByRole("button", { name: /Select Trust Row/ }).click();
+    await page.waitForTimeout(400);
+    const iconToggle = panel
+      .getByRole("button", { name: /bộ chọn icon/ })
+      .first();
+    check("Trust Row panel has an icon field", (await iconToggle.count()) > 0);
+    await iconToggle.click();
+    await page.waitForTimeout(400);
+
+    const tiles = panel.locator('button[aria-label^="Chọn icon "]');
+    const tileCount = await tiles.count();
+    check("icon picker grid renders tiles", tileCount > 0, `${tileCount} tiles`);
+    const tileAudit = await tiles.evaluateAll((btns) => {
+      const rgb = (s) => {
+        const m = /(\d+),\s*(\d+),\s*(\d+)/.exec(s ?? "");
+        return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+      };
+      const effBg = (el) => {
+        let n = el;
+        while (n) {
+          const bg = getComputedStyle(n).backgroundColor;
+          if (bg && bg !== "rgba(0, 0, 0, 0)" && bg !== "transparent") return bg;
+          n = n.parentElement;
+        }
+        return "";
+      };
+      const bad = [];
+      for (const b of btns) {
+        const svg = b.querySelector("svg");
+        const path = b.querySelector("path");
+        const r = svg ? svg.getBoundingClientRect() : null;
+        const fg = svg ? rgb(getComputedStyle(svg).color) : null;
+        const bg = rgb(effBg(b));
+        const dist =
+          fg && bg
+            ? Math.abs(fg[0] - bg[0]) + Math.abs(fg[1] - bg[1]) + Math.abs(fg[2] - bg[2])
+            : 0;
+        if (
+          !svg ||
+          !path ||
+          !(path.getAttribute("d") || "").length ||
+          !r ||
+          r.width < 10 ||
+          r.height < 10 ||
+          dist < 150
+        ) {
+          bad.push(`${b.getAttribute("aria-label")}: colour-distance=${dist}`);
+        }
+      }
+      return { total: btns.length, bad };
+    });
+    check(
+      "every picker tile shows a visible glyph (svg + path + contrast)",
+      tileAudit.bad.length === 0,
+      tileAudit.bad.slice(0, 3).join("; ") || `${tileAudit.total} tiles audited`,
+    );
+
+    // The "Material icon name" preview glyph (the selected icon
+    // shown beside its code) must be visible too — it shared the
+    // same hardcoded colour.
+    const namePreview = await panel.evaluate((p) => {
+      const rgb = (s) => {
+        const m = /(\d+),\s*(\d+),\s*(\d+)/.exec(s ?? "");
+        return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+      };
+      const label = [...p.querySelectorAll("span")].find(
+        (s) => s.textContent === "Material icon name",
+      );
+      const svg = label?.parentElement?.querySelector("svg");
+      if (!svg) return { ok: false, detail: "no preview svg" };
+      const fg = rgb(getComputedStyle(svg).color);
+      const dist = fg
+        ? Math.abs(fg[0] - 255) + Math.abs(fg[1] - 255) + Math.abs(fg[2] - 255)
+        : 0;
+      return { ok: dist >= 150, detail: `colour-distance vs white=${dist}` };
+    });
+    check("icon name preview glyph is visible", namePreview.ok, namePreview.detail);
+
+    // Picking still works end to end and stores the same id:
+    // search "verified", click its tile, the panel must report
+    // the selection as Verified (verified).
+    await panel.getByLabel("Search icons or type a code...").fill("verified");
+    await page.waitForTimeout(300);
+    await panel.locator('button[aria-label="Chọn icon verified"]').click();
+    await page.waitForTimeout(300);
+    const panelText = await panel.innerText();
+    check(
+      "picking a tile selects that icon (verified)",
+      panelText.includes("(verified)"),
+    );
+    await panel.screenshot({ path: join(OUT, "18-icon-picker.png") });
+  } catch (e) {
+    check("icon picker visible-glyph flow", false, String(e));
+  }
+
+  // ---------------------------------------------------------------
+  // Flow 10: Local Preview Bundle (user request 2026-11-27
+  // 18:37): the "…" menu's "Local Preview (.zip)" item packages
+  // the CURRENT editor draft as a folder — index.html + blobs/
+  // (the real media files at the relative paths the HTML uses) +
+  // MO-XEM.txt. Unzipped and opened via file://, the page must
+  // render fully offline: product title + modules, every <img>
+  // decoded, the ambient <video> loading from its bundled
+  // ./blobs/ file, and the csp-snapshot-meta JSON naming the
+  // source URL. The fixture's video bytes come from a dedicated
+  // route stub carrying a REAL tiny mp4 (ffmpeg-generated) — the
+  // Flow 7 catch-all would otherwise hand the exporter PNG bytes
+  // for the .mp4 and file:// playback could not be proven.
+  try {
+    const { execFileSync } = await import("node:child_process");
+    const { mkdtempSync, writeFileSync, readFileSync, existsSync } =
+      await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const mp4Path = join(OUT, "tiny.mp4");
+    if (!existsSync(mp4Path)) {
+      execFileSync(
+        "ffmpeg",
+        [
+          "-y", "-f", "lavfi", "-i", "color=c=black:s=64x64:d=0.5",
+          "-pix_fmt", "yuv420p", "-movflags", "+faststart", mp4Path,
+        ],
+        { stdio: "ignore" },
+      );
+    }
+    const mp4Bytes = readFileSync(mp4Path);
+    await page.route(/stepprs\.com\/cdn\/shop\/videos\//, (route) =>
+      route.fulfill({ status: 200, contentType: "video/mp4", body: mp4Bytes }),
+    );
+    const dlPromise = page.waitForEvent("download", { timeout: 60000 });
+    await page.getByRole("button", { name: "More actions" }).click();
+    await page.waitForTimeout(200);
+    check(
+      "… menu has the Local Preview (.zip) item",
+      (await page.getByRole("menuitem", { name: /Local Preview/ }).count()) === 1,
+    );
+    await page.getByRole("menuitem", { name: /Local Preview/ }).click();
+    const download = await dlPromise;
+    check(
+      "local preview download is a clone-preview .zip",
+      /^clone-preview-.+\.zip$/.test(download.suggestedFilename()),
+      download.suggestedFilename(),
+    );
+    const zipPath = join(OUT, "local-preview.zip");
+    await download.saveAs(zipPath);
+    // Unzip (stored entries, same header walk as Flow 7).
+    const dir = mkdtempSync(join(tmpdir(), "csp-local-preview-"));
+    const bytes = readFileSync(zipPath);
+    const names = [];
+    let off = 0;
+    while (off + 30 <= bytes.length) {
+      if (bytes.readUInt32LE(off) !== 0x04034b50) break;
+      const size = bytes.readUInt32LE(off + 18);
+      const nameLen = bytes.readUInt16LE(off + 26);
+      const extraLen = bytes.readUInt16LE(off + 28);
+      const name = bytes.subarray(off + 30, off + 30 + nameLen).toString("utf8");
+      const dataStart = off + 30 + nameLen + extraLen;
+      mkdirSync(dirname(join(dir, name)), { recursive: true });
+      writeFileSync(join(dir, name), bytes.subarray(dataStart, dataStart + size));
+      names.push(name);
+      off = dataStart + size;
+    }
+    check(
+      "bundle contains index.html + MO-XEM.txt",
+      names.includes("index.html") && names.includes("MO-XEM.txt"),
+      `${names.length} entries`,
+    );
+    check(
+      "bundle contains blobs/ media files",
+      names.filter((n) => n.startsWith("blobs/")).length > 10,
+      `${names.filter((n) => n.startsWith("blobs/")).length} files`,
+    );
+    check(
+      "bundle contains the intro video as a real blobs/ file",
+      names.some((n) => n.startsWith("blobs/") && n.endsWith(".mp4")),
+      names.filter((n) => n.endsWith(".mp4")).join(", "),
+    );
+    const indexHtml = readFileSync(join(dir, "index.html"), "utf8");
+    const readme = readFileSync(join(dir, "MO-XEM.txt"), "utf8");
+    check(
+      "MO-XEM.txt carries the unzip-and-open instruction",
+      readme.includes("Đừng tách index.html ra khỏi thư mục blobs."),
+    );
+    const metaMatch = indexHtml.match(
+      /<script id="csp-snapshot-meta" type="application\/json">([\s\S]*?)<\/script>/,
+    );
+    check("index.html carries the csp-snapshot-meta block", !!metaMatch);
+    let meta = null;
+    try {
+      meta = JSON.parse(metaMatch?.[1] ?? "");
+    } catch {
+      meta = null;
+    }
+    check(
+      "snapshot meta parses and names the source URL",
+      meta?.sourceUrl === "https://stepprs.com/products/massage",
+      meta?.sourceUrl ?? "(unparseable)",
+    );
+    check(
+      "snapshot meta carries the media manifest",
+      Array.isArray(meta?.mediaManifest?.files) &&
+        meta.mediaManifest.files.length > 10 &&
+        meta.mediaManifest.files.some((f) => f.kind === "video"),
+      `${meta?.mediaManifest?.files?.length ?? 0} files`,
+    );
+
+    // Open the local file in a fresh page; it must render with
+    // zero contact with the app origin (or any http origin).
+    const local = await browser.newPage({
+      viewport: { width: 1280, height: 900 },
+    });
+    const reqs = [];
+    local.on("request", (r) => reqs.push(r.url()));
+    await local.goto(`file://${join(dir, "index.html")}`, {
+      waitUntil: "load",
+    });
+    await local.waitForTimeout(600);
+    const bodyText = await local.locator("body").innerText();
+    check(
+      "local preview renders the product title",
+      bodyText.includes("Massage Insoles"),
+    );
+    check(
+      "local preview renders module content (FAQ + bundle)",
+      bodyText.includes("Frequently Asked") && bodyText.includes("Pairs"),
+      `${bodyText.length} chars of text`,
+    );
+    // Prove the FILES decode, not the lazy-loading policy: force
+    // eager, scroll through, then wait for every image to settle.
+    await local.evaluate(async () => {
+      document
+        .querySelectorAll('img[loading="lazy"]')
+        .forEach((i) => i.setAttribute("loading", "eager"));
+      const H = document.body.scrollHeight;
+      for (let y = 0; y < H; y += 600) {
+        window.scrollTo(0, y);
+        await new Promise((r) => setTimeout(r, 60));
+      }
+      window.scrollTo(0, 0);
+    });
+    await local
+      .waitForFunction(
+        () => [...document.images].every((i) => i.complete),
+        null,
+        { timeout: 20000 },
+      )
+      .catch(() => {});
+    const imgAudit = await local.evaluate(() =>
+      [...document.images].map((i) => ({
+        src: i.getAttribute("src") ?? "",
+        nw: i.naturalWidth,
+      })),
+    );
+    check("local preview has images", imgAudit.length > 10, `${imgAudit.length} imgs`);
+    check(
+      "every local preview <img> decoded (naturalWidth > 0)",
+      imgAudit.every((i) => i.nw > 0),
+      imgAudit
+        .filter((i) => i.nw === 0)
+        .slice(0, 3)
+        .map((i) => i.src)
+        .join("; "),
+    );
+    const videoInfo = await local.evaluate(() => {
+      const v = document.querySelector("video");
+      return v
+        ? { src: v.getAttribute("src") ?? "", currentSrc: v.currentSrc }
+        : null;
+    });
+    check("local preview has a <video>", !!videoInfo);
+    check(
+      "video src is a bundled ./blobs/ path",
+      !!videoInfo && videoInfo.src.startsWith("./blobs/"),
+      videoInfo?.src ?? "",
+    );
+    await local
+      .waitForFunction(
+        () => {
+          const v = document.querySelector("video");
+          return !!v && v.readyState >= 1 && !v.error;
+        },
+        null,
+        { timeout: 15000 },
+      )
+      .catch(() => {});
+    const videoState = await local.evaluate(() => {
+      const v = document.querySelector("video");
+      return v
+        ? {
+            readyState: v.readyState,
+            error: v.error ? String(v.error.code) : "",
+          }
+        : null;
+    });
+    check(
+      "video loads from the bundle folder (readyState >= 1, no error)",
+      !!videoState && videoState.readyState >= 1 && !videoState.error,
+      JSON.stringify(videoState),
+    );
+    check(
+      "local preview made zero requests to any http origin",
+      reqs.every((u) => !u.startsWith("http")),
+      reqs.filter((u) => u.startsWith("http")).slice(0, 3).join("; "),
+    );
+    await local.screenshot({ path: join(OUT, "19-local-preview.png") });
+    await local.close();
+  } catch (e) {
+    check("local preview bundle flow", false, String(e));
+  }
 } catch (err) {
   check("flow completed without exception", false, String(err));
   await page.screenshot({ path: join(OUT, "error.png") }).catch(() => {});

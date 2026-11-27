@@ -195,9 +195,19 @@ function sourceVideoHtml(
 // (2026-11-27) is the video itself playing silently in place —
 // autoplay + muted + loop + playsinline, with NO player chrome: no
 // play button, no controls, no control bar, no click-to-play wiring.
+// Ambient playback bootstrap for the exported surfaces: the
+// `autoplay` attribute alone is silently ignored wherever autoplay
+// policy blocks it (embedded shells, low-engagement browsers), and
+// the frame then freezes on its poster forever — so, exactly like
+// the source pages' own JS-driven constructs, start playback
+// programmatically: muted property + play() on load, a retry when
+// the frame scrolls into view, and a one-time first-interaction
+// unlock when the browser still refuses.
+const AMBIENT_PLAY_SCRIPT = `<script>(function(){if(window.__cspAmbient)return;window.__cspAmbient=1;function attempt(v){if(!v.paused)return;try{var p=v.play();if(p&&p.catch)p.catch(function(){arm(v);});}catch(e){arm(v);}}function arm(v){if(v.__cspUnlock)return;v.__cspUnlock=1;document.addEventListener('pointerdown',function(){attempt(v);},{once:true});document.addEventListener('keydown',function(){attempt(v);},{once:true});}function wire(){document.querySelectorAll('video[data-ambient-video]').forEach(function(v){if(v.__cspAmbientWired)return;v.__cspAmbientWired=1;v.muted=true;attempt(v);if(typeof IntersectionObserver!=='undefined'){var io=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){attempt(v);io.disconnect();}});},{threshold:0.25});io.observe(v);}});}if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',wire);else wire();})();</script>`;
+
 function ambientVideoHtml(src: string, poster: string): string {
   const inner = `<video src="${esc(src)}" poster="${esc(poster)}" data-ambient-video autoplay muted loop playsinline preload="auto" style="${ADAPT_MEDIA_STYLE};background:#000"></video>`;
-  return adaptFrameHtml(inner, "16/9", poster) + ADAPT_SCRIPT;
+  return adaptFrameHtml(inner, "16/9", poster) + ADAPT_SCRIPT + AMBIENT_PLAY_SCRIPT;
 }
 
 // Real video block for an extracted/included video link: YouTube & Vimeo

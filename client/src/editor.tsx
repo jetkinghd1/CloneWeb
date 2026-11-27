@@ -114,6 +114,7 @@ import { detectCountdown } from "./modules/countdown/detect";
 import {
   applyShopifyTemplateToState,
   buildShopifyProject,
+  downloadLocalPreviewZip,
   downloadMediaZip,
   exportShopifyZip,
   productHandle,
@@ -691,7 +692,14 @@ function IconField({
       <span className={pLabelCls}>{label}</span>
       <div className="flex items-center gap-2">
         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface-alt)]">
-          <SlotIcon slot={slot} color="#f4f6f8" filled fallback="" />
+          {/* Glyph colour is currentColor, never a hardcoded hex:
+              this field lives in the LIGHT-themed editor subtrees
+              (inspector / theme sidebar override --text to #202223
+              on white surfaces), so the old dark-shell foreground
+              #f4f6f8 painted near-white glyphs on near-white tiles
+              and the whole picker grid looked empty. currentColor
+              follows the panel text colour in both themes. */}
+          <SlotIcon slot={slot} color="currentColor" filled fallback="" />
         </span>
         <span className="min-w-0 flex-1 truncate text-sm">
           {slot.iconImage.trim()
@@ -721,7 +729,7 @@ function IconField({
                   dangerouslySetInnerHTML={{
                     __html: iconSvgString(resolved.id, {
                       width: 22,
-                      color: "#f4f6f8",
+                      color: "currentColor",
                       filled: true,
                     }),
                   }}
@@ -783,13 +791,13 @@ function IconField({
                 onClick={() => pickIcon(ic.id)}
                 className={`flex h-10 items-center justify-center rounded-md border transition ${
                   resolved?.id === ic.id && !slot.iconImage.trim()
-                    ? "border-[var(--accent)] bg-[#2a1608]"
+                    ? "border-[var(--accent)] bg-[#2a1608] text-[#f4f6f8]"
                     : "border-[var(--border)] hover:border-[var(--accent)]"
                 }`}
                 dangerouslySetInnerHTML={{
                   __html: iconSvgString(ic.id, {
                     width: 22,
-                    color: "#f4f6f8",
+                    color: "currentColor",
                     filled: true,
                   }),
                 }}
@@ -1626,6 +1634,7 @@ export function EditorView({
   // --- Shopify .zip export ------------------------------------------
   const [zipBusy, setZipBusy] = useState(false);
   const [mediaBusy, setMediaBusy] = useState(false);
+  const [localBusy, setLocalBusy] = useState(false);
   const [zipReport, setZipReport] = useState<{
     ok: boolean;
     lines: string[];
@@ -2337,6 +2346,67 @@ export function EditorView({
       });
     } finally {
       setMediaBusy(false);
+    }
+  }
+  // Local Preview (.zip): the CURRENT editor state (unsaved edits
+  // included — the same live form/modules this canvas renders)
+  // bundled as index.html + blobs/ so the user can unzip it and
+  // open it in Chrome outside the app. The gate report snapshot
+  // is assembled from the live form's own verdict fields, exactly
+  // what the sidebar badge/modal show.
+  async function exportLocalPreview() {
+    if (localBusy) return;
+    setLocalBusy(true);
+    setZipReport(null);
+    try {
+      const coverageNow = coverageFromForm(form);
+      const gateReport = {
+        issueCount:
+          (form.analysisDiff?.items.length ?? 0) +
+          (form.sourceFlags?.length ?? 0) +
+          (form.unmappedNotes?.length ?? 0) +
+          (form.stepStatuses ?? []).filter((s) => !s.ok).length,
+        diff: form.analysisDiff ?? null,
+        sourceFlags: form.sourceFlags ?? [],
+        unmappedNotes: form.unmappedNotes ?? [],
+        stepStatuses: form.stepStatuses ?? [],
+        coverage: coverageNow
+          ? {
+              score: coverageNow.score,
+              unknownCandidates: coverageNow.unknownCandidates.length,
+            }
+          : null,
+        hydrationRequired: form.hydrationRequired === true,
+      };
+      const res = await downloadLocalPreviewZip(form, modules, opts, {
+        sourceUrl: form.sourceUrl ?? "",
+        slug: analysisId ? String(analysisId) : undefined,
+        gateReport,
+      });
+      if (res.ok) {
+        const lines = [
+          `Đã tải ${res.fileName} — gói xem local gồm index.html + ${res.fileCount} file media trong thư mục blobs/. Giải nén cả thư mục rồi mở index.html bằng Chrome.`,
+        ];
+        if (res.omitted.length > 0) {
+          lines.push(
+            `⚠ Đã bỏ ${res.omitted.length} file media lớn nhất vì tổng media vượt 150MB: ${res.omitted
+              .map((o) => o.path)
+              .join(", ")}. Các file này vẫn được ghi trong mediaManifest ở index.html.`,
+          );
+        }
+        setZipReport({ ok: true, lines });
+      } else {
+        setZipReport({ ok: false, lines: res.errors });
+      }
+    } catch (err) {
+      setZipReport({
+        ok: false,
+        lines: [
+          `Tải bản xem local thất bại: ${err instanceof Error ? err.message : String(err)}`,
+        ],
+      });
+    } finally {
+      setLocalBusy(false);
     }
   }
   // Top Bar Save: persist a version snapshot of the whole editor
@@ -6361,6 +6431,22 @@ export function EditorView({
               >
                 <DownloadIcon />
                 {mediaBusy ? "Đang gom media…" : "Download Media (.zip)"}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                aria-label="Local Preview (.zip)"
+                disabled={localBusy}
+                onClick={() => {
+                  setShowMoreMenu(false);
+                  void exportLocalPreview();
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium transition hover:bg-[#f1f2f3] disabled:opacity-50"
+              >
+                <DownloadIcon />
+                {localBusy
+                  ? "Đang đóng gói bản xem local…"
+                  : "Local Preview (.zip)"}
               </button>
               <button
                 type="button"

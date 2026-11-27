@@ -18,8 +18,10 @@ import {
   alignLayoutHintsWithRecords,
   assembleDetectedSections,
   buildSourceInventory,
+  computeHeadingAbsent,
   computeLayoutHints,
   extractBeforeAfterPair,
+  extractBuyBoxBenefitIcons,
   extractBuyBoxBenefits,
   extractComparisonTable,
   extractDesignTokens,
@@ -37,14 +39,17 @@ import {
   extractPromoBanner,
   extractSectionMedia,
   extractSizeChart,
+  extractSourceCurrency,
   extractStats,
   extractStatsMeta,
   extractStickyBar,
   extractTrustItems,
   extractUgc,
+  extractUseCaseSlides,
   extractUpsell,
   extractUrgency,
   extractVideoPlayers,
+  faqQuestionsOffset,
   formDraftSchema,
   hasStandaloneSaleBanner,
   headingRecordsForModules,
@@ -180,12 +185,30 @@ export async function composeFixture(
   const saleFiltered = hasStandaloneSaleBanner(html)
     ? assembled
     : assembled.filter((s) => s !== "sale_banner");
-  const detected = saleFiltered.includes("trust_marquee")
+  const ucSlides = extractUseCaseSlides(html, url);
+  const withUseCases =
+    ucSlides.length >= 2 && !saleFiltered.includes("use_cases")
+      ? [
+          ...saleFiltered.slice(
+            0,
+            saleFiltered.indexOf("ugc") >= 0
+              ? saleFiltered.indexOf("ugc")
+              : saleFiltered.length,
+          ),
+          "use_cases",
+          ...saleFiltered.slice(
+            saleFiltered.indexOf("ugc") >= 0
+              ? saleFiltered.indexOf("ugc")
+              : saleFiltered.length,
+          ),
+        ]
+      : saleFiltered.filter((s) => ucSlides.length >= 2 || s !== "use_cases");
+  const detected = withUseCases.includes("trust_marquee")
     ? [
         "trust_marquee",
-        ...saleFiltered.filter((s) => s !== "trust_marquee"),
+        ...withUseCases.filter((s) => s !== "trust_marquee"),
       ]
-    : saleFiltered;
+    : withUseCases;
 
   // Buy-box benefits vs description bullets: the handler's own
   // deterministic split keeps the two apart (Step 3's hard split).
@@ -204,6 +227,10 @@ export async function composeFixture(
   const benefits = (
     buyBoxBenefits.length >= 2 ? buyBoxBenefits : benefitSplit.benefits
   ).slice(0, 8);
+  const benefitIcons =
+    buyBoxBenefits.length >= 2
+      ? extractBuyBoxBenefitIcons(html).slice(0, benefits.length)
+      : [];
 
   // Headings layer, exactly as the handler reads it.
   const pageHeadings = extractPageHeadings(html);
@@ -218,6 +245,7 @@ export async function composeFixture(
       testimonials: "",
     },
     faqTexts: faqQuestions,
+    faqOffset: faqQuestionsOffset(html, faqQuestions),
   });
   const headingHighlights: Record<string, string> = {};
   for (const [mod, h] of headingMap) {
@@ -252,7 +280,7 @@ export async function composeFixture(
     tagline: "",
     price: facts?.priceMajor ?? "",
     compareAtPrice: facts?.compareMajor ?? "",
-    currency: "USD",
+    currency: extractSourceCurrency(html) ?? "USD",
     colors: (facts?.colorValues ?? []).map((name) => ({
       name,
       hex: "",
@@ -266,12 +294,13 @@ export async function composeFixture(
     ratingText: "",
     priceBadge: "",
     benefits,
+    benefitIcons,
     descriptionPoints: benefitSplit.descriptionPoints,
     bundleTiers: [],
     guaranteeDays: 0,
     shippingNote: "",
     features: [],
-    useCases: [],
+    useCases: ucSlides.map((s) => s.label),
     reviews: profReviews.slice(0, 6),
     stats: detStats,
     trustItems: trustItems.slice(0, 4),
@@ -302,6 +331,7 @@ export async function composeFixture(
     introText: introSection?.text ?? "",
     headingHighlights,
     headingRecords,
+    headingAbsent: computeHeadingAbsent(detected, headingRecords),
     marqueeAfter: marqueePos.after,
     marqueeBefore: marqueePos.before,
     promoImage: promo?.url ?? "",

@@ -130,15 +130,29 @@ describe("gate — the blind spot is closed", () => {
     // three short-quote items whose source cards carry author
     // photos the draft never stored. A fresh analysis fills the
     // avatars and the item disappears (tests/testimonial-avatars).
+    // And once more the same evening, same pattern again: the
+    // saved draft predates heading-absence records, so the
+    // grounding gate — which now inventories the heading the
+    // renderers would INVENT for a record-less, absence-less
+    // module — surfaces fabricated_content_detected for the FAQ's
+    // default "Frequently Asked Questions" (the source FAQ has no
+    // heading at all). A fresh analysis records the absence and
+    // the item disappears (tests/extraction-fidelity).
     const criticals = gateCriticals(gate);
     expect(
       criticals.every(
         (i) =>
           i.code === "heading_records_missing" ||
-          i.code === "testimonial_avatar_missing",
+          i.code === "testimonial_avatar_missing" ||
+          i.code === "fabricated_content_detected",
       ),
     ).toBe(true);
-    expect(criticals.map((i) => i.module).sort()).toEqual([
+    expect(
+      criticals
+        .filter((i) => i.code !== "fabricated_content_detected")
+        .map((i) => i.module)
+        .sort(),
+    ).toEqual([
       "comparison",
       "difference",
       "ebook",
@@ -147,6 +161,13 @@ describe("gate — the blind spot is closed", () => {
       "testimonials",
       "ugc",
     ]);
+    // The one new critical: the invented FAQ default heading,
+    // flagged by the grounding gate's renderer-mirror inventory.
+    const fabricated = criticals.filter(
+      (i) => i.code === "fabricated_content_detected",
+    );
+    expect(fabricated.length).toBe(1);
+    expect(fabricated[0]?.message).toContain("Frequently Asked Questions");
     expect(gate.score).toBe(0);
   });
 

@@ -21,6 +21,7 @@ import {
   galleryValues,
   headingSegmentsFor,
   headingTextFor,
+  isVideoMediaUrl,
   libraryValuesFor,
   moduleLabelEnTree,
   normalizeHex,
@@ -45,6 +46,7 @@ import {
   type SchemaValues,
 } from "./schema-library";
 import {
+  buildPreviewHtml,
   countdownTier3Html,
   detailsBlockHtml,
   esc,
@@ -1482,6 +1484,260 @@ export async function downloadMediaZip(
   const fileName = `clone-${productHandle(form)}-media.zip`;
   onDownload(fileName, buildZipBytes(entries));
   return { ok: true, fileName, count: entries.length };
+}
+
+// ---------------------------------------------------------------------
+// Local Preview Bundle (.zip) — user request 2026-11-27 18:37,
+// design revised after the Gemini consultation: instead of one
+// poster-only HTML file (which would hide exactly what needs
+// checking — video autoplay and ./blobs/ resolution), the bundle
+// is a FOLDER: index.html + blobs/ with the REAL media files, so
+// unzipping and opening index.html in Chrome reproduces the clone
+// faithfully, offline, outside the app origin.
+//
+// index.html is the CURRENT editor draft rendered by the same
+// buildPreviewHtml the standalone preview uses — the live editor
+// state (unsaved visual edits included), never a re-analysis.
+// Every media file the rendered preview references is bundled
+// under blobs/ at the relative path the HTML uses: stored-media
+// URLs ("./blobs/…") keep their path verbatim; external (source
+// CDN) URLs are downloaded and their references rewritten to
+// "./blobs/<file name>". Videos ship as real files — muted
+// autoplay works on file:// — never poster-substituted, and no
+// media is inlined as data URLs (the ~34MB freeze lesson).
+//
+// A <script id="csp-snapshot-meta" type="application/json"> block
+// in index.html carries the snapshot's provenance: the source URL,
+// the export time, the draft's current gate / coverage summary
+// (assembled by the caller from the live form), and the media
+// manifest (bundled files + anything the size guard omitted).
+//
+// Size guard: if the media total passes ~150MB, the largest files
+// are omitted (never downscaled — fidelity first), listed in the
+// manifest's `omitted`, and returned to the caller so the UI can
+// warn. An omitted external file keeps its original CDN reference
+// in the HTML (it still loads online); an omitted stored file's
+// reference simply has no file in the folder — the manifest and
+// the in-app notice say exactly which ones.
+// ---------------------------------------------------------------------
+
+export interface LocalPreviewOmitted {
+  url: string;
+  path: string;
+  bytes: number;
+  reason: string;
+}
+
+export interface LocalPreviewMeta {
+  sourceUrl: string;
+  /** File-name fallback when the product handle comes out empty. */
+  slug?: string;
+  /** The draft's current gate / coverage summary (JSON-safe). */
+  gateReport?: unknown;
+}
+
+export const LOCAL_PREVIEW_CAP_BYTES = 150 * 1024 * 1024;
+
+const LOCAL_PREVIEW_README = `MO-XEM — Cách mở bản xem local của Clone Studio Pro
+
+Giải nén cả thư mục, rồi mở file index.html bằng Chrome. Đừng tách index.html ra khỏi thư mục blobs.
+
+- Thư mục blobs/ chứa toàn bộ ảnh và video của bản clone; index.html hiển thị đúng nhờ các file đó nằm ngay cạnh nó.
+- Trong index.html có một khối dữ liệu ẩn (csp-snapshot-meta): link trang nguồn, thời gian xuất, kết quả đối chiếu trang gốc và danh sách media đã đóng gói / đã bỏ vì quá nặng.
+- Đây là bản xem tĩnh để kiểm tra trực quan — giỏ hàng và thanh toán không hoạt động trong file này.
+`;
+
+interface LocalPreviewCandidate {
+  /** The URL exactly as it appears in the rendered HTML. */
+  htmlForm: string;
+  /** The URL to fetch (htmlForm un-escaped). */
+  fetchUrl: string;
+  /** Zip path the file lands at, e.g. "blobs/hero.webp". */
+  path: string;
+  kind: "image" | "video" | "file";
+}
+
+// Every media reference the rendered preview carries, collected
+// from the HTML itself (img/video src, poster, the click-to-play
+// and UGC data attributes, CSS url()) — the HTML is the ground
+// truth of "referenced", including per-frame and generic-block
+// media the structured lists might not name. Candidates are app
+// stored media ("./blobs/…", kept at their own path) and external
+// http(s) URLs whose path ends in a media extension (downloaded
+// into blobs/ under their file name, references rewritten).
+function collectLocalPreviewCandidates(html: string): LocalPreviewCandidate[] {
+  const rawForms = new Set<string>();
+  const attrRe =
+    /(?:src|poster|data-video|data-click-video|data-adapt-poster|data-src)\s*=\s*"([^"]+)"/g;
+  for (const m of html.matchAll(attrRe)) rawForms.add(m[1] ?? "");
+  const cssRe = /url\(\s*(['"]?)([^)'"]+)\1\s*\)/g;
+  for (const m of html.matchAll(cssRe)) rawForms.add(m[2] ?? "");
+
+  const byFetch = new Map<string, LocalPreviewCandidate>();
+  const usedPaths = new Map<string, string>();
+  for (const htmlForm of rawForms) {
+    const fetchUrl = htmlForm.replace(/&amp;/g, "&").trim();
+    if (!fetchUrl || byFetch.has(fetchUrl)) continue;
+    const stored = /^\.?\/?blobs\/(\S+)$/.exec(fetchUrl);
+    let kind: "image" | "video" | "file" | null = mediaKindOf(fetchUrl);
+    if (!kind && isVideoMediaUrl(fetchUrl)) kind = "video";
+    if (stored) {
+      const path = `blobs/${stored[1]}`;
+      if (usedPaths.has(path) && usedPaths.get(path) !== fetchUrl) continue;
+      usedPaths.set(path, fetchUrl);
+      byFetch.set(fetchUrl, {
+        htmlForm,
+        fetchUrl,
+        path,
+        kind: kind ?? "file",
+      });
+      continue;
+    }
+    if (!/^https?:\/\//i.test(fetchUrl) || !kind) continue;
+    let name = fileNameFor(fetchUrl, `media-${byFetch.size + 1}`);
+    if (usedPaths.has(`blobs/${name}`) && usedPaths.get(`blobs/${name}`) !== fetchUrl) {
+      const dot = name.lastIndexOf(".");
+      const stem = dot > 0 ? name.slice(0, dot) : name;
+      const ext = dot > 0 ? name.slice(dot) : "";
+      let n = 2;
+      while (usedPaths.has(`blobs/${stem}-${n}${ext}`)) n += 1;
+      name = `${stem}-${n}${ext}`;
+    }
+    const path = `blobs/${name}`;
+    usedPaths.set(path, fetchUrl);
+    byFetch.set(fetchUrl, { htmlForm, fetchUrl, path, kind });
+  }
+  return [...byFetch.values()];
+}
+
+export async function downloadLocalPreviewZip(
+  form: CloneForm,
+  modules: ModuleState[],
+  opts: ExportOptions,
+  meta: LocalPreviewMeta,
+  fetcher: (url: string) => Promise<Uint8Array> = async (url) => {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return new Uint8Array(await res.arrayBuffer());
+  },
+  onDownload: (fileName: string, bytes: Uint8Array) => void = (
+    fileName,
+    bytes,
+  ) => {
+    const blob = new Blob([bytes.buffer as ArrayBuffer], {
+      type: "application/zip",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = fileName;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  },
+): Promise<
+  | {
+      ok: true;
+      fileName: string;
+      fileCount: number;
+      totalBytes: number;
+      omitted: LocalPreviewOmitted[];
+    }
+  | { ok: false; errors: string[] }
+> {
+  let html = buildPreviewHtml(form, modules, opts);
+  const candidates = collectLocalPreviewCandidates(html);
+  const fetched: { cand: LocalPreviewCandidate; data: Uint8Array }[] = [];
+  const errors: string[] = [];
+  for (const cand of candidates) {
+    try {
+      fetched.push({ cand, data: await fetcher(cand.fetchUrl) });
+    } catch (err) {
+      errors.push(
+        `Không tải được ${cand.path} (${cand.fetchUrl}): ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+  if (errors.length > 0) return { ok: false, errors };
+
+  // Size guard: drop the largest files until the media total fits
+  // the cap. Omitted files are reported, never silently dropped.
+  let totalBytes = fetched.reduce((sum, f) => sum + f.data.length, 0);
+  const omitted: LocalPreviewOmitted[] = [];
+  if (totalBytes > LOCAL_PREVIEW_CAP_BYTES) {
+    const bySizeDesc = [...fetched].sort(
+      (a, b) => b.data.length - a.data.length,
+    );
+    const drop = new Set<LocalPreviewCandidate>();
+    for (const f of bySizeDesc) {
+      if (totalBytes <= LOCAL_PREVIEW_CAP_BYTES) break;
+      drop.add(f.cand);
+      totalBytes -= f.data.length;
+      omitted.push({
+        url: f.cand.fetchUrl,
+        path: f.cand.path,
+        bytes: f.data.length,
+        reason: "Tổng media vượt giới hạn 150MB của gói xem local",
+      });
+    }
+    for (let i = fetched.length - 1; i >= 0; i -= 1) {
+      if (drop.has(fetched[i]!.cand)) fetched.splice(i, 1);
+    }
+  }
+
+  // Rewrite the bundled external references to their local paths
+  // (longest first so a URL that prefixes another cannot clobber
+  // it). Stored-media references already carry their final path.
+  const included = fetched.map((f) => f.cand);
+  const rewrites = included
+    .filter((c) => /^https?:\/\//i.test(c.fetchUrl))
+    .sort((a, b) => b.fetchUrl.length - a.fetchUrl.length);
+  for (const cand of rewrites) {
+    const local = `./${cand.path}`;
+    if (cand.htmlForm !== cand.fetchUrl) {
+      html = html.split(cand.htmlForm).join(local);
+    }
+    html = html.split(cand.fetchUrl).join(local);
+  }
+
+  const manifest = {
+    files: fetched.map((f) => ({
+      path: f.cand.path,
+      url: f.cand.fetchUrl,
+      bytes: f.data.length,
+      kind: f.cand.kind,
+    })),
+    omitted,
+    totalBytes,
+    capBytes: LOCAL_PREVIEW_CAP_BYTES,
+  };
+  const snapshotMeta = {
+    sourceUrl: meta.sourceUrl,
+    exportedAt: new Date().toISOString(),
+    gateReport: meta.gateReport ?? null,
+    mediaManifest: manifest,
+  };
+  const metaScript = `<script id="csp-snapshot-meta" type="application/json">${JSON.stringify(
+    snapshotMeta,
+  ).replace(/</g, "\\u003c")}</script>`;
+  html = html.includes("</head>")
+    ? html.replace("</head>", `${metaScript}\n</head>`)
+    : `${metaScript}\n${html}`;
+
+  const enc = new TextEncoder();
+  const entries: { path: string; data: Uint8Array }[] = [
+    { path: "index.html", data: enc.encode(html) },
+    { path: "MO-XEM.txt", data: enc.encode(LOCAL_PREVIEW_README) },
+    ...fetched.map((f) => ({ path: f.cand.path, data: f.data })),
+  ];
+  const fileName = `clone-preview-${productHandle(form) || meta.slug || "clone"}.zip`;
+  onDownload(fileName, buildZipBytes(entries));
+  return {
+    ok: true,
+    fileName,
+    fileCount: included.length,
+    totalBytes,
+    omitted,
+  };
 }
 
 // ---------------------------------------------------------------------

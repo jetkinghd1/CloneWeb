@@ -725,6 +725,12 @@ export interface CloneForm {
   // before records existed — every consumer falls back to the
   // legacy behaviour for those.
   headingRecords?: Record<string, HeadingRecord>;
+  // Modules the analyzer checked and found NO source heading for
+  // (server: headingAbsent on the draft). For these, renderers emit
+  // NO heading — the invented module defaults below may never fill
+  // an extracted module. Absent on clones saved before the field
+  // existed (legacy behaviour there, flagged by the gate instead).
+  headingAbsent?: string[];
   // Repeated marquee strips: the module ids an extra strip directly
   // follows (marqueeAfter) or directly precedes (marqueeBefore) on
   // the source page. Empty = the strip appears only at the top.
@@ -1983,6 +1989,18 @@ export function defaultHeadingFor(form: CloneForm, id: string): string {
   ) {
     return rec.text.trim();
   }
+  // Recorded absence beats invention: the analyzer checked this
+  // module's source section and it carries NO heading, so the
+  // module renders none. (The defaults in the switch below remain
+  // only for forms that never went through analysis — the built-in
+  // sample and hand-built modules — and for legacy drafts the gate
+  // flags instead.) For difference, a captured comparison title is
+  // source text and still applies.
+  if (form.headingAbsent?.includes(id)) {
+    return id === "difference"
+      ? form.comparisonTitle?.trim() || ""
+      : "";
+  }
   switch (id) {
     case "faq":
       return "Frequently Asked Questions";
@@ -2768,14 +2786,43 @@ type DraftWave0 = Draft &
     genericBlocks?: GenericBlockForm[];
   };
 
+// Page identity for applyDraft's cross-page isolation: origin +
+// path, ignoring query (a ?variant= link is the same page), hash
+// and trailing slashes.
+function samePageUrl(a: string, b: string): boolean {
+  const norm = (u: string): string => {
+    try {
+      const x = new URL(u);
+      return `${x.origin}${x.pathname.replace(/\/+$/, "")}`.toLowerCase();
+    } catch {
+      return (u.split(/[?#]/)[0] ?? "").replace(/\/+$/, "").toLowerCase();
+    }
+  };
+  return norm(a) !== "" && norm(a) === norm(b);
+}
+
 export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneForm {
   const wd = draft as DraftWave0;
   const keep = <T,>(next: T, current: T, isEmpty: (v: T) => boolean): T =>
     isEmpty(next) ? current : next;
   const emptyStr = (s: string) => s.trim() === "";
   const emptyArr = <T,>(a: T[]) => a.length === 0;
+  // Cross-page isolation: keep() preserves the current form's
+  // values wherever the draft is silent — right for a RE-analysis
+  // of the same page (the user's edits and per-frame picks
+  // survive), wrong for a DIFFERENT page, where every silent field
+  // would inherit the previous product's content (a FeetyFirst run
+  // kept a prior form's 5 videos, benefit lines and labels — the
+  // user's "still pulls the old stuff"). A different page applies
+  // onto a blank form, so the draft — and only the draft — fills
+  // it. An unset sourceUrl (fresh form, test seeds) keeps the
+  // caller's form as the base.
+  const base: CloneForm =
+    form.sourceUrl && url && !samePageUrl(form.sourceUrl, url)
+      ? blankForm()
+      : form;
   return {
-    ...form,
+    ...base,
     sourceUrl: url,
     images: keep(
       draft.images.map((im) => ({
@@ -2791,7 +2838,7 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
         mirrored: im.mirrored ?? false,
         mirrorFailed: im.mirrorFailed ?? false,
       })),
-      form.images,
+      base.images,
       emptyArr,
     ),
     videos: keep(
@@ -2804,16 +2851,16 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
         // otherwise the poster the SOURCE player declares for this
         // video (matched in the extracted player list) fills in.
         poster:
-          form.videos.find((x) => x.url === v.url)?.poster ||
+          base.videos.find((x) => x.url === v.url)?.poster ||
           (draft.videoPlayers ?? []).find((p) => p.src === v.url)?.poster ||
           "",
       })),
-      form.videos,
+      base.videos,
       emptyArr,
     ),
     videoPlayers: keep(
       draft.videoPlayers ?? [],
-      form.videoPlayers ?? [],
+      base.videoPlayers ?? [],
       emptyArr,
     ),
     // Pipeline results (Steps 1–5): the fresh analysis's tokens,
@@ -2822,7 +2869,7 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
     // tokens apply up front: the source page's accent colour seeds
     // the clone's palette (the wizard's palette step starts from
     // it), exactly as the spec's Step 1 prescribes.
-    designTokens: draft.designTokens ?? form.designTokens,
+    designTokens: draft.designTokens ?? base.designTokens,
     // Text-block mapping (Workstream A): the analyzer read the
     // source title element's own alignment / colour / padding
     // (draft.titleStyle); seed them as the Product title block's
@@ -2843,41 +2890,41 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
       if (ts.paddingBottom !== undefined) seed["padding-block-end"] = ts.paddingBottom;
       if (ts.paddingLeft !== undefined) seed["padding-inline-start"] = ts.paddingLeft;
       if (ts.paddingRight !== undefined) seed["padding-inline-end"] = ts.paddingRight;
-      if (Object.keys(seed).length === 0) return form.schemaValues;
+      if (Object.keys(seed).length === 0) return base.schemaValues;
       return {
-        ...(form.schemaValues ?? {}),
+        ...(base.schemaValues ?? {}),
         "details:title": {
           ...seed,
-          ...(form.schemaValues?.["details:title"] ?? {}),
+          ...(base.schemaValues?.["details:title"] ?? {}),
         },
       };
     })(),
     sourceFlags: draft.sourceFlags ?? [],
     unmappedNotes: draft.unmappedNotes ?? [],
-    analysisDiff: draft.analysisDiff ?? form.analysisDiff,
+    analysisDiff: draft.analysisDiff ?? base.analysisDiff,
     stepStatuses: draft.stepStatuses ?? [],
     accentHex: /^#[0-9a-f]{6}$/i.test(draft.designTokens?.accentColor ?? "")
       ? (draft.designTokens?.accentColor as string)
-      : form.accentHex,
-    brand: keep(draft.brand, form.brand, emptyStr),
+      : base.accentHex,
+    brand: keep(draft.brand, base.brand, emptyStr),
     // The source page's own buy-box labels (its language, verbatim):
     // a fresh extraction's labels win; when it captured none, the
     // labels already on the form survive.
-    colorLabel: keep(draft.colorLabel ?? "", form.colorLabel ?? "", emptyStr),
-    sizeLabel: keep(draft.sizeLabel ?? "", form.sizeLabel ?? "", emptyStr),
+    colorLabel: keep(draft.colorLabel ?? "", base.colorLabel ?? "", emptyStr),
+    sizeLabel: keep(draft.sizeLabel ?? "", base.sizeLabel ?? "", emptyStr),
     addToCartText: keep(
       draft.addToCartText ?? "",
-      form.addToCartText ?? "",
+      base.addToCartText ?? "",
       emptyStr,
     ),
-    buyNowText: keep(draft.buyNowText ?? "", form.buyNowText ?? "", emptyStr),
-    ratingText: keep(draft.ratingText ?? "", form.ratingText ?? "", emptyStr),
-    priceBadge: keep(draft.priceBadge ?? "", form.priceBadge ?? "", emptyStr),
-    productName: keep(draft.productName, form.productName, emptyStr),
-    tagline: keep(draft.tagline, form.tagline, emptyStr),
-    price: keep(draft.price, form.price, emptyStr),
-    compareAtPrice: keep(draft.compareAtPrice, form.compareAtPrice, emptyStr),
-    currency: keep(draft.currency, form.currency, emptyStr),
+    buyNowText: keep(draft.buyNowText ?? "", base.buyNowText ?? "", emptyStr),
+    ratingText: keep(draft.ratingText ?? "", base.ratingText ?? "", emptyStr),
+    priceBadge: keep(draft.priceBadge ?? "", base.priceBadge ?? "", emptyStr),
+    productName: keep(draft.productName, base.productName, emptyStr),
+    tagline: keep(draft.tagline, base.tagline, emptyStr),
+    price: keep(draft.price, base.price, emptyStr),
+    compareAtPrice: keep(draft.compareAtPrice, base.compareAtPrice, emptyStr),
+    currency: keep(draft.currency, base.currency, emptyStr),
     colors: keep(
       draft.colors.map((c) => ({
         name: c.name,
@@ -2886,7 +2933,7 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
         // derive from the name so their swatches render correctly too.
         swatch: c.swatch ?? swatchTypeForColorName(c.name),
       })),
-      form.colors,
+      base.colors,
       emptyArr,
     ),
     sizes: keep(
@@ -2898,20 +2945,27 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
       )
         .map((x) => String(x).trim())
         .filter(Boolean),
-      form.sizes,
+      base.sizes,
       emptyArr,
     ),
     benefits: keep(
-      draft.benefits.map((text) => {
-        const prev = form.benefits.find((x) => x.text === text);
+      draft.benefits.map((text, bi) => {
+        const prev = base.benefits.find((x) => x.text === text);
+        // Glyph provenance from the analyzer wins over the keyword
+        // default: the source printed a specific bullet glyph in
+        // front of this line, and the icon must be THAT glyph's icon
+        // (a uniform source glyph yields a uniform icon). The
+        // keyword guess remains only for lines without provenance
+        // (inference copy, older drafts).
+        const srcIcon = draft.benefitIcons?.[bi]?.trim() ?? "";
         return {
           text,
-          icon: prev?.icon ?? defaultIconFor(text),
+          icon: prev?.icon ?? (srcIcon || defaultIconFor(text)),
           iconImage: prev?.iconImage ?? "",
           iconWidth: prev?.iconWidth ?? 20,
         };
       }),
-      form.benefits,
+      base.benefits,
       emptyArr,
     ),
     bundleTiers: keep(
@@ -2931,43 +2985,43 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
         inferredPrice: t.inferredPrice ?? false,
         priceConfirmed: t.priceConfirmed ?? false,
       })),
-      form.bundleTiers,
+      base.bundleTiers,
       emptyArr,
     ),
     bundleHeader: keep(
       draft.bundleHeader ?? "",
-      form.bundleHeader ?? "",
+      base.bundleHeader ?? "",
       emptyStr,
     ),
     bundleAccent: keep(
       draft.bundleAccent ?? "",
-      form.bundleAccent ?? "",
+      base.bundleAccent ?? "",
       emptyStr,
     ),
     bundleSelectedBg: keep(
       draft.bundleSelectedBg ?? "",
-      form.bundleSelectedBg ?? "",
+      base.bundleSelectedBg ?? "",
       emptyStr,
     ),
     bundleBadgeBg: keep(
       draft.bundleBadgeBg ?? "",
-      form.bundleBadgeBg ?? "",
+      base.bundleBadgeBg ?? "",
       emptyStr,
     ),
     bundleBadgeColor: keep(
       draft.bundleBadgeColor ?? "",
-      form.bundleBadgeColor ?? "",
+      base.bundleBadgeColor ?? "",
       emptyStr,
     ),
-    bundleBadgeStyle: draft.bundleBadgeStyle ?? form.bundleBadgeStyle,
+    bundleBadgeStyle: draft.bundleBadgeStyle ?? base.bundleBadgeStyle,
     bundleRadius:
       (draft.bundleRadius ?? 0) > 0
         ? draft.bundleRadius
-        : form.bundleRadius,
-    bundleLayout: draft.bundleLayout ?? form.bundleLayout,
+        : base.bundleRadius,
+    bundleLayout: draft.bundleLayout ?? base.bundleLayout,
     bundleFallbackHtml: keep(
       draft.bundleFallbackHtml ?? "",
-      form.bundleFallbackHtml ?? "",
+      base.bundleFallbackHtml ?? "",
       emptyStr,
     ),
     // Bundle detection provenance: like the gate verdict above,
@@ -2976,73 +3030,73 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
     // parse with the no-detection defaults and reset them cleanly).
     bundlePreset: draft.bundlePreset
       ? (draft.bundlePreset as BundlePreset)
-      : form.bundlePreset,
-    bundlePriceLayout: draft.bundlePriceLayout ?? form.bundlePriceLayout,
+      : base.bundlePreset,
+    bundlePriceLayout: draft.bundlePriceLayout ?? base.bundlePriceLayout,
     bundleDetectionSource:
-      draft.bundleDetectionSource ?? form.bundleDetectionSource,
+      draft.bundleDetectionSource ?? base.bundleDetectionSource,
     bundleDetectionConfidence:
-      draft.bundleDetectionConfidence ?? form.bundleDetectionConfidence,
-    bundleGateStatus: draft.bundleGateStatus ?? form.bundleGateStatus,
-    bundleArchetype: draft.bundleArchetype ?? form.bundleArchetype,
-    bundleRenderTier: draft.bundleRenderTier ?? form.bundleRenderTier,
-    bundleTokenSource: draft.bundleTokenSource ?? form.bundleTokenSource,
-    bundleDiagReason: draft.bundleDiagReason ?? form.bundleDiagReason,
-    bundleDiagWarnings: draft.bundleDiagWarnings ?? form.bundleDiagWarnings,
+      draft.bundleDetectionConfidence ?? base.bundleDetectionConfidence,
+    bundleGateStatus: draft.bundleGateStatus ?? base.bundleGateStatus,
+    bundleArchetype: draft.bundleArchetype ?? base.bundleArchetype,
+    bundleRenderTier: draft.bundleRenderTier ?? base.bundleRenderTier,
+    bundleTokenSource: draft.bundleTokenSource ?? base.bundleTokenSource,
+    bundleDiagReason: draft.bundleDiagReason ?? base.bundleDiagReason,
+    bundleDiagWarnings: draft.bundleDiagWarnings ?? base.bundleDiagWarnings,
     bundleBlockSignature:
-      draft.bundleBlockSignature ?? form.bundleBlockSignature,
-    bundleAppSignature: draft.bundleAppSignature ?? form.bundleAppSignature,
+      draft.bundleBlockSignature ?? base.bundleBlockSignature,
+    bundleAppSignature: draft.bundleAppSignature ?? base.bundleAppSignature,
     bundleHasInferredPrices:
-      draft.bundleHasInferredPrices ?? form.bundleHasInferredPrices,
+      draft.bundleHasInferredPrices ?? base.bundleHasInferredPrices,
     // Countdown + Wave 0 provenance: properties of THIS analysis,
     // like the bundle detection fields above — the fresh draft's
     // values win when present; drafts saved before the wiring
     // carry none and keep the form's.
-    countdownRenderTier: wd.countdownRenderTier ?? form.countdownRenderTier,
-    countdownPlacement: wd.countdownPlacement ?? form.countdownPlacement,
-    countdownLayout: wd.countdownLayout ?? form.countdownLayout,
-    countdownHeading: wd.countdownHeading ?? form.countdownHeading,
-    countdownSubtext: wd.countdownSubtext ?? form.countdownSubtext,
-    countdownUnits: wd.countdownUnits ?? form.countdownUnits,
-    countdownSeparator: wd.countdownSeparator ?? form.countdownSeparator,
-    countdownEndMode: wd.countdownEndMode ?? form.countdownEndMode,
-    countdownEndIso: wd.countdownEndIso ?? form.countdownEndIso,
-    countdownDurationSec: wd.countdownDurationSec ?? form.countdownDurationSec,
-    countdownDailyCutoff: wd.countdownDailyCutoff ?? form.countdownDailyCutoff,
-    countdownExpiryAction: wd.countdownExpiryAction ?? form.countdownExpiryAction,
+    countdownRenderTier: wd.countdownRenderTier ?? base.countdownRenderTier,
+    countdownPlacement: wd.countdownPlacement ?? base.countdownPlacement,
+    countdownLayout: wd.countdownLayout ?? base.countdownLayout,
+    countdownHeading: wd.countdownHeading ?? base.countdownHeading,
+    countdownSubtext: wd.countdownSubtext ?? base.countdownSubtext,
+    countdownUnits: wd.countdownUnits ?? base.countdownUnits,
+    countdownSeparator: wd.countdownSeparator ?? base.countdownSeparator,
+    countdownEndMode: wd.countdownEndMode ?? base.countdownEndMode,
+    countdownEndIso: wd.countdownEndIso ?? base.countdownEndIso,
+    countdownDurationSec: wd.countdownDurationSec ?? base.countdownDurationSec,
+    countdownDailyCutoff: wd.countdownDailyCutoff ?? base.countdownDailyCutoff,
+    countdownExpiryAction: wd.countdownExpiryAction ?? base.countdownExpiryAction,
     countdownExpiryMessage:
-      wd.countdownExpiryMessage ?? form.countdownExpiryMessage,
-    countdownEndSource: wd.countdownEndSource ?? form.countdownEndSource,
+      wd.countdownExpiryMessage ?? base.countdownExpiryMessage,
+    countdownEndSource: wd.countdownEndSource ?? base.countdownEndSource,
     countdownEndConfidence:
-      wd.countdownEndConfidence ?? form.countdownEndConfidence,
+      wd.countdownEndConfidence ?? base.countdownEndConfidence,
     countdownEndConfirmed:
-      wd.countdownEndConfirmed ?? form.countdownEndConfirmed,
-    countdownBoxBg: wd.countdownBoxBg ?? form.countdownBoxBg,
-    countdownDigitColor: wd.countdownDigitColor ?? form.countdownDigitColor,
-    countdownLabelColor: wd.countdownLabelColor ?? form.countdownLabelColor,
+      wd.countdownEndConfirmed ?? base.countdownEndConfirmed,
+    countdownBoxBg: wd.countdownBoxBg ?? base.countdownBoxBg,
+    countdownDigitColor: wd.countdownDigitColor ?? base.countdownDigitColor,
+    countdownLabelColor: wd.countdownLabelColor ?? base.countdownLabelColor,
     countdownHeadingColor:
-      wd.countdownHeadingColor ?? form.countdownHeadingColor,
-    countdownBorderColor: wd.countdownBorderColor ?? form.countdownBorderColor,
-    countdownRadius: wd.countdownRadius ?? form.countdownRadius,
-    countdownTokenSource: wd.countdownTokenSource ?? form.countdownTokenSource,
+      wd.countdownHeadingColor ?? base.countdownHeadingColor,
+    countdownBorderColor: wd.countdownBorderColor ?? base.countdownBorderColor,
+    countdownRadius: wd.countdownRadius ?? base.countdownRadius,
+    countdownTokenSource: wd.countdownTokenSource ?? base.countdownTokenSource,
     countdownDetectionSource:
-      wd.countdownDetectionSource ?? form.countdownDetectionSource,
+      wd.countdownDetectionSource ?? base.countdownDetectionSource,
     countdownDetectionConfidence:
-      wd.countdownDetectionConfidence ?? form.countdownDetectionConfidence,
-    countdownGateStatus: wd.countdownGateStatus ?? form.countdownGateStatus,
-    countdownDiagReason: wd.countdownDiagReason ?? form.countdownDiagReason,
-    countdownWarnings: wd.countdownWarnings ?? form.countdownWarnings,
-    coverageJson: wd.coverageJson ?? form.coverageJson,
-    hydrationRequired: wd.hydrationRequired ?? form.hydrationRequired ?? false,
-    hydrationReason: wd.hydrationReason ?? form.hydrationReason,
-    suspectedScripts: wd.suspectedScripts ?? form.suspectedScripts,
-    genericBlocks: wd.genericBlocks ?? form.genericBlocks,
+      wd.countdownDetectionConfidence ?? base.countdownDetectionConfidence,
+    countdownGateStatus: wd.countdownGateStatus ?? base.countdownGateStatus,
+    countdownDiagReason: wd.countdownDiagReason ?? base.countdownDiagReason,
+    countdownWarnings: wd.countdownWarnings ?? base.countdownWarnings,
+    coverageJson: wd.coverageJson ?? base.coverageJson,
+    hydrationRequired: wd.hydrationRequired ?? base.hydrationRequired ?? false,
+    hydrationReason: wd.hydrationReason ?? base.hydrationReason,
+    suspectedScripts: wd.suspectedScripts ?? base.suspectedScripts,
+    genericBlocks: wd.genericBlocks ?? base.genericBlocks,
     // Typography is a user styling choice, not an analysis fact:
     // the form's own values win; a draft only fills them when the
     // form carries none.
-    bundleTypography: form.bundleTypography ?? draft.bundleTypography,
+    bundleTypography: base.bundleTypography ?? draft.bundleTypography,
     guaranteeDays:
-      draft.guaranteeDays > 0 ? String(draft.guaranteeDays) : form.guaranteeDays,
-    shippingNote: keep(draft.shippingNote, form.shippingNote, emptyStr),
+      draft.guaranteeDays > 0 ? String(draft.guaranteeDays) : base.guaranteeDays,
+    shippingNote: keep(draft.shippingNote, base.shippingNote, emptyStr),
     // Per-frame image picks: items inherit the pick of the existing
     // item they correspond to (same feature title / same review
     // name+text / same use-case label). Draft-level frame images
@@ -3052,7 +3106,7 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
     // the page's own comparison slider when unassigned.
     features: keep(
       draft.features.map((f) => {
-        const prev = form.features.find(
+        const prev = base.features.find(
           (x) => x.title.trim().toLowerCase() === f.title.trim().toLowerCase(),
         );
         return {
@@ -3062,12 +3116,12 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
           iconWidth: prev?.iconWidth ?? DEFAULT_ICON_WIDTH,
         };
       }),
-      form.features,
+      base.features,
       emptyArr,
     ),
     useCases: keep(
       normalizeUseCases(draft.useCases).map((u) => {
-        const prev = form.useCases.find(
+        const prev = base.useCases.find(
           (x) => x.label.trim().toLowerCase() === u.label.trim().toLowerCase(),
         );
         return {
@@ -3077,7 +3131,7 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
           focusY: prev?.focusY,
         };
       }),
-      form.useCases,
+      base.useCases,
       emptyArr,
     ),
     reviews: keep(
@@ -3091,51 +3145,51 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
         // only a fallback for older drafts that had none.
         avatar:
           r.avatar ||
-          form.reviews.find((x) => x.name === r.name && x.text === r.text)
+          base.reviews.find((x) => x.name === r.name && x.text === r.text)
             ?.avatar ||
           "",
       })),
-      form.reviews,
+      base.reviews,
       emptyArr,
     ),
     // The user's own Before/After picks win; unassigned frames take
     // the pair the analyzer read from the page's own comparison
     // slider (draft.beforeImage/afterImage), so a fresh clone opens
     // with the sample's real pair instead of two gallery promos.
-    beforeImage: form.beforeImage.trim()
-      ? form.beforeImage
+    beforeImage: base.beforeImage.trim()
+      ? base.beforeImage
       : (draft.beforeImage ?? ""),
-    afterImage: form.afterImage.trim()
-      ? form.afterImage
+    afterImage: base.afterImage.trim()
+      ? base.afterImage
       : (draft.afterImage ?? ""),
     // Frame images the analyzer read from the source page fill a
     // frame ONLY while it is still unassigned: a pick the user made
     // themselves is never overwritten by a re-analysis.
-    expertImage: form.expertImage.trim()
-      ? form.expertImage
+    expertImage: base.expertImage.trim()
+      ? base.expertImage
       : (draft.expertImage ?? ""),
-    ebookImage: form.ebookImage.trim()
-      ? form.ebookImage
+    ebookImage: base.ebookImage.trim()
+      ? base.ebookImage
       : (draft.ebookImage ?? ""),
-    introImage: form.introImage.trim()
-      ? form.introImage
+    introImage: base.introImage.trim()
+      ? base.introImage
       : (draft.introImage ?? ""),
-    stats: keep(draft.stats, form.stats, emptyArr),
-    expertName: keep(draft.expertName, form.expertName, emptyStr),
-    expertRole: keep(draft.expertRole, form.expertRole, emptyStr),
-    expertQuote: keep(draft.expertQuote, form.expertQuote, emptyStr),
+    stats: keep(draft.stats, base.stats, emptyArr),
+    expertName: keep(draft.expertName, base.expertName, emptyStr),
+    expertRole: keep(draft.expertRole, base.expertRole, emptyStr),
+    expertQuote: keep(draft.expertQuote, base.expertQuote, emptyStr),
     expertSubheading: keep(
       draft.expertSubheading ?? "",
-      form.expertSubheading ?? "",
+      base.expertSubheading ?? "",
       emptyStr,
     ),
-    ebookTitle: keep(draft.ebookTitle, form.ebookTitle, emptyStr),
-    ebookText: keep(draft.ebookText, form.ebookText, emptyStr),
-    ctaHeadline: keep(draft.ctaHeadline, form.ctaHeadline, emptyStr),
-    ctaSubtext: keep(draft.ctaSubtext, form.ctaSubtext, emptyStr),
+    ebookTitle: keep(draft.ebookTitle, base.ebookTitle, emptyStr),
+    ebookText: keep(draft.ebookText, base.ebookText, emptyStr),
+    ctaHeadline: keep(draft.ctaHeadline, base.ctaHeadline, emptyStr),
+    ctaSubtext: keep(draft.ctaSubtext, base.ctaSubtext, emptyStr),
     faqs: keep(
       draft.faqs.map((f) => {
-        const prev = form.faqs.find((x) => x.q === f.q);
+        const prev = base.faqs.find((x) => x.q === f.q);
         return {
           q: f.q,
           a: f.a,
@@ -3144,7 +3198,7 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
           iconWidth: prev?.iconWidth ?? 24,
         };
       }),
-      form.faqs,
+      base.faqs,
       emptyArr,
     ),
     // Comparison rows come from the analyzer's deterministic parse
@@ -3156,27 +3210,27 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
         ours: r.ours,
         theirs: r.theirs,
       })),
-      form.comparisonRows ?? [],
+      base.comparisonRows ?? [],
       emptyArr,
     ),
     comparisonRival: keep(
       draft.comparisonRival ?? "",
-      form.comparisonRival ?? "",
+      base.comparisonRival ?? "",
       emptyStr,
     ),
     comparisonTitle: keep(
       draft.comparisonTitle ?? "",
-      form.comparisonTitle ?? "",
+      base.comparisonTitle ?? "",
       emptyStr,
     ),
     descriptionPoints: keep(
       draft.descriptionPoints ?? [],
-      form.descriptionPoints ?? [],
+      base.descriptionPoints ?? [],
       emptyArr,
     ),
     trustItems: keep(
       (draft.trustItems ?? []).map((t) => ({ icon: t.icon, label: t.label })),
-      form.trustItems ?? [],
+      base.trustItems ?? [],
       emptyArr,
     ),
     // Size chart: the analyzer's deterministic read wins when it
@@ -3184,63 +3238,63 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
     // chart (same keep rule as the trust row above).
     sizeChartLabel: keep(
       draft.sizeChartLabel ?? "",
-      form.sizeChartLabel ?? "",
+      base.sizeChartLabel ?? "",
       emptyStr,
     ),
     sizeChartIcon: keep(
       draft.sizeChartIcon ?? "",
-      form.sizeChartIcon ?? "",
+      base.sizeChartIcon ?? "",
       emptyStr,
     ),
     sizeChartTitle: keep(
       draft.sizeChartTitle ?? "",
-      form.sizeChartTitle ?? "",
+      base.sizeChartTitle ?? "",
       emptyStr,
     ),
     sizeChartColumns: keep(
       draft.sizeChartColumns ?? [],
-      form.sizeChartColumns ?? [],
+      base.sizeChartColumns ?? [],
       emptyArr,
     ),
     sizeChartRows: keep(
       (draft.sizeChartRows ?? []).map((r) => [...r]),
-      form.sizeChartRows ?? [],
+      base.sizeChartRows ?? [],
       emptyArr,
     ),
     sizeChartImage: keep(
       draft.sizeChartImage ?? "",
-      form.sizeChartImage ?? "",
+      base.sizeChartImage ?? "",
       emptyStr,
     ),
     sizeChartNotes: keep(
       (draft.sizeChartNotes ?? []).map((n) => n),
-      form.sizeChartNotes ?? [],
+      base.sizeChartNotes ?? [],
       emptyArr,
     ),
     ebookPoints: keep(
       draft.ebookPoints ?? [],
-      form.ebookPoints ?? [],
+      base.ebookPoints ?? [],
       emptyArr,
     ),
     statsHeading: keep(
       draft.statsHeading ?? "",
-      form.statsHeading ?? "",
+      base.statsHeading ?? "",
       emptyStr,
     ),
-    statsCta: keep(draft.statsCta ?? "", form.statsCta ?? "", emptyStr),
+    statsCta: keep(draft.statsCta ?? "", base.statsCta ?? "", emptyStr),
     // Page regions beyond the original 15 modules: same keep rule —
     // a fresh extraction's captured region wins; an empty one keeps
     // what the form already carries.
     marqueeItems: keep(
       draft.marqueeItems ?? [],
-      form.marqueeItems ?? [],
+      base.marqueeItems ?? [],
       emptyArr,
     ),
-    promoImage: keep(draft.promoImage ?? "", form.promoImage ?? "", emptyStr),
-    promoAlt: keep(draft.promoAlt ?? "", form.promoAlt ?? "", emptyStr),
+    promoImage: keep(draft.promoImage ?? "", base.promoImage ?? "", emptyStr),
+    promoAlt: keep(draft.promoAlt ?? "", base.promoAlt ?? "", emptyStr),
     testimonialsHeading: keep(
       draft.testimonialsHeading ?? "",
-      form.testimonialsHeading ?? "",
+      base.testimonialsHeading ?? "",
       emptyStr,
     ),
     testimonials: keep(
@@ -3249,43 +3303,48 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
         text: t.text,
         avatar: t.avatar ?? "",
       })),
-      form.testimonials ?? [],
+      base.testimonials ?? [],
       emptyArr,
     ),
-    upsellTitle: keep(draft.upsellTitle ?? "", form.upsellTitle ?? "", emptyStr),
-    upsellText: keep(draft.upsellText ?? "", form.upsellText ?? "", emptyStr),
-    upsellCta: keep(draft.upsellCta ?? "", form.upsellCta ?? "", emptyStr),
-    upsellImage: keep(draft.upsellImage ?? "", form.upsellImage ?? "", emptyStr),
-    upsellBadge: keep(draft.upsellBadge ?? "", form.upsellBadge ?? "", emptyStr),
-    urgencyText: keep(draft.urgencyText ?? "", form.urgencyText ?? "", emptyStr),
-    hasCountdown: draft.hasCountdown ?? form.hasCountdown ?? false,
-    paymentIcons: draft.paymentIcons ?? form.paymentIcons ?? false,
-    hsaNote: keep(draft.hsaNote ?? "", form.hsaNote ?? "", emptyStr),
-    ugcHeading: keep(draft.ugcHeading ?? "", form.ugcHeading ?? "", emptyStr),
+    upsellTitle: keep(draft.upsellTitle ?? "", base.upsellTitle ?? "", emptyStr),
+    upsellText: keep(draft.upsellText ?? "", base.upsellText ?? "", emptyStr),
+    upsellCta: keep(draft.upsellCta ?? "", base.upsellCta ?? "", emptyStr),
+    upsellImage: keep(draft.upsellImage ?? "", base.upsellImage ?? "", emptyStr),
+    upsellBadge: keep(draft.upsellBadge ?? "", base.upsellBadge ?? "", emptyStr),
+    urgencyText: keep(draft.urgencyText ?? "", base.urgencyText ?? "", emptyStr),
+    hasCountdown: draft.hasCountdown ?? base.hasCountdown ?? false,
+    paymentIcons: draft.paymentIcons ?? base.paymentIcons ?? false,
+    hsaNote: keep(draft.hsaNote ?? "", base.hsaNote ?? "", emptyStr),
+    ugcHeading: keep(draft.ugcHeading ?? "", base.ugcHeading ?? "", emptyStr),
     introHeading: keep(
       draft.introHeading ?? "",
-      form.introHeading ?? "",
+      base.introHeading ?? "",
       emptyStr,
     ),
-    introText: keep(draft.introText ?? "", form.introText ?? "", emptyStr),
+    introText: keep(draft.introText ?? "", base.introText ?? "", emptyStr),
     headingHighlights: keep(
       draft.headingHighlights ?? {},
-      form.headingHighlights ?? {},
+      base.headingHighlights ?? {},
       (v: Record<string, string>) => Object.keys(v).length === 0,
     ),
     headingRecords: keep(
       draft.headingRecords ?? {},
-      form.headingRecords ?? {},
+      base.headingRecords ?? {},
       (v: Record<string, HeadingRecord>) => Object.keys(v).length === 0,
+    ),
+    headingAbsent: keep(
+      draft.headingAbsent ?? [],
+      base.headingAbsent ?? [],
+      emptyArr,
     ),
     marqueeAfter: keep(
       draft.marqueeAfter ?? [],
-      form.marqueeAfter ?? [],
+      base.marqueeAfter ?? [],
       emptyArr,
     ),
     marqueeBefore: keep(
       draft.marqueeBefore ?? [],
-      form.marqueeBefore ?? [],
+      base.marqueeBefore ?? [],
       emptyArr,
     ),
     ugcImages: keep(
@@ -3294,7 +3353,7 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
         alt: im.alt,
         video: im.video,
       })),
-      form.ugcImages ?? [],
+      base.ugcImages ?? [],
       emptyArr,
     ),
     // The Customer Reviews module is removed (a Shopify review app
@@ -3304,7 +3363,7 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
     fullReviews: [],
     footerNewsletter: keep(
       draft.footerNewsletter ?? "",
-      form.footerNewsletter ?? "",
+      base.footerNewsletter ?? "",
       emptyStr,
     ),
     footerColumns: keep(
@@ -3312,7 +3371,7 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
         heading: c.heading,
         links: [...c.links],
       })),
-      form.footerColumns ?? [],
+      base.footerColumns ?? [],
       emptyArr,
     ),
     layoutHints: keep(
@@ -3344,7 +3403,7 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
               ]
             : [{ ...base, section: h.section }];
         }),
-      form.layoutHints,
+      base.layoutHints,
       emptyArr,
     ),
     // Per-module settings are the user's own styling choices and are
@@ -3358,11 +3417,11 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
     moduleStyles: (() => {
       const out: Record<string, ModuleStyle> = {
         ...defaultModuleStyles(),
-        ...(form.moduleStyles ?? {}),
+        ...(base.moduleStyles ?? {}),
       };
       // Styles saved under the old lumped "main" buy box belong to
       // the Product Details section now.
-      if (out["main"] && !form.moduleStyles?.["product_details"]) {
+      if (out["main"] && !base.moduleStyles?.["product_details"]) {
         out["product_details"] = out["main"];
       }
       delete out["main"];

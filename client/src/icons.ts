@@ -303,6 +303,13 @@ export function slotIconHtml(
   if (img) {
     return `<img data-icon-image src="${img.replace(/"/g, "&quot;")}" alt="" width="${w}" height="${w}" style="width:${w}px;height:${w}px;object-fit:contain;display:inline-block;vertical-align:middle;flex:none">`;
   }
+  // A preserved source glyph ("glyph:<char>" — set by extraction
+  // when the source's bullet glyph has no icon mapping) renders as
+  // the original character itself: zero silent icon substitution.
+  if (slot.icon.startsWith("glyph:")) {
+    const ch = slot.icon.slice("glyph:".length).replace(/</g, "&lt;");
+    return `<span data-icon-glyph style="font-size:${w}px;line-height:1;color:${opts.color};display:inline-block;vertical-align:middle;flex:none" aria-hidden="true">${ch}</span>`;
+  }
   const id = iconDef(slot.icon) ? slot.icon : opts.fallback;
   return iconSvgString(id, { width: w, color: opts.color, filled: opts.filled });
 }

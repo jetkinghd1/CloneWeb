@@ -190,10 +190,14 @@ describe("A4 — analyzer pre-fill from the source title's CSS", () => {
   });
 
   test("applyDraft seeds the Product title block; user values win", () => {
+    // Re-applying the SAME page's draft (the form's own sourceUrl)
+    // preserves the user's values; a different page's draft would
+    // start from a blank form instead (cross-page isolation, see
+    // tests/extraction-fidelity).
     const seeded = applyDraft(
       form,
       { ...draft, titleStyle: { alignment: "center", paddingTop: 10 } } as Draft,
-      "https://example.com/p",
+      "https://stepprs.com/products/massage",
     );
     expect(seeded.schemaValues?.["details:title"]?.alignment).toBe("center");
     expect(seeded.schemaValues?.["details:title"]?.["padding-block-start"]).toBe(10);
@@ -204,7 +208,7 @@ describe("A4 — analyzer pre-fill from the source title's CSS", () => {
     const reseeded = applyDraft(
       userForm,
       { ...draft, titleStyle: { alignment: "center" } } as Draft,
-      "https://example.com/p",
+      "https://stepprs.com/products/massage",
     );
     expect(reseeded.schemaValues?.["details:title"]?.alignment).toBe("right");
   });
