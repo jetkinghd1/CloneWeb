@@ -5753,17 +5753,19 @@ export function applyCoverageToDraft(
  *  handlers, never from the pure pipeline functions (tests must
  *  not write into the repo). */
 export async function appendUnknownCandidates(
+  ctx: Ctx,
   candidates: UnknownComponentCandidate[],
 ): Promise<void> {
   if (candidates.length === 0) return;
   try {
-    const { appendFile, mkdir } = await import("node:fs/promises");
-    await mkdir("diagnostics", { recursive: true });
-    await appendFile(
-      "diagnostics/unknown-candidates.jsonl",
-      candidates.map((c) => JSON.stringify(c)).join("\n") + "\n",
-      "utf8",
-    );
+    // The write itself runs in the privileged host handler
+    // (appendTextFile): the action sandbox forbids host fs
+    // modules, and build validation forbids the dynamic import()
+    // this used before (2026-11-27).
+    await ctx.executePrivileged(privileged.appendTextFile, {
+      path: "diagnostics/unknown-candidates.jsonl",
+      contents: candidates.map((c) => JSON.stringify(c)).join("\n") + "\n",
+    });
   } catch {
     // Growth log unavailable in this runtime: candidates still
     // ride on the draft's coverageJson summary.
@@ -7437,7 +7439,7 @@ export const Actions = {
       source: z.enum(["shopify-json", "html"]),
       draft: formDraftSchema,
     }),
-    privileged: [privileged.fetchHttp],
+    privileged: [privileged.fetchHttp, privileged.appendTextFile],
     async handler(ctx, args): Promise<{
       id: number;
       url: string;
@@ -8908,7 +8910,7 @@ export const Actions = {
       // Wave 0 library growth loop: the winning pass's unknown-
       // component candidates join diagnostics/unknown-candidates
       // .jsonl (best-effort — never fails the analysis).
-      await appendUnknownCandidates(bestCand.coverageCandidates);
+      await appendUnknownCandidates(ctx, bestCand.coverageCandidates);
       const draft = bestCand.draft;
       const source = bestCand.source;
       const pageTitle = bestCand.pageTitle;
@@ -9253,6 +9255,7 @@ export const Actions = {
       inputSource: z.literal("pasted_html"),
       draft: formDraftSchema,
     }),
+    privileged: [privileged.appendTextFile],
     async handler(ctx, args): Promise<{
       id: number;
       url: string;
@@ -9288,7 +9291,7 @@ export const Actions = {
             600,
           );
       }
-      await appendUnknownCandidates(built.candidates);
+      await appendUnknownCandidates(ctx, built.candidates);
       const db = ctx.db<typeof schema>();
       const inserted = await db
         .insert(schema.analyses)
@@ -9340,6 +9343,7 @@ export const Actions = {
       inputSource: z.literal("browser_snapshot"),
       draft: formDraftSchema,
     }),
+    privileged: [privileged.appendTextFile],
     async handler(ctx, args): Promise<{
       id: number;
       url: string;
@@ -9379,7 +9383,7 @@ export const Actions = {
             600,
           );
       }
-      await appendUnknownCandidates(built.candidates);
+      await appendUnknownCandidates(ctx, built.candidates);
       const db = ctx.db<typeof schema>();
       const inserted = await db
         .insert(schema.analyses)

@@ -6259,6 +6259,8 @@ export function EditorView({
           Active pill + the template dropdown. Right = icon-only
           Desktop / Mobile / Fullscreen toggles, Undo / Redo, the
           save-state + canvas-media badges, ONE compact Save button,
+          a labelled Local Preview quick button beside it (added
+          2026-11-27 after the user could not find the menu items),
           and a "…" menu holding Version History / JSON / exports —
           the old oversized orange + green text buttons are gone.
           All handlers are the pre-existing ones; only the chrome
@@ -6423,6 +6425,22 @@ export function EditorView({
                 : `Ảnh canvas: ${mediaReport.total}/${mediaReport.total} ✓`}
           </span>
         )}
+        {/* Local Preview quick button (user feedback 2026-11-27
+            21:20: the "…" menu items were "khó tìm" — hard to find).
+            Same 1-click bridge flow as the menu item (bridge down →
+            .zip fallback), surfaced as a labelled button right next
+            to Save on wide screens; the menu items stay as they are. */}
+        <button
+          type="button"
+          onClick={() => void openLocalPreviewBridge()}
+          disabled={bridgeBusy || localBusy}
+          aria-label="Mở Local Preview (1 click) — nút nhanh cạnh Save"
+          title="Mở Local Preview (1 click) — đẩy bản xem hiện tại sang cầu nối local và tự bật tab trong Chrome của bạn (cầu nối chưa chạy thì tự tải bản .zip)"
+          className="hidden h-8 shrink-0 items-center gap-1.5 rounded-md border border-[#d2d5d9] bg-white px-2.5 text-[13px] font-semibold text-[#202223] transition hover:bg-[#f1f2f3] disabled:opacity-50 lg:flex"
+        >
+          <OpenInBrowserIcon />
+          {bridgeBusy ? "Đang mở Local Preview…" : "Local Preview"}
+        </button>
         <button
           type="button"
           onClick={() => void saveSnapshotNow()}

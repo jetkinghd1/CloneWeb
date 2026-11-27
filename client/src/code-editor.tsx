@@ -630,7 +630,7 @@ export function CodeEditorPage(props: CodeEditorPageProps) {
                     EXPLORER
                   </p>
                   <div className="flex items-center gap-0.5 px-3 pb-1">
-                    <span className="min-w-0 flex-1 truncate text-[13px] font-bold uppercase text-[#202223]">
+                    <span className="min-w-0 flex-1 truncate text-[15px] font-bold uppercase text-[#202223]">
                       {cloneName}
                     </span>
                     {(
@@ -693,7 +693,7 @@ export function CodeEditorPage(props: CodeEditorPageProps) {
                                 return n;
                               });
                             }}
-                            className={`flex h-[22px] w-full items-center gap-1 pl-2 pr-2 text-left text-[13px] ${selectedFolder === folder ? "text-[#202223]" : "text-[#454f5b]"} hover:bg-[#eef1f4]`}
+                            className={`flex h-[26px] w-full items-center gap-1 pl-2 pr-2 text-left text-[15px] font-semibold ${selectedFolder === folder ? "text-[#202223]" : "text-[#454f5b]"} hover:bg-[#eef1f4]`}
                           >
                             <Chevron open={isOpen} />
                             <span className="truncate">{folder}</span>
@@ -711,7 +711,7 @@ export function CodeEditorPage(props: CodeEditorPageProps) {
                                     aria-label={`Mở file ${fcf.file} (${f.label})`}
                                     aria-current={active || undefined}
                                     onClick={() => props.onSwitchFile(f.nodeId, f.label)}
-                                    className={`flex h-[22px] w-full items-center gap-1.5 pl-2 pr-2 text-left text-[13px] transition ${
+                                    className={`flex h-[26px] w-full items-center gap-1.5 pl-2 pr-2 text-left text-[15px] font-semibold transition ${
                                       active ? "bg-[#e8eef4] text-[#202223]" : "text-[#454f5b] hover:bg-[#eef1f4]"
                                     }`}
                                   >

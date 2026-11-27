@@ -13,6 +13,7 @@
 // and saving the template JSON there applies its order / blocks
 // back onto the editor state (applyShopifyTemplateToState).
 
+import { bytesToBase64 } from "@hatch/space-sdk/client";
 import {
   blockHidden,
   countdownModelFromForm,
@@ -1807,14 +1808,10 @@ type BridgeFetch = (
 
 const defaultBridgeFetch: BridgeFetch = (url, init) => fetch(url, init);
 
-function bytesToBase64(bytes: Uint8Array): string {
-  let binary = "";
-  const CHUNK = 0x8000;
-  for (let i = 0; i < bytes.length; i += CHUNK) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
-  }
-  return btoa(binary);
-}
+// Base64 encoding comes from the SDK (bytesToBase64): the old
+// local String.fromCharCode(...spread) helper is banned in web
+// artifact client code by build validation (stack overflow on
+// multi-megabyte inputs), even chunked (2026-11-27).
 
 /** True when the bridge answers /health with its own identity. */
 export async function checkLocalPreviewBridge(

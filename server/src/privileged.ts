@@ -27,6 +27,8 @@ import {
   gunzipSync,
   inflateSync,
 } from "node:zlib";
+import { appendFile, mkdir } from "node:fs/promises";
+import { dirname } from "node:path";
 
 export const privileged = definePrivilegedContracts({
   fetchHttp: {
@@ -44,6 +46,24 @@ export const privileged = definePrivilegedContracts({
     }),
     capabilities: ["network.fetch"],
     timeoutMs: 70000,
+  },
+  // Append-only text log on the host (the Wave 0 library growth
+  // log, diagnostics/unknown-candidates.jsonl). Lives here — not
+  // in action code — because the action sandbox forbids host fs
+  // modules and dynamic import() alike (build validation rejected
+  // the old `await import("node:fs/promises")` in actions.ts,
+  // 2026-11-27). The path is confined to a plain relative .jsonl
+  // path by the handler below.
+  appendTextFile: {
+    request: z.object({
+      path: z.string().min(1).max(256),
+      contents: z.string().max(1_000_000),
+    }),
+    response: z.object({
+      ok: z.boolean(),
+    }),
+    capabilities: ["filesystem.write"],
+    timeoutMs: 10000,
   },
 });
 
@@ -141,6 +161,27 @@ function rawFetch(
 }
 
 export const privilegedHandlers = definePrivilegedHandlers(privileged, {
+  async appendTextFile(args) {
+    // Confinement: relative .jsonl path only, no traversal, no
+    // absolute paths — this contract exists for the diagnostics
+    // growth log and nothing else.
+    const p = args.path;
+    if (
+      p.startsWith("/") ||
+      p.includes("..") ||
+      p.includes("\\") ||
+      !p.endsWith(".jsonl")
+    ) {
+      return { ok: false };
+    }
+    try {
+      await mkdir(dirname(p), { recursive: true });
+      await appendFile(p, args.contents, "utf8");
+      return { ok: true };
+    } catch {
+      return { ok: false };
+    }
+  },
   async fetchHttp(args) {
     const r = await rawFetch(
       args.url,
