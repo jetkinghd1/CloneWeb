@@ -7581,6 +7581,10 @@ export const Actions = {
       // statuses green, and only the degraded result gave it away).
       let facts: ShopifyFacts | null = null;
       let shopifyNote = "";
+      // The per-attempt Shopify failures, kept separately from
+      // shopifyNote so a TOTAL read failure (no facts AND no page
+      // HTML) can name this channel in its error too.
+      let shopifyFailDetail = "";
       const parts = parsed.pathname.split("/").filter(Boolean);
       const pIdx = parts.indexOf("products");
       if (pIdx >= 0 && parts[pIdx + 1]) {
@@ -7627,6 +7631,7 @@ export const Actions = {
         }
         if (!facts && failures.length > 0) {
           shopifyNote = `Không đọc được dữ liệu có cấu trúc của Shopify (${failures.join("; ")}) — đã phân tích từ HTML của trang.`;
+          shopifyFailDetail = failures.join("; ");
         }
       }
 
@@ -7672,8 +7677,23 @@ export const Actions = {
         .join(" ");
 
       if (!facts && !pageText) {
+        // Total read failure: name BOTH dead channels — the page
+        // HTML fetch and every Shopify structured attempt — so the
+        // recorded error shows the whole picture instead of only
+        // the HTML leg (production, 2026-11-28: from "Không tải
+        // được HTML của trang: aborted" alone the user could not
+        // tell that the Shopify endpoints had been challenged too,
+        // nor whether the failure touched anything else).
+        const failDetails = [
+          htmlFetchFailed,
+          shopifyFailDetail
+            ? `Dữ liệu Shopify cũng không đọc được (${shopifyFailDetail})`
+            : "",
+        ]
+          .filter(Boolean)
+          .join(" · ");
         throw new Error(
-          `Không đọc được trang này — trang có thể chặn truy cập tự động hoặc link đã hỏng. Kiểm tra lại link rồi thử lại.${htmlFetchFailed ? ` Chi tiết: ${htmlFetchFailed}` : ""}`,
+          `Không đọc được trang này — trang có thể chặn truy cập tự động hoặc link đã hỏng. Kiểm tra lại link rồi thử lại.${failDetails ? ` Chi tiết: ${failDetails}` : ""}`,
         );
       }
 
@@ -8843,7 +8863,22 @@ export const Actions = {
           }
           break;
         }
-        if (round > 1) await setStage(`repair_round_${round}`);
+        if (round > 1) {
+          // A round is a REPAIR round only when an earlier pass
+          // produced a judged candidate to repair. When every pass
+          // so far died inside extraction (the page was never read
+          // at all), the round is an extraction retry and the stage
+          // stays "extract" — otherwise a total read failure is
+          // recorded under "repair_round_3" and reads as if the
+          // repair loop broke, when in fact nothing was ever
+          // extracted to repair (production, 2026-11-28: a fresh
+          // Stepprs run blocked by bot protection on BOTH the page
+          // fetch and the Shopify endpoints still surfaced as
+          // "thất bại ở khâu repair_round_3" after the fetch-once
+          // fix, because the stage was renamed before the retrying
+          // pass re-threw the original fetch error).
+          if (candidates.length > 0) await setStage(`repair_round_${round}`);
+        }
         try {
           if (!current) {
             current = await extractOnce();

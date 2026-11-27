@@ -108,6 +108,28 @@ describe("F2 — actions.ts wiring: page HTML goes through fetch-once, Shopify r
     expect(actionsSrc).toContain("const r = await fetchText(ctx, a.url);");
   });
 
+  test("repair_round stage is set only when a candidate exists to repair", () => {
+    // Production round 2 (2026-11-28): with the fetch-once fix in
+    // place, a fresh Stepprs run blocked on BOTH channels (page
+    // fetch aborted + every Shopify attempt challenged) STILL
+    // surfaced as "thất bại ở khâu repair_round_3" — the loop
+    // renamed the stage before each retrying pass, and the last
+    // pass re-threw the original extraction error. Rounds with no
+    // judged candidate are extraction retries: the stage must
+    // stay "extract" so a total read failure names the step that
+    // actually failed.
+    expect(actionsSrc).toContain(
+      "if (candidates.length > 0) await setStage(`repair_round_${round}`);",
+    );
+  });
+
+  test("a total read failure names both dead channels (HTML fetch + Shopify attempts)", () => {
+    expect(actionsSrc).toContain("shopifyFailDetail = failures.join(\"; \");");
+    expect(actionsSrc).toContain(
+      "Dữ liệu Shopify cũng không đọc được (${shopifyFailDetail})",
+    );
+  });
+
   test("a repair round that throws after a candidate exists still degrades to the best draft", () => {
     // The loop's existing hardening is part of this contract: with
     // a judged candidate in hand, a throwing round records
