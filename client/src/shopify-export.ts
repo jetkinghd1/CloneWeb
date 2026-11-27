@@ -1610,40 +1610,42 @@ function collectLocalPreviewCandidates(html: string): LocalPreviewCandidate[] {
   return [...byFetch.values()];
 }
 
-export async function downloadLocalPreviewZip(
-  form: CloneForm,
-  modules: ModuleState[],
-  opts: ExportOptions,
-  meta: LocalPreviewMeta,
-  fetcher: (url: string) => Promise<Uint8Array> = async (url) => {
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return new Uint8Array(await res.arrayBuffer());
-  },
-  onDownload: (fileName: string, bytes: Uint8Array) => void = (
-    fileName,
-    bytes,
-  ) => {
-    const blob = new Blob([bytes.buffer as ArrayBuffer], {
-      type: "application/zip",
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = fileName;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 4000);
-  },
-): Promise<
+const defaultLocalPreviewFetcher = async (url: string) => {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return new Uint8Array(await res.arrayBuffer());
+};
+
+/** One file of the Local Preview bundle, exactly as it lands on disk. */
+export interface LocalPreviewFile {
+  path: string;
+  data: Uint8Array;
+}
+
+export type LocalPreviewBuildResult =
   | {
       ok: true;
+      /** index.html + MO-XEM.txt + blobs/… — the bundle, unzipped. */
+      files: LocalPreviewFile[];
       fileName: string;
+      /** Media files bundled (index.html / MO-XEM.txt not counted). */
       fileCount: number;
       totalBytes: number;
       omitted: LocalPreviewOmitted[];
     }
-  | { ok: false; errors: string[] }
-> {
+  | { ok: false; errors: string[] };
+
+// The ONE builder behind every Local Preview surface (user order
+// 2026-11-27 20:29): the .zip download and the 1-click bridge push
+// consume the SAME file list, so what Muse inspects in the local
+// tab is byte-identical to what the .zip carries.
+export async function buildLocalPreviewFiles(
+  form: CloneForm,
+  modules: ModuleState[],
+  opts: ExportOptions,
+  meta: LocalPreviewMeta,
+  fetcher: (url: string) => Promise<Uint8Array> = defaultLocalPreviewFetcher,
+): Promise<LocalPreviewBuildResult> {
   let html = buildPreviewHtml(form, modules, opts);
   const candidates = collectLocalPreviewCandidates(html);
   const fetched: { cand: LocalPreviewCandidate; data: Uint8Array }[] = [];
@@ -1724,20 +1726,155 @@ export async function downloadLocalPreviewZip(
     : `${metaScript}\n${html}`;
 
   const enc = new TextEncoder();
-  const entries: { path: string; data: Uint8Array }[] = [
+  const files: LocalPreviewFile[] = [
     { path: "index.html", data: enc.encode(html) },
     { path: "MO-XEM.txt", data: enc.encode(LOCAL_PREVIEW_README) },
     ...fetched.map((f) => ({ path: f.cand.path, data: f.data })),
   ];
-  const fileName = `clone-preview-${productHandle(form) || meta.slug || "clone"}.zip`;
-  onDownload(fileName, buildZipBytes(entries));
   return {
     ok: true,
-    fileName,
+    files,
+    fileName: `clone-preview-${productHandle(form) || meta.slug || "clone"}.zip`,
     fileCount: included.length,
     totalBytes,
     omitted,
   };
+}
+
+export async function downloadLocalPreviewZip(
+  form: CloneForm,
+  modules: ModuleState[],
+  opts: ExportOptions,
+  meta: LocalPreviewMeta,
+  fetcher: (url: string) => Promise<Uint8Array> = defaultLocalPreviewFetcher,
+  onDownload: (fileName: string, bytes: Uint8Array) => void = (
+    fileName,
+    bytes,
+  ) => {
+    const blob = new Blob([bytes.buffer as ArrayBuffer], {
+      type: "application/zip",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = fileName;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  },
+): Promise<
+  | {
+      ok: true;
+      fileName: string;
+      fileCount: number;
+      totalBytes: number;
+      omitted: LocalPreviewOmitted[];
+    }
+  | { ok: false; errors: string[] }
+> {
+  const built = await buildLocalPreviewFiles(form, modules, opts, meta, fetcher);
+  if (!built.ok) return built;
+  onDownload(built.fileName, buildZipBytes(built.files));
+  return {
+    ok: true,
+    fileName: built.fileName,
+    fileCount: built.fileCount,
+    totalBytes: built.totalBytes,
+    omitted: built.omitted,
+  };
+}
+
+// ---------------------------------------------------------------------
+// Local Preview Bridge — 1 click (user order 2026-11-27 20:29).
+// A tiny no-install server (tools/local-preview-bridge/bridge.ps1,
+// started by a double-click .bat) listens on http://127.0.0.1:4173
+// on the user's own PC. The editor health-checks it, POSTs the
+// bundle's file list as JSON base64, and the bridge writes the
+// files under %LOCALAPPDATA%\CloneStudioPreview\current\, serves
+// them over a real HTTP origin (relative ./blobs/ paths and muted
+// autoplay behave exactly like production) and opens the tab in
+// the default browser — so Muse can inspect the clone in the
+// user's Chrome even though the app origin itself is blocked
+// there. When the bridge is not running, the caller falls back to
+// the .zip download above.
+// ---------------------------------------------------------------------
+
+export const LOCAL_PREVIEW_BRIDGE_BASE = "http://127.0.0.1:4173";
+
+type BridgeFetch = (
+  url: string,
+  init?: RequestInit,
+) => Promise<Response>;
+
+const defaultBridgeFetch: BridgeFetch = (url, init) => fetch(url, init);
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const CHUNK = 0x8000;
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
+  }
+  return btoa(binary);
+}
+
+/** True when the bridge answers /health with its own identity. */
+export async function checkLocalPreviewBridge(
+  base: string = LOCAL_PREVIEW_BRIDGE_BASE,
+  timeoutMs = 1500,
+  fetchImpl: BridgeFetch = defaultBridgeFetch,
+): Promise<boolean> {
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const res = await fetchImpl(`${base}/health`, { signal: ctrl.signal });
+      if (!res.ok) return false;
+      const body = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        app?: string;
+      } | null;
+      return body?.ok === true && body?.app === "clone-studio-preview-bridge";
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch {
+    return false;
+  }
+}
+
+/** POST the bundle file list to the bridge; it opens the tab itself. */
+export async function pushLocalPreviewToBridge(
+  files: LocalPreviewFile[],
+  base: string = LOCAL_PREVIEW_BRIDGE_BASE,
+  fetchImpl: BridgeFetch = defaultBridgeFetch,
+): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
+  try {
+    const res = await fetchImpl(`${base}/preview`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        files: files.map((f) => ({
+          path: f.path,
+          base64: bytesToBase64(f.data),
+        })),
+      }),
+    });
+    if (!res.ok) {
+      return { ok: false, error: `Cầu nối trả HTTP ${res.status}` };
+    }
+    const body = (await res.json().catch(() => null)) as {
+      ok?: boolean;
+      url?: string;
+    } | null;
+    if (!body?.ok) {
+      return { ok: false, error: "Cầu nối không xác nhận đã nhận bản xem." };
+    }
+    return { ok: true, url: body.url ?? `${base}/` };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
 }
 
 // ---------------------------------------------------------------------

@@ -113,11 +113,16 @@ import { CountdownDiagnosticCard } from "./modules/countdown/CountdownRenderer";
 import { detectCountdown } from "./modules/countdown/detect";
 import {
   applyShopifyTemplateToState,
+  buildLocalPreviewFiles,
   buildShopifyProject,
+  checkLocalPreviewBridge,
   downloadLocalPreviewZip,
   downloadMediaZip,
   exportShopifyZip,
   productHandle,
+  pushLocalPreviewToBridge,
+  type LocalPreviewMeta,
+  type LocalPreviewOmitted,
 } from "./shopify-export";
 import { api } from "./api";
 
@@ -1129,6 +1134,14 @@ function DownloadIcon() {
   );
 }
 
+function OpenInBrowserIcon() {
+  return (
+    <ShellSvg className="h-[18px] w-[18px]">
+      <path d="M8.5 4.5H5.8A1.8 1.8 0 0 0 4 6.3v7.4a1.8 1.8 0 0 0 1.8 1.8h7.4a1.8 1.8 0 0 0 1.8-1.8v-2.7M10.5 4h5v5M15.2 4.3 9.5 10" />
+    </ShellSvg>
+  );
+}
+
 // Miniature visual preview for one "+ Add block" catalog entry —
 // the popover's right pane (skill step 5) redraws this card as the
 // user hovers the list, so each block type reads at a glance before
@@ -1635,6 +1648,7 @@ export function EditorView({
   const [zipBusy, setZipBusy] = useState(false);
   const [mediaBusy, setMediaBusy] = useState(false);
   const [localBusy, setLocalBusy] = useState(false);
+  const [bridgeBusy, setBridgeBusy] = useState(false);
   const [zipReport, setZipReport] = useState<{
     ok: boolean;
     lines: string[];
@@ -2354,13 +2368,16 @@ export function EditorView({
   // open it in Chrome outside the app. The gate report snapshot
   // is assembled from the live form's own verdict fields, exactly
   // what the sidebar badge/modal show.
-  async function exportLocalPreview() {
-    if (localBusy) return;
-    setLocalBusy(true);
-    setZipReport(null);
-    try {
-      const coverageNow = coverageFromForm(form);
-      const gateReport = {
+  // Snapshot meta shared by both Local Preview surfaces (.zip and
+  // the 1-click bridge): the gate report is assembled from the live
+  // form's own verdict fields, exactly what the sidebar badge/modal
+  // show.
+  function localPreviewMeta(): LocalPreviewMeta {
+    const coverageNow = coverageFromForm(form);
+    return {
+      sourceUrl: form.sourceUrl ?? "",
+      slug: analysisId ? String(analysisId) : undefined,
+      gateReport: {
         issueCount:
           (form.analysisDiff?.items.length ?? 0) +
           (form.sourceFlags?.length ?? 0) +
@@ -2377,36 +2394,102 @@ export function EditorView({
             }
           : null,
         hydrationRequired: form.hydrationRequired === true,
-      };
-      const res = await downloadLocalPreviewZip(form, modules, opts, {
-        sourceUrl: form.sourceUrl ?? "",
-        slug: analysisId ? String(analysisId) : undefined,
-        gateReport,
-      });
+      },
+    };
+  }
+  function localPreviewOmittedLine(omitted: LocalPreviewOmitted[]): string {
+    return `⚠ Đã bỏ ${omitted.length} file media lớn nhất vì tổng media vượt 150MB: ${omitted
+      .map((o) => o.path)
+      .join(", ")}. Các file này vẫn được ghi trong mediaManifest ở index.html.`;
+  }
+  async function exportLocalPreview(notice?: string) {
+    if (localBusy) return;
+    setLocalBusy(true);
+    setZipReport(null);
+    try {
+      const res = await downloadLocalPreviewZip(
+        form,
+        modules,
+        opts,
+        localPreviewMeta(),
+      );
       if (res.ok) {
         const lines = [
+          ...(notice ? [notice] : []),
           `Đã tải ${res.fileName} — gói xem local gồm index.html + ${res.fileCount} file media trong thư mục blobs/. Giải nén cả thư mục rồi mở index.html bằng Chrome.`,
         ];
         if (res.omitted.length > 0) {
-          lines.push(
-            `⚠ Đã bỏ ${res.omitted.length} file media lớn nhất vì tổng media vượt 150MB: ${res.omitted
-              .map((o) => o.path)
-              .join(", ")}. Các file này vẫn được ghi trong mediaManifest ở index.html.`,
-          );
+          lines.push(localPreviewOmittedLine(res.omitted));
         }
         setZipReport({ ok: true, lines });
       } else {
-        setZipReport({ ok: false, lines: res.errors });
+        setZipReport({
+          ok: false,
+          lines: [...(notice ? [notice] : []), ...res.errors],
+        });
       }
     } catch (err) {
       setZipReport({
         ok: false,
         lines: [
+          ...(notice ? [notice] : []),
           `Tải bản xem local thất bại: ${err instanceof Error ? err.message : String(err)}`,
         ],
       });
     } finally {
       setLocalBusy(false);
+    }
+  }
+  // Local Preview 1 click (user order 2026-11-27 20:29): push the
+  // SAME bundle file list to the bridge on the user's PC
+  // (tools/local-preview-bridge) — it serves the files at
+  // http://127.0.0.1:4173/ and opens the tab itself. Bridge down
+  // or push failed → fall back to the .zip download and say so.
+  async function openLocalPreviewBridge() {
+    if (bridgeBusy || localBusy) return;
+    setBridgeBusy(true);
+    setZipReport(null);
+    try {
+      const healthy = await checkLocalPreviewBridge();
+      if (!healthy) {
+        await exportLocalPreview(
+          "⚠ Cầu nối Local Preview chưa chạy trên máy bạn (không thấy http://127.0.0.1:4173) — đã tải bản .zip thay thế. Muốn mở 1 click: chạy file Mo-Cau-Noi-Local-Preview.bat trong thư mục tools/local-preview-bridge của app, rồi bấm lại nút này.",
+        );
+        return;
+      }
+      const built = await buildLocalPreviewFiles(
+        form,
+        modules,
+        opts,
+        localPreviewMeta(),
+      );
+      if (!built.ok) {
+        setZipReport({ ok: false, lines: built.errors });
+        return;
+      }
+      const pushed = await pushLocalPreviewToBridge(built.files);
+      if (pushed.ok) {
+        const lines = [
+          `Đã mở tab Local Preview trong Chrome — cầu nối đã nhận ${built.files.length} file (index.html + ${built.fileCount} media) và đang phục vụ tại ${pushed.url}.`,
+        ];
+        if (built.omitted.length > 0) {
+          lines.push(localPreviewOmittedLine(built.omitted));
+        }
+        setZipReport({ ok: true, lines });
+      } else {
+        await exportLocalPreview(
+          `⚠ Cầu nối Local Preview có chạy nhưng gửi bản xem thất bại (${pushed.error}) — đã tải bản .zip thay thế.`,
+        );
+      }
+    } catch (err) {
+      setZipReport({
+        ok: false,
+        lines: [
+          `Mở Local Preview 1 click thất bại: ${err instanceof Error ? err.message : String(err)}`,
+        ],
+      });
+    } finally {
+      setBridgeBusy(false);
     }
   }
   // Top Bar Save: persist a version snapshot of the whole editor
@@ -6431,6 +6514,22 @@ export function EditorView({
               >
                 <DownloadIcon />
                 {mediaBusy ? "Đang gom media…" : "Download Media (.zip)"}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                aria-label="Mở Local Preview (1 click)"
+                disabled={bridgeBusy || localBusy}
+                onClick={() => {
+                  setShowMoreMenu(false);
+                  void openLocalPreviewBridge();
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium transition hover:bg-[#f1f2f3] disabled:opacity-50"
+              >
+                <OpenInBrowserIcon />
+                {bridgeBusy
+                  ? "Đang mở Local Preview…"
+                  : "Mở Local Preview (1 click)"}
               </button>
               <button
                 type="button"

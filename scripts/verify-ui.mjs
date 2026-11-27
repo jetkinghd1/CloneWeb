@@ -1057,9 +1057,9 @@ try {
     await page.waitForTimeout(200);
     check(
       "… menu has the Local Preview (.zip) item",
-      (await page.getByRole("menuitem", { name: /Local Preview/ }).count()) === 1,
+      (await page.getByRole("menuitem", { name: /Local Preview \(\.zip\)/ }).count()) === 1,
     );
-    await page.getByRole("menuitem", { name: /Local Preview/ }).click();
+    await page.getByRole("menuitem", { name: /Local Preview \(\.zip\)/ }).click();
     const download = await dlPromise;
     check(
       "local preview download is a clone-preview .zip",
@@ -1231,6 +1231,138 @@ try {
     await local.close();
   } catch (e) {
     check("local preview bundle flow", false, String(e));
+  }
+
+  // ---------------------------------------------------------------
+  // Flow 11: Local Preview Bridge — 1 click (user order 2026-11-27
+  // 20:29). The "…" menu's "Mở Local Preview (1 click)" item first
+  // health-checks the bridge at http://127.0.0.1:4173, then POSTs
+  // the SAME file list the .zip bundles (index.html carrying the
+  // csp-snapshot-meta + blobs/ incl. the real video) as JSON
+  // base64. A stub bridge (node:http, the exact contract of
+  // tools/local-preview-bridge/bridge.ps1 incl. CORS + Private
+  // Network Access headers) stands in for the user's PC. With the
+  // stub down, the click must fall back to the .zip download and
+  // say so in the status banner.
+  try {
+    const { createServer } = await import("node:http");
+    const posts = [];
+    const corsHeaders = {
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type",
+      "Access-Control-Allow-Private-Network": "true",
+    };
+    const stub = createServer((req, res) => {
+      if (req.method === "OPTIONS") {
+        res.writeHead(204, corsHeaders);
+        res.end();
+        return;
+      }
+      if (req.method === "GET" && req.url === "/health") {
+        res.writeHead(200, {
+          ...corsHeaders,
+          "Content-Type": "application/json",
+        });
+        res.end(
+          JSON.stringify({
+            ok: true,
+            app: "clone-studio-preview-bridge",
+            version: 1,
+          }),
+        );
+        return;
+      }
+      if (req.method === "POST" && req.url === "/preview") {
+        const chunks = [];
+        req.on("data", (c) => chunks.push(c));
+        req.on("end", () => {
+          let parsed = null;
+          try {
+            parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+          } catch {
+            parsed = null;
+          }
+          posts.push(parsed);
+          res.writeHead(200, {
+            ...corsHeaders,
+            "Content-Type": "application/json",
+          });
+          res.end(JSON.stringify({ ok: true, url: "http://127.0.0.1:4173/" }));
+        });
+        return;
+      }
+      res.writeHead(404, corsHeaders);
+      res.end();
+    });
+    await new Promise((resolve) => stub.listen(4173, "127.0.0.1", resolve));
+
+    await page.getByRole("button", { name: "More actions" }).click();
+    await page.waitForTimeout(200);
+    check(
+      "… menu has the Mở Local Preview (1 click) item",
+      (await page.getByRole("menuitem", { name: /Mở Local Preview \(1 click\)/ }).count()) === 1,
+    );
+    await page
+      .getByRole("menuitem", { name: /Mở Local Preview \(1 click\)/ })
+      .click();
+    await page
+      .getByText(/Đã mở tab Local Preview trong Chrome/)
+      .waitFor({ state: "visible", timeout: 60000 });
+    check("bridge push shows the success status", true);
+    check(
+      "stub bridge received exactly one POST /preview",
+      posts.length === 1,
+      `${posts.length} post(s)`,
+    );
+    const pushedFiles = posts[0]?.files ?? [];
+    const pushedPaths = pushedFiles.map((f) => f.path);
+    check(
+      "POST file list includes index.html",
+      pushedPaths.includes("index.html"),
+      `${pushedPaths.length} files`,
+    );
+    const indexEntry = pushedFiles.find((f) => f.path === "index.html");
+    const pushedIndexHtml = indexEntry
+      ? Buffer.from(indexEntry.base64, "base64").toString("utf8")
+      : "";
+    check(
+      "POST index.html carries the csp-snapshot-meta block",
+      pushedIndexHtml.includes('id="csp-snapshot-meta"'),
+    );
+    check(
+      "POST file list includes blobs/ media incl. a video",
+      pushedPaths.filter((p) => p.startsWith("blobs/")).length > 10 &&
+        pushedPaths.some((p) => p.endsWith(".mp4")),
+      `${pushedPaths.filter((p) => p.startsWith("blobs/")).length} blobs`,
+    );
+    await page.screenshot({ path: join(OUT, "20-bridge-success.png") });
+
+    // Stub down → the click falls back to the .zip download and
+    // the banner carries the bridge-not-running notice.
+    await new Promise((resolve) => {
+      stub.close(() => resolve());
+      stub.closeAllConnections?.();
+    });
+    const fallbackDl = page.waitForEvent("download", { timeout: 60000 });
+    await page.getByRole("button", { name: "More actions" }).click();
+    await page.waitForTimeout(200);
+    await page
+      .getByRole("menuitem", { name: /Mở Local Preview \(1 click\)/ })
+      .click();
+    const dl = await fallbackDl;
+    check(
+      "bridge down falls back to the clone-preview .zip download",
+      /^clone-preview-.+\.zip$/.test(dl.suggestedFilename()),
+      dl.suggestedFilename(),
+    );
+    await page
+      .getByText(/Cầu nối Local Preview chưa chạy/)
+      .waitFor({ state: "visible", timeout: 20000 });
+    check("fallback shows the bridge-not-running notice", true);
+    await page.screenshot({ path: join(OUT, "21-bridge-fallback.png") });
+  } catch (e) {
+    check("local preview bridge 1-click flow", false, String(e));
   }
 } catch (err) {
   check("flow completed without exception", false, String(err));

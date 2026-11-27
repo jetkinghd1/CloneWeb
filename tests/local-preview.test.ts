@@ -15,8 +15,11 @@ import {
   type Draft,
 } from "../client/src/clone-shared";
 import {
+  buildLocalPreviewFiles,
+  checkLocalPreviewBridge,
   downloadLocalPreviewZip,
   LOCAL_PREVIEW_CAP_BYTES,
+  pushLocalPreviewToBridge,
 } from "../client/src/shopify-export";
 
 const draftJson = await Bun.file(
@@ -146,5 +149,110 @@ describe("Local Preview Bundle", () => {
     // An omitted external file keeps its original CDN reference,
     // so the preview still shows it when opened online.
     expect(html).toContain("stepprs.com/cdn/shop/videos");
+  });
+});
+
+describe("Local Preview Bridge (1 click)", () => {
+  test("the shared builder's file list is exactly what the .zip carries", async () => {
+    const built = await buildLocalPreviewFiles(
+      form,
+      modules,
+      opts,
+      { sourceUrl: "https://stepprs.com/products/massage" },
+      smallFetcher,
+    );
+    if (!built.ok) throw new Error(`build failed: ${built.errors.join("; ")}`);
+    const paths = built.files.map((f) => f.path);
+    expect(paths[0]).toBe("index.html");
+    expect(paths).toContain("MO-XEM.txt");
+    expect(paths.filter((p) => p.startsWith("blobs/")).length).toBe(
+      built.fileCount,
+    );
+    expect(paths.some((p) => p.endsWith(".mp4"))).toBe(true);
+    const html = new TextDecoder().decode(built.files[0]!.data);
+    expect(html).toContain('id="csp-snapshot-meta"');
+    // Same list, zipped: identical path set.
+    const { captured } = await buildBundle();
+    expect([...unzipStored(captured.bytes).keys()].sort()).toEqual(
+      [...paths].sort(),
+    );
+  });
+
+  const healthyFetch = async (url: string) => {
+    if (url.endsWith("/health")) {
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          app: "clone-studio-preview-bridge",
+          version: 1,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    throw new Error(`unexpected fetch ${url}`);
+  };
+
+  test("health check accepts only the bridge's own identity", async () => {
+    expect(await checkLocalPreviewBridge("http://127.0.0.1:4173", 100, healthyFetch)).toBe(true);
+    const wrongApp = async () =>
+      new Response(JSON.stringify({ ok: true, app: "something-else" }), {
+        status: 200,
+      });
+    expect(await checkLocalPreviewBridge("http://127.0.0.1:4173", 100, wrongApp)).toBe(false);
+    const down = async () => {
+      throw new Error("ECONNREFUSED");
+    };
+    expect(await checkLocalPreviewBridge("http://127.0.0.1:4173", 100, down)).toBe(false);
+  });
+
+  test("push POSTs the file list as JSON base64 and returns the tab URL", async () => {
+    const built = await buildLocalPreviewFiles(
+      form,
+      modules,
+      opts,
+      { sourceUrl: "https://stepprs.com/products/massage" },
+      smallFetcher,
+    );
+    if (!built.ok) throw new Error("build failed");
+    let seenUrl = "";
+    let seenInit: RequestInit | undefined;
+    const pushFetch = async (url: string, init?: RequestInit) => {
+      seenUrl = url;
+      seenInit = init;
+      return new Response(
+        JSON.stringify({ ok: true, url: "http://127.0.0.1:4173/" }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    };
+    const res = await pushLocalPreviewToBridge(
+      built.files,
+      "http://127.0.0.1:4173",
+      pushFetch,
+    );
+    expect(res).toEqual({ ok: true, url: "http://127.0.0.1:4173/" });
+    expect(seenUrl).toBe("http://127.0.0.1:4173/preview");
+    expect(seenInit?.method).toBe("POST");
+    const payload = JSON.parse(String(seenInit?.body)) as {
+      files: { path: string; base64: string }[];
+    };
+    expect(payload.files.map((f) => f.path)).toEqual(
+      built.files.map((f) => f.path),
+    );
+    // Base64 round-trips back to the exact bytes.
+    const roundTripped = payload.files.map((f) =>
+      Buffer.from(f.base64, "base64"),
+    );
+    for (let i = 0; i < built.files.length; i += 1) {
+      expect(Buffer.from(built.files[i]!.data).equals(roundTripped[i]!)).toBe(
+        true,
+      );
+    }
+    const failing = async () => new Response("nope", { status: 500 });
+    const failed = await pushLocalPreviewToBridge(
+      built.files,
+      "http://127.0.0.1:4173",
+      failing,
+    );
+    expect(failed.ok).toBe(false);
   });
 });
