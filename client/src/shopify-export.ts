@@ -1529,6 +1529,65 @@ export interface LocalPreviewOmitted {
   reason: string;
 }
 
+/** A media file that could not be downloaded at all (after the
+ * timeout + one retry below). Skip-and-report (user order
+ * 2026-11-28): a dead CDN file must NEVER abort the whole bundle —
+ * it is listed here and in the snapshot manifest's `skipped`, its
+ * original URL stays in the HTML (so the preview still shows it
+ * when opened online), and the UI names the skipped files. */
+export interface LocalPreviewSkipped {
+  /** The original URL, exactly as referenced by the page. */
+  originalUrl: string;
+  /** The zip path the file would have landed at. */
+  path: string;
+  /** HTTP status when the failure carried one, else null. */
+  status: number | null;
+  reason: string;
+}
+
+export const LOCAL_PREVIEW_FETCH_TIMEOUT_MS = 7000;
+export const LOCAL_PREVIEW_FETCH_ATTEMPTS = 2;
+
+function httpStatusOf(err: unknown): number | null {
+  const msg = err instanceof Error ? err.message : String(err);
+  const m = /HTTP (\d{3})\b/.exec(msg);
+  return m ? Number(m[1]) : null;
+}
+
+/** One asset fetch with a hard timeout and a bounded retry. The
+ * timeout races the fetcher (works for any injected fetcher, not
+ * just the default one); a timed-out attempt counts as a failure
+ * and is retried like any other, then the last error is thrown. */
+export async function fetchLocalPreviewAsset(
+  fetcher: (url: string) => Promise<Uint8Array>,
+  url: string,
+  timeoutMs: number = LOCAL_PREVIEW_FETCH_TIMEOUT_MS,
+  attempts: number = LOCAL_PREVIEW_FETCH_ATTEMPTS,
+): Promise<Uint8Array> {
+  let lastErr: unknown = null;
+  for (let i = 0; i < Math.max(1, attempts); i++) {
+    try {
+      return await Promise.race([
+        fetcher(url),
+        new Promise<never>((_resolve, reject) =>
+          setTimeout(
+            () =>
+              reject(
+                new Error(
+                  `Quá ${Math.round(timeoutMs / 100) / 10} giây không tải xong (timeout)`,
+                ),
+              ),
+            timeoutMs,
+          ),
+        ),
+      ]);
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
+}
+
 export interface LocalPreviewMeta {
   sourceUrl: string;
   /** File-name fallback when the product handle comes out empty. */
@@ -1633,6 +1692,7 @@ export type LocalPreviewBuildResult =
       fileCount: number;
       totalBytes: number;
       omitted: LocalPreviewOmitted[];
+      skipped: LocalPreviewSkipped[];
     }
   | { ok: false; errors: string[] };
 
@@ -1646,21 +1706,45 @@ export async function buildLocalPreviewFiles(
   opts: ExportOptions,
   meta: LocalPreviewMeta,
   fetcher: (url: string) => Promise<Uint8Array> = defaultLocalPreviewFetcher,
+  fetchPolicy: { timeoutMs?: number; attempts?: number } = {},
 ): Promise<LocalPreviewBuildResult> {
-  let html = buildPreviewHtml(form, modules, opts);
+  // The ONLY hard failure left in this builder: index.html itself
+  // cannot be generated. Media failures skip-and-report below.
+  let html: string;
+  try {
+    html = buildPreviewHtml(form, modules, opts);
+  } catch (err) {
+    return {
+      ok: false,
+      errors: [
+        `Không sinh được index.html cho bản xem local: ${err instanceof Error ? err.message : String(err)}`,
+      ],
+    };
+  }
   const candidates = collectLocalPreviewCandidates(html);
   const fetched: { cand: LocalPreviewCandidate; data: Uint8Array }[] = [];
-  const errors: string[] = [];
+  const skipped: LocalPreviewSkipped[] = [];
   for (const cand of candidates) {
     try {
-      fetched.push({ cand, data: await fetcher(cand.fetchUrl) });
-    } catch (err) {
-      errors.push(
-        `Không tải được ${cand.path} (${cand.fetchUrl}): ${err instanceof Error ? err.message : String(err)}`,
+      const data = await fetchLocalPreviewAsset(
+        fetcher,
+        cand.fetchUrl,
+        fetchPolicy.timeoutMs ?? LOCAL_PREVIEW_FETCH_TIMEOUT_MS,
+        fetchPolicy.attempts ?? LOCAL_PREVIEW_FETCH_ATTEMPTS,
       );
+      fetched.push({ cand, data });
+    } catch (err) {
+      // Skip-and-report: the bundle still ships; the skipped
+      // file's original URL stays in the HTML (rewrites below only
+      // touch bundled files), and the manifest + UI name it.
+      skipped.push({
+        originalUrl: cand.fetchUrl,
+        path: cand.path,
+        status: httpStatusOf(err),
+        reason: err instanceof Error ? err.message : String(err),
+      });
     }
   }
-  if (errors.length > 0) return { ok: false, errors };
 
   // Size guard: drop the largest files until the media total fits
   // the cap. Omitted files are reported, never silently dropped.
@@ -1710,6 +1794,7 @@ export async function buildLocalPreviewFiles(
       kind: f.cand.kind,
     })),
     omitted,
+    skipped,
     totalBytes,
     capBytes: LOCAL_PREVIEW_CAP_BYTES,
   };
@@ -1739,6 +1824,7 @@ export async function buildLocalPreviewFiles(
     fileCount: included.length,
     totalBytes,
     omitted,
+    skipped,
   };
 }
 
@@ -1769,6 +1855,7 @@ export async function downloadLocalPreviewZip(
       fileCount: number;
       totalBytes: number;
       omitted: LocalPreviewOmitted[];
+      skipped: LocalPreviewSkipped[];
     }
   | { ok: false; errors: string[] }
 > {
@@ -1781,6 +1868,272 @@ export async function downloadLocalPreviewZip(
     fileCount: built.fileCount,
     totalBytes: built.totalBytes,
     omitted: built.omitted,
+    skipped: built.skipped,
+  };
+}
+
+// ---------------------------------------------------------------------
+// Single-file preview (.html) — user order 2026-11-28: ONE
+// self-contained .html of the exact editor state, for the user's
+// own Stage-3 check (double-click the file, no folder, no bridge).
+// Images are inlined as data URLs (downscaled to ≤1200px in the
+// browser, total budget ≤15MB; anything that does not fit or fails
+// to download is skip-and-report, same contract as the .zip).
+// Videos are NEVER base64-inlined (the ~34MB freeze lesson): the
+// element keeps its original src + an inlined poster, and a badge
+// in the page says videos need their original link / the .zip for
+// offline viewing. All scripts stay classic (never type="module",
+// which file:// blocks), and a guard script gives localStorage an
+// in-memory fallback for contexts where file:// storage throws.
+// ---------------------------------------------------------------------
+
+export const SINGLE_FILE_BUDGET_BYTES = 15 * 1024 * 1024;
+export const SINGLE_FILE_IMAGE_MAX_PX = 1200;
+
+const SINGLE_FILE_VIDEO_BADGE = `<div style="position:fixed;left:10px;bottom:10px;z-index:99999;max-width:340px;background:rgba(20,20,20,.88);color:#fff;font:12px/1.5 system-ui,sans-serif;padding:8px 10px;border-radius:8px">Bản xem 1 file: ảnh đã nhúng sẵn trong file. Video phát qua link gốc nên cần mạng — muốn xem video offline, hãy dùng bản Local Preview (.zip).</div>`;
+
+const LOCALSTORAGE_GUARD = `<script>(function(){try{var k="__csp_probe__";window.localStorage.setItem(k,"1");window.localStorage.removeItem(k);}catch(e){var m={};try{Object.defineProperty(window,"localStorage",{value:{getItem:function(k){return Object.prototype.hasOwnProperty.call(m,k)?m[k]:null;},setItem:function(k,v){m[k]=String(v);},removeItem:function(k){delete m[k];},clear:function(){m={};}}});}catch(_){}}})();</script>`;
+
+function mimeForMediaUrl(url: string): string {
+  const clean = url.split(/[?#]/)[0]!.toLowerCase();
+  if (clean.endsWith(".jpg") || clean.endsWith(".jpeg")) return "image/jpeg";
+  if (clean.endsWith(".png")) return "image/png";
+  if (clean.endsWith(".webp")) return "image/webp";
+  if (clean.endsWith(".gif")) return "image/gif";
+  if (clean.endsWith(".svg")) return "image/svg+xml";
+  if (clean.endsWith(".avif")) return "image/avif";
+  return "application/octet-stream";
+}
+
+/** Browser-side image downscale: re-encode anything larger than
+ * SINGLE_FILE_IMAGE_MAX_PX on either side to WebP (JPEG fallback)
+ * at that bound. Outside a browser (unit tests, scripts) or on any
+ * failure it passes the original bytes through untouched. */
+export async function downscaleImageForSingleFile(
+  bytes: Uint8Array,
+  mime: string,
+): Promise<{ bytes: Uint8Array; mime: string }> {
+  if (
+    typeof document === "undefined" ||
+    typeof createImageBitmap === "undefined" ||
+    mime === "image/svg+xml" ||
+    mime === "image/gif"
+  ) {
+    return { bytes, mime };
+  }
+  try {
+    const bitmap = await createImageBitmap(
+      new Blob([bytes.buffer as ArrayBuffer], { type: mime }),
+    );
+    const scale = Math.min(
+      1,
+      SINGLE_FILE_IMAGE_MAX_PX / Math.max(bitmap.width, bitmap.height),
+    );
+    if (scale >= 1) {
+      bitmap.close();
+      return { bytes, mime };
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    const cx = canvas.getContext("2d");
+    if (!cx) return { bytes, mime };
+    cx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, "image/webp", 0.82),
+    ).then(
+      (b) =>
+        b ??
+        new Promise<Blob | null>((resolve) =>
+          canvas.toBlob(resolve, "image/jpeg", 0.85),
+        ),
+    );
+    if (!blob) return { bytes, mime };
+    return {
+      bytes: new Uint8Array(await blob.arrayBuffer()),
+      mime: blob.type || "image/jpeg",
+    };
+  } catch {
+    return { bytes, mime };
+  }
+}
+
+export type SingleFileBuildResult =
+  | {
+      ok: true;
+      html: string;
+      fileName: string;
+      inlinedCount: number;
+      totalBytes: number;
+      skipped: LocalPreviewSkipped[];
+    }
+  | { ok: false; errors: string[] };
+
+export async function buildSingleFilePreviewHtml(
+  form: CloneForm,
+  modules: ModuleState[],
+  opts: ExportOptions,
+  meta: LocalPreviewMeta,
+  fetcher: (url: string) => Promise<Uint8Array> = defaultLocalPreviewFetcher,
+  options: {
+    budgetBytes?: number;
+    fetchPolicy?: { timeoutMs?: number; attempts?: number };
+    imageProcessor?: (
+      bytes: Uint8Array,
+      mime: string,
+    ) => Promise<{ bytes: Uint8Array; mime: string }>;
+  } = {},
+): Promise<SingleFileBuildResult> {
+  let html: string;
+  try {
+    html = buildPreviewHtml(form, modules, opts);
+  } catch (err) {
+    return {
+      ok: false,
+      errors: [
+        `Không sinh được bản xem 1 file: ${err instanceof Error ? err.message : String(err)}`,
+      ],
+    };
+  }
+  const budget = options.budgetBytes ?? SINGLE_FILE_BUDGET_BYTES;
+  const processImage = options.imageProcessor ?? downscaleImageForSingleFile;
+  const candidates = collectLocalPreviewCandidates(html);
+  const skipped: LocalPreviewSkipped[] = [];
+  const inlined: { url: string; path: string; bytes: number }[] = [];
+  let usedBytes = new TextEncoder().encode(html).length;
+
+  // Images (posters included — they arrive as image candidates via
+  // the poster attribute) are inlined; videos keep their original
+  // src and are never fetched for inlining.
+  for (const cand of candidates) {
+    if (cand.kind !== "image") continue;
+    try {
+      const raw = await fetchLocalPreviewAsset(
+        fetcher,
+        cand.fetchUrl,
+        options.fetchPolicy?.timeoutMs ?? LOCAL_PREVIEW_FETCH_TIMEOUT_MS,
+        options.fetchPolicy?.attempts ?? LOCAL_PREVIEW_FETCH_ATTEMPTS,
+      );
+      const processed = await processImage(raw, mimeForMediaUrl(cand.fetchUrl));
+      const dataUrl = `data:${processed.mime};base64,${bytesToBase64(processed.bytes)}`;
+      // One candidate can occur many times in the HTML (gallery +
+      // sticky bar + JSON islands) and every occurrence is
+      // replaced — charge the budget for ALL of them, not one.
+      const occurrences = Math.max(
+        1,
+        (html.split(cand.htmlForm).length - 1 || 0) +
+          (cand.htmlForm !== cand.fetchUrl
+            ? html.split(cand.fetchUrl).length - 1 || 0
+            : 0),
+      );
+      if (usedBytes + dataUrl.length * occurrences > budget) {
+        skipped.push({
+          originalUrl: cand.fetchUrl,
+          path: cand.path,
+          status: null,
+          reason: `Vượt ngân sách ${Math.round(budget / (1024 * 1024))}MB của bản xem 1 file`,
+        });
+        continue;
+      }
+      usedBytes += dataUrl.length * occurrences;
+      inlined.push({
+        url: cand.fetchUrl,
+        path: cand.path,
+        bytes: processed.bytes.length,
+      });
+      if (cand.htmlForm !== cand.fetchUrl) {
+        html = html.split(cand.htmlForm).join(dataUrl);
+      }
+      html = html.split(cand.fetchUrl).join(dataUrl);
+    } catch (err) {
+      skipped.push({
+        originalUrl: cand.fetchUrl,
+        path: cand.path,
+        status: httpStatusOf(err),
+        reason: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  // Classic scripts only: file:// refuses module scripts.
+  html = html.replace(/(<script[^>]*?)\s*type\s*=\s*"module"/gi, "$1");
+  html = html.replace(/(<script[^>]*?)\s*type\s*=\s*'module'/gi, "$1");
+
+  const snapshotMeta = {
+    sourceUrl: meta.sourceUrl,
+    exportedAt: new Date().toISOString(),
+    gateReport: meta.gateReport ?? null,
+    singleFile: { inlined, skipped, budgetBytes: budget },
+  };
+  const metaScript = `<script id="csp-snapshot-meta" type="application/json">${JSON.stringify(
+    snapshotMeta,
+  ).replace(/</g, "\\u003c")}</script>`;
+  html = html.includes("</head>")
+    ? html.replace(
+        "</head>",
+        `${LOCALSTORAGE_GUARD}\n${metaScript}\n</head>`,
+      )
+    : `${LOCALSTORAGE_GUARD}\n${metaScript}\n${html}`;
+  html = html.includes("</body>")
+    ? html.replace("</body>", `${SINGLE_FILE_VIDEO_BADGE}\n</body>`)
+    : `${html}\n${SINGLE_FILE_VIDEO_BADGE}`;
+
+  return {
+    ok: true,
+    html,
+    fileName: `clone-preview-${productHandle(form) || meta.slug || "clone"}.html`,
+    inlinedCount: inlined.length,
+    totalBytes: new TextEncoder().encode(html).length,
+    skipped,
+  };
+}
+
+export async function downloadSingleFilePreviewHtml(
+  form: CloneForm,
+  modules: ModuleState[],
+  opts: ExportOptions,
+  meta: LocalPreviewMeta,
+  fetcher: (url: string) => Promise<Uint8Array> = defaultLocalPreviewFetcher,
+  onDownload: (fileName: string, bytes: Uint8Array) => void = (
+    fileName,
+    bytes,
+  ) => {
+    const blob = new Blob([bytes.buffer as ArrayBuffer], {
+      type: "text/html",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = fileName;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  },
+): Promise<
+  | {
+      ok: true;
+      fileName: string;
+      inlinedCount: number;
+      totalBytes: number;
+      skipped: LocalPreviewSkipped[];
+    }
+  | { ok: false; errors: string[] }
+> {
+  const built = await buildSingleFilePreviewHtml(
+    form,
+    modules,
+    opts,
+    meta,
+    fetcher,
+  );
+  if (!built.ok) return built;
+  onDownload(built.fileName, new TextEncoder().encode(built.html));
+  return {
+    ok: true,
+    fileName: built.fileName,
+    inlinedCount: built.inlinedCount,
+    totalBytes: built.totalBytes,
+    skipped: built.skipped,
   };
 }
 

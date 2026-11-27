@@ -117,12 +117,14 @@ import {
   buildShopifyProject,
   checkLocalPreviewBridge,
   downloadLocalPreviewZip,
+  downloadSingleFilePreviewHtml,
   downloadMediaZip,
   exportShopifyZip,
   productHandle,
   pushLocalPreviewToBridge,
   type LocalPreviewMeta,
   type LocalPreviewOmitted,
+  type LocalPreviewSkipped,
 } from "./shopify-export";
 import { api } from "./api";
 
@@ -1648,6 +1650,7 @@ export function EditorView({
   const [zipBusy, setZipBusy] = useState(false);
   const [mediaBusy, setMediaBusy] = useState(false);
   const [localBusy, setLocalBusy] = useState(false);
+  const [singleBusy, setSingleBusy] = useState(false);
   const [bridgeBusy, setBridgeBusy] = useState(false);
   const [zipReport, setZipReport] = useState<{
     ok: boolean;
@@ -2402,6 +2405,11 @@ export function EditorView({
       .map((o) => o.path)
       .join(", ")}. Các file này vẫn được ghi trong mediaManifest ở index.html.`;
   }
+  function localPreviewSkippedLine(skipped: LocalPreviewSkipped[]): string {
+    return `⚠ ${skipped.length} file media tải hỏng nên đã bỏ qua (gói vẫn xuất bình thường, link gốc được giữ nguyên trong bản xem): ${skipped
+      .map((s) => s.path)
+      .join(", ")}. Chi tiết từng file nằm ở mục skipped trong mediaManifest ở index.html.`;
+  }
   async function exportLocalPreview(notice?: string) {
     if (localBusy) return;
     setLocalBusy(true);
@@ -2421,6 +2429,9 @@ export function EditorView({
         if (res.omitted.length > 0) {
           lines.push(localPreviewOmittedLine(res.omitted));
         }
+        if (res.skipped.length > 0) {
+          lines.push(localPreviewSkippedLine(res.skipped));
+        }
         setZipReport({ ok: true, lines });
       } else {
         setZipReport({
@@ -2438,6 +2449,43 @@ export function EditorView({
       });
     } finally {
       setLocalBusy(false);
+    }
+  }
+  // Single-file preview (.html) — user order 2026-11-28: ONE
+  // self-contained file of the current editor state for the user's
+  // own quick check (images inlined, videos stay on their original
+  // link). Skipped images are named in the report, never silent.
+  async function exportSingleFile() {
+    if (singleBusy || localBusy) return;
+    setSingleBusy(true);
+    setZipReport(null);
+    try {
+      const res = await downloadSingleFilePreviewHtml(
+        form,
+        modules,
+        opts,
+        localPreviewMeta(),
+      );
+      if (res.ok) {
+        const lines = [
+          `Đã tải ${res.fileName} — bản xem 1 file (${res.inlinedCount} ảnh nhúng sẵn, ${(res.totalBytes / (1024 * 1024)).toFixed(1)}MB). Mở thẳng bằng Chrome, không cần giải nén. Video phát qua link gốc nên cần mạng; muốn xem video offline hãy dùng Local Preview (.zip).`,
+        ];
+        if (res.skipped.length > 0) {
+          lines.push(localPreviewSkippedLine(res.skipped));
+        }
+        setZipReport({ ok: true, lines });
+      } else {
+        setZipReport({ ok: false, lines: res.errors });
+      }
+    } catch (err) {
+      setZipReport({
+        ok: false,
+        lines: [
+          `Tải bản xem 1 file thất bại: ${err instanceof Error ? err.message : String(err)}`,
+        ],
+      });
+    } finally {
+      setSingleBusy(false);
     }
   }
   // Local Preview 1 click (user order 2026-11-27 20:29): push the
@@ -2474,6 +2522,9 @@ export function EditorView({
         ];
         if (built.omitted.length > 0) {
           lines.push(localPreviewOmittedLine(built.omitted));
+        }
+        if (built.skipped.length > 0) {
+          lines.push(localPreviewSkippedLine(built.skipped));
         }
         setZipReport({ ok: true, lines });
       } else {
@@ -6564,6 +6615,22 @@ export function EditorView({
                 {localBusy
                   ? "Đang đóng gói bản xem local…"
                   : "Local Preview (.zip)"}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                aria-label="Tải bản xem (.html)"
+                disabled={singleBusy || localBusy}
+                onClick={() => {
+                  setShowMoreMenu(false);
+                  void exportSingleFile();
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium transition hover:bg-[#f1f2f3] disabled:opacity-50"
+              >
+                <DownloadIcon />
+                {singleBusy
+                  ? "Đang tạo bản xem 1 file…"
+                  : "Tải bản xem (.html)"}
               </button>
               <button
                 type="button"

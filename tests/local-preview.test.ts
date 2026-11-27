@@ -256,3 +256,90 @@ describe("Local Preview Bridge (1 click)", () => {
     expect(failed.ok).toBe(false);
   });
 });
+
+describe("Local Preview — skip-and-report (2026-11-28)", () => {
+  test("a dead CDN file no longer aborts the bundle: zip ships, skipped is recorded, original URL stays", async () => {
+    const deadName = "Social_pickleball.webp";
+    let deadCalls = 0;
+    const flakyFetcher = async (url: string) => {
+      if (url.includes(deadName)) {
+        deadCalls++;
+        throw new Error("HTTP 404");
+      }
+      return new Uint8Array(url.includes(".mp4") ? 64 : 16).fill(7);
+    };
+    const { res, captured } = await buildBundle(flakyFetcher);
+    // The bundle shipped despite the dead file…
+    expect(res.fileCount).toBeGreaterThan(10);
+    // …the dead file was retried exactly once (2 attempts total)…
+    expect(deadCalls).toBe(2);
+    // …and reported with its original URL + parsed HTTP status.
+    expect(res.skipped.length).toBe(1);
+    expect(res.skipped[0]!.originalUrl).toContain(deadName);
+    expect(res.skipped[0]!.status).toBe(404);
+    expect(res.skipped[0]!.path).toContain(deadName);
+    const files = unzipStored(captured.bytes);
+    expect(
+      [...files.keys()].some((n) => n.includes(deadName)),
+      "the dead file is not in the folder",
+    ).toBe(false);
+    const html = new TextDecoder().decode(files.get("index.html"));
+    // The original CDN URL stays in the markup (loads when online)…
+    const markupOnly = html.replace(
+      /<script id="csp-snapshot-meta"[\s\S]*?<\/script>/,
+      "",
+    );
+    expect(markupOnly).toContain(deadName);
+    // …and the skipped entry is recorded in the snapshot manifest.
+    const meta = JSON.parse(
+      html.match(
+        /<script id="csp-snapshot-meta" type="application\/json">([\s\S]*?)<\/script>/,
+      )![1]!,
+    );
+    expect(meta.mediaManifest.skipped.length).toBe(1);
+    expect(meta.mediaManifest.skipped[0].originalUrl).toContain(deadName);
+    expect(meta.mediaManifest.skipped[0].status).toBe(404);
+  });
+
+  test("a fetcher that succeeds on the retry is bundled, not skipped", async () => {
+    let calls = 0;
+    const onceFlaky = async (url: string) => {
+      calls++;
+      if (calls === 1) throw new Error("aborted");
+      return new Uint8Array(16).fill(3);
+    };
+    const built = await buildLocalPreviewFiles(
+      form,
+      modules,
+      opts,
+      { sourceUrl: "https://stepprs.com/products/massage" },
+      onceFlaky,
+    );
+    if (!built.ok) throw new Error(built.errors.join("; "));
+    expect(built.skipped.length).toBe(0);
+    expect(built.fileCount).toBeGreaterThan(10);
+  });
+
+  test("a hanging fetcher times out, retries once, then skips — the bundle still ships", async () => {
+    let calls = 0;
+    const hanging = async (_url: string) => {
+      calls++;
+      return new Promise<Uint8Array>(() => {});
+    };
+    const built = await buildLocalPreviewFiles(
+      form,
+      modules,
+      opts,
+      { sourceUrl: "https://stepprs.com/products/massage" },
+      hanging as (url: string) => Promise<Uint8Array>,
+      { timeoutMs: 40, attempts: 2 },
+    );
+    if (!built.ok) throw new Error(built.errors.join("; "));
+    expect(built.fileCount).toBe(0);
+    expect(built.skipped.length).toBeGreaterThan(10);
+    expect(built.skipped[0]!.reason).toContain("timeout");
+    expect(built.skipped[0]!.status).toBeNull();
+    // Every candidate got exactly 2 attempts (1 + 1 retry).
+    expect(calls).toBe(built.skipped.length * 2);
+  });
+});

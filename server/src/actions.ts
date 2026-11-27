@@ -9672,6 +9672,64 @@ export const Actions = {
     },
   }),
 
+  getVisualProofPack: defineAction({
+    description:
+      "Returns everything needed to render a saved draft offline for visual proof (screenshots + telemetry): the full draft plus its gate summary. Authenticated like every other action — no public URL. The companion script scripts/visual-proof.mjs consumes this pack (or the same row from the local app.db) and produces the PNG slices + telemetry JSON with Playwright on the caller's machine, because the action runtime itself has no headless browser.",
+    request: z.object({ id: z.number().int().positive() }),
+    response: z.object({
+      id: z.number(),
+      url: z.string(),
+      pageTitle: z.string(),
+      source: z.enum(["shopify-json", "html"]),
+      draft: formDraftSchema,
+      gateReport: z.unknown().nullable(),
+      exportedAt: z.string(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.analyses)
+        .where(eq(schema.analyses.id, args.id))
+        .limit(1);
+      const row = rows[0];
+      if (!row) throw new Error("Không tìm thấy bản phân tích này.");
+      let draft: FormDraft;
+      try {
+        const raw = JSON.parse(row.formJson) as Record<string, unknown>;
+        // Same legacy normalizations getAnalysis applies before
+        // the schema sees the draft (module-model migration + the
+        // old comma-joined sizes), minus its best-effort source
+        // re-reads — a proof pack must be a pure read.
+        if (Array.isArray(raw.detectedSections)) {
+          raw.detectedSections = normalizeDetectedSections(
+            raw.detectedSections as string[],
+          );
+        }
+        if (typeof raw.sizes === "string") {
+          raw.sizes = raw.sizes
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean);
+        }
+        raw.reviewSummary = null;
+        raw.fullReviews = [];
+        draft = formDraftSchema.parse(raw);
+      } catch {
+        throw new Error("Bản phân tích đã lưu bị hỏng, không mở lại được.");
+      }
+      return {
+        id: row.id,
+        url: row.url,
+        pageTitle: row.pageTitle,
+        source: row.source,
+        draft,
+        gateReport: draft.analysisDiff ?? null,
+        exportedAt: new Date().toISOString(),
+      };
+    },
+  }),
+
   deleteAnalysis: defineAction({
     description: "Deletes one saved analysis from the history.",
     request: z.object({ id: z.number().int().positive() }),

@@ -16,11 +16,13 @@ app.db-journal
 app.db-wal
 app.db-shm
 blobs/
+diagnostics/
 
 # Tooling / harness output
 .bun-cache/
 .harness/
 audits/
+proof/
 verify-output/
 .xmds-icon/
 
