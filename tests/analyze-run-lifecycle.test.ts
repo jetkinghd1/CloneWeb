@@ -102,6 +102,67 @@ describe("T2 — client: a completed job resolves the recovery poll", () => {
     expect(jobFailed).toBeNull();
   });
 
+  test("job still RUNNING → the save-early history row is NOT accepted (pre-mirror draft trap, 2026-11-28)", async () => {
+    // The user's production run: analyzeUrl saved its early row
+    // (pre-mirror: source links, gate score 0) minutes before the
+    // final mirrored save; the recovery poll grabbed that row
+    // while the job was still running and the form was never
+    // refreshed. The poll must wait for the job to turn terminal.
+    const startedAt = Date.now();
+    let jobCalls = 0;
+    const { found, polls } = await pollForRecoveredAnalysis({
+      url: URL,
+      baseline: { maxId: 10, startedAt },
+      sleep: async () => {},
+      list: async () => [
+        {
+          id: 11,
+          url: URL,
+          createdAt: new Date(startedAt + 30_000).toISOString(),
+        },
+      ],
+      job: async () => {
+        jobCalls += 1;
+        return jobCalls < 3
+          ? {
+              status: "running",
+              stage: "mirror",
+              errorMessage: "",
+              analysisId: null,
+            }
+          : {
+              status: "completed",
+              stage: "done",
+              errorMessage: "",
+              analysisId: 11,
+            };
+      },
+    });
+    expect(found?.id).toBe(11);
+    // Resolved on the tick the job completed — not on tick 1,
+    // when only the early row existed.
+    expect(polls).toBe(3);
+  });
+
+  test("job record absent (null) → the legacy history shortcut still applies", async () => {
+    const startedAt = Date.now();
+    const { found, polls } = await pollForRecoveredAnalysis({
+      url: URL,
+      baseline: { maxId: 10, startedAt },
+      sleep: async () => {},
+      list: async () => [
+        {
+          id: 12,
+          url: URL,
+          createdAt: new Date(startedAt + 30_000).toISOString(),
+        },
+      ],
+      job: async () => null,
+    });
+    expect(found?.id).toBe(12);
+    expect(polls).toBe(1);
+  });
+
   test("job completed_with_warnings also resolves with its analysisId", async () => {
     const { found } = await pollForRecoveredAnalysis({
       url: URL,
@@ -157,7 +218,13 @@ describe("T3 — client: a failed job stops the poll early with its stage", () =
     });
   });
 
-  test("a throwing job fetcher skips the tick and the history poll still finds the row", async () => {
+  test("a throwing job fetcher skips the tick; recovery still resolves when the job completes", async () => {
+    // Updated 2026-11-28: the original version of this test let a
+    // RUNNING job fall through to the history row — that fall-
+    // through is the pre-mirror trap (the only new row that can
+    // exist while this run is still running is its save-early
+    // row). Throw-resilience is what this test pins: the throw
+    // costs one tick, then the completed job resolves the wait.
     const startedAt = Date.now();
     let jobCalls = 0;
     const { found, jobFailed } = await pollForRecoveredAnalysis({
@@ -168,10 +235,10 @@ describe("T3 — client: a failed job stops the poll early with its stage", () =
         jobCalls += 1;
         if (jobCalls < 2) throw new Error("job read failed");
         return {
-          status: "running",
-          stage: "extract",
+          status: "completed",
+          stage: "done",
           errorMessage: "",
-          analysisId: null,
+          analysisId: 5,
         };
       },
       list: async () => [

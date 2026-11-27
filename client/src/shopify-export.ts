@@ -1444,11 +1444,12 @@ export function collectMediaZipEntries(form: CloneForm): MediaZipEntry[] {
 
 export async function downloadMediaZip(
   form: CloneForm,
-  fetcher: (url: string) => Promise<Uint8Array> = async (url) => {
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return new Uint8Array(await res.arrayBuffer());
-  },
+  // Server media channel, same as every other packager (see
+  // createServerMediaFetcher below): a plain browser fetch() of
+  // stored/external media fails en masse inside the production
+  // app shell — that was the 37/42-skipped Local Preview defect,
+  // and this download shared the defect until 2026-11-28.
+  fetcher: (url: string) => Promise<Uint8Array> = defaultMediaFetcher,
   onDownload: (fileName: string, bytes: Uint8Array) => void = (
     fileName,
     bytes,
@@ -1546,7 +1547,15 @@ export interface LocalPreviewSkipped {
   reason: string;
 }
 
-export const LOCAL_PREVIEW_FETCH_TIMEOUT_MS = 7000;
+// 30s per attempt (raised from 7s on 2026-11-28): through the
+// server media channel one file is assembled from sequential
+// ≤4MB chunk calls — and for an external URL each chunk call
+// re-downloads the file server-side before slicing — so a 7s
+// whole-file budget killed multi-MB videos mid-assembly and
+// they were skip-reported despite a healthy channel. Genuinely
+// dead files still fail fast (server verdicts return at once);
+// the longer budget only extends fetches that truly hang.
+export const LOCAL_PREVIEW_FETCH_TIMEOUT_MS = 30000;
 export const LOCAL_PREVIEW_FETCH_ATTEMPTS = 2;
 
 function httpStatusOf(err: unknown): number | null {
@@ -1693,7 +1702,11 @@ const defaultLocalPreviewFetcher = async (url: string) => {
 // action call itself (channel unavailable — e.g. an old server
 // build) falls back to the direct fetch; a server verdict
 // (ok=false, e.g. HTTP 404) is a real answer and is thrown so
-// skip-and-report records it faithfully.
+// skip-and-report records it faithfully. As of 2026-11-28 this
+// fetcher is the default for EVERY packager — Local Preview
+// .zip, single-file .html, 1-click bridge, the media .zip and
+// the Shopify OS 2.0 template .zip (the last two still fetched
+// directly in the browser in the first channel round).
 // ---------------------------------------------------------------------
 
 export interface LocalPreviewMediaChunk {
@@ -2339,11 +2352,13 @@ export async function exportShopifyZip(
   form: CloneForm,
   modules: ModuleState[],
   opts: ExportOptions,
-  fetcher: (url: string) => Promise<Uint8Array> = async (url) => {
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return new Uint8Array(await res.arrayBuffer());
-  },
+  // Server media channel, same as every other packager (see
+  // createServerMediaFetcher above): this exporter was the last
+  // one still fetching asset bytes with a plain browser fetch(),
+  // which fails en masse inside the production app shell (the
+  // 37/42-skipped defect class) — routed through the server on
+  // 2026-11-28.
+  fetcher: (url: string) => Promise<Uint8Array> = defaultMediaFetcher,
   // Injectable download sink (tests capture the zip instead of
   // touching the DOM); the default triggers the browser download.
   onDownload: (fileName: string, bytes: Uint8Array) => void = (

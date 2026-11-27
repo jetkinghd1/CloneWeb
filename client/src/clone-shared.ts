@@ -1015,6 +1015,21 @@ export async function pollForRecoveredAnalysis<
     await sleep(delayMs);
     if (opts.isCancelled?.()) return { found: null, polls, jobFailed: null };
     polls += 1;
+    // While a job record says this run is STILL RUNNING, a history
+    // row for the URL is not the run's result: analyzeUrl saves an
+    // early row BEFORE the media mirror (crash protection), and
+    // that row still carries the pre-mirror draft — source-CDN
+    // links everywhere, the pre-mirror gate verdict (score 0),
+    // no step statuses. Accepting it mid-run handed the user an
+    // unmirrored clone that was never refreshed when the final
+    // save landed (production, 2026-11-28: the user's Local
+    // Preview export shipped from exactly that state — 37 source
+    // URLs, gate score 0 — while the saved draft 67 was fully
+    // mirrored at score 81). So with a job fetcher present, the
+    // history shortcut only applies when there is NO job record
+    // (legacy runs) — a live record gates the wait until it turns
+    // terminal.
+    let jobRunning = false;
     if (opts.job) {
       let job: AnalysisJobLite | null = null;
       try {
@@ -1047,7 +1062,9 @@ export async function pollForRecoveredAnalysis<
           jobFailed: null,
         };
       }
+      jobRunning = job != null;
     }
+    if (jobRunning) continue;
     try {
       const rows = await opts.list();
       const found = findRecoveredAnalysis(rows, opts.url, opts.baseline);

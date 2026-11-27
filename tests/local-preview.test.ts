@@ -19,6 +19,8 @@ import {
   checkLocalPreviewBridge,
   createServerMediaFetcher,
   downloadLocalPreviewZip,
+  downloadMediaZip,
+  exportShopifyZip,
   LOCAL_PREVIEW_CAP_BYTES,
   pushLocalPreviewToBridge,
   type LocalPreviewMediaChunk,
@@ -441,6 +443,90 @@ describe("Local Preview — server media channel (2026-11-28)", () => {
     for (const s of built.skipped) {
       expect(s.originalUrl).toContain("Social_pickleball");
       expect(s.status).toBe(404);
+    }
+  });
+
+  // The two packagers that still defaulted to a plain browser
+  // fetch() after the first channel round (2026-11-28 follow-up,
+  // user's downloaded .zip carried 37 "Failed to fetch" skips):
+  // the media .zip and the Shopify OS 2.0 template .zip. Their
+  // default fetcher must be the server channel — proven here by
+  // stubbing the network: the action endpoint answers in ≤4MB
+  // chunks, and a plain fetch() of any media URL throws exactly
+  // like the production shell ("Failed to fetch"). If either
+  // packager regresses to a direct fetch, its download fails.
+  test("media .zip and Shopify .zip defaults fetch through the server channel, never a plain fetch", async () => {
+    const mediaBytes = new Uint8Array(10).fill(6);
+    const b64 = Buffer.from(mediaBytes).toString("base64");
+    const originalFetch = globalThis.fetch;
+    let directMediaFetches = 0;
+    globalThis.fetch = (async (input: unknown) => {
+      const url = String(input);
+      if (url.includes("actions")) {
+        return new Response(
+          JSON.stringify({
+            result: {
+              ok: true,
+              status: 200,
+              contentType: "application/octet-stream",
+              totalSize: mediaBytes.length,
+              chunkBase64: b64,
+              done: true,
+              reason: "",
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      directMediaFetches++;
+      throw new TypeError("Failed to fetch");
+    }) as typeof fetch;
+    try {
+      let mediaZip: { name: string; bytes: Uint8Array } | null = null;
+      const mediaRes = await downloadMediaZip(
+        form,
+        undefined as never,
+        (name, bytes) => {
+          mediaZip = { name, bytes };
+        },
+      );
+      expect(mediaRes.ok).toBe(true);
+      if (mediaRes.ok) expect(mediaRes.count).toBeGreaterThan(10);
+      expect(mediaZip).not.toBeNull();
+      const mediaEntries = unzipStored(
+        (mediaZip as { bytes: Uint8Array }).bytes,
+      );
+      expect(mediaEntries.size).toBeGreaterThan(10);
+      for (const data of mediaEntries.values()) {
+        expect([...data]).toEqual([...mediaBytes]);
+      }
+
+      let shopZip: { name: string; bytes: Uint8Array } | null = null;
+      const shopRes = await exportShopifyZip(
+        form,
+        modules,
+        opts,
+        undefined as never,
+        (name, bytes) => {
+          shopZip = { name, bytes };
+        },
+      );
+      expect(shopRes.ok).toBe(true);
+      if (shopRes.ok) expect(shopRes.assetCount).toBeGreaterThan(0);
+      expect(shopZip).not.toBeNull();
+      const shopEntries = unzipStored((shopZip as { bytes: Uint8Array }).bytes);
+      const assetData = [...shopEntries.entries()]
+        .filter(([p]) => p.startsWith("assets/"))
+        .map(([, d]) => d);
+      expect(assetData.length).toBeGreaterThan(0);
+      for (const data of assetData) {
+        expect([...data]).toEqual([...mediaBytes]);
+      }
+      // The channel fallback never engaged: no media URL was ever
+      // fetched directly by the browser.
+      expect(directMediaFetches).toBe(0);
+    } finally {
+      globalThis.fetch = originalFetch;
     }
   });
 });
