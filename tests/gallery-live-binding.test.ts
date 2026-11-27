@@ -120,12 +120,24 @@ describe("2 — the canvas + generated HTML render the schema values", () => {
     renderToStaticMarkup(
       createElement(Preview, { form, modules: baseModules, opts, full: true }),
     );
-  test("default: dots pagination + arrow nav buttons in the canvas", () => {
+  test("default: dots pagination, NO nav arrows in the canvas (user gallery standard; Stepprs' own arrows are hidden at every breakpoint)", () => {
     const html = canvas(baseForm);
     expect(html).toContain("data-gallery-dots");
+    expect(html).not.toContain("data-gallery-next");
+    expect(html).not.toContain("data-gallery-prev");
+    expect(html).toContain('data-icon-style="none"');
+    expect(html).not.toContain("data-gallery-counter");
+    // The standalone HTML follows the same default (assert on the
+    // button markup — the gallery script legitimately mentions
+    // the [data-gallery-prev] selector when wiring clicks).
+    const doc = buildPreviewHtml(baseForm, baseModules, opts);
+    expect(doc).not.toContain('class="cspg-nav prev"');
+    expect(doc).toContain("data-gallery-dot=");
+  });
+  test("Icons = arrow (stored) brings the nav buttons back", () => {
+    const html = canvas(withGallery({ icons_style: "arrow" }));
     expect(html).toContain("data-gallery-next");
     expect(html).toContain('data-icon-style="arrow"');
-    expect(html).not.toContain("data-gallery-counter");
   });
   test("Desktop pagination = counter swaps dots for a counter in the canvas", () => {
     const html = canvas(withGallery({ slideshow_controls_style: "counter" }));

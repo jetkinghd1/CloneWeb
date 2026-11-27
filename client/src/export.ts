@@ -461,8 +461,8 @@ function galleryCarouselHtml(form: CloneForm, opts: ExportOptions): string {
 </style>
 <div class="cspg" data-gallery data-gallery-mode="carousel" data-icon-style="${esc(iconsStyle)}">
 <div class="cspg-view"><div class="cspg-track" data-gallery-track>${slides}</div></div>
-<button type="button" class="cspg-nav prev" data-gallery-prev data-icon-style="${esc(iconsStyle)}" aria-label="Previous slide">${gPrev}</button>
-<button type="button" class="cspg-nav next" data-gallery-next data-icon-style="${esc(iconsStyle)}" aria-label="Next slide">${gNext}</button>
+${iconsStyle === "none" ? "" : `<button type="button" class="cspg-nav prev" data-gallery-prev data-icon-style="${esc(iconsStyle)}" aria-label="Previous slide">${gPrev}</button>
+<button type="button" class="cspg-nav next" data-gallery-next data-icon-style="${esc(iconsStyle)}" aria-label="Next slide">${gNext}</button>`}
 ${dots}${counter}
 </div>${thumbs}
 <script>

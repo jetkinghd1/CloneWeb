@@ -1851,6 +1851,16 @@ const GALLERY_CLONE_DEFAULTS: SchemaValues = {
   media_presentation: "carousel",
   slideshow_controls_style: "dots",
   slideshow_mobile_controls_style: "dots",
+  // No prev/next arrows overlaid on the image: the user's
+  // standing gallery standard (2026-11-25) and the reference
+  // pages' own rendering (Stepprs' main-gallery arrows carry
+  // desktop-hidden + mobile-hidden — present in markup, never
+  // shown). The theme schema's own default is "arrow", which is
+  // why this must live in the clone defaults: without it every
+  // fresh clone showed visible arrows the source never shows
+  // (proof pack draft 64, 2026-11-28). The user can still pick
+  // Arrows/Chevrons in the Inspector — a stored value wins.
+  icons_style: "none",
 };
 
 /** The gallery's effective Media Slider values. The legacy form

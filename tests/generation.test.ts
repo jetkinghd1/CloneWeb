@@ -286,13 +286,24 @@ describe("gallery contract — schema-driven Media Slider (2026-11-27 global cle
     expect(preview).toContain(".cspg-dots{position:absolute");
     expect(preview).toMatch(/\.cspg-dot\{[^}]*border-radius:50%/);
   });
-  test("12 dots for the 12 gallery images at the dots default, and the Icons setting renders real nav buttons", () => {
+  test("12 dots for the 12 gallery images at the dots default, NO nav arrows; the Icons setting renders real nav buttons", () => {
     expect(preview.match(/data-gallery-dot=/g)?.length).toBe(12);
-    // The hardcoded dots-only override is gone: the schema's Icons
-    // setting renders prev/next buttons carrying its style.
-    expect(preview).toContain("data-gallery-prev");
-    expect(preview).toContain("data-gallery-next");
-    expect(preview).toContain('data-icon-style="arrow"');
+    // Clone default (2026-11-28): icons_style resolves to "none"
+    // from GALLERY_CLONE_DEFAULTS — the user's standing gallery
+    // standard, and Stepprs' own main-gallery arrows are hidden
+    // at every breakpoint (desktop-hidden + mobile-hidden in the
+    // source markup). No hardcoded override: the schema's Icons
+    // setting still drives rendering — a stored value brings the
+    // prev/next buttons back, carrying its style.
+    expect(preview).not.toContain('class="cspg-nav prev"');
+    expect(preview).toContain('data-icon-style="none"');
+    const withArrows = buildPreviewHtml(
+      { ...form, schemaValues: { ...form.schemaValues, gallery: { icons_style: "arrow" } } },
+      modules,
+      opts,
+    );
+    expect(withArrows).toContain('class="cspg-nav prev"');
+    expect(withArrows).toContain('data-icon-style="arrow"');
   });
 });
 

@@ -659,8 +659,8 @@ function GalleryCarousel({
               </div>
             ))}
           </div>
-          {navBtn("prev")}
-          {navBtn("next")}
+          {iconsStyle !== "none" && navBtn("prev")}
+          {iconsStyle !== "none" && navBtn("next")}
           {paginationStyle === "dots" && (
             <div
               data-gallery-dots

@@ -615,6 +615,7 @@ export const PRODUCT_MEDIA_GALLERY_SCHEMA = defineSchema(
     {
       type: "select", id: "icons_style", label: "t:settings.icons", default: "arrow",
       options: [
+        { value: "none", label: "t:options.none" },
         { value: "arrow", label: "t:options.arrows" },
         { value: "chevron", label: "t:options.chevrons" },
         { value: "arrows_large", label: "t:options.large_arrows" },
