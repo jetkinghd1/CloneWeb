@@ -15,6 +15,7 @@
 
 import {
   blockHidden,
+  countdownModelFromForm,
   detailsBlockOrder,
   detailsBlockPresent,
   galleryValues,
@@ -44,15 +45,18 @@ import {
   type SchemaValues,
 } from "./schema-library";
 import {
+  countdownTier3Html,
   detailsBlockHtml,
   esc,
   generatedCodeForNode,
+  genericBlocksHtml,
   sectionHtml,
   type ExportOptions,
 } from "./export";
 import { slotIconHtml } from "./icons";
 import { bundleCustomLiquid } from "./modules/bundle/exporter";
 import { bundleDataFromForm } from "./modules/bundle/schema";
+import { countdownCustomLiquid } from "./modules/countdown/exporter";
 
 // ---------------------------------------------------------------------
 // Handles, section types, asset collection
@@ -908,7 +912,45 @@ export function buildShopifyProject(
     else if (mod.id === "gallery") push(gallerySection(form, opts));
     else if (mod.id === "faq") push(faqSection(form, opts));
     else if (mod.id === "features") push(featuresSection(form, opts));
-    else {
+    else if (
+      mod.id === "countdown" &&
+      ((form.countdownRenderTier ?? 0) === 1 ||
+        (form.countdownRenderTier ?? 0) === 3)
+    ) {
+      // Universal Countdown Cloning: ONE custom-liquid block at
+      // the countdown module's own position in the template,
+      // carrying the countdown module's fragment — Tier 1 the real
+      // ticking timer (CSS 100% scoped under its concrete scope
+      // id, the concrete form of #countdown-{{ block.id }}), Tier 3
+      // the diagnostic placeholder. Tier 0 keeps the legacy path.
+      const cdTier = form.countdownRenderTier ?? 0;
+      const fragment =
+        cdTier === 1
+          ? countdownCustomLiquid(countdownModelFromForm(form), {
+              scopeId: `countdown-${sectionKeyFor("countdown")}`,
+            })
+          : countdownTier3Html(form);
+      push({
+        key: sectionKeyFor(mod.id),
+        type: "clone-custom-liquid",
+        moduleId: mod.id,
+        liquid: CUSTOM_LIQUID_SECTION_LIQUID,
+        settings: { custom_liquid: toAssetRefs(fragment) },
+      });
+    } else if (mod.id === "generic_block") {
+      // Wave 0 generic capture: a custom-liquid section carrying
+      // the scoped, purified HTML of every preserved region.
+      const html = genericBlocksHtml(form);
+      if (html.trim()) {
+        push({
+          key: sectionKeyFor(mod.id),
+          type: "clone-custom-liquid",
+          moduleId: mod.id,
+          liquid: CUSTOM_LIQUID_SECTION_LIQUID,
+          settings: { custom_liquid: toAssetRefs(html) },
+        });
+      }
+    } else {
       const gen = genericSection(form, opts, mod.id);
       if (gen) push(gen);
       else {

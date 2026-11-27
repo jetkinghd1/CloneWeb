@@ -14,6 +14,21 @@ import type {
   BundlePreset,
   BundleTextStyle,
 } from "./modules/bundle/schema";
+import {
+  DEFAULT_COUNTDOWN_TOKENS,
+  defaultCountdownUnits,
+  type CountdownConfidence,
+  type CountdownDetectionSource,
+  type CountdownEndMode,
+  type CountdownEndSource,
+  type CountdownExpiryAction,
+  type CountdownGateStatus,
+  type CountdownLayout,
+  type CountdownModel,
+  type CountdownPlacement,
+  type CountdownTokenSource,
+  type CountdownUnitKind,
+} from "./modules/countdown/schema";
 
 export type Draft = ApiResponse<typeof api, "analyzeUrl">["draft"];
 
@@ -40,6 +55,27 @@ export interface BundleTierForm {
   // carry neither and count as scraped.
   inferredPrice?: boolean;
   priceConfirmed?: boolean;
+}
+
+/** One countdown unit on the form (CountdownModel.units projected
+ *  flat): the unit kind, its verbatim label and the source's static
+ *  digit string. A unit the user switches OFF in the Inspector is
+ *  removed from this list — the list IS the on/off state. */
+export interface CountdownUnitForm {
+  unit: string;
+  label: string;
+  initialValue: string;
+}
+
+/** One Tier 2 generic capture on the form: a significant source
+ *  region no library plugin claimed, kept as sanitized HTML (the
+ *  analyzer sanitizes at capture; renderers purify again). */
+export interface GenericBlockForm {
+  id: string;
+  placement: string;
+  label: string;
+  html: string;
+  provenance: string;
 }
 
 export interface MediaImage {
@@ -141,6 +177,7 @@ const MODULE_STYLE_DEFAULTS: Record<string, ModuleStyle> = {
   testimonials: { titlePxDesktop: 30, titlePxMobile: 26, mediaSide: "stack", align: "center", bg: "", padTop: 16, padBottom: 16 },
   upsell: { titlePxDesktop: 24, titlePxMobile: 20, mediaSide: "left", align: "left", bg: "", padTop: 16, padBottom: 16 },
   countdown: { titlePxDesktop: 0, titlePxMobile: 0, mediaSide: "stack", align: "center", bg: "", padTop: 16, padBottom: 16 },
+  generic_block: { titlePxDesktop: 0, titlePxMobile: 0, mediaSide: "stack", align: "left", bg: "", padTop: 16, padBottom: 16 },
   ugc: { titlePxDesktop: 42, titlePxMobile: 32, mediaSide: "stack", align: "left", bg: "", padTop: 16, padBottom: 16, ...H0_SPEC },
   sticky_bar: { titlePxDesktop: 0, titlePxMobile: 0, mediaSide: "stack", align: "left", bg: "", padTop: 8, padBottom: 8 },
   footer: { titlePxDesktop: 20, titlePxMobile: 18, mediaSide: "stack", align: "left", bg: "", padTop: 16, padBottom: 16 },
@@ -449,6 +486,52 @@ export interface CloneForm {
     price?: Partial<BundleTextStyle>;
     badge?: Partial<BundleTextStyle>;
   };
+  // Universal Countdown Cloning fields (client/src/modules/countdown),
+  // flat on the form exactly like the bundle* fields: the detection
+  // pipeline's model projected through formFieldsFromCountdownModel,
+  // read back through countdownModelFromForm. Optional: clones saved
+  // before the wiring round carry none and keep the LEGACY countdown
+  // rendering (countdownRenderTier 0 / unset).
+  countdownRenderTier?: number;
+  countdownPlacement?: string;
+  countdownLayout?: string;
+  countdownHeading?: string;
+  countdownSubtext?: string;
+  countdownUnits?: CountdownUnitForm[];
+  countdownSeparator?: string;
+  countdownEndMode?: string;
+  countdownEndIso?: string;
+  countdownDurationSec?: number;
+  countdownDailyCutoff?: string;
+  countdownExpiryAction?: string;
+  countdownExpiryMessage?: string;
+  countdownEndSource?: string;
+  countdownEndConfidence?: string;
+  countdownEndConfirmed?: boolean;
+  countdownBoxBg?: string;
+  countdownDigitColor?: string;
+  countdownLabelColor?: string;
+  countdownHeadingColor?: string;
+  countdownBorderColor?: string;
+  countdownRadius?: number;
+  countdownTokenSource?: string;
+  countdownDetectionSource?: string;
+  countdownDetectionConfidence?: number;
+  countdownGateStatus?: string;
+  countdownDiagReason?: string;
+  countdownWarnings?: string[];
+  // Wave 0 coverage / hydration / generic-capture results carried
+  // from the analysis draft (all optional, same rule as above).
+  // coverageJson is the Library Coverage payload as a JSON string:
+  // {score{total,tier1,tier2,tier3,hydration,ignored,nativePct},
+  // assignments, unknownCandidates} — parse via coverageFromForm.
+  coverageJson?: string;
+  hydrationRequired?: boolean;
+  hydrationReason?: string;
+  suspectedScripts?: string[];
+  // Tier 2 generic captures: significant source regions no library
+  // plugin claimed, preserved as sanitized scoped HTML.
+  genericBlocks?: GenericBlockForm[];
   guaranteeDays: string;
   shippingNote: string;
   // Feature tiles are an ICON + TEXT construct (like the buy box's
@@ -961,7 +1044,12 @@ export const MODULES: { id: ModuleId; label: string; hint: string }[] = [
   { id: "promo_banner", label: "Banner khuyến mãi đầu trang", hint: "Ảnh banner ngang (giveaway) phía trên khung mua" },
   { id: "testimonials", label: "Carousel trích dẫn ngắn", hint: "Trích dẫn khách hàng dạng carousel, 1 thẻ/lượt, có chấm" },
   { id: "upsell", label: "Thẻ bán chéo trong khung mua", hint: "Thẻ sản phẩm liên quan: ảnh trái + chữ phải + nút" },
-  { id: "countdown", label: "Dải đếm ngược & cam kết", hint: "Đồng hồ đếm ngược (phần app) + dòng cam kết nguyên văn" },
+  { id: "countdown", label: "Dải đếm ngược & cam kết", hint: "Đồng hồ đếm ngược clone thật (Universal Countdown Cloning) + dòng cam kết nguyên văn" },
+  // Wave 0 generic capture: "generic_block" joins the server's
+  // MODULE_IDS / detectedSections enum with the countdown wiring
+  // round; the cast keeps this list compiling against drafts saved
+  // before that enum lands (the id is a real member once it does).
+  { id: "generic_block" as ModuleId, label: "Generic block (chưa nhận diện)", hint: "Vùng trang chưa có plugin nhận diện — giữ lại nguyên khối HTML đã sanitize (Tier 2)" },
   { id: "intro", label: "Giới thiệu mở đầu", hint: "Tagline lớn + khung video" },
   { id: "difference", label: "Khác biệt Before / After", hint: "Slider kéo so sánh 2 ảnh (kiểu Shopify)" },
   { id: "features", label: "Tính năng nổi bật", hint: "Lưới các tính năng chính" },
@@ -1055,7 +1143,8 @@ export const SHOPIFY_MAP: ShopifyConstruct[] = [
   { module: "Cam kết & giao hàng", construct: "Icons with text (blocks)", settings: "Mỗi khối: icon + tiêu đề + text", behaviour: "Hàng thẻ cam kết", appPart: "—" },
   { module: "Câu hỏi thường gặp", construct: "Collapsible tabs / disclosure rows", settings: "Mỗi hàng: icon, câu hỏi, câu trả lời", behaviour: "Bấm để mở/đóng từng hàng (accordion)", appPart: "—" },
   { module: "Kêu gọi mua cuối trang", construct: "Banner (section)", settings: "Tiêu đề, text, nút mua", behaviour: "Khối chốt trang căn giữa", appPart: "Ô đăng ký email (newsletter) thuộc footer của theme, không nằm trong template sản phẩm" },
-  { module: "Dải đếm ngược & cam kết", construct: "Custom liquid / app block (timer) + urgency text", settings: "Dòng cam kết nguyên văn của trang (ví dụ NOT SOLD ON AMAZON/EBAY)", behaviour: "Dải tối hiện dòng cam kết; đồng hồ đếm ngược là block của app timer", appPart: "APP — đồng hồ đếm ngược do app timer (GoodTimer…) đảm nhiệm, bản clone chỉ giữ vị trí + dòng chữ" },
+  { module: "Dải đếm ngược & cam kết", construct: "Custom Liquid block (Universal Countdown Cloning — client/src/modules/countdown)", settings: "Vị trí, layout (boxed/inline/pill), heading, subtext, từng unit + nhãn, hành vi kết thúc (cố định / evergreen / reset hằng ngày) và token CSS thật của timer gốc", behaviour: "Clone đồng hồ đếm ngược THẬT: tự tick trên canvas/preview/export, evergreen lưu deadline theo từng khách (localStorage), chạy hành động khi hết giờ (ẩn / về 0 / hiện thông báo / chạy lại)", appPart: "Xuất Shopify thành 1 block custom-liquid độc lập, CSS khóa 100% dưới #countdown-{{ block.id }}; Tier 3 (app mount / JS-only / fetch bị chặn) xuất thẻ chẩn đoán thay vì đồng hồ giả" },
+  { module: "Generic block (chưa nhận diện)", construct: "Custom Liquid block (Tier 2 generic capture — Wave 0 coverage)", settings: "Nhãn khối + HTML đã sanitize của vùng trang gốc, CSS scoped theo khối", behaviour: "Render tĩnh nguyên khối đã giữ lại; không có tương tác riêng", appPart: "Cổng phủ thư viện gắn cờ flag_unrecognized_component — ứng viên để thư viện học thêm construct mới" },
   { module: "Thư viện UGC", construct: "Video carousel (section)", settings: "Tiêu đề nguyên văn (kèm đoạn highlight) + các video của khách (poster + nút play)", behaviour: "1 thẻ lớn gần trọn bề ngang, thẻ kề lộ mép hai bên, mũi tên ‹ › ở hai mép, chấm dưới thẻ; kéo/vuốt chuyển thẻ; bấm nút play mới phát video ngay trong thẻ, không tự chạy", appPart: "—" },
   { module: "Reviews đầy đủ", construct: "Review app block (Judge.me / Loox…)", settings: "—", behaviour: "KHÔNG clone: mục Customer Reviews thuộc app review của Shopify, bản clone bỏ hẳn section này", appPart: "APP — toàn bộ mục review do app reviews đảm nhiệm trên store thật" },
   { module: "Banner khuyến mãi đầu trang", construct: "Image banner (section)", settings: "Ảnh banner ngang + alt", behaviour: "Ảnh tĩnh toàn bề ngang phía trên khung mua", appPart: "—" },
@@ -1180,6 +1269,366 @@ export function sizeChartFor(form: CloneForm): {
     image,
     notes: (form.sizeChartNotes ?? []).map((n) => n.trim()).filter(Boolean),
   };
+}
+
+// ---------------------------------------------------------------------
+// Universal Countdown Cloning — form wiring (mirrors the bundle
+// wiring in client/src/modules/bundle/schema.ts): the detection
+// pipeline's CountdownModel persists on the form as flat
+// countdown* fields, and these two projections are the ONLY
+// model <-> form mappings — the analyzer writes the draft through
+// the same field names and the editor's Paste Rendered HTML
+// recovery patches the form through formFieldsFromCountdownModel.
+// ---------------------------------------------------------------------
+
+/** The full flat countdown field set (the LOCKED draft contract),
+ *  in its required form: what formFieldsFromCountdownModel returns
+ *  and what a fresh analysis's draft carries. */
+export interface CountdownFormFields {
+  countdownRenderTier: number;
+  countdownPlacement: string;
+  countdownLayout: string;
+  countdownHeading: string;
+  countdownSubtext: string;
+  countdownUnits: CountdownUnitForm[];
+  countdownSeparator: string;
+  countdownEndMode: string;
+  countdownEndIso: string;
+  countdownDurationSec: number;
+  countdownDailyCutoff: string;
+  countdownExpiryAction: string;
+  countdownExpiryMessage: string;
+  countdownEndSource: string;
+  countdownEndConfidence: string;
+  countdownEndConfirmed: boolean;
+  countdownBoxBg: string;
+  countdownDigitColor: string;
+  countdownLabelColor: string;
+  countdownHeadingColor: string;
+  countdownBorderColor: string;
+  countdownRadius: number;
+  countdownTokenSource: string;
+  countdownDetectionSource: string;
+  countdownDetectionConfidence: number;
+  countdownGateStatus: string;
+  countdownDiagReason: string;
+  countdownWarnings: string[];
+}
+
+const CD_UNIT_ORDER: CountdownUnitKind[] = [
+  "days",
+  "hours",
+  "minutes",
+  "seconds",
+];
+const CD_PLACEMENTS: CountdownPlacement[] = [
+  "buy_box",
+  "announcement_bar",
+  "section_banner",
+  "cart_drawer",
+];
+const CD_LAYOUTS: CountdownLayout[] = [
+  "boxed_digits",
+  "inline_colon",
+  "minimal_pill",
+];
+const CD_END_MODES: CountdownEndMode[] = [
+  "fixed_datetime",
+  "evergreen_duration",
+  "daily_reset",
+  "unknown",
+];
+const CD_END_SOURCES: CountdownEndSource[] = [
+  "data_attr",
+  "inline_script_ast",
+  "embedded_json",
+  "static_digits_inferred",
+  "fallback_default",
+];
+const CD_CONFIDENCES: CountdownConfidence[] = ["high", "medium", "low"];
+const CD_EXPIRY_ACTIONS: CountdownExpiryAction[] = [
+  "hide",
+  "show_zero",
+  "show_message",
+  "restart",
+];
+const CD_TOKEN_SOURCES: CountdownTokenSource[] = [
+  "inline_css",
+  "stylesheet_css",
+  "atc_button_fallback",
+  "neutral",
+];
+const CD_DETECTION_SOURCES: CountdownDetectionSource[] = [
+  "dom_scoring",
+  "embedded_json",
+  "app_mount_only",
+  "script_footprint_only",
+  "none",
+];
+const CD_GATE_STATUSES: CountdownGateStatus[] = [
+  "pass",
+  "flag_uncertain",
+  "flag_ambiguous",
+  "flag_requires_review",
+];
+
+function pickEnum<T extends string>(
+  value: string | undefined,
+  allowed: readonly T[],
+  fallback: T,
+): T {
+  return allowed.includes(value as T) ? (value as T) : fallback;
+}
+
+/** The default / empty countdown form state: tier 0 (LEGACY — no
+ *  cloned model, the module keeps its pre-wiring app-slot
+ *  rendering), neutral tokens, H/M/S units and an UNKNOWN end
+ *  behavior at low confidence from the fallback default — an empty
+ *  state never fabricates an end time silently. */
+export function countdownFormDefaults(): CountdownFormFields {
+  const t = DEFAULT_COUNTDOWN_TOKENS;
+  return {
+    countdownRenderTier: 0,
+    countdownPlacement: "buy_box",
+    countdownLayout: "boxed_digits",
+    countdownHeading: "",
+    countdownSubtext: "",
+    countdownUnits: defaultCountdownUnits().map((u) => ({
+      unit: u.unit,
+      label: u.label,
+      initialValue: u.initial_static_value,
+    })),
+    countdownSeparator: ":",
+    countdownEndMode: "unknown",
+    countdownEndIso: "",
+    countdownDurationSec: 0,
+    countdownDailyCutoff: "",
+    countdownExpiryAction: "show_zero",
+    countdownExpiryMessage: "",
+    countdownEndSource: "fallback_default",
+    countdownEndConfidence: "low",
+    countdownEndConfirmed: false,
+    countdownBoxBg: t.box_bg,
+    countdownDigitColor: t.digit_color,
+    countdownLabelColor: t.label_color,
+    countdownHeadingColor: t.heading_color,
+    countdownBorderColor: t.border_color,
+    countdownRadius: t.border_radius,
+    countdownTokenSource: t.token_source,
+    countdownDetectionSource: "none",
+    countdownDetectionConfidence: 0,
+    countdownGateStatus: "pass",
+    countdownDiagReason: "",
+    countdownWarnings: [],
+  };
+}
+
+/** Normalize the editable form into the render-ready CountdownModel
+ *  (the countdown mirror of bundleDataFromForm). Units keep the
+ *  model's strictly descending order; unknown unit kinds drop. The
+ *  container background has no flat form field of its own — it is
+ *  the countdown module's section background (moduleStyles), with
+ *  the neutral token default behind it. */
+export function countdownModelFromForm(form: CloneForm): CountdownModel {
+  const t = DEFAULT_COUNTDOWN_TOKENS;
+  const units = (form.countdownUnits ?? [])
+    .filter((u) => CD_UNIT_ORDER.includes(u.unit as CountdownUnitKind))
+    .map((u) => ({
+      unit: u.unit as CountdownUnitKind,
+      label: u.label,
+      initial_static_value: u.initialValue || "00",
+    }))
+    .sort(
+      (a, b) => CD_UNIT_ORDER.indexOf(a.unit) - CD_UNIT_ORDER.indexOf(b.unit),
+    );
+  const tier = form.countdownRenderTier ?? 0;
+  const warnings = [...(form.countdownWarnings ?? [])];
+  return {
+    placement: pickEnum(form.countdownPlacement, CD_PLACEMENTS, "buy_box"),
+    layout: pickEnum(form.countdownLayout, CD_LAYOUTS, "boxed_digits"),
+    heading_text: (form.countdownHeading ?? "").trim() || undefined,
+    subtext: (form.countdownSubtext ?? "").trim() || undefined,
+    units: units.length > 0 ? units : defaultCountdownUnits(),
+    separator: form.countdownSeparator ?? ":",
+    end_behavior: {
+      mode: pickEnum(form.countdownEndMode, CD_END_MODES, "unknown"),
+      fixed_end_iso: (form.countdownEndIso ?? "").trim() || undefined,
+      evergreen_seconds:
+        (form.countdownDurationSec ?? 0) > 0
+          ? form.countdownDurationSec
+          : undefined,
+      daily_cutoff_hhmm: (form.countdownDailyCutoff ?? "").trim() || undefined,
+      expiry_action: pickEnum(
+        form.countdownExpiryAction,
+        CD_EXPIRY_ACTIONS,
+        "show_zero",
+      ),
+      expiry_message: (form.countdownExpiryMessage ?? "").trim() || undefined,
+      source: pickEnum(
+        form.countdownEndSource,
+        CD_END_SOURCES,
+        "fallback_default",
+      ),
+      confidence: pickEnum(form.countdownEndConfidence, CD_CONFIDENCES, "low"),
+      user_confirmed: form.countdownEndConfirmed === true,
+    },
+    tokens: {
+      container_bg:
+        (form.moduleStyles?.["countdown"]?.bg ?? "").trim() || t.container_bg,
+      box_bg: (form.countdownBoxBg ?? "").trim() || t.box_bg,
+      digit_color: (form.countdownDigitColor ?? "").trim() || t.digit_color,
+      label_color: (form.countdownLabelColor ?? "").trim() || t.label_color,
+      heading_color:
+        (form.countdownHeadingColor ?? "").trim() || t.heading_color,
+      border_color: (form.countdownBorderColor ?? "").trim() || t.border_color,
+      border_radius:
+        typeof form.countdownRadius === "number" && form.countdownRadius >= 0
+          ? form.countdownRadius
+          : t.border_radius,
+      token_source: pickEnum(
+        form.countdownTokenSource,
+        CD_TOKEN_SOURCES,
+        "neutral",
+      ),
+    },
+    diagnostics: {
+      tier: tier === 3 ? "tier3_hydration_stub" : "tier1_preset",
+      fetch_status:
+        (form.countdownDiagReason ?? "") === "fetch_blocked" ||
+        warnings.includes("fetch_blocked")
+          ? "blocked"
+          : "ok",
+      detection_source: pickEnum(
+        form.countdownDetectionSource,
+        CD_DETECTION_SOURCES,
+        "none",
+      ),
+      confidence: form.countdownDetectionConfidence ?? 0,
+      gate_status: pickEnum(form.countdownGateStatus, CD_GATE_STATUSES, "pass"),
+      warnings,
+    },
+  };
+}
+
+/** Project a CountdownModel back onto the flat form fields — the
+ *  editor applies it with a single onPatch (Paste Rendered HTML
+ *  recovery), so a paste upgrades the countdown and its gate flags
+ *  together and touches nothing else on the form. */
+export function formFieldsFromCountdownModel(
+  model: CountdownModel,
+): CountdownFormFields {
+  const eb = model.end_behavior;
+  const t = model.tokens;
+  const d = model.diagnostics;
+  return {
+    countdownRenderTier: d.tier === "tier3_hydration_stub" ? 3 : 1,
+    countdownPlacement: model.placement,
+    countdownLayout: model.layout,
+    countdownHeading: model.heading_text ?? "",
+    countdownSubtext: model.subtext ?? "",
+    countdownUnits: model.units.map((u) => ({
+      unit: u.unit,
+      label: u.label,
+      initialValue: u.initial_static_value,
+    })),
+    countdownSeparator: model.separator,
+    countdownEndMode: eb.mode,
+    countdownEndIso: eb.fixed_end_iso ?? "",
+    countdownDurationSec: eb.evergreen_seconds ?? 0,
+    countdownDailyCutoff: eb.daily_cutoff_hhmm ?? "",
+    countdownExpiryAction: eb.expiry_action,
+    countdownExpiryMessage: eb.expiry_message ?? "",
+    countdownEndSource: eb.source,
+    countdownEndConfidence: eb.confidence,
+    countdownEndConfirmed: eb.user_confirmed === true,
+    countdownBoxBg: t.box_bg,
+    countdownDigitColor: t.digit_color,
+    countdownLabelColor: t.label_color,
+    countdownHeadingColor: t.heading_color,
+    countdownBorderColor: t.border_color,
+    countdownRadius: t.border_radius,
+    countdownTokenSource: t.token_source,
+    countdownDetectionSource: d.detection_source,
+    countdownDetectionConfidence: d.confidence,
+    countdownGateStatus: d.gate_status,
+    countdownDiagReason:
+      d.fetch_status === "blocked"
+        ? "fetch_blocked"
+        : d.tier === "tier3_hydration_stub"
+          ? "countdown_not_cloneable"
+          : "",
+    countdownWarnings: [...d.warnings],
+  };
+}
+
+/** True when the form's countdown end behavior is an unconfirmed
+ *  estimate (inferred / default source, or low confidence) — the
+ *  Inspector's "End time estimated — verify" banner condition,
+ *  mirroring countdownIsUncertain's end-behavior half. */
+export function countdownEndUncertain(form: CloneForm): boolean {
+  if (form.countdownEndConfirmed === true) return false;
+  return (
+    form.countdownEndConfidence === "low" ||
+    form.countdownEndSource === "static_digits_inferred" ||
+    form.countdownEndSource === "fallback_default"
+  );
+}
+
+// ---------------------------------------------------------------------
+// Wave 0 — Library Coverage + generic captures
+// ---------------------------------------------------------------------
+
+export interface CoverageScore {
+  total: number;
+  tier1: number;
+  tier2: number;
+  tier3: number;
+  hydration: number;
+  ignored: number;
+  nativePct: number;
+}
+
+export interface CoverageData {
+  score: CoverageScore;
+  assignments: unknown[];
+  unknownCandidates: unknown[];
+}
+
+/** Parse the form's coverageJson (the Library Coverage payload the
+ *  analyzer stored as a JSON string). Null when absent or malformed
+ *  — the editor then shows no coverage line at all. */
+export function coverageFromForm(form: CloneForm): CoverageData | null {
+  const raw = (form.coverageJson ?? "").trim();
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<CoverageData>;
+    const s = parsed.score;
+    if (!s || typeof s !== "object") return null;
+    const num = (v: unknown) =>
+      typeof v === "number" && Number.isFinite(v) ? v : 0;
+    return {
+      score: {
+        total: num(s.total),
+        tier1: num(s.tier1),
+        tier2: num(s.tier2),
+        tier3: num(s.tier3),
+        hydration: num(s.hydration),
+        ignored: num(s.ignored),
+        nativePct: num(s.nativePct),
+      },
+      assignments: Array.isArray(parsed.assignments) ? parsed.assignments : [],
+      unknownCandidates: Array.isArray(parsed.unknownCandidates)
+        ? parsed.unknownCandidates
+        : [],
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** The form's Tier 2 generic captures with non-empty HTML. */
+export function genericBlocksFor(form: CloneForm): GenericBlockForm[] {
+  return (form.genericBlocks ?? []).filter((g) => (g.html ?? "").trim());
 }
 
 // The Product Details column's blocks, in the sample's own order.
@@ -1596,6 +2045,7 @@ const MODULE_LABEL_EN_TREE: Record<string, string> = {
   testimonials: "Testimonials",
   upsell: "Cross-Sell Card",
   countdown: "Countdown & Urgency",
+  generic_block: "Generic Block",
   intro: "Intro",
   difference: "Before / After",
   features: "Key Features",
@@ -1757,6 +2207,17 @@ export function buildEditorTree(
       continue;
     }
     const contentChildren: EditorTreeNode[] = [];
+    if (id === "generic_block") {
+      (form.genericBlocks ?? []).forEach((g, i) => {
+        contentChildren.push({
+          id: `generic_block:item-${i}`,
+          label: g.label?.trim() || "Generic block (chưa nhận diện)",
+          kind: "block",
+          moduleId: "generic_block",
+          blockId: `generic_block:item-${i}`,
+        });
+      });
+    }
     if (id === "faq") {
       form.faqs.forEach((f, i) => {
         if (!f.q.trim()) return;
@@ -1964,6 +2425,7 @@ export function defaultLayoutHints(): LayoutHint[] {
     { section: "testimonials", layout: "carousel", columns: 1, headingPx: 28 },
     { section: "upsell", layout: "single", columns: 1, headingPx: 20 },
     { section: "countdown", layout: "list", columns: 1, headingPx: 0 },
+    { section: "generic_block", layout: "list", columns: 1, headingPx: 0 },
     { section: "ugc", layout: "carousel", columns: 4, headingPx: 32 },
     { section: "sticky_bar", layout: "single", columns: 1, headingPx: 0 },
     { section: "footer", layout: "grid", columns: 3, headingPx: 20 },
@@ -2136,6 +2598,12 @@ export function blankForm(): CloneForm {
     sizes: [],
     benefits: [benefitItem()],
     bundleTiers: [{ qty: "1", label: "", discountPct: "0" }],
+    ...countdownFormDefaults(),
+    coverageJson: "",
+    hydrationRequired: false,
+    hydrationReason: "",
+    suspectedScripts: [],
+    genericBlocks: [],
     guaranteeDays: "30",
     shippingNote: "",
     features: [featureItem()],
@@ -2286,7 +2754,22 @@ export function insoleAirSample(): CloneForm {
 // Merge an extracted draft into the current form. Non-empty extracted values
 // win; fields the page said nothing about keep what the user already had, so
 // a partial page never wipes their bundle tiers or guarantee by accident.
+/** The Wave 0 + countdown fields the parallel server wiring adds
+ *  to formDraftSchema with defaults (the LOCKED contract). Read
+ *  through this intersection so the client compiles against the
+ *  contract even before the server fields land in the Draft type;
+ *  once they do, the same reads resolve to the schema's own fields. */
+type DraftWave0 = Draft &
+  Partial<CountdownFormFields> & {
+    coverageJson?: string;
+    hydrationRequired?: boolean;
+    hydrationReason?: string;
+    suspectedScripts?: string[];
+    genericBlocks?: GenericBlockForm[];
+  };
+
 export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneForm {
+  const wd = draft as DraftWave0;
   const keep = <T,>(next: T, current: T, isEmpty: (v: T) => boolean): T =>
     isEmpty(next) ? current : next;
   const emptyStr = (s: string) => s.trim() === "";
@@ -2510,6 +2993,49 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
     bundleAppSignature: draft.bundleAppSignature ?? form.bundleAppSignature,
     bundleHasInferredPrices:
       draft.bundleHasInferredPrices ?? form.bundleHasInferredPrices,
+    // Countdown + Wave 0 provenance: properties of THIS analysis,
+    // like the bundle detection fields above — the fresh draft's
+    // values win when present; drafts saved before the wiring
+    // carry none and keep the form's.
+    countdownRenderTier: wd.countdownRenderTier ?? form.countdownRenderTier,
+    countdownPlacement: wd.countdownPlacement ?? form.countdownPlacement,
+    countdownLayout: wd.countdownLayout ?? form.countdownLayout,
+    countdownHeading: wd.countdownHeading ?? form.countdownHeading,
+    countdownSubtext: wd.countdownSubtext ?? form.countdownSubtext,
+    countdownUnits: wd.countdownUnits ?? form.countdownUnits,
+    countdownSeparator: wd.countdownSeparator ?? form.countdownSeparator,
+    countdownEndMode: wd.countdownEndMode ?? form.countdownEndMode,
+    countdownEndIso: wd.countdownEndIso ?? form.countdownEndIso,
+    countdownDurationSec: wd.countdownDurationSec ?? form.countdownDurationSec,
+    countdownDailyCutoff: wd.countdownDailyCutoff ?? form.countdownDailyCutoff,
+    countdownExpiryAction: wd.countdownExpiryAction ?? form.countdownExpiryAction,
+    countdownExpiryMessage:
+      wd.countdownExpiryMessage ?? form.countdownExpiryMessage,
+    countdownEndSource: wd.countdownEndSource ?? form.countdownEndSource,
+    countdownEndConfidence:
+      wd.countdownEndConfidence ?? form.countdownEndConfidence,
+    countdownEndConfirmed:
+      wd.countdownEndConfirmed ?? form.countdownEndConfirmed,
+    countdownBoxBg: wd.countdownBoxBg ?? form.countdownBoxBg,
+    countdownDigitColor: wd.countdownDigitColor ?? form.countdownDigitColor,
+    countdownLabelColor: wd.countdownLabelColor ?? form.countdownLabelColor,
+    countdownHeadingColor:
+      wd.countdownHeadingColor ?? form.countdownHeadingColor,
+    countdownBorderColor: wd.countdownBorderColor ?? form.countdownBorderColor,
+    countdownRadius: wd.countdownRadius ?? form.countdownRadius,
+    countdownTokenSource: wd.countdownTokenSource ?? form.countdownTokenSource,
+    countdownDetectionSource:
+      wd.countdownDetectionSource ?? form.countdownDetectionSource,
+    countdownDetectionConfidence:
+      wd.countdownDetectionConfidence ?? form.countdownDetectionConfidence,
+    countdownGateStatus: wd.countdownGateStatus ?? form.countdownGateStatus,
+    countdownDiagReason: wd.countdownDiagReason ?? form.countdownDiagReason,
+    countdownWarnings: wd.countdownWarnings ?? form.countdownWarnings,
+    coverageJson: wd.coverageJson ?? form.coverageJson,
+    hydrationRequired: wd.hydrationRequired ?? form.hydrationRequired ?? false,
+    hydrationReason: wd.hydrationReason ?? form.hydrationReason,
+    suspectedScripts: wd.suspectedScripts ?? form.suspectedScripts,
+    genericBlocks: wd.genericBlocks ?? form.genericBlocks,
     // Typography is a user styling choice, not an analysis fact:
     // the form's own values win; a draft only fills them when the
     // form carries none.

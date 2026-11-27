@@ -10,10 +10,12 @@ beforeAfterImages,
 blockHidden,
 buyBoxBenefits,
 colorSwatchType,
+countdownModelFromForm,
 detailsBlockOrder,
 detailsBlockPresent,
 focusPosition,
 galleryImages,
+genericBlocksFor,
 headingHighlightFor,
 headingPxFor,
 headingRecordFor,
@@ -43,6 +45,8 @@ type ModuleState,
 import { slotIconHtml } from "./icons";
 import { bundleStandaloneHtml } from "./modules/bundle/exporter";
 import { bundleDataFromForm } from "./modules/bundle/schema";
+import { purifyBundleHtml } from "./modules/bundle/purify";
+import { countdownStandaloneHtml } from "./modules/countdown/exporter";
 
 // Inert comment stamped at the top of each generated section naming the
 // Shopify construct the module mirrors (section/block type), so the
@@ -62,6 +66,7 @@ const MODULE_LABEL: Record<string, string> = {
   testimonials: "Carousel trích dẫn ngắn",
   upsell: "Thẻ bán chéo trong khung mua",
   countdown: "Dải đếm ngược & cam kết",
+  generic_block: "Generic block (chưa nhận diện)",
   intro: "Giới thiệu mở đầu",
   difference: "Khác biệt Before / After",
   features: "Tính năng nổi bật",
@@ -1049,6 +1054,36 @@ export function buyBoxColumnHtml(
   return html;
 }
 
+/** Countdown Tier 3 placeholder for the exports: a countdown was
+ *  detected but could not be cloned (app mount / JS-only / blocked
+ *  fetch), so the export carries a diagnostic placeholder naming
+ *  the detection source + warnings — never a fake timer. Mirrors
+ *  how the bundle's Tier 3 diagnostic surfaces instead of a widget. */
+export function countdownTier3Html(form: CloneForm): string {
+  const model = countdownModelFromForm(form);
+  const d = model.diagnostics;
+  const items = [
+    d.detection_source !== "none" ? `Detection: ${d.detection_source}` : "",
+    d.fetch_status === "blocked"
+      ? "The page fetch was blocked — this is not a no-countdown page."
+      : "",
+    ...d.warnings,
+  ].filter(Boolean);
+  return `<!-- Countdown detected but not cloned automatically (Tier 3): ${esc(d.detection_source)} --><div data-countdown-diagnostic="${esc(d.detection_source)}" style="border:2px dashed #d97706;background:#fffbeb;color:#78350f;border-radius:12px;padding:14px 16px;font-size:13.5px"><p style="margin:0 0 6px;font-weight:700;font-size:14.5px">Countdown detected — could not be cloned automatically</p>${items.length ? `<ul style="margin:0;padding-left:18px">${items.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}<p style="margin:8px 0 0">Recovery: fill the end behavior in by hand in Clone Studio Pro, or paste the timer's rendered HTML there and re-run detection.</p></div>`;
+}
+
+/** Wave 0 generic captures as scoped, purified HTML (the bundle
+ *  Tier 2 rule: capture-time sanitize + DOMPurify before export,
+ *  never raw). One scoped wrapper per captured region. */
+export function genericBlocksHtml(form: CloneForm): string {
+  return genericBlocksFor(form)
+    .map(
+      (g, i) =>
+        `<div class="csp-generic-scope" id="generic-${esc(g.id || `block-${i + 1}`)}" data-generic-block="${esc(g.id)}">${purifyBundleHtml(g.html)}</div>`,
+    )
+    .join("");
+}
+
 export function sectionHtml(
   id: string,
   form: CloneForm,
@@ -1122,12 +1157,34 @@ export function sectionHtml(
       return sectionWrap(form, "upsell", inner);
     }
     case "countdown": {
+      const cdTier = form.countdownRenderTier ?? 0;
+      if (cdTier === 1) {
+        // Universal Countdown Cloning Tier 1: the module's own
+        // self-contained fragment (scoped CSS + ticking script,
+        // fixed scope #countdown-clone on this surface).
+        const urgency = (form.urgencyText ?? "").trim();
+        const heading = (form.countdownHeading ?? "").trim();
+        return sectionWrap(
+          form,
+          "countdown",
+          `${countdownStandaloneHtml(countdownModelFromForm(form))}${urgency && urgency.toLowerCase() !== heading.toLowerCase() ? `<p style="margin:10px 0 0;text-align:center;font-weight:800;text-transform:uppercase;letter-spacing:.04em">${esc(urgency)}</p>` : ""}`,
+        );
+      }
+      if (cdTier === 3) {
+        return sectionWrap(form, "countdown", countdownTier3Html(form));
+      }
+      // Tier 0 / unset: LEGACY app-slot rendering, unchanged.
       if (!form.urgencyText?.trim() && !form.hasCountdown) return null;
       return sectionWrap(
         form,
         "countdown",
         `<div style="background:#111;color:#fff;border-radius:12px;padding:14px 16px;text-align:center">${form.hasCountdown ? `<!-- Countdown timer: app block (e.g. a timer app) sits here on the live store --><p style="margin:0 0 6px;color:#c9d1d9;font-size:12px;font-weight:600" data-countdown-slot>Countdown timer — app block</p>` : ""}${form.urgencyText?.trim() ? `<p style="margin:0;font-weight:800;text-transform:uppercase;letter-spacing:.04em">${esc(form.urgencyText.trim())}</p>` : ""}</div>`,
       );
+    }
+    case "generic_block": {
+      const html = genericBlocksHtml(form);
+      if (!html) return null;
+      return sectionWrap(form, "generic_block", html);
     }
     case "ugc": {
       const ugcImgs = (form.ugcImages ?? []).filter((im) => im.url.trim());

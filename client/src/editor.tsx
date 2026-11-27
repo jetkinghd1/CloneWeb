@@ -35,10 +35,14 @@ benefitItem,
 blockHidden,
 buildEditorTree,
 colorSwatchType,
+countdownEndUncertain,
+countdownModelFromForm,
+coverageFromForm,
 detailsBlockOrder,
 detailsBlockPresent,
 faqItem,
 featureItem,
+formFieldsFromCountdownModel,
 galleryImages,
 headingTextFor,
 hexForColorName,
@@ -105,6 +109,8 @@ import {
 } from "./modules/bundle/schema";
 import { BundleDiagnosticCard } from "./modules/bundle/BundleRenderer";
 import { analyzePastedBundleHtml } from "./modules/bundle/detect";
+import { CountdownDiagnosticCard } from "./modules/countdown/CountdownRenderer";
+import { detectCountdown } from "./modules/countdown/detect";
 import {
   applyShopifyTemplateToState,
   buildShopifyProject,
@@ -1336,6 +1342,9 @@ export function EditorView({
   const [bundlePasteOpen, setBundlePasteOpen] = useState(false);
   const [bundlePasteText, setBundlePasteText] = useState("");
   const [bundlePasteNote, setBundlePasteNote] = useState("");
+  const [countdownPasteOpen, setCountdownPasteOpen] = useState(false);
+  const [countdownPasteText, setCountdownPasteText] = useState("");
+  const [countdownPasteNote, setCountdownPasteNote] = useState("");
   // Left-tree expansion (module id → its sub-sections are shown).
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(
     () => new Set(["gallery", "product_details"]),
@@ -2954,6 +2963,292 @@ export function EditorView({
           );
         })}
       </PanelGroup>
+    );
+  }
+
+  // Universal Countdown Cloning inspector (client/src/modules/
+  // countdown): when a countdown model exists (Tier 1 or 3) this
+  // panel replaces the legacy app-slot note. EVERY control writes
+  // a flat countdown* form field that countdownModelFromForm feeds
+  // to the renderer and both exporters — no dead controls.
+  function countdownEditor() {
+    const tier = form.countdownRenderTier ?? 0;
+    const units = form.countdownUnits ?? [];
+    const unitKinds: { unit: string; label: string }[] = [
+      { unit: "days", label: "Days" },
+      { unit: "hours", label: "Hours" },
+      { unit: "minutes", label: "Minutes" },
+      { unit: "seconds", label: "Seconds" },
+    ];
+    const patchUnit = (unit: string, label: string) =>
+      onPatch({
+        countdownUnits: units.map((u) =>
+          u.unit === unit ? { ...u, label } : u,
+        ),
+      });
+    const toggleUnit = (unit: string, on: boolean) =>
+      onPatch({
+        countdownUnits: on
+          ? [
+              ...units,
+              {
+                unit,
+                label: unitKinds.find((k) => k.unit === unit)?.label ?? unit,
+                initialValue: "00",
+              },
+            ]
+          : units.filter((u) => u.unit !== unit),
+      });
+    // Tier 3 recovery, mirroring the bundle's: paste the timer's
+    // RENDERED HTML from the user's own browser; detection re-runs
+    // locally on the paste (no fetch, no JS) and the resulting
+    // model patches ONLY the countdown fields.
+    const submitCountdownPaste = () => {
+      const html = countdownPasteText.trim();
+      if (!html) {
+        setCountdownPasteNote("Hãy dán HTML đã render của đồng hồ đếm ngược trước.");
+        return;
+      }
+      const model = detectCountdown(html);
+      if (!model) {
+        setCountdownPasteNote(
+          "Không tìm thấy đồng hồ đếm ngược trong HTML đã dán — kiểm tra lại đoạn HTML (cần phần HTML của timer).",
+        );
+        return;
+      }
+      onPatch(formFieldsFromCountdownModel(model));
+      setCountdownPasteOpen(false);
+      setCountdownPasteNote(
+        `Đã cập nhật countdown từ HTML đã dán: Tier ${model.diagnostics.tier === "tier3_hydration_stub" ? 3 : 1}, độ tin cậy ${model.diagnostics.confidence}/100.`,
+      );
+    };
+    const endMode = form.countdownEndMode ?? "unknown";
+    return (
+      <div className="space-y-3">
+        {tier === 3 && (
+          <div className="space-y-2">
+            <CountdownDiagnosticCard model={countdownModelFromForm(form)} />
+            <button
+              type="button"
+              aria-expanded={countdownPasteOpen}
+              onClick={() => setCountdownPasteOpen((v) => !v)}
+              className="w-full rounded-lg bg-[#b45309] px-3 py-2 text-xs font-semibold text-white"
+            >
+              Paste Rendered HTML
+            </button>
+            {countdownPasteOpen && (
+              <div className="space-y-2">
+                <textarea
+                  aria-label="HTML đã render của đồng hồ đếm ngược"
+                  value={countdownPasteText}
+                  onChange={(e) => setCountdownPasteText(e.target.value)}
+                  rows={7}
+                  placeholder="Dán HTML đã render của timer — mở trang gốc trong trình duyệt của bạn, chuột phải vào đồng hồ đếm ngược → Inspect → copy phần tử (outerHTML) rồi dán vào đây."
+                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface-alt)] px-2.5 py-2 font-mono text-[11px] leading-relaxed text-[var(--text)]"
+                />
+                <button
+                  type="button"
+                  onClick={submitCountdownPaste}
+                  className="w-full rounded-lg bg-[#202223] px-3 py-2 text-xs font-semibold text-white"
+                >
+                  Phân tích HTML đã dán
+                </button>
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={() => onPatch({ countdownRenderTier: 1 })}
+              className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs font-semibold"
+            >
+              Tạo Tier 1 thủ công từ các ô dưới đây
+            </button>
+          </div>
+        )}
+        {countdownPasteNote && (
+          <p className="rounded-lg border border-[var(--border)] px-3 py-2 text-xs leading-relaxed text-[var(--dim)]">
+            {countdownPasteNote}
+          </p>
+        )}
+        {tier === 1 && countdownEndUncertain(form) && (
+          <div className="space-y-2 rounded-lg border border-[#d97706] bg-[#fffbeb] px-3 py-2">
+            <p className="text-xs font-bold uppercase tracking-wide text-[#92400e]">
+              End time estimated — verify
+            </p>
+            <p className="text-xs leading-relaxed text-[#78350f]">
+              Giờ kết thúc được suy ra ({form.countdownEndSource ?? "—"}),
+              chưa chắc đúng. Kiểm tra các ô thời gian bên dưới rồi xác
+              nhận.
+            </p>
+            <button
+              type="button"
+              onClick={() => onPatch({ countdownEndConfirmed: true })}
+              className="w-full rounded-lg bg-[#b45309] px-3 py-2 text-xs font-semibold text-white"
+            >
+              Xác nhận giờ kết thúc
+            </button>
+          </div>
+        )}
+        <p className="text-xs leading-relaxed text-[var(--dim)]">
+          Phát hiện: {form.countdownDetectionSource ?? "—"} · độ tin
+          cậy {form.countdownDetectionConfidence ?? 0}/100 · cổng:{" "}
+          {form.countdownGateStatus ?? "—"}
+          {(form.countdownWarnings ?? []).length > 0
+            ? ` · cảnh báo: ${(form.countdownWarnings ?? []).join(", ")}`
+            : ""}
+        </p>
+        <PText
+          label="Heading"
+          value={form.countdownHeading ?? ""}
+          onChange={(v) => onPatch({ countdownHeading: v })}
+        />
+        <PText
+          label="Subtext"
+          value={form.countdownSubtext ?? ""}
+          onChange={(v) => onPatch({ countdownSubtext: v })}
+        />
+        <PSegmented
+          label="Layout"
+          value={form.countdownLayout ?? "boxed_digits"}
+          options={[
+            { value: "boxed_digits", label: "Boxed" },
+            { value: "inline_colon", label: "Inline :" },
+            { value: "minimal_pill", label: "Pill" },
+          ]}
+          onChange={(v) => onPatch({ countdownLayout: v })}
+        />
+        <PText
+          label="Separator"
+          value={form.countdownSeparator ?? ":"}
+          onChange={(v) => onPatch({ countdownSeparator: v })}
+        />
+        <div className="space-y-2">
+          <p className="text-xs font-semibold text-[#202223]">Units</p>
+          {unitKinds.map(({ unit }) => {
+            const cur = units.find((u) => u.unit === unit);
+            return (
+              <div key={unit} className="space-y-1.5">
+                <PToggle
+                  label={unit}
+                  value={!!cur}
+                  onChange={(v) => toggleUnit(unit, v)}
+                />
+                {cur && (
+                  <PText
+                    label={`Nhãn ${unit}`}
+                    value={cur.label}
+                    onChange={(v) => patchUnit(unit, v)}
+                  />
+                )}
+              </div>
+            );
+          })}
+        </div>
+        <PSelect
+          label="End mode"
+          value={endMode}
+          options={[
+            { value: "fixed_datetime", label: "Fixed datetime" },
+            { value: "evergreen_duration", label: "Evergreen duration" },
+            { value: "daily_reset", label: "Daily reset" },
+          ]}
+          onChange={(v) => onPatch({ countdownEndMode: v })}
+        />
+        {endMode === "fixed_datetime" && (
+          <PField label="End datetime">
+            <input
+              type="datetime-local"
+              aria-label="End datetime"
+              className={pInputCls}
+              value={(form.countdownEndIso ?? "").slice(0, 16)}
+              onChange={(e) => onPatch({ countdownEndIso: e.target.value })}
+            />
+          </PField>
+        )}
+        {endMode === "evergreen_duration" && (
+          <PText
+            label="Duration (minutes)"
+            value={String(
+              Math.round((form.countdownDurationSec ?? 0) / 60),
+            )}
+            onChange={(v) =>
+              onPatch({
+                countdownDurationSec: Math.max(
+                  0,
+                  Math.round((Number(v) || 0) * 60),
+                ),
+              })
+            }
+          />
+        )}
+        {endMode === "daily_reset" && (
+          <PText
+            label="Daily cutoff (HH:MM)"
+            value={form.countdownDailyCutoff ?? ""}
+            onChange={(v) => onPatch({ countdownDailyCutoff: v })}
+            placeholder="23:59"
+          />
+        )}
+        <PSelect
+          label="Expiry action"
+          value={form.countdownExpiryAction ?? "show_zero"}
+          options={[
+            { value: "hide", label: "Hide" },
+            { value: "show_zero", label: "Show 00" },
+            { value: "show_message", label: "Show message" },
+            { value: "restart", label: "Restart" },
+          ]}
+          onChange={(v) => onPatch({ countdownExpiryAction: v })}
+        />
+        {(form.countdownExpiryAction ?? "show_zero") === "show_message" && (
+          <PText
+            label="Expiry message"
+            value={form.countdownExpiryMessage ?? ""}
+            onChange={(v) => onPatch({ countdownExpiryMessage: v })}
+          />
+        )}
+        <PColor
+          label="Box background"
+          value={form.countdownBoxBg ?? ""}
+          onChange={(v) => onPatch({ countdownBoxBg: v })}
+        />
+        <PColor
+          label="Digit color"
+          value={form.countdownDigitColor ?? ""}
+          onChange={(v) => onPatch({ countdownDigitColor: v })}
+        />
+        <PColor
+          label="Label color"
+          value={form.countdownLabelColor ?? ""}
+          onChange={(v) => onPatch({ countdownLabelColor: v })}
+        />
+        <PColor
+          label="Heading color"
+          value={form.countdownHeadingColor ?? ""}
+          onChange={(v) => onPatch({ countdownHeadingColor: v })}
+        />
+        <PColor
+          label="Border color"
+          value={form.countdownBorderColor ?? ""}
+          onChange={(v) => onPatch({ countdownBorderColor: v })}
+        />
+        <PxSlider
+          label="Corner radius"
+          value={form.countdownRadius ?? 8}
+          min={0}
+          max={32}
+          onChange={(n) => onPatch({ countdownRadius: n })}
+        />
+        <PText
+          label="Dòng cam kết (nguyên văn trang mẫu)"
+          value={form.urgencyText ?? ""}
+          onChange={(v) => onPatch({ urgencyText: v })}
+        />
+        <PText
+          label="Ghi chú HSA/FSA (để trống nếu trang không có)"
+          value={form.hsaNote ?? ""}
+          onChange={(v) => onPatch({ hsaNote: v })}
+        />
+      </div>
     );
   }
 
@@ -4962,6 +5257,15 @@ export function EditorView({
           </div>
         );
       case "countdown":
+        // A cloned countdown model (Tier 1 / Tier 3) gets the real
+        // Universal Countdown Cloning inspector; legacy drafts
+        // (tier 0) keep the app-slot panel below, unchanged.
+        if (
+          (form.countdownRenderTier ?? 0) === 1 ||
+          (form.countdownRenderTier ?? 0) === 3
+        ) {
+          return countdownEditor();
+        }
         return (
           <div className="space-y-4">
             <PText
@@ -4979,6 +5283,43 @@ export function EditorView({
               value={form.hsaNote ?? ""}
               onChange={(v) => onPatch({ hsaNote: v })}
             />
+          </div>
+        );
+      case "generic_block":
+        return (
+          <div className="space-y-4">
+            <p className="text-xs leading-relaxed text-[var(--dim)]">
+              Nội dung là bản chụp generic đã sanitize của vùng trang
+              gốc mà chưa plugin nào trong thư viện nhận diện được —
+              được giữ nguyên khối để không mất nội dung. Đổi nhãn
+              hiển thị tại đây; ẩn/hiện bằng nút mắt ở cây bên trái.
+            </p>
+            {(form.genericBlocks ?? []).map((g, i) => (
+              <div key={g.id || i} className="space-y-2">
+                <PText
+                  label={`Nhãn khối ${i + 1}`}
+                  value={g.label}
+                  onChange={(v) =>
+                    onPatch({
+                      genericBlocks: (form.genericBlocks ?? []).map(
+                        (x, j) => (j === i ? { ...x, label: v } : x),
+                      ),
+                    })
+                  }
+                />
+                {g.provenance && (
+                  <p className="text-xs leading-relaxed text-[var(--dim)]">
+                    Nguồn gốc: {g.provenance}
+                    {g.placement ? ` · vị trí: ${g.placement}` : ""}
+                  </p>
+                )}
+              </div>
+            ))}
+            {(form.genericBlocks ?? []).length === 0 && (
+              <p className="text-sm text-[var(--dim)]">
+                Chưa có khối generic nào được giữ lại.
+              </p>
+            )}
           </div>
         );
       case "ugc":
@@ -5310,7 +5651,15 @@ export function EditorView({
     (form.sourceFlags?.length ?? 0) +
     (form.unmappedNotes?.length ?? 0) +
     (form.stepStatuses ?? []).filter((s) => !s.ok).length;
-  const hasGate = !!form.analysisDiff || gateIssueCount > 0;
+  // Wave 0 Library Coverage: parsed from the form's coverageJson;
+  // its presence alone earns the badge a line + the modal a
+  // breakdown, even when the comparison gate itself is clean.
+  const coverage = coverageFromForm(form);
+  const hasGate =
+    !!form.analysisDiff ||
+    gateIssueCount > 0 ||
+    !!coverage ||
+    form.hydrationRequired === true;
   // "+ Add block" popover state (shopify-theme-editor-ui skill,
   // step 5): open flag, search text, Blocks|Apps tab, and the
   // hovered catalog entry driving the preview pane.
@@ -6162,6 +6511,39 @@ export function EditorView({
               </button>
             </div>
             <div className="mt-2 text-[13px] leading-relaxed">
+              {coverage && (
+                <div className="mt-1.5 rounded-lg border border-[#e3e3e3] px-3 py-2">
+                  <p className="font-semibold">
+                    Độ phủ thư viện: {coverage.score.nativePct}% native
+                  </p>
+                  <p className="mt-1 text-[#6d7175]">
+                    Tổng {coverage.score.total} vùng · Tier 1 (native):{" "}
+                    {coverage.score.tier1} · Tier 2 (generic):{" "}
+                    {coverage.score.tier2} · Tier 3 (chẩn đoán):{" "}
+                    {coverage.score.tier3} · cần hydrate:{" "}
+                    {coverage.score.hydration} · bỏ qua:{" "}
+                    {coverage.score.ignored} ·{" "}
+                    {coverage.assignments.length} vùng đã gán ·{" "}
+                    {coverage.unknownCandidates.length} ứng viên chưa
+                    nhận diện
+                  </p>
+                </div>
+              )}
+              {form.hydrationRequired === true && (
+                <div className="mt-1.5 rounded-lg border border-[#d97706] bg-[#fffbeb] px-3 py-2 text-[#78350f]">
+                  <p className="font-semibold">Trang nguồn cần hydrate (JS)</p>
+                  {form.hydrationReason && <p className="mt-1">{form.hydrationReason}</p>}
+                  <p className="mt-1">
+                    Trang này render bằng JS — hãy chụp bằng Chrome
+                    Companion hoặc Paste Rendered HTML
+                  </p>
+                  {(form.suspectedScripts ?? []).length > 0 && (
+                    <p className="mt-1 text-[#6d7175]">
+                      Script nghi vấn: {(form.suspectedScripts ?? []).join(", ")}
+                    </p>
+                  )}
+                </div>
+              )}
               {(form.stepStatuses ?? [])
                 .filter((s) => !s.ok)
                 .map((s) => (
@@ -6495,6 +6877,9 @@ export function EditorView({
                   {form.analysisDiff
                     ? ` — khớp ${form.analysisDiff.score}/100`
                     : ""}
+                  {coverage
+                    ? ` · Độ phủ thư viện: ${coverage.score.nativePct}% native`
+                    : ""}
                 </span>
                 {gateIssueCount > 0 && (
                   <span className="shrink-0 rounded-full bg-[#fdeceb] px-1.5 py-px text-[11px] font-bold text-[#b42318]">
@@ -6528,6 +6913,19 @@ export function EditorView({
           }}
           className="csp-editor-canvas csp-thin-scroll min-w-0 flex-1 overflow-y-auto bg-[#f1f1f1] p-3 sm:p-5"
         >
+          {form.hydrationRequired === true && (
+            <div
+              role="alert"
+              className="mx-auto mb-3 max-w-[720px] rounded-xl border border-[#d97706] bg-[#fffbeb] px-4 py-3 text-[13px] leading-relaxed text-[#78350f] shadow"
+            >
+              <p className="font-bold">Trang nguồn render bằng JS (cần hydrate)</p>
+              {form.hydrationReason && <p className="mt-0.5">{form.hydrationReason}</p>}
+              <p className="mt-0.5">
+                Trang này render bằng JS — hãy chụp bằng Chrome Companion
+                hoặc Paste Rendered HTML
+              </p>
+            </div>
+          )}
           <div
             ref={wrapRef}
             className={

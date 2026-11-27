@@ -335,9 +335,9 @@ export const MODULE_PRESETS: Record<string, ModulePreset> = {
   },
   countdown: {
     moduleId: "countdown",
-    summary: "Urgency strip; the timer itself is an app slot, the text is the page's own.",
-    blocks: ["Urgency text"],
-    defaults: "Urgency line verbatim; timer marked as an app block.",
+    summary: "Universal Countdown Cloning: a real cloned ticking timer (Tier 1 custom-liquid) driven by the extracted end behavior; app-mounted/JS-only timers land as a Tier 3 diagnostic stub, never silently dropped.",
+    blocks: ["Urgency text", "Countdown timer"],
+    defaults: "Heading verbatim; end behavior recovered from data attrs / bound scripts, or honestly flagged as estimated for the user to confirm.",
   },
   intro: {
     moduleId: "intro",
@@ -434,6 +434,12 @@ export const MODULE_PRESETS: Record<string, ModulePreset> = {
     summary: "Footer with newsletter signup and link columns.",
     blocks: ["Newsletter", "Link columns"],
     defaults: "Columns verbatim from the source.",
+  },
+  generic_block: {
+    moduleId: "generic_block",
+    summary: "Wave 0 safety net: a significant source region no library plugin claimed, preserved as a sanitized scoped capture (Tier 2) instead of being silently dropped.",
+    blocks: ["Generic capture"],
+    defaults: "Sanitized source HTML verbatim (scripts/handlers stripped, CSS scoped); flagged unrecognized until promoted to a native component.",
   },
 };
 

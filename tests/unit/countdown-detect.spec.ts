@@ -1,0 +1,215 @@
+// Universal Countdown Cloning — detection pipeline unit tests
+// (client/src/modules/countdown/detect.ts + scraper.ts). Covers
+// the locked spec: Pass A structural scoring (unit cluster +
+// urgency + semantic + script binding, the −70 disqualifiers),
+// the strict end-behavior recovery order, the stale fixed-date
+// guard, footprint routing (incl. the Vairo app block captured
+// on FeetyFirst), blocked-fetch handling, and the gate's
+// independent Countdown Sentinel. Run via `npm run verify`.
+
+import { describe, expect, test } from "bun:test";
+import {
+  countdownSentinel,
+  detectCountdown,
+  detectCountdownFootprint,
+} from "../../client/src/modules/countdown/detect";
+
+const STEPPRS_LIKE = `<main><form action="/cart/add" method="post">
+  <div class="sale-countdown" id="sale-countdown">
+    <h3>EXCLUSIVE SALE</h3>
+    <div class="cd-boxes">
+      <div class="cd-box" style="background:#FF5B00;color:#FFFFFF;border-radius:8px"><span class="cd-num">05</span><span class="cd-label">Hours</span></div>
+      <div class="cd-box" style="background:#FF5B00;color:#FFFFFF;border-radius:8px"><span class="cd-num">12</span><span class="cd-label">Minutes</span></div>
+      <div class="cd-box" style="background:#FF5B00;color:#FFFFFF;border-radius:8px"><span class="cd-num">30</span><span class="cd-label">Seconds</span></div>
+    </div>
+  </div>
+  <button name="add" type="submit">Add to Cart</button>
+</form></main>
+<script>var el=document.getElementById('sale-countdown');setInterval(function(){el.dataset.now=Date.now();},1000);</script>`;
+
+describe("Pass A — Stepprs-like boxed timer", () => {
+  test("detected in the buy box, boxed_digits, heading + H/M/S source labels", () => {
+    const model = detectCountdown(STEPPRS_LIKE, { fetchState: "ok" });
+    expect(model).not.toBeNull();
+    expect(model?.placement).toBe("buy_box");
+    expect(model?.layout).toBe("boxed_digits");
+    expect(model?.heading_text).toBe("EXCLUSIVE SALE");
+    expect(model?.units.map((u) => u.unit)).toEqual([
+      "hours",
+      "minutes",
+      "seconds",
+    ]);
+    expect(model?.units.map((u) => u.label)).toEqual([
+      "Hours",
+      "Minutes",
+      "Seconds",
+    ]);
+    expect(model?.units.map((u) => u.initial_static_value)).toEqual([
+      "05",
+      "12",
+      "30",
+    ]);
+    expect(model?.diagnostics.detection_source).toBe("dom_scoring");
+    expect(model?.diagnostics.confidence).toBeGreaterThanOrEqual(70);
+    // The source's orange is read as a token, never hardcoded.
+    expect(model?.tokens.box_bg).toBe("#FF5B00");
+    expect(model?.tokens.token_source).toBe("inline_css");
+  });
+});
+
+describe("Pass A — the −70 disqualifiers (no detection)", () => {
+  test("a plain date string is not a countdown", () => {
+    const html = `<main><p>Sale starts 2026-12-01. Mark your calendar.</p></main>`;
+    expect(detectCountdown(html, { fetchState: "ok" })).toBeNull();
+    expect(countdownSentinel(html).positive).toBe(false);
+  });
+
+  test("a price is not a countdown", () => {
+    const html = `<main><form action="/cart/add"><span class="price">$29.00</span><button name="add">Add to Cart</button></form></main>`;
+    expect(detectCountdown(html, { fetchState: "ok" })).toBeNull();
+  });
+
+  test("a stat / social-proof block is not a countdown", () => {
+    const html = `<main><div class="stats"><span>50,000+ sold</span><span>98% happy customers</span><span>★★★★★ 1,200 reviews</span></div></main>`;
+    expect(detectCountdown(html, { fetchState: "ok" })).toBeNull();
+    expect(countdownSentinel(html).positive).toBe(false);
+  });
+
+  test("single static time mentions are not a countdown", () => {
+    const html = `<main><p>Ships in 24 Hours</p><p>30-Day Guarantee</p></main>`;
+    expect(detectCountdown(html, { fetchState: "ok" })).toBeNull();
+    expect(countdownSentinel(html).positive).toBe(false);
+  });
+});
+
+describe("end-behavior recovery — strict order", () => {
+  const slots = `<div class="cd-box"><span>01</span><span>Hours</span></div>
+    <div class="cd-box"><span>00</span><span>Minutes</span></div>
+    <div class="cd-box"><span>00</span><span>Seconds</span></div>`;
+
+  test("a data-end ISO recovers fixed_datetime at high confidence (data_attr wins)", () => {
+    const html = `<main><div class="countdown" data-end="2099-01-01T00:00:00Z">${slots}</div></main>`;
+    const model = detectCountdown(html, { fetchState: "ok" });
+    expect(model?.end_behavior.mode).toBe("fixed_datetime");
+    expect(model?.end_behavior.fixed_end_iso).toBe("2099-01-01T00:00:00.000Z");
+    expect(model?.end_behavior.source).toBe("data_attr");
+    expect(model?.end_behavior.confidence).toBe("high");
+  });
+
+  test("a past fixed date warns fixed_date_expired and flags the gate", () => {
+    const html = `<main><div class="countdown" data-end="2020-01-01T00:00:00Z">${slots}</div></main>`;
+    const model = detectCountdown(html, { fetchState: "ok" });
+    expect(model?.end_behavior.mode).toBe("fixed_datetime");
+    expect(model?.diagnostics.warnings).toContain("fixed_date_expired");
+    expect(model?.diagnostics.gate_status).toBe("flag_uncertain");
+  });
+
+  test("a bound script's localStorage + Date.now + ms constant recovers evergreen", () => {
+    const html = `<main><div class="countdown" id="cd">${slots}</div></main>
+    <script>var k=localStorage.getItem('cd_end');var end=k?+k:Date.now()+2*60*60*1000;setInterval(function(){document.getElementById('cd');},1000);</script>`;
+    const model = detectCountdown(html, { fetchState: "ok" });
+    expect(model?.end_behavior.mode).toBe("evergreen_duration");
+    expect(model?.end_behavior.evergreen_seconds).toBe(7200);
+    expect(model?.end_behavior.persistence_key_hint).toBe("cd_end");
+    expect(model?.end_behavior.source).toBe("inline_script_ast");
+  });
+
+  test("static digits with no script seed an evergreen from the digits (low confidence)", () => {
+    const html = `<main><div class="countdown"><span>02 : 08 : 13</span></div></main>`;
+    const model = detectCountdown(html, { fetchState: "ok" });
+    expect(model).not.toBeNull();
+    expect(model?.layout).toBe("inline_colon");
+    expect(model?.end_behavior.mode).toBe("evergreen_duration");
+    expect(model?.end_behavior.evergreen_seconds).toBe(2 * 3600 + 8 * 60 + 13);
+    expect(model?.end_behavior.source).toBe("static_digits_inferred");
+    expect(model?.end_behavior.confidence).toBe("low");
+    expect(model?.diagnostics.gate_status).toBe("flag_uncertain");
+  });
+});
+
+describe("footprint & fetch state — never a silent no-countdown", () => {
+  test("an empty <countdown-timer> mount is Tier 3 (app_mount_only)", () => {
+    const html = `<main><countdown-timer></countdown-timer><p>Product</p></main>`;
+    const model = detectCountdown(html, { fetchState: "ok" });
+    expect(model).not.toBeNull();
+    expect(model?.diagnostics.tier).toBe("tier3_hydration_stub");
+    expect(model?.diagnostics.detection_source).toBe("app_mount_only");
+    expect(model?.diagnostics.gate_status).toBe("flag_requires_review");
+  });
+
+  test("a blocked fetch is Tier 3 + flag_requires_review, never null", () => {
+    const html = `<main><h1>Plain product</h1><p>$25</p></main>`;
+    const model = detectCountdown(html, { fetchState: "blocked" });
+    expect(model).not.toBeNull();
+    expect(model?.diagnostics.tier).toBe("tier3_hydration_stub");
+    expect(model?.diagnostics.fetch_status).toBe("blocked");
+    expect(model?.diagnostics.gate_status).toBe("flag_requires_review");
+  });
+
+  test("a clean product page with no footprint returns null", () => {
+    const html = `<main><h1>Plain product</h1><p>$25</p><button>Add to Cart</button></main>`;
+    expect(detectCountdown(html, { fetchState: "ok" })).toBeNull();
+    expect(detectCountdownFootprint(html).source).toBe("");
+  });
+});
+
+describe("Vairo app block (FeetyFirst shape)", () => {
+  // Mirrors the captured fixture: a shopify-app-block named
+  // …__vairo_countdown_timer_product_…, an inline
+  // countdonwTimerProduct config (source typo preserved), an
+  // external storefront.js, and an empty vairo mount div — inside
+  // an otherwise server-rendered Dawn buy box.
+  const vairoShell = (config: string) => `<main><div class="product__info-container">
+    <div id="shopify-block-ABC__vairo_countdown_timer_product_X1" class="shopify-block shopify-app-block">
+      <script>const countdonwTimerProduct = ${config};</script>
+      <script src="https://cdn.shopify.com/extensions/abc/vairo-58/assets/storefront.js" async></script>
+      <div class="vairo-countdown-timer-bar" id="vairo-countdown-timer-bar"></div>
+    </div>
+    <form action="/cart/add" method="post"><button name="add">Add to Cart</button></form>
+  </div></main>`;
+
+  test("a config carrying a duration restores Tier 1 via embedded_json", () => {
+    const html = vairoShell(`{"id":123,"title":"Cloud Insoles","duration_minutes":45}`);
+    const model = detectCountdown(html, { fetchState: "ok" });
+    expect(model).not.toBeNull();
+    expect(model?.diagnostics.tier).toBe("tier1_preset");
+    expect(model?.diagnostics.detection_source).toBe("embedded_json");
+    expect(model?.end_behavior.mode).toBe("evergreen_duration");
+    expect(model?.end_behavior.evergreen_seconds).toBe(2700);
+    expect(model?.end_behavior.source).toBe("embedded_json");
+    expect(countdownSentinel(html).positive).toBe(true);
+  });
+
+  test("a product-only config (the real fixture) routes to Tier 3 by footprint", () => {
+    // The captured FeetyFirst config is the product JSON: its
+    // dates are published_at / created_at, NOT an end behavior.
+    const html = vairoShell(
+      `{"id":14866704630127,"title":"FeetyFirst Cloud Insoles","handle":"cloud-insoles","published_at":"2026-01-21T23:00:24+07:00","created_at":"2026-01-07T18:09:55+07:00","price":52600000}`,
+    );
+    const model = detectCountdown(html, { fetchState: "ok" });
+    expect(model).not.toBeNull();
+    expect(model?.diagnostics.tier).toBe("tier3_hydration_stub");
+    expect(["app_mount_only", "script_footprint_only"]).toContain(
+      model?.diagnostics.detection_source,
+    );
+    expect(model?.diagnostics.gate_status).not.toBe("pass");
+    const sentinel = countdownSentinel(html);
+    expect(sentinel.positive).toBe(true);
+    expect(sentinel.evidence.join(" ")).toMatch(/vairo/i);
+    expect(detectCountdownFootprint(html).appSignature).toBe("vairo");
+  });
+});
+
+describe("Countdown Sentinel — recall-first, independent", () => {
+  test("positive on a bare descending H/M/S sequence", () => {
+    const html = `<div><span>05</span> : <span>12</span> : <span>30</span></div>`;
+    const s = countdownSentinel(html);
+    expect(s.positive).toBe(true);
+    expect(s.evidence.length).toBeGreaterThan(0);
+  });
+
+  test("false on clean product HTML", () => {
+    const html = `<main><h1>Massage Insoles</h1><p class="price">$29.00</p><p>Comfort for every step.</p></main>`;
+    expect(countdownSentinel(html).positive).toBe(false);
+  });
+});

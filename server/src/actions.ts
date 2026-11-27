@@ -23,6 +23,29 @@ import {
 } from "../../client/src/modules/bundle/detect";
 import type { BundleModel } from "../../client/src/modules/bundle/schema";
 import {
+  countdownSentinel,
+  detectCountdown,
+} from "../../client/src/modules/countdown/detect";
+import type { CountdownModel } from "../../client/src/modules/countdown/schema";
+import {
+  extractElementAt,
+  inventoryRegions,
+  reconcileRegions,
+  unknownCandidates,
+  detectHydration,
+  type RegionClaim,
+  type SourceRegion,
+  type UnknownComponentCandidate,
+} from "./coverage";
+import {
+  buildSourceLexicon,
+  checkFixtureLeak,
+  checkGrounding,
+  DEFAULT_FIXTURE_TOKENS,
+  type GroundingBlock,
+  type SourceLexicon,
+} from "./grounding";
+import {
   extractHeadingRecords,
   rgbChannelDiff,
   stylesheetHrefs,
@@ -73,6 +96,12 @@ export const MODULE_IDS = [
   "cta",
   "sticky_bar",
   "footer",
+  // Wave 0 (2026-11-27): the Tier 2 generic capture — a significant
+  // source region no first-class module claimed is preserved as ONE
+  // generic_block section carrying the draft's genericBlocks entries
+  // (sanitized scoped HTML, provenance "source"), so nothing on the
+  // source page is ever silently dropped while the library grows.
+  "generic_block",
 ] as const;
 
 // Normalise a detected-section list (from the inference pass, or from
@@ -557,6 +586,77 @@ export const formDraftSchema = z.object({
   bundleBlockSignature: z.string().max(60).default(""),
   bundleAppSignature: z.string().max(80).default(""),
   bundleHasInferredPrices: z.boolean().default(false),
+  // The buy box's COUNTDOWN timer (Universal Countdown Cloning —
+  // client/src/modules/countdown, spec
+  // ~/workspace/clone-studio-pro-countdown-cloning-spec-2026-11-27.md):
+  // the LOCKED flat field contract the client wires against. Read
+  // DETERMINISTICALLY by detectCountdown + applyCountdownModelToDraft
+  // — the inference pass is told to leave them at their defaults.
+  // Tier: 0 = no countdown accounted, 1 = Tier 1 preset (a real
+  // cloned working timer), 3 = Tier 3 diagnostic stub (app mount /
+  // JS-only / blocked fetch — flagged, never silent).
+  countdownRenderTier: z.number().int().min(0).max(3).default(0),
+  countdownPlacement: z.string().max(40).default(""),
+  countdownLayout: z.string().max(40).default("boxed_digits"),
+  countdownHeading: z.string().max(200).default(""),
+  countdownSubtext: z.string().max(300).default(""),
+  countdownUnits: z
+    .array(
+      z.object({
+        unit: z.string().max(20),
+        label: z.string().max(40),
+        initialValue: z.string().max(10),
+      }),
+    )
+    .max(4)
+    .default([]),
+  countdownSeparator: z.string().max(4).default(":"),
+  countdownEndMode: z.string().max(40).default("unknown"),
+  countdownEndIso: z.string().max(60).default(""),
+  countdownDurationSec: z.number().int().min(0).max(31_536_000).default(0),
+  countdownDailyCutoff: z.string().max(10).default(""),
+  countdownExpiryAction: z.string().max(40).default("show_zero"),
+  countdownExpiryMessage: z.string().max(300).default(""),
+  countdownEndSource: z.string().max(40).default(""),
+  countdownEndConfidence: z.string().max(20).default(""),
+  countdownEndConfirmed: z.boolean().default(false),
+  countdownBoxBg: z.string().max(40).default(""),
+  countdownDigitColor: z.string().max(40).default(""),
+  countdownLabelColor: z.string().max(40).default(""),
+  countdownHeadingColor: z.string().max(40).default(""),
+  countdownBorderColor: z.string().max(40).default(""),
+  // Digit-box corner radius as a CSS length ("8px"); "" = unread.
+  countdownRadius: z.string().max(20).default(""),
+  countdownTokenSource: z.string().max(40).default(""),
+  countdownDetectionSource: z.string().max(40).default(""),
+  countdownDetectionConfidence: z.number().min(0).max(100).default(0),
+  countdownGateStatus: z.string().max(40).default(""),
+  countdownDiagReason: z.string().max(200).default(""),
+  countdownWarnings: z.array(z.string().max(80)).max(12).default([]),
+  // --- Wave 0 coverage / hydration (component-library architecture
+  // + FeetyFirst addendum). coverageJson is the JSON summary of the
+  // Page Coverage Reconciler run for this page ({score, assignments,
+  // ignored, unknownCandidates, unaccounted}); hydration* carries
+  // the Stage 0.5 verdict; genericBlocks are the Tier 2 generic
+  // captures (sanitized scoped HTML from the source regions no
+  // first-class module claimed, provenance "source"). All defaulted
+  // so analyses saved before Wave 0 parse unchanged.
+  coverageJson: z.string().max(100_000).default(""),
+  hydrationRequired: z.boolean().default(false),
+  hydrationReason: z.string().max(300).default(""),
+  suspectedScripts: z.array(z.string().max(300)).max(20).default([]),
+  genericBlocks: z
+    .array(
+      z.object({
+        id: z.string().max(60),
+        placement: z.string().max(40),
+        label: z.string().max(120),
+        html: z.string().max(30_000),
+        provenance: z.string().max(40),
+      }),
+    )
+    .max(12)
+    .default([]),
   // Bundle typography (2026-11-27): the widget-wide type styles the
   // user sets in the Bundle Typography inspector group (font size /
   // bold / italic / letter spacing / line height for the tier
@@ -756,7 +856,7 @@ export const formDraftSchema = z.object({
     )
     .max(5)
     .default([]),
-  detectedSections: z.array(z.enum(MODULE_IDS)).max(24),
+  detectedSections: z.array(z.enum(MODULE_IDS)).max(28),
   // `.default([])` keeps analyses saved before layout hints existed
   // parseable when reopened from the history.
   layoutHints: z.array(layoutHint).max(24).default([]),
@@ -1018,6 +1118,11 @@ interface ShopifyFacts {
   descriptionText: string;
   imageUrls: string[];
   videos: DraftVideo[];
+  // Counts the Stage 0.5 hydration classifier needs (Wave 0): how
+  // many variants / images the structured endpoint proved, even
+  // when the option split above maps none of them to color/size.
+  variantsCount: number;
+  imagesCount: number;
 }
 
 function normalizeMediaUrl(u: string): string {
@@ -3758,6 +3863,8 @@ export function parseShopifyJson(raw: string): ShopifyFacts | null {
         typeof j.description === "string" ? htmlToText(j.description) : "",
       imageUrls: dedupeUrls(imageUrls).slice(0, 20),
       videos: dedupeVideos(videos).slice(0, 5),
+      variantsCount: Array.isArray(j.variants) ? j.variants.length : 0,
+      imagesCount: imageUrls.length,
     };
   } catch {
     return null;
@@ -3818,6 +3925,9 @@ export function parseShopifyProductJson(raw: string): ShopifyFacts | null {
         compare_at_price: toCents(first.compare_at_price),
         options: Array.isArray(p.options) ? p.options : [],
         images,
+        // Carried through so parseShopifyJson reports the variant
+        // count the .json endpoint proved (hydration classifier).
+        variants,
         description:
           typeof p.body_html === "string" ? p.body_html : "",
       }),
@@ -3965,6 +4075,39 @@ function basicDraft(facts: ShopifyFacts): FormDraft {
     bundleBlockSignature: "",
     bundleAppSignature: "",
     bundleHasInferredPrices: false,
+    countdownRenderTier: 0,
+    countdownPlacement: "",
+    countdownLayout: "boxed_digits",
+    countdownHeading: "",
+    countdownSubtext: "",
+    countdownUnits: [],
+    countdownSeparator: ":",
+    countdownEndMode: "unknown",
+    countdownEndIso: "",
+    countdownDurationSec: 0,
+    countdownDailyCutoff: "",
+    countdownExpiryAction: "show_zero",
+    countdownExpiryMessage: "",
+    countdownEndSource: "",
+    countdownEndConfidence: "",
+    countdownEndConfirmed: false,
+    countdownBoxBg: "",
+    countdownDigitColor: "",
+    countdownLabelColor: "",
+    countdownHeadingColor: "",
+    countdownBorderColor: "",
+    countdownRadius: "",
+    countdownTokenSource: "",
+    countdownDetectionSource: "",
+    countdownDetectionConfidence: 0,
+    countdownGateStatus: "",
+    countdownDiagReason: "",
+    countdownWarnings: [],
+    coverageJson: "",
+    hydrationRequired: false,
+    hydrationReason: "",
+    suspectedScripts: [],
+    genericBlocks: [],
     ebookPoints: [],
     statsHeading: "",
     statsCta: "",
@@ -4155,6 +4298,7 @@ export const MODULE_ZONES: Record<string, "buybox" | "body" | "chrome"> = {
   cta: "body",
   sticky_bar: "chrome",
   footer: "chrome",
+  generic_block: "body",
 };
 // Modules whose absence from the clone is a CRITICAL divergence
 // (Step 4): the buy box pair and the page's major content sections.
@@ -4554,6 +4698,24 @@ export interface SourceInventory {
   // Optional: inventories built without this pass carry no avatar
   // evidence and the gate performs no avatar check.
   quoteCards?: SourceQuoteCard[];
+  // Wave 0 gate evidence (2026-11-27), all optional: inventories
+  // built by hand in older tests carry none of it and the gate then
+  // performs none of these checks (the same convention as
+  // headingRecords / quoteCards above).
+  // The page's Source Lexicon for the anti-fabrication grounding
+  // gate — built from the source HTML text + the product
+  // description text (the structured endpoint's own words).
+  lexicon?: SourceLexicon;
+  // The gate-side countdown sentinel verdict (strict application:
+  // footprint / app / config / labelled-slot evidence — a bare
+  // colon digit sequence alone does NOT trip it; see
+  // gateCountdownSentinel).
+  countdownSentinelPositive?: boolean;
+  // Coverage regions the analyzeUrl coverage pipeline could not
+  // account for in the draft (Tier 2 cap overflow). Absent = the
+  // coverage pipeline did not run for this inventory; an empty
+  // array = it ran and accounted for everything.
+  coverageUnaccounted?: CoverageUnaccounted[];
 }
 
 /** Write a detection-pipeline result onto a draft (the analyzeUrl
@@ -4637,6 +4799,100 @@ export function applyBundleModelToDraft(
   draft.bundleLayout = model.layout;
   draft.bundlePreset = model.preset;
   draft.bundlePriceLayout = model.tokens.priceLayout;
+  return draft;
+}
+
+/** Write a countdown detection-pipeline result onto a draft (the
+ *  analyzeUrl wiring for client/src/modules/countdown/detect.ts),
+ *  mirroring applyBundleModelToDraft exactly: the detection
+ *  provenance + gate verdict + diagnostics ALWAYS persist — a
+ *  Tier 3 outcome (app mount, JS-only timer, blocked fetch) is a
+ *  recorded flag on the draft, never a silent "no countdown". The
+ *  render fields (units, heading, end behavior, tokens) are only
+ *  overwritten by a Tier 1 model; a Tier 3 model leaves whatever
+ *  the draft already carries untouched. A null model is the
+ *  pipeline's true no-countdown verdict (fetch ok, zero footprint,
+ *  no candidate) and resets the fields to their defaults. */
+export function applyCountdownModelToDraft(
+  draft: FormDraft,
+  model: CountdownModel | null,
+): FormDraft {
+  if (!model) {
+    draft.countdownRenderTier = 0;
+    draft.countdownPlacement = "";
+    draft.countdownLayout = "boxed_digits";
+    draft.countdownHeading = "";
+    draft.countdownSubtext = "";
+    draft.countdownUnits = [];
+    draft.countdownSeparator = ":";
+    draft.countdownEndMode = "unknown";
+    draft.countdownEndIso = "";
+    draft.countdownDurationSec = 0;
+    draft.countdownDailyCutoff = "";
+    draft.countdownExpiryAction = "show_zero";
+    draft.countdownExpiryMessage = "";
+    draft.countdownEndSource = "";
+    draft.countdownEndConfidence = "";
+    draft.countdownEndConfirmed = false;
+    draft.countdownBoxBg = "";
+    draft.countdownDigitColor = "";
+    draft.countdownLabelColor = "";
+    draft.countdownHeadingColor = "";
+    draft.countdownBorderColor = "";
+    draft.countdownRadius = "";
+    draft.countdownTokenSource = "";
+    draft.countdownDetectionSource = "none";
+    draft.countdownDetectionConfidence = 0;
+    draft.countdownGateStatus = "";
+    draft.countdownDiagReason = "";
+    draft.countdownWarnings = [];
+    return draft;
+  }
+  const diag = model.diagnostics;
+  draft.countdownRenderTier = diag.tier === "tier1_preset" ? 1 : 3;
+  draft.countdownDetectionSource = diag.detection_source;
+  draft.countdownDetectionConfidence = diag.confidence;
+  draft.countdownGateStatus = diag.gate_status;
+  draft.countdownWarnings = [...diag.warnings]
+    .slice(0, 12)
+    .map((w) => w.slice(0, 80));
+  draft.countdownDiagReason =
+    diag.gate_status === "pass"
+      ? ""
+      : (draft.countdownWarnings[0] ?? diag.gate_status).slice(0, 200);
+  if (diag.tier !== "tier1_preset") {
+    // Tier 3 diagnostic stub: provenance + flags only (recorded
+    // above) — the draft's render fields stay as they were.
+    return draft;
+  }
+  draft.countdownPlacement = model.placement;
+  draft.countdownLayout = model.layout;
+  draft.countdownHeading = (model.heading_text ?? "").slice(0, 200);
+  draft.countdownSubtext = (model.subtext ?? "").slice(0, 300);
+  draft.countdownUnits = model.units.slice(0, 4).map((u) => ({
+    unit: u.unit,
+    label: u.label.slice(0, 40),
+    initialValue: u.initial_static_value.slice(0, 10),
+  }));
+  draft.countdownSeparator = model.separator.slice(0, 4) || ":";
+  const eb = model.end_behavior;
+  draft.countdownEndMode = eb.mode;
+  draft.countdownEndIso = eb.fixed_end_iso ?? "";
+  draft.countdownDurationSec = eb.evergreen_seconds ?? 0;
+  draft.countdownDailyCutoff = eb.daily_cutoff_hhmm ?? "";
+  draft.countdownExpiryAction = eb.expiry_action;
+  draft.countdownExpiryMessage = (eb.expiry_message ?? "").slice(0, 300);
+  draft.countdownEndSource = eb.source;
+  draft.countdownEndConfidence = eb.confidence;
+  draft.countdownEndConfirmed = eb.user_confirmed === true;
+  const tk = model.tokens;
+  draft.countdownBoxBg = tk.box_bg;
+  draft.countdownDigitColor = tk.digit_color;
+  draft.countdownLabelColor = tk.label_color;
+  draft.countdownHeadingColor = tk.heading_color;
+  draft.countdownBorderColor = tk.border_color;
+  draft.countdownRadius = tk.border_radius > 0 ? `${tk.border_radius}px` : "";
+  draft.countdownTokenSource = tk.token_source;
   return draft;
 }
 
@@ -4784,7 +5040,359 @@ export function buildSourceInventory(
     inv.headingRecords = {};
     inv.headingCssAvailable = stylesheets !== undefined;
   }
+  // Wave 0 gate evidence: the Source Lexicon (anti-fabrication
+  // grounding + fixture-leak checks) and the strict gate-side
+  // countdown sentinel. Both are pure reads over the same HTML the
+  // inventory was built from; a failure here leaves the fields
+  // unset and the gate skips those checks rather than guessing.
+  try {
+    inv.lexicon = buildSourceLexicon({
+      html,
+      extraTexts: descriptionText ? [descriptionText] : [],
+    });
+    inv.countdownSentinelPositive = gateCountdownSentinel(html);
+  } catch {
+    // Evidence unavailable: the gate performs no grounding /
+    // sentinel checks for this inventory.
+  }
   return inv;
+}
+
+/** The gate-side countdown sentinel, applied strictly: the raw
+ *  recall-first sentinel (client countdown module) also fires on a
+ *  bare descending colon digit sequence ("01 : 15" — a video
+ *  duration, a brew timer, a ratio — exactly the shapes Pass A
+ *  rejects with its disqualifiers, measured on the Bloom and
+ *  MUD\WTR fixtures). The gate therefore requires the sentinel's
+ *  STRONGER evidence classes: an app/footprint/config trace or a
+ *  descending sequence of LABELLED unit slots. Spec thresholds in
+ *  the detector itself are untouched. */
+export function gateCountdownSentinel(html: string): boolean {
+  if (!html) return false;
+  const s = countdownSentinel(html);
+  return s.evidence.some((e) => !e.startsWith("descending colon sequence"));
+}
+
+// ---------------------------------------------------------------------
+// Wave 0 — Page Coverage accounting (component-library architecture,
+// FeetyFirst addendum): inventory the page's regions, claim them for
+// the modules the deterministic extractors can evidence in each
+// region's own slice, let the reconciler fall back to Tier 2 generic
+// capture / Tier 3 stubs for the rest, and land the result on the
+// draft (coverageJson + genericBlocks) so no significant region is
+// ever silently dropped. Header/footer/sticky overlays are theme
+// chrome — intentionally ignored here, counted in coverageJson.
+// ---------------------------------------------------------------------
+
+export interface CoverageUnaccounted {
+  selector: string;
+  placement: string;
+  textPreview: string;
+}
+
+export type GenericBlock = FormDraft["genericBlocks"][number];
+
+export interface CoverageAccounting {
+  coverageJson: string;
+  genericBlocks: GenericBlock[];
+  unaccounted: CoverageUnaccounted[];
+  candidates: UnknownComponentCandidate[];
+  nativePct: number;
+}
+
+/** Which first-class module a region's own HTML slice evidences,
+ *  using the SAME deterministic extractors buildSourceInventory
+ *  uses, scoped to the slice. Ordered specific-before-broad like
+ *  the plugin registry. "" = no module evidence in the slice. */
+function claimModuleForSlice(slice: string, baseUrl: string): string {
+  if (!slice) return "";
+  if (extractSizeChart(slice, baseUrl)) return "size_chart";
+  if (extractPromoBanner(slice, baseUrl)) return "promo_banner";
+  if (extractUpsell(slice, baseUrl)) return "upsell";
+  if (extractUgc(slice, baseUrl)) return "ugc";
+  if (extractComparisonTable(slice)) return "comparison";
+  if (extractStats(slice).length >= 2) return "stats";
+  if (extractBeforeAfterPair(slice, baseUrl)) return "difference";
+  const questions = new Set<string>();
+  for (const m of slice.matchAll(/<h[34][^>]*>([\s\S]*?)<\/h[34]>/gi)) {
+    const t = htmlToText(m[1] ?? "").trim();
+    if (t.endsWith("?") && t.length >= 8) questions.add(t.toLowerCase());
+  }
+  if (questions.size >= 2) return "faq";
+  if (extractSectionMedia(slice, baseUrl, /expert|recommend/i).headingFound) {
+    return "expert";
+  }
+  if (extractSectionMedia(slice, baseUrl, /e-?book/i).headingFound) {
+    return "ebook";
+  }
+  if (extractProfessionReviews(slice, baseUrl).length >= 2) return "reviews";
+  if (/cart\/add|product-form|shopify-product-form|name="add"/i.test(slice)) {
+    return "product_details";
+  }
+  return "";
+}
+
+const GENERIC_BLOCK_CAP = 10;
+
+export function applyCoverageToDraft(
+  draft: FormDraft,
+  html: string,
+  baseUrl: string,
+  opts?: { hydrationRequired?: boolean },
+): CoverageAccounting {
+  const empty: CoverageAccounting = {
+    coverageJson: "",
+    genericBlocks: [],
+    unaccounted: [],
+    candidates: [],
+    nativePct: 100,
+  };
+  if (!html) return empty;
+  const inv = inventoryRegions(html, baseUrl);
+  // Theme chrome (header / footer / sticky overlays) is excluded
+  // from the reconciler and counted as intentionally ignored.
+  const scoped = inv.regions.filter(
+    (r) => r.placement === "main_section" || r.placement === "buy_box",
+  );
+  const ignoredChrome = inv.regions.length - scoped.length;
+  const scopedInv = { regions: scoped, ignoredCount: inv.ignoredCount };
+
+  // Region ranges (for the containment rule: a sub-element inside
+  // an already-claimed region is accounted by its parent's claim).
+  const rangeOf = new Map<string, { start: number; end: number }>();
+  for (const r of scoped) {
+    const el = extractElementAt(html, r.offset);
+    rangeOf.set(r.id, { start: r.offset, end: r.offset + el.length });
+  }
+
+  // Draft-heading evidence: a region whose opening text carries
+  // one of the draft's own module headings (verbatim from the
+  // source) is claimed by that module.
+  const draftHeadings: [string, string][] = (
+    [
+      ["intro", draft.introHeading],
+      ["ugc", draft.ugcHeading],
+      ["comparison", draft.comparisonTitle],
+      ["stats", draft.statsHeading],
+      ["testimonials", draft.testimonialsHeading],
+      ["cta", draft.ctaHeadline],
+      ["ebook", draft.ebookTitle],
+    ] as [string, string][]
+  )
+    .map(([m, t]) => [m, normCmp(t)] as [string, string])
+    .filter(([, t]) => t.length >= 8);
+
+  const claims: RegionClaim[] = [];
+  const claimedRanges: { start: number; end: number; by: string }[] = [];
+  const claim = (r: SourceRegion, by: string, tier: RegionClaim["tier"]) => {
+    claims.push({ regionId: r.id, by, tier });
+    const range = rangeOf.get(r.id);
+    if (range && tier === 1) claimedRanges.push({ ...range, by });
+  };
+
+  for (const r of scoped) {
+    // Stage 0.5: a hydration-claimed buy-box anchor is claimed by
+    // hydration before any plugin/assembler can overwrite it.
+    if (
+      opts?.hydrationRequired &&
+      r.placement === "buy_box" &&
+      r.kind === "anchor"
+    ) {
+      claims.push({ regionId: r.id, by: "hydration", tier: "hydration" });
+      continue;
+    }
+    // Containment: inside a region already claimed at Tier 1.
+    const parent = claimedRanges.find(
+      (c) => r.offset > c.start && r.offset < c.end,
+    );
+    if (parent) {
+      claims.push({ regionId: r.id, by: parent.by, tier: 1 });
+      continue;
+    }
+    // The buy-box anchor itself is the product core's home.
+    if (r.placement === "buy_box" && r.kind === "anchor") {
+      claim(r, "product_details", 1);
+      continue;
+    }
+    const range = rangeOf.get(r.id);
+    const slice = html
+      .slice(r.offset, range ? range.end : r.offset + 200_000)
+      .slice(0, 200_000);
+    // Specific widgets claim before broad containers (registry
+    // priority): countdown mount, then bundle widget, then the
+    // slice's own module evidence, then draft-heading evidence.
+    if (
+      /countdown|countdonw/i.test(r.selector) ||
+      /<countdown-timer|vairo-countdown|countdonw/i.test(slice.slice(0, 6000))
+    ) {
+      claim(r, "countdown", draft.countdownRenderTier === 1 ? 1 : 3);
+      continue;
+    }
+    if (
+      draft.bundleRenderTier > 0 &&
+      r.placement === "buy_box" &&
+      /quantity[-_ ]?break|bundle/i.test(slice.slice(0, 12_000))
+    ) {
+      claim(r, "bundle", draft.bundleRenderTier === 2 ? 2 : 1);
+      continue;
+    }
+    const bySlice = claimModuleForSlice(slice, baseUrl);
+    if (bySlice) {
+      claim(r, bySlice, 1);
+      continue;
+    }
+    const previewNorm = normCmp(r.textPreview);
+    const byHeading = draftHeadings.find(([, t]) => previewNorm.includes(t));
+    if (byHeading) {
+      claim(r, byHeading[0], 1);
+      continue;
+    }
+    if (r.placement === "buy_box") {
+      // Any other buy-box element belongs to the buy-box core.
+      claim(r, "product_details", 1);
+      continue;
+    }
+    // Unclaimed: the reconciler assigns Tier 2 generic capture
+    // (static content) or a Tier 3 stub (empty / JS-only mount).
+  }
+
+  const reconciled = reconcileRegions(scopedInv, claims);
+  const genericBlocks: GenericBlock[] = [];
+  const unaccounted: CoverageUnaccounted[] = [];
+  for (const a of reconciled.assignments) {
+    if (a.tier !== 2) continue;
+    const snippet = (a.htmlSnippet ?? "").trim();
+    if (!snippet) continue; // stub accounting in coverageJson only
+    if (genericBlocks.length >= GENERIC_BLOCK_CAP) {
+      const region = scoped.find((r) => r.id === a.regionId);
+      unaccounted.push({
+        selector: a.selector,
+        placement: a.placement,
+        textPreview: (region?.textPreview ?? "").slice(0, 140),
+      });
+      continue;
+    }
+    genericBlocks.push({
+      id: `generic-${a.regionId}`,
+      placement: a.placement,
+      label: a.selector.slice(0, 120),
+      html: snippet.slice(0, 30_000),
+      provenance: "source",
+    });
+  }
+  for (const r of reconciled.unaccounted) {
+    unaccounted.push({
+      selector: r.selector,
+      placement: r.placement,
+      textPreview: r.textPreview.slice(0, 140),
+    });
+  }
+  const candidates = unknownCandidates(scopedInv, reconciled.assignments, baseUrl, html);
+  const coverageJson = JSON.stringify({
+    score: reconciled.coverageScore,
+    assignments: reconciled.assignments.map((a) => ({
+      regionId: a.regionId,
+      selector: a.selector,
+      placement: a.placement,
+      by: a.by,
+      tier: a.tier,
+      ...(a.reason ? { reason: a.reason } : {}),
+    })),
+    ignored: {
+      themeChrome: ignoredChrome,
+      sourceIgnored: inv.ignoredCount,
+    },
+    unknownCandidates: candidates.map((c) => ({
+      fingerprint: c.fingerprint,
+      placement: c.placement,
+      text_preview: c.text_preview,
+    })),
+    unaccounted: unaccounted.length,
+  });
+  draft.coverageJson = coverageJson;
+  draft.genericBlocks = genericBlocks;
+  return {
+    coverageJson,
+    genericBlocks,
+    unaccounted,
+    candidates,
+    nativePct: reconciled.coverageScore.nativePct,
+  };
+}
+
+/** Append UnknownComponentCandidates to the library growth log
+ *  (diagnostics/unknown-candidates.jsonl). Best-effort by design:
+ *  any fs failure is swallowed — the analysis never fails over the
+ *  growth log. Called ONLY from the live/pasted/snapshot action
+ *  handlers, never from the pure pipeline functions (tests must
+ *  not write into the repo). */
+export async function appendUnknownCandidates(
+  candidates: UnknownComponentCandidate[],
+): Promise<void> {
+  if (candidates.length === 0) return;
+  try {
+    const { appendFile, mkdir } = await import("node:fs/promises");
+    await mkdir("diagnostics", { recursive: true });
+    await appendFile(
+      "diagnostics/unknown-candidates.jsonl",
+      candidates.map((c) => JSON.stringify(c)).join("\n") + "\n",
+      "utf8",
+    );
+  } catch {
+    // Growth log unavailable in this runtime: candidates still
+    // ride on the draft's coverageJson summary.
+  }
+}
+
+/** The draft's rendered text blocks for the anti-fabrication
+ *  grounding gate, collected the way the gate collects comparable
+ *  text elsewhere: module headings + the product name as headings;
+ *  benefit lines, FAQ q/a, testimonial/review quotes, bundle tier
+ *  titles and feature copy as body blocks. */
+export function collectGroundingBlocks(draft: FormDraft): GroundingBlock[] {
+  const blocks: GroundingBlock[] = [];
+  const head = (t: string) => {
+    if (t?.trim()) blocks.push({ text: t.trim(), kind: "heading" });
+  };
+  const body = (t: string) => {
+    if (t?.trim()) blocks.push({ text: t.trim(), kind: "body" });
+  };
+  head(draft.productName);
+  head(draft.introHeading);
+  head(draft.ugcHeading);
+  head(draft.comparisonTitle);
+  head(draft.statsHeading);
+  head(draft.testimonialsHeading);
+  head(draft.ctaHeadline);
+  head(draft.ebookTitle);
+  const seenHeads = new Set(blocks.map((b) => b.text.toLowerCase()));
+  for (const rec of Object.values(draft.headingRecords ?? {})) {
+    if (rec?.text && !seenHeads.has(rec.text.toLowerCase())) {
+      seenHeads.add(rec.text.toLowerCase());
+      head(rec.text);
+    }
+  }
+  for (const b of draft.benefits ?? []) body(b);
+  for (const f of draft.faqs ?? []) {
+    body(f.q);
+    body(f.a);
+  }
+  for (const t of draft.testimonials ?? []) body(t.text);
+  for (const r of draft.reviews ?? []) body(r.text);
+  for (const t of draft.bundleTiers ?? []) {
+    body(t.label);
+    body(t.subtitle);
+  }
+  for (const f of draft.features ?? []) {
+    body(f.title);
+    body(f.text);
+  }
+  body(draft.expertQuote);
+  body(draft.introText);
+  body(draft.ebookText);
+  body(draft.upsellTitle);
+  body(draft.upsellText);
+  return blocks;
 }
 
 const normCmp = (s: string) =>
@@ -5014,6 +5622,110 @@ export function compareDraftWithSource(
       `Bundle đã clone nhưng còn điểm chưa chắc chắn${draft.bundleHasInferredPrices ? ": giá gói được SUY LUẬN theo công thức (Estimated — verify), cần xác nhận trước khi xuất" : ""}${draft.bundleTokenSource === "uncertain_tokens" ? "; màu nhấn lấy từ nguồn dự phòng, chưa đọc được CSS gốc" : ""}.`,
       "product_details",
     );
+  }
+  // Countdown detection verdict (Wave 1 wiring, mirroring the
+  // bundle verdict above): uncertainty the detector recorded on
+  // the draft surfaces HERE as a named gate item — a Tier 3 stub
+  // (app mount / JS-only / blocked fetch) is flagged for review,
+  // never silently scored as "no countdown". A "pass" verdict adds
+  // no item. Drafts saved before the wiring carry "" and are
+  // untouched by these checks.
+  if (draft.countdownGateStatus === "flag_requires_review") {
+    push(
+      "warning",
+      "countdown_requires_review",
+      `Countdown chưa clone tự động được — cần kiểm tra lại (phát hiện: ${draft.countdownDetectionSource || "none"}${draft.countdownDiagReason ? `, lý do: ${draft.countdownDiagReason}` : ""}). Mở khối Countdown trong trình sửa để dán HTML đã render hoặc đặt thời gian thủ công.`,
+      "countdown",
+    );
+  } else if (draft.countdownGateStatus === "flag_ambiguous") {
+    push(
+      "warning",
+      "countdown_ambiguous",
+      `Countdown được phát hiện nhưng chưa chắc chắn (phát hiện: ${draft.countdownDetectionSource || "none"}, độ tin cậy ${draft.countdownDetectionConfidence}/100) — kiểm tra lại khối Countdown trong trình sửa.`,
+      "countdown",
+    );
+  } else if (draft.countdownGateStatus === "flag_uncertain") {
+    push(
+      "warning",
+      "countdown_uncertain",
+      `Countdown đã clone nhưng thời điểm kết thúc còn chưa chắc chắn (nguồn suy luận: ${draft.countdownEndSource || "?"}) — xác nhận trong trình sửa trước khi xuất.`,
+      "countdown",
+    );
+  }
+  // Countdown sentinel (gate-side, independent of the detector):
+  // the source page provably carries a countdown (footprint / app /
+  // labelled-slot evidence) but the draft accounts for NONE — no
+  // Tier 1/Tier 3 model, no legacy urgency presence, no countdown
+  // section. That is the silent-drop failure this sentinel exists
+  // to hard-fail.
+  if (
+    inv.countdownSentinelPositive &&
+    (draft.countdownRenderTier ?? 0) <= 0 &&
+    !draft.hasCountdown &&
+    !detected.has("countdown")
+  ) {
+    push(
+      "critical",
+      "countdown_missed_silently",
+      "Trang nguồn có dấu vết countdown rõ ràng (app mount / script / cụm ô giờ-phút-giây có nhãn) nhưng bản clone không ghi nhận countdown ở bất kỳ dạng nào — countdown đã bị bỏ sót im lặng.",
+      "countdown",
+    );
+  }
+  // Stage 0.5 hydration verdict: the buy box was claimed by
+  // hydration, so the clone is BY CONSTRUCTION a verified-facts
+  // skeleton + stubs — the page-level partial flag rides here as a
+  // warning (flag_partial_hydration), never a clean pass.
+  if (draft.hydrationRequired) {
+    push(
+      "warning",
+      "flag_partial_hydration",
+      `Khung mua của trang nguồn được nạp bằng JavaScript (${draft.hydrationReason || "buy_box_hydration_required"}) — bản clone chỉ dựng khung mua từ dữ kiện đã kiểm chứng (tên/giá/biến thể/ảnh) kèm stub cho phần chưa đọc được. Hãy capture bằng Chrome Companion hoặc Paste Rendered HTML để lấy bản đầy đủ.`,
+      "product_details",
+    );
+  }
+  // Page Coverage (Wave 0): regions the coverage pipeline inventoried
+  // but could NOT account for in the draft (Tier 2 cap overflow) are
+  // silent drops — critical, named by selector + text preview. An
+  // absent field means the pipeline did not run for this inventory;
+  // an empty array means it ran and accounted for everything.
+  if (inv.coverageUnaccounted && inv.coverageUnaccounted.length > 0) {
+    for (const u of inv.coverageUnaccounted.slice(0, 5)) {
+      push(
+        "critical",
+        "silent_drop_detected",
+        `Vùng trang nguồn ${u.selector} (${u.placement}) không được ghi nhận trong bản clone — nội dung bị bỏ sót im lặng: “${u.textPreview.slice(0, 100)}”.`,
+        "generic_block",
+      );
+    }
+  }
+  // Anti-fabrication (Wave 0, FeetyFirst addendum §C): every
+  // rendered text block must be grounded in the page's own Source
+  // Lexicon, and no locked-fixture brand token may leak into a
+  // page whose lexicon does not contain it. Only runs when the
+  // inventory carries a lexicon (buildSourceInventory builds one
+  // from the source HTML + description text).
+  if (inv.lexicon) {
+    const groundingBlocks = collectGroundingBlocks(draft);
+    const violations = checkGrounding(groundingBlocks, inv.lexicon);
+    for (const v of violations.slice(0, 5)) {
+      push(
+        "critical",
+        "fabricated_content_detected",
+        `Nội dung không có căn cứ trên trang nguồn (${v.kind}, khớp ${Math.round(v.ratio * 100)}%): “${v.text.slice(0, 120)}” — nghi bịa/sample copy lọt vào bản clone.`,
+      );
+    }
+    const leaks = checkFixtureLeak(
+      groundingBlocks.map((b) => b.text),
+      inv.lexicon,
+      DEFAULT_FIXTURE_TOKENS,
+    );
+    for (const token of leaks) {
+      push(
+        "critical",
+        "fixture_leak_detected",
+        `Token “${token}” của một trang mẫu khác xuất hiện trong bản clone nhưng không hề có trên trang nguồn này — rò rỉ nội dung giữa các trang.`,
+      );
+    }
   }
   // Description bullets must NEVER sit in the buy box (Step 3).
   const descNorm = new Set(
@@ -5428,6 +6140,352 @@ export function pickBestGateCandidate<T extends { gate: AnalysisDiff }>(
   }
   if (!best) throw new Error("Không có ứng viên nào từ cổng kiểm tra.");
   return best;
+}
+
+// ---------------------------------------------------------------------
+// Unified AnalysisInput envelope (Wave 0, FeetyFirst addendum §D4):
+// ONE deterministic pipeline for every input source — server_http
+// (analyzeUrl, which adds its inference pass on top), pasted_html
+// and browser_snapshot (analyzePastedHtml / analyzeSnapshot, which
+// run THIS pipeline only and say so in their step statuses). The
+// builder mirrors tests/fixture-compose.ts: deterministic
+// extractors + assembly only; fields only an inference pass can
+// fill stay empty — inventing copy would defeat the purpose.
+// ---------------------------------------------------------------------
+
+export interface DeterministicBuildResult {
+  draft: FormDraft;
+  coverageUnaccounted: CoverageUnaccounted[];
+  candidates: UnknownComponentCandidate[];
+  pageTitle: string;
+}
+
+function extractFaqQuestions(html: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const m of html.matchAll(/<h[34][^>]*>([\s\S]*?)<\/h[34]>/gi)) {
+    const t = htmlToText(m[1] ?? "").trim();
+    if (t.endsWith("?") && t.length >= 8 && !seen.has(t.toLowerCase())) {
+      seen.add(t.toLowerCase());
+      out.push(t.slice(0, 300));
+    }
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+
+function emptyDeterministicBase(): FormDraft {
+  return formDraftSchema.parse({
+    brand: "",
+    productName: "",
+    tagline: "",
+    price: "",
+    compareAtPrice: "",
+    currency: "USD",
+    colors: [],
+    benefits: [],
+    bundleTiers: [],
+    guaranteeDays: 0,
+    shippingNote: "",
+    features: [],
+    useCases: [],
+    reviews: [],
+    stats: [],
+    expertName: "",
+    expertRole: "",
+    expertQuote: "",
+    ebookTitle: "",
+    ebookText: "",
+    ctaHeadline: "",
+    ctaSubtext: "",
+    faqs: [],
+    detectedSections: [],
+  });
+}
+
+export function buildDeterministicDraft(
+  html: string,
+  url: string,
+  opts?: {
+    productJsonRaw?: string;
+    stylesheets?: HeadingStylesheetInput[];
+    inputSource?: "pasted_html" | "browser_snapshot";
+  },
+): DeterministicBuildResult {
+  const inputSource = opts?.inputSource ?? "pasted_html";
+  const stylesheets = opts?.stylesheets ?? [];
+  const facts = opts?.productJsonRaw
+    ? (parseShopifyJson(opts.productJsonRaw) ??
+      parseShopifyProductJson(opts.productJsonRaw))
+    : null;
+  const draft: FormDraft = facts ? basicDraft(facts) : emptyDeterministicBase();
+  const pageTitle =
+    facts?.title ??
+    htmlToText(html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i)?.[1] ?? "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 200);
+
+  if (facts) {
+    draft.productName = facts.title;
+    draft.brand = facts.vendor;
+    draft.price = facts.priceMajor;
+    draft.compareAtPrice = facts.compareMajor;
+    draft.colors = facts.colorValues.map((name) => ({
+      name,
+      hex: hexForColor(name, ""),
+      swatch: swatchTypeForColorName(name),
+    }));
+    draft.sizes = [...facts.sizeValues];
+    draft.colorLabel = facts.colorOptionName;
+    draft.sizeLabel = facts.sizeOptionName;
+  } else if (pageTitle) {
+    draft.productName = pageTitle;
+  }
+
+  const htmlMedia = html
+    ? extractMediaFromHtml(html, url)
+    : { images: [] as DraftImage[], videos: [] as DraftVideo[] };
+  const detImages = mergeDetMedia(facts, htmlMedia);
+  draft.images = detImages.map((im) => ({
+    url: im.url,
+    alt: draft.productName || pageTitle,
+    origin: im.origin,
+    sourceUrl: "",
+    mirrored: false,
+    mirrorFailed: false,
+  }));
+  draft.videos = dedupeVideos([
+    ...(facts?.videos ?? []),
+    ...htmlMedia.videos,
+  ]).slice(0, 5);
+  draft.videoPlayers = html ? extractVideoPlayers(html, url) : [];
+
+  const cmp = html ? extractComparisonTable(html) : null;
+  if (cmp) {
+    draft.comparisonRows = cmp.rows;
+    draft.comparisonRival = cmp.rival;
+    if (cmp.title) draft.comparisonTitle = cmp.title;
+  }
+  const promo = html ? extractPromoBanner(html, url) : null;
+  const upsell = html ? extractUpsell(html, url) : null;
+  const urgency = extractUrgency(html);
+  const ugc = html ? extractUgc(html, url) : null;
+  const footer = extractFooter(html);
+  const baPair = html ? extractBeforeAfterPair(html, url) : null;
+  draft.beforeImage = baPair?.before ?? "";
+  draft.afterImage = baPair?.after ?? "";
+  draft.trustItems = extractTrustItems(html).slice(0, 4);
+  const sizeChart = html ? extractSizeChart(html, url) : null;
+  draft.sizeChartLabel = sizeChart?.label ?? "";
+  draft.sizeChartIcon = sizeChart?.icon ?? "";
+  draft.sizeChartTitle = sizeChart?.title ?? "";
+  draft.sizeChartColumns = sizeChart?.columns ?? [];
+  draft.sizeChartRows = sizeChart?.rows ?? [];
+  draft.sizeChartImage = sizeChart?.image ?? "";
+  draft.sizeChartNotes = sizeChart?.notes ?? [];
+  draft.ebookPoints = extractEbookPoints(html).slice(0, 8);
+  const detStats = extractStats(html);
+  if (detStats.length >= 2) draft.stats = detStats;
+  const statsMeta = extractStatsMeta(html);
+  draft.statsHeading = statsMeta.heading;
+  draft.statsCta = statsMeta.cta;
+  const profReviews = html ? extractProfessionReviews(html, url) : [];
+  if (profReviews.length >= 2) draft.reviews = profReviews.slice(0, 6);
+  const faqQuestions = extractFaqQuestions(html);
+  draft.faqs = faqQuestions.map((q) => ({ q, a: "" }));
+  draft.marqueeItems = extractMarqueeItems(html).slice(0, 8);
+  draft.promoImage = promo?.url ?? "";
+  draft.promoAlt = promo?.alt ?? "";
+  draft.upsellTitle = upsell?.title ?? "";
+  draft.upsellText = upsell?.text ?? "";
+  draft.upsellCta = upsell?.cta ?? "";
+  draft.upsellImage = upsell?.image ?? "";
+  draft.upsellBadge = upsell?.badge ?? "";
+  draft.urgencyText = urgency.text;
+  draft.hasCountdown = urgency.hasCountdown;
+  draft.stickyBar = extractStickyBar(html);
+  draft.hsaNote = extractHsaNote(html);
+  draft.ugcHeading = ugc?.heading ?? "";
+  draft.ugcImages = ugc?.images ?? [];
+  draft.footerNewsletter = footer.newsletter;
+  draft.footerColumns = footer.columns.slice(0, 5);
+  draft.expertSubheading = extractExpertSubheading(html, draft.expertQuote);
+  const expertMedia = extractSectionMedia(html, url, /expert|recommend/i);
+  const ebookMedia = extractSectionMedia(html, url, /e-?book/i);
+  const introMedia = extractSectionMedia(html, url, /pain-free|introduc|meet\s/i);
+  draft.expertImage = expertMedia.image;
+  draft.ebookImage = ebookMedia.image;
+  draft.introImage =
+    introMedia.image ||
+    (introMedia.video && !introMedia.videoDecorative ? introMedia.video : "") ||
+    introMedia.poster ||
+    introMedia.video;
+
+  // Buy-box benefits vs description bullets (the handler's split).
+  const benefitSplit = splitDescriptionBenefits(
+    [
+      ...extractBuyBoxBenefits(html),
+      ...extractDescriptionPoints(facts?.descriptionText ?? ""),
+    ],
+    facts?.descriptionText ?? "",
+  );
+  const buyBoxBenefits = extractBuyBoxBenefits(html);
+  draft.benefits = (
+    buyBoxBenefits.length >= 2 ? buyBoxBenefits : benefitSplit.benefits
+  ).slice(0, 8);
+  draft.descriptionPoints = benefitSplit.descriptionPoints;
+
+  // Stage 0.5 hydration verdict (before module assembly).
+  const hydration = detectHydration(
+    html,
+    facts
+      ? {
+          title: facts.title,
+          price: facts.priceMajor,
+          variantsCount: facts.variantsCount,
+          imagesCount: facts.imagesCount,
+        }
+      : null,
+  );
+  draft.hydrationRequired = hydration.buyBoxHydrationRequired;
+  draft.hydrationReason = hydration.buyBoxHydrationRequired
+    ? `buy_box_hydration_required: missing ${hydration.missingElements.join(", ")}`
+    : "";
+  draft.suspectedScripts = hydration.suspectedScriptUrls.slice(0, 20);
+
+  // Bundle + countdown detection pipelines (deterministic).
+  const bundleModel = detectBundle({
+    html,
+    sourceUrl: url,
+    stylesheets,
+    basePrice: draft.price || undefined,
+  });
+  applyBundleModelToDraft(draft, bundleModel);
+  const countdownModel = detectCountdown(html, {
+    fetchState: "ok",
+    stylesheets,
+  });
+  applyCountdownModelToDraft(draft, countdownModel);
+
+  // Section assembly from the deterministic inventory + found regions.
+  const inv0 = buildSourceInventory(html, url, facts?.descriptionText ?? "");
+  const found = new Set<string>();
+  if (promo) found.add("promo_banner");
+  if (upsell) found.add("upsell");
+  if (urgency.text || urgency.hasCountdown || countdownModel) {
+    found.add("countdown");
+  }
+  if (draft.stickyBar) found.add("sticky_bar");
+  if (ugc) found.add("ugc");
+  if (footer.newsletter || footer.columns.length > 0) found.add("footer");
+  let detected = assembleDetectedSections(inv0.sections, found, {
+    hasFaq: faqQuestions.length >= 2,
+  });
+  if (!hasStandaloneSaleBanner(html)) {
+    detected = detected.filter((s) => s !== "sale_banner");
+  }
+  if (detected.includes("trust_marquee")) {
+    detected = [
+      "trust_marquee",
+      ...detected.filter((s) => s !== "trust_marquee"),
+    ];
+  }
+  draft.detectedSections = normalizeDetectedSections(
+    detected,
+  ) as FormDraft["detectedSections"];
+
+  // Headings layer.
+  const pageHeadings = extractPageHeadings(html);
+  const headingMap = mapHeadingsToModules(pageHeadings, {
+    contentStart: mainSectionEnd(html),
+    detected: draft.detectedSections,
+    knownTexts: {
+      ugc: draft.ugcHeading,
+      stats: draft.statsHeading,
+      comparison: draft.comparisonTitle,
+      cta: draft.ctaHeadline,
+      testimonials: draft.testimonialsHeading,
+    },
+    faqTexts: faqQuestions,
+  });
+  const designTokens = extractDesignTokens(html);
+  draft.designTokens = designTokens;
+  draft.headingRecords = headingRecordsForModules(html, headingMap, {
+    stylesheets,
+    baseUrl: url,
+    accentFallback: designTokens.accentColor,
+  });
+  const highlights: Record<string, string> = {};
+  for (const [mod, h] of headingMap) {
+    if (h.highlight) highlights[mod] = h.highlight;
+  }
+  for (const [mod, rec] of Object.entries(draft.headingRecords)) {
+    if (!highlights[mod] && rec.spans[0]) highlights[mod] = rec.spans[0].text;
+  }
+  draft.headingHighlights = highlights;
+  const introSection = extractIntroSection(html, headingMap);
+  if (introSection) {
+    draft.introHeading = introSection.heading;
+    if (introSection.text) draft.introText = introSection.text;
+  }
+  const marqueePos = extractMarqueePositions(html, pageHeadings, headingMap);
+  draft.marqueeAfter = marqueePos.after as FormDraft["marqueeAfter"];
+  draft.marqueeBefore = marqueePos.before as FormDraft["marqueeBefore"];
+  draft.titleStyle = extractTitleStyle(html, draft.productName);
+  draft.layoutHints = alignLayoutHintsWithRecords(
+    computeLayoutHints(
+      html,
+      draft.detectedSections,
+      {
+        images: detImages.length,
+        features: draft.features.length,
+        useCases: draft.useCases.length,
+        reviews: draft.reviews.length,
+        stats: draft.stats.length,
+      },
+      [],
+    ),
+    draft.headingRecords,
+  );
+  draft.unmappedNotes = [
+    ...collectUnmappedNotes(html),
+    ...cssChromeNotes(draft),
+  ].slice(0, 8);
+
+  // Wave 0 coverage accounting (after headings, so draft-heading
+  // evidence can claim regions): Tier 2 generic captures land on
+  // the draft and ONE generic_block section joins the assembly.
+  const coverage = applyCoverageToDraft(draft, html, url, {
+    hydrationRequired: draft.hydrationRequired,
+  });
+  if (
+    coverage.genericBlocks.length > 0 &&
+    !draft.detectedSections.includes("generic_block")
+  ) {
+    const sections = [...draft.detectedSections];
+    const fi = sections.indexOf("footer");
+    if (fi >= 0) sections.splice(fi, 0, "generic_block");
+    else sections.push("generic_block");
+    draft.detectedSections = normalizeDetectedSections(
+      sections,
+    ) as FormDraft["detectedSections"];
+  }
+
+  const sanitized = sanitizeDraftTraces(draft, url);
+  sanitized.stepStatuses = [
+    {
+      step: "input_source",
+      ok: true,
+      message: `${inputSource}: deterministic-only pipeline — no fetch, no inference pass`,
+    },
+  ];
+  return {
+    draft: sanitized,
+    coverageUnaccounted: coverage.unaccounted,
+    candidates: coverage.candidates,
+    pageTitle: pageTitle || sanitized.productName || url,
+  };
 }
 
 // --- Pipeline hardening (2026-11-26): every step of analyzeUrl is
@@ -5911,6 +6969,11 @@ export const Actions = {
         fetchNote: string;
         extractNote: string;
         mapError: string;
+        // Wave 0 coverage pipeline output for this pass: regions
+        // the reconciler could not account for (fed to the gate)
+        // and the unknown-component candidates for the growth log.
+        coverageUnaccounted: CoverageUnaccounted[];
+        coverageCandidates: UnknownComponentCandidate[];
         // The page's external stylesheets as fetched by this pass
         // (bounded: ≤3 files), shared with the comparison gate so
         // its heading inventory resolves against the same CSS.
@@ -6025,6 +7088,25 @@ export const Actions = {
         );
       }
 
+      // Stage 0.5 (Wave 0, FeetyFirst addendum): the hydration
+      // classifier runs BEFORE any module assembly. When the buy
+      // box is JS-injected, the anchor is claimed_by_hydration and
+      // assembly below may only fill it with the verified
+      // product-.js skeleton facts — never inference copy.
+      const hydrationDiag = pageHtml
+        ? detectHydration(
+            pageHtml,
+            facts
+              ? {
+                  title: facts.title,
+                  price: facts.priceMajor,
+                  variantsCount: facts.variantsCount,
+                  imagesCount: facts.imagesCount,
+                }
+              : null,
+          )
+        : null;
+
       const source: "shopify-json" | "html" = facts ? "shopify-json" : "html";
 
       let draft: FormDraft;
@@ -6048,7 +7130,7 @@ export const Actions = {
           `URL nguồn: ${url}\n\n${shopifyBlock}\n\nNỘI DUNG TRANG (văn bản thuần, đã lược bỏ mã):\n${pageText || "(không đọc được HTML — chỉ dùng dữ liệu Shopify ở trên)"}`,
           {
             system:
-              "Bạn trích xuất nội dung một trang sản phẩm thành bản nháp form clone trang bán hàng. Giữ nguyên ngôn ngữ gốc của trang cho mọi đoạn copy trích ra. colorLabel, sizeLabel, addToCartText, buyNowText: chép NGUYÊN VĂN nhãn và chữ nút mà trang mẫu hiển thị ngay tại khung mua (nhãn phía trên dãy chọn màu, nhãn phía trên dãy chọn size, chữ trên nút thêm vào giỏ và nút mua ngay — ví dụ \"COLOR\", \"SHOE SIZE\", \"Add to Cart\"), đúng ngôn ngữ và cách viết của trang; trang không hiện rõ thì để chuỗi rỗng, tuyệt đối không dịch và không tự đặt nhãn. ratingText: chép nguyên văn dòng đánh giá sao ngay tại khung mua nếu trang có (ví dụ \"Excellent 4.8 | 88,552 Reviews\"), không có thì để rỗng. priceBadge: chép nguyên văn huy hiệu khuyến mãi cạnh giá nếu trang có (ví dụ \"BLACK FRIDAY\"), không có thì để rỗng. Giá để dạng chuỗi số theo đơn vị tiền chính (ví dụ \"22\", \"29.99\"), không kèm ký hiệu tiền tệ; currency là mã như USD, VND, EUR đoán từ trang, mặc định USD. Màu: lấy từ option màu của trang nếu có, kèm mã hex phỏng đoán theo tên màu. bundleTiers chỉ điền khi trang thật sự nhắc tới mua theo combo/số lượng giảm giá. detectedSections: liệt kê id các module THẬT SỰ xuất hiện trên trang theo đúng thứ tự xuất hiện từ trên xuống, khung mua sản phẩm luôn là cặp gallery rồi product_details đứng liền nhau theo thứ tự đó; chỉ dùng các id trong schema. layoutHints: với mỗi section đã nhận diện, cho biết bố cục thật trên trang — layout là carousel (gallery trượt ảnh), slider (thanh trượt so sánh before/after), grid (lưới nhiều cột), list (danh sách/hàng dọc) hoặc single (một khối đơn); columns là số cột của lưới đó (1–6); headingPx là cỡ chữ tiêu đề của khối tính bằng px nếu đoán được từ trang, không rõ thì để 0. images và videos: luôn để mảng rỗng — hệ thống tự trích xuất media trực tiếp từ trang, không cần bạn điền. comparisonRows và comparisonRival: cũng luôn để mảng rỗng và chuỗi rỗng — hệ thống tự đọc bảng so sánh (bảng HTML us-vs-them) trực tiếp từ mã trang, không cần bạn điền. Các trường vùng trang mở rộng (expertSubheading, marqueeItems, promoImage, promoAlt, upsellTitle, upsellText, upsellCta, upsellImage, urgencyText, hasCountdown, stickyBar, paymentIcons, hsaNote, ugcHeading, ugcImages, trustItems, ebookPoints, footerNewsletter, footerColumns) cũng luôn để giá trị mặc định (rỗng / false / null) — hệ thống tự đọc các vùng đó trực tiếp từ mã trang. Các trường bảng size (sizeChartLabel, sizeChartIcon, sizeChartTitle, sizeChartColumns, sizeChartRows, sizeChartImage, sizeChartNotes) cũng vậy: luôn để mặc định, hệ thống tự đọc nút SIZE CHART và bảng quy đổi size trực tiếp từ mã trang. Các trường widget combo (bundleHeader, bundleAccent, bundleSelectedBg, bundleBadgeBg, bundleBadgeColor, bundleBadgeStyle, bundleRadius, bundleLayout, bundleFallbackHtml, bundlePreset, bundlePriceLayout, bundleDetectionSource, bundleDetectionConfidence, bundleGateStatus, bundleArchetype, bundleRenderTier, bundleTokenSource, bundleDiagReason, bundleDiagWarnings, bundleBlockSignature, bundleAppSignature, bundleHasInferredPrices) và các trường phụ của từng gói combo (subtitle, discountBadge, highlightBadge, price, compareAtPrice, unitSuffix, giftBar, nestedVariants, selected, inferredPrice, priceConfirmed) cũng vậy: luôn để mặc định, hệ thống tự đọc widget combo/quantity-break trực tiếp từ mã trang. NGOẠI LỆ duy nhất: testimonialsHeading và testimonials — nếu nội dung trang có một carousel trích dẫn ngắn (ví dụ tiêu đề kiểu \"Trusted by … happy customers\" kèm vài trích dẫn có tên người), chép NGUYÊN VĂN tiêu đề và từng trích dẫn + tên vào đây; trang không hiện rõ phần này trong nội dung thì để rỗng (nhiều trang nạp phần này bằng app bên ngoài nên không có trong HTML — tuyệt đối không bịa trích dẫn). Các trường ảnh gán theo từng khung (reviews[].avatar, beforeImage, afterImage, expertImage, ebookImage, introImage) cũng luôn để chuỗi rỗng — người dùng tự gán trong form sau (riêng cặp Before/After do hệ thống tự đọc từ slider so sánh của trang). Module Khác biệt (difference) chỉ có tiêu đề và slider so sánh — trang mẫu KHÔNG có danh sách gạch đầu dòng Before/After nào trong module này, tuyệt đối không chép danh sách lợi ích của module khác vào đây. Trường nào trang không có thông tin thì để chuỗi rỗng, mảng rỗng hoặc 0 — tuyệt đối không bịa thêm review, số liệu hay cam kết mà trang không hề nói.",
+              "Bạn trích xuất nội dung một trang sản phẩm thành bản nháp form clone trang bán hàng. Giữ nguyên ngôn ngữ gốc của trang cho mọi đoạn copy trích ra. colorLabel, sizeLabel, addToCartText, buyNowText: chép NGUYÊN VĂN nhãn và chữ nút mà trang mẫu hiển thị ngay tại khung mua (nhãn phía trên dãy chọn màu, nhãn phía trên dãy chọn size, chữ trên nút thêm vào giỏ và nút mua ngay — ví dụ \"COLOR\", \"SHOE SIZE\", \"Add to Cart\"), đúng ngôn ngữ và cách viết của trang; trang không hiện rõ thì để chuỗi rỗng, tuyệt đối không dịch và không tự đặt nhãn. ratingText: chép nguyên văn dòng đánh giá sao ngay tại khung mua nếu trang có (ví dụ \"Excellent 4.8 | 88,552 Reviews\"), không có thì để rỗng. priceBadge: chép nguyên văn huy hiệu khuyến mãi cạnh giá nếu trang có (ví dụ \"BLACK FRIDAY\"), không có thì để rỗng. Giá để dạng chuỗi số theo đơn vị tiền chính (ví dụ \"22\", \"29.99\"), không kèm ký hiệu tiền tệ; currency là mã như USD, VND, EUR đoán từ trang, mặc định USD. Màu: lấy từ option màu của trang nếu có, kèm mã hex phỏng đoán theo tên màu. bundleTiers chỉ điền khi trang thật sự nhắc tới mua theo combo/số lượng giảm giá. detectedSections: liệt kê id các module THẬT SỰ xuất hiện trên trang theo đúng thứ tự xuất hiện từ trên xuống, khung mua sản phẩm luôn là cặp gallery rồi product_details đứng liền nhau theo thứ tự đó; chỉ dùng các id trong schema. layoutHints: với mỗi section đã nhận diện, cho biết bố cục thật trên trang — layout là carousel (gallery trượt ảnh), slider (thanh trượt so sánh before/after), grid (lưới nhiều cột), list (danh sách/hàng dọc) hoặc single (một khối đơn); columns là số cột của lưới đó (1–6); headingPx là cỡ chữ tiêu đề của khối tính bằng px nếu đoán được từ trang, không rõ thì để 0. images và videos: luôn để mảng rỗng — hệ thống tự trích xuất media trực tiếp từ trang, không cần bạn điền. comparisonRows và comparisonRival: cũng luôn để mảng rỗng và chuỗi rỗng — hệ thống tự đọc bảng so sánh (bảng HTML us-vs-them) trực tiếp từ mã trang, không cần bạn điền. Các trường vùng trang mở rộng (expertSubheading, marqueeItems, promoImage, promoAlt, upsellTitle, upsellText, upsellCta, upsellImage, urgencyText, hasCountdown, stickyBar, paymentIcons, hsaNote, ugcHeading, ugcImages, trustItems, ebookPoints, footerNewsletter, footerColumns) cũng luôn để giá trị mặc định (rỗng / false / null) — hệ thống tự đọc các vùng đó trực tiếp từ mã trang. Các trường bảng size (sizeChartLabel, sizeChartIcon, sizeChartTitle, sizeChartColumns, sizeChartRows, sizeChartImage, sizeChartNotes) cũng vậy: luôn để mặc định, hệ thống tự đọc nút SIZE CHART và bảng quy đổi size trực tiếp từ mã trang. Các trường widget combo (bundleHeader, bundleAccent, bundleSelectedBg, bundleBadgeBg, bundleBadgeColor, bundleBadgeStyle, bundleRadius, bundleLayout, bundleFallbackHtml, bundlePreset, bundlePriceLayout, bundleDetectionSource, bundleDetectionConfidence, bundleGateStatus, bundleArchetype, bundleRenderTier, bundleTokenSource, bundleDiagReason, bundleDiagWarnings, bundleBlockSignature, bundleAppSignature, bundleHasInferredPrices) và các trường phụ của từng gói combo (subtitle, discountBadge, highlightBadge, price, compareAtPrice, unitSuffix, giftBar, nestedVariants, selected, inferredPrice, priceConfirmed) cũng vậy: luôn để mặc định, hệ thống tự đọc widget combo/quantity-break trực tiếp từ mã trang. Các trường countdown (countdownRenderTier, countdownPlacement, countdownLayout, countdownHeading, countdownSubtext, countdownUnits, countdownSeparator, countdownEndMode, countdownEndIso, countdownDurationSec, countdownDailyCutoff, countdownExpiryAction, countdownExpiryMessage, countdownEndSource, countdownEndConfidence, countdownEndConfirmed, countdownBoxBg, countdownDigitColor, countdownLabelColor, countdownHeadingColor, countdownBorderColor, countdownRadius, countdownTokenSource, countdownDetectionSource, countdownDetectionConfidence, countdownGateStatus, countdownDiagReason, countdownWarnings) và các trường coverage/hydration (coverageJson, hydrationRequired, hydrationReason, suspectedScripts, genericBlocks) cũng vậy: luôn để mặc định, hệ thống tự đọc trực tiếp từ mã trang. NGOẠI LỆ duy nhất: testimonialsHeading và testimonials — nếu nội dung trang có một carousel trích dẫn ngắn (ví dụ tiêu đề kiểu \"Trusted by … happy customers\" kèm vài trích dẫn có tên người), chép NGUYÊN VĂN tiêu đề và từng trích dẫn + tên vào đây; trang không hiện rõ phần này trong nội dung thì để rỗng (nhiều trang nạp phần này bằng app bên ngoài nên không có trong HTML — tuyệt đối không bịa trích dẫn). Các trường ảnh gán theo từng khung (reviews[].avatar, beforeImage, afterImage, expertImage, ebookImage, introImage) cũng luôn để chuỗi rỗng — người dùng tự gán trong form sau (riêng cặp Before/After do hệ thống tự đọc từ slider so sánh của trang). Module Khác biệt (difference) chỉ có tiêu đề và slider so sánh — trang mẫu KHÔNG có danh sách gạch đầu dòng Before/After nào trong module này, tuyệt đối không chép danh sách lợi ích của module khác vào đây. Trường nào trang không có thông tin thì để chuỗi rỗng, mảng rỗng hoặc 0 — tuyệt đối không bịa thêm review, số liệu hay cam kết mà trang không hề nói.",
             schema: formDraftSchema,
             timeout_secs: 110,
           },
@@ -6072,6 +7154,10 @@ export const Actions = {
       // analysis — the draft as assembled so far still ships,
       // flagged on the map step, and the gate judges what is there.
       let mapError = "";
+      // Wave 0 coverage output for this pass (filled by the
+      // coverage accounting at the end of the map step).
+      let coverageUnaccounted: CoverageUnaccounted[] = [];
+      let coverageCandidates: UnknownComponentCandidate[] = [];
       // Stylesheets fetched once in the map step (shared by the
       // bundle pipeline, the heading resolver and the gate's
       // inventory); stays empty when the page fetch had no HTML.
@@ -6110,6 +7196,23 @@ export const Actions = {
         }
         if (!draft.sizeLabel.trim() && facts.sizeOptionName) {
           draft.sizeLabel = facts.sizeOptionName;
+        }
+      }
+      // Stage 0.5 verdict lands on the draft BEFORE assembly: a
+      // hydration-claimed buy box keeps ONLY the verified skeleton
+      // facts (the facts overwrite below) — inference-only buy-box
+      // extras (rating line, price badge, benefit lines the markup
+      // cannot prove) are cleared so nothing fabricated fills the
+      // unreadable region.
+      if (hydrationDiag) {
+        draft.hydrationRequired = hydrationDiag.buyBoxHydrationRequired;
+        draft.hydrationReason = hydrationDiag.buyBoxHydrationRequired
+          ? `buy_box_hydration_required: missing ${hydrationDiag.missingElements.join(", ")}`
+          : "";
+        draft.suspectedScripts = hydrationDiag.suspectedScriptUrls.slice(0, 20);
+        if (hydrationDiag.buyBoxHydrationRequired) {
+          draft.ratingText = "";
+          draft.priceBadge = "";
         }
       }
       // The rating line's review count is a plain number on the page
@@ -6226,6 +7329,11 @@ export const Actions = {
       if (pageHtml) {
         const detBenefits = extractBuyBoxBenefits(pageHtml);
         if (detBenefits.length >= 2) draft.benefits = detBenefits;
+        else if (hydrationDiag?.buyBoxHydrationRequired) {
+          // Hydration-claimed buy box: unprovable benefit lines are
+          // inference copy in an unreadable region — drop them.
+          draft.benefits = [];
+        }
       }
       // Same rescue for the description points: when the pass's
       // split found fewer than 3, read the description's own bullet
@@ -6404,6 +7512,27 @@ export const Actions = {
         ) {
           foundRegions.add("bundle");
         }
+        // The buy box's COUNTDOWN timer, read by the countdown
+        // module's DETECTION PIPELINE (detect.ts — fetch-state
+        // classification, Pass A structural scoring, Pass B
+        // embedded-config mining, footprint route; spec in
+        // ~/workspace/clone-studio-pro-countdown-cloning-spec-
+        // 2026-11-27.md). The result lands on the draft through
+        // applyCountdownModelToDraft: a Tier 1 model is a real
+        // cloned timer; a Tier 3 model (app mount / JS-only /
+        // ambiguous) persists its provenance + gate flag instead of
+        // passing silently. The legacy extractUrgency presence read
+        // above (hasCountdown / urgencyText — the strip text) is
+        // untouched. A detected countdown (Tier 1 OR Tier 3 stub
+        // accounting) joins the detected sections.
+        const countdownModel = detectCountdown(pageHtml, {
+          fetchState: "ok",
+          stylesheets: fetchedStylesheets,
+        });
+        applyCountdownModelToDraft(draft, countdownModel);
+        if (countdownModel) {
+          foundRegions.add("countdown");
+        }
         // The inference pass sometimes copies the trust row's lines
         // into the benefits list; those lines belong to the trust row
         // at the buy column's tail and must not render twice.
@@ -6438,6 +7567,13 @@ export const Actions = {
         applyBundleModelToDraft(
           draft,
           detectBundle({ html: "", sourceUrl: url, httpStatus: pageStatus }),
+        );
+        // Same blocked-fetch accounting for the countdown: a
+        // blocked fetch is NEVER "no countdown" — Tier 3 stub +
+        // flag_requires_review on the draft.
+        applyCountdownModelToDraft(
+          draft,
+          detectCountdown("", { fetchState: "blocked" }),
         );
       }
       if (draft.testimonials.length > 0) foundRegions.add("testimonials");
@@ -6681,6 +7817,32 @@ export const Actions = {
       if (pageHtml && draft.faqs.length > 1) {
         draft.faqs = orderFaqsBySourcePosition(draft.faqs, pageHtml);
       }
+      // Wave 0 Page Coverage accounting (after the headings layer,
+      // so draft-heading evidence can claim regions): every
+      // significant main / buy-box region is claimed at Tier 1,
+      // captured as a Tier 2 generic block, stubbed at Tier 3, or
+      // claimed by hydration — the unaccounted remainder feeds the
+      // gate's silent_drop_detected criticals. Tier 2 captures join
+      // the assembly as ONE generic_block section.
+      if (pageHtml) {
+        const coverage = applyCoverageToDraft(draft, pageHtml, url, {
+          hydrationRequired: draft.hydrationRequired,
+        });
+        coverageUnaccounted = coverage.unaccounted;
+        coverageCandidates = coverage.candidates;
+        if (
+          coverage.genericBlocks.length > 0 &&
+          !draft.detectedSections.includes("generic_block")
+        ) {
+          const sections = [...draft.detectedSections];
+          const fi = sections.indexOf("footer");
+          if (fi >= 0) sections.splice(fi, 0, "generic_block");
+          else sections.push("generic_block");
+          draft.detectedSections = normalizeDetectedSections(
+            sections,
+          ) as FormDraft["detectedSections"];
+        }
+      }
       // Pipeline Step 1 extras: design tokens from the page's CSS
       // and the list of page blocks that map to no whitelist module
       // (Step 3 — skipped + noted, never forced into a module).
@@ -6707,6 +7869,8 @@ export const Actions = {
         fetchNote,
         extractNote,
         mapError,
+        coverageUnaccounted,
+        coverageCandidates,
         stylesheets: fetchedStylesheets,
       };
       };
@@ -7010,6 +8174,7 @@ export const Actions = {
         extractNote: string;
         mapError: string;
         gateError: string;
+        coverageCandidates: UnknownComponentCandidate[];
       }[] = [];
       for (let round = 1; round <= MAX_ANALYZE_ATTEMPTS; round++) {
         try {
@@ -7056,6 +8221,10 @@ export const Actions = {
             current.descriptionText,
             current.stylesheets ?? [],
           );
+          // Wave 0: the coverage pipeline's unaccounted regions
+          // (computed in this pass's map step) join the inventory
+          // as gate evidence for silent_drop_detected.
+          inv.coverageUnaccounted = current.coverageUnaccounted;
           const dead = await deadMediaOf(current.draft);
           const g = safeGate(current.draft, inv, dead);
           gate = g.gate;
@@ -7075,6 +8244,7 @@ export const Actions = {
           extractNote: current.extractNote,
           mapError: current.mapError || sanitizeError,
           gateError: gateError ?? "",
+          coverageCandidates: current.coverageCandidates,
         });
         // A broken gate ends the loop: the fallback verdict is a
         // warning, which never triggers another round anyway.
@@ -7092,6 +8262,10 @@ export const Actions = {
       // result (rounds run + remaining divergences) rides on the
       // draft so the editor opens with the list visible.
       const bestCand = pickBestGateCandidate(candidates);
+      // Wave 0 library growth loop: the winning pass's unknown-
+      // component candidates join diagnostics/unknown-candidates
+      // .jsonl (best-effort — never fails the analysis).
+      await appendUnknownCandidates(bestCand.coverageCandidates);
       const draft = bestCand.draft;
       const source = bestCand.source;
       const pageTitle = bestCand.pageTitle;
@@ -7333,6 +8507,183 @@ export const Actions = {
       }
       ctx.invalidateQueries();
       return { id: finalId, url, pageTitle, source, draft };
+    },
+  }),
+
+  // Unified AnalysisInput envelope (Wave 0): rendered HTML the
+  // user pasted from their own browser (the generalized form of
+  // the bundle module's Paste Rendered HTML route) runs the SAME
+  // deterministic pipeline as analyzeUrl — inventory, hydration,
+  // bundle, countdown, coverage, grounding gate — but WITHOUT
+  // fetching and WITHOUT the inference pass, and the draft's step
+  // statuses say exactly that. Saves to history like analyzeUrl.
+  analyzePastedHtml: defineAction({
+    description:
+      "Runs the deterministic clone pipeline over user-pasted rendered HTML (whole page or buy-box region), without fetching or inference, saves it to the analysis history, and returns the draft.",
+    request: z.object({
+      url: z.string().trim().max(2048).default(""),
+      html: z
+        .string()
+        .min(1, "Hãy dán HTML đã render của trang")
+        .max(6_000_000),
+      productJson: z.string().max(2_000_000).optional(),
+    }),
+    response: z.object({
+      id: z.number(),
+      url: z.string(),
+      pageTitle: z.string(),
+      source: z.enum(["shopify-json", "html"]),
+      inputSource: z.literal("pasted_html"),
+      draft: formDraftSchema,
+    }),
+    async handler(ctx, args): Promise<{
+      id: number;
+      url: string;
+      pageTitle: string;
+      source: "shopify-json" | "html";
+      inputSource: "pasted_html";
+      draft: FormDraft;
+    }> {
+      const url = args.url.trim() || "pasted-html://local";
+      const built = buildDeterministicDraft(args.html, url, {
+        productJsonRaw: args.productJson,
+        inputSource: "pasted_html",
+      });
+      const draft = built.draft;
+      const inv = buildSourceInventory(
+        args.html,
+        url,
+        draft.descriptionPoints.join("\n"),
+        [],
+      );
+      inv.coverageUnaccounted = built.coverageUnaccounted;
+      const g = safeGate(draft, inv, []);
+      draft.analysisDiff = { ...g.gate, rounds: 1 };
+      draft.stepStatuses = [
+        ...draft.stepStatuses,
+        { step: "gate", ok: !g.error, message: g.error ?? "" },
+      ];
+      if (gateCriticals(g.gate).length > 0) {
+        draft.partial = true;
+        draft.partialNote =
+          `Bản phân tích từ HTML dán vào còn ${gateCriticals(g.gate).length} lệch mức critical theo cổng đối chiếu trang gốc: ${gateCriticals(g.gate).map((i) => i.message).join(" · ")}`.slice(
+            0,
+            600,
+          );
+      }
+      await appendUnknownCandidates(built.candidates);
+      const db = ctx.db<typeof schema>();
+      const inserted = await db
+        .insert(schema.analyses)
+        .values({
+          url,
+          pageTitle: built.pageTitle,
+          source: "html",
+          formJson: JSON.stringify(draft),
+        })
+        .returning({ id: schema.analyses.id });
+      const id = inserted[0]?.id;
+      if (id == null) throw new Error("Không lưu được kết quả phân tích.");
+      ctx.invalidateQueries();
+      return {
+        id,
+        url,
+        pageTitle: built.pageTitle,
+        source: "html",
+        inputSource: "pasted_html",
+        draft,
+      };
+    },
+  }),
+
+  // Unified AnalysisInput envelope (Wave 0): a browser_snapshot
+  // captured from the user's own Chrome (post-JS rendered DOM +
+  // product JSON + stylesheets, serialized by a companion capture
+  // step — the extension itself is out of scope here) runs the
+  // same deterministic pipeline as analyzePastedHtml, with the
+  // snapshot's stylesheets feeding the heading/token resolvers.
+  analyzeSnapshot: defineAction({
+    description:
+      "Runs the deterministic clone pipeline over a browser_snapshot envelope {url, html, product_json?, stylesheets?, computed_styles?} captured from the user's browser, saves it to the analysis history, and returns the draft.",
+    request: z.object({
+      url: z.string().trim().min(1).max(2048),
+      html: z.string().min(1).max(6_000_000),
+      product_json: z.string().max(2_000_000).optional(),
+      stylesheets: z.array(z.string().max(600_000)).max(3).optional(),
+      // Accepted for envelope completeness; the deterministic
+      // pipeline resolves styles from the stylesheets + inline CSS
+      // today, so computed styles are recorded, not consumed.
+      computed_styles: z.record(z.string(), z.string()).optional(),
+    }),
+    response: z.object({
+      id: z.number(),
+      url: z.string(),
+      pageTitle: z.string(),
+      source: z.enum(["shopify-json", "html"]),
+      inputSource: z.literal("browser_snapshot"),
+      draft: formDraftSchema,
+    }),
+    async handler(ctx, args): Promise<{
+      id: number;
+      url: string;
+      pageTitle: string;
+      source: "shopify-json" | "html";
+      inputSource: "browser_snapshot";
+      draft: FormDraft;
+    }> {
+      const url = args.url;
+      const stylesheets: HeadingStylesheetInput[] = (
+        args.stylesheets ?? []
+      ).map((css, i) => ({ url: `${url}#snapshot-css-${i}`, css }));
+      const built = buildDeterministicDraft(args.html, url, {
+        productJsonRaw: args.product_json,
+        stylesheets,
+        inputSource: "browser_snapshot",
+      });
+      const draft = built.draft;
+      const inv = buildSourceInventory(
+        args.html,
+        url,
+        draft.descriptionPoints.join("\n"),
+        stylesheets,
+      );
+      inv.coverageUnaccounted = built.coverageUnaccounted;
+      const g = safeGate(draft, inv, []);
+      draft.analysisDiff = { ...g.gate, rounds: 1 };
+      draft.stepStatuses = [
+        ...draft.stepStatuses,
+        { step: "gate", ok: !g.error, message: g.error ?? "" },
+      ];
+      if (gateCriticals(g.gate).length > 0) {
+        draft.partial = true;
+        draft.partialNote =
+          `Bản phân tích từ browser snapshot còn ${gateCriticals(g.gate).length} lệch mức critical theo cổng đối chiếu trang gốc: ${gateCriticals(g.gate).map((i) => i.message).join(" · ")}`.slice(
+            0,
+            600,
+          );
+      }
+      await appendUnknownCandidates(built.candidates);
+      const db = ctx.db<typeof schema>();
+      const inserted = await db
+        .insert(schema.analyses)
+        .values({
+          url,
+          pageTitle: built.pageTitle,
+          source: "html",
+          formJson: JSON.stringify(draft),
+        })
+        .returning({ id: schema.analyses.id });
+      const id = inserted[0]?.id;
+      if (id == null) throw new Error("Không lưu được kết quả phân tích.");
+      ctx.invalidateQueries();
+      return {
+        id,
+        url,
+        pageTitle: built.pageTitle,
+        source: "html",
+        inputSource: "browser_snapshot",
+        draft,
+      };
     },
   }),
 

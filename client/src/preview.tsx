@@ -24,6 +24,8 @@ beforeAfterImages,
 blockHidden,
 buyBoxBenefits,
 colorSwatchType,
+countdownModelFromForm,
+genericBlocksFor,
 detailsBlockOrder,
 focusPosition,
 galleryImages,
@@ -62,6 +64,11 @@ import {
   bundleTierOrigIndices,
   selectedTierIndex,
 } from "./modules/bundle/schema";
+import { purifyBundleHtml } from "./modules/bundle/purify";
+import {
+  CountdownDiagnosticCard,
+  CountdownRenderer,
+} from "./modules/countdown/CountdownRenderer";
 
 // Empty image slot in the preview: a PLAIN soft-coloured rounded
 // tile with no text inside (the label survives only as an aria-label
@@ -3386,6 +3393,36 @@ export function Preview({
         break;
       }
       case "countdown": {
+        const cdTier = form.countdownRenderTier ?? 0;
+        if (cdTier === 1 || cdTier === 3) {
+          // Universal Countdown Cloning: Tier 1 renders the REAL
+          // ticking timer from the cloned model; Tier 3 renders the
+          // diagnostic card (never a fake timer). The verbatim
+          // urgency line still shows under it when it is not the
+          // timer's own heading.
+          const model = countdownModelFromForm(form);
+          const urgency = (form.urgencyText ?? "").trim();
+          blocks.push(
+            <section key="countdown" className="p-4" style={S("countdown")}>
+              {cdTier === 3 ? (
+                <CountdownDiagnosticCard model={model} />
+              ) : (
+                <CountdownRenderer model={model} instanceId="preview" />
+              )}
+              {urgency &&
+                urgency.toLowerCase() !==
+                  (model.heading_text ?? "").toLowerCase() && (
+                  <p className="mt-2 text-center text-[15px] font-extrabold uppercase tracking-wide">
+                    {urgency}
+                  </p>
+                )}
+            </section>,
+          );
+          break;
+        }
+        // Tier 0 / unset: LEGACY rendering, unchanged — the app
+        // slot placeholder + the verbatim urgency line, so drafts
+        // saved before the countdown wiring render identically.
         if (!nonEmpty(form.urgencyText ?? "") && !form.hasCountdown) break;
         blocks.push(
           <section key="countdown" className="p-4" style={S("countdown")}>
@@ -3404,6 +3441,26 @@ export function Preview({
                 </p>
               )}
             </div>
+          </section>,
+        );
+        break;
+      }
+      case "generic_block": {
+        // Wave 0 Tier 2 generic capture: each preserved region's
+        // HTML was sanitized at capture time and is purified AGAIN
+        // here (the bundle Tier 2 rule — never render raw).
+        const entries = genericBlocksFor(form);
+        if (entries.length === 0) break;
+        blocks.push(
+          <section key="generic_block" className="p-4" style={S("generic_block")}>
+            {entries.map((g, i) => (
+              <div
+                key={g.id || i}
+                className="csp-generic-scope"
+                data-generic-block={g.id || undefined}
+                dangerouslySetInnerHTML={{ __html: purifyBundleHtml(g.html) }}
+              />
+            ))}
           </section>,
         );
         break;
