@@ -1,0 +1,2262 @@
+// Export builders: turn the form + module selection into (a) a Shopify
+// template JSON whose sections are custom-liquid blocks carrying generated
+// HTML, and (b) a standalone preview HTML page using the same markup.
+// Pure functions — the self-check panel exercises these directly.
+
+import {
+SHOPIFY_MAP,
+ambientVideoForPoster,
+beforeAfterImages,
+blockHidden,
+buyBoxBenefits,
+colorSwatchType,
+detailsBlockOrder,
+detailsBlockPresent,
+focusPosition,
+galleryImages,
+headingHighlightFor,
+headingPxFor,
+headingRecordFor,
+headingSegmentsFor,
+headingTextFor,
+imageIndexForColor,
+includedImages,
+includedVideos,
+isVideoMediaUrl,
+moduleStyleFor,
+normalizeHex,
+pageLabels,
+playerForVideo,
+recordTypographyCss,
+galleryValues,
+libraryValuesFor,
+sizeChartFor,
+splitHeadingHighlight,
+templateFileName,
+textBlockCssFor,
+trustItemsFor,
+useCaseImage,
+videoEmbedUrl,
+type CloneForm,
+type ModuleState,
+} from "./clone-shared";
+import { slotIconHtml } from "./icons";
+import { bundleStandaloneHtml } from "./modules/bundle/exporter";
+import { bundleDataFromForm } from "./modules/bundle/schema";
+
+// Inert comment stamped at the top of each generated section naming the
+// Shopify construct the module mirrors (section/block type), so the
+// exported file itself documents the mapping.
+function constructComment(moduleLabel: string): string {
+  const row = SHOPIFY_MAP.find((r) => r.module === moduleLabel);
+  return row
+    ? `<!-- Clone Studio Pro · Shopify construct: ${esc(row.construct)} -->`
+    : "";
+}
+
+const MODULE_LABEL: Record<string, string> = {
+  gallery: "Gallery",
+  product_details: "Product Details",
+  trust_marquee: "Dải chữ chạy tin cậy",
+  promo_banner: "Banner khuyến mãi đầu trang",
+  testimonials: "Carousel trích dẫn ngắn",
+  upsell: "Thẻ bán chéo trong khung mua",
+  countdown: "Dải đếm ngược & cam kết",
+  intro: "Giới thiệu mở đầu",
+  difference: "Khác biệt Before / After",
+  features: "Tính năng nổi bật",
+  use_cases: "Dùng cho ai",
+  ugc: "Thư viện UGC",
+  reviews: "Reviews theo nghề",
+  stats: "Số liệu nổi bật",
+  sale_banner: "Banner khuyến mãi",
+  comparison: "Bảng so sánh",
+  expert: "Chuyên gia khuyên dùng",
+  ebook: "Tặng eBook",
+  guarantee: "Cam kết & giao hàng",
+  faq: "Câu hỏi thường gặp",
+  cta: "Kêu gọi mua cuối trang",
+  sticky_bar: "Thanh mua dính",
+  footer: "Chân trang & newsletter",
+};
+
+export interface ExportOptions {
+  showImageFrames: boolean;
+  showVideoFrame: boolean;
+}
+
+export function esc(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+export function money(form: CloneForm, value: string): string {
+  const symbols: Record<string, string> = {
+    USD: "$",
+    EUR: "€",
+    GBP: "£",
+    VND: "₫",
+    AUD: "A$",
+    CAD: "C$",
+    JPY: "¥",
+  };
+  const sym = symbols[form.currency.toUpperCase()] ?? `${form.currency} `;
+  return `${sym}${value}`;
+}
+
+// Empty media slots export as PLAIN soft-coloured tiles with no text
+// inside (the user's chosen look); an HTML comment right before the
+// tile keeps the frame identifiable in the template code so it can
+// still be found and replaced in the Theme Editor.
+function frame(label: string, ratio = "4/3"): string {
+  return `<!-- Image placeholder — ${esc(label)} --><div style="background:#e8edf2;border-radius:10px;aspect-ratio:${ratio}"></div>`;
+}
+
+function videoFrame(): string {
+  return `<!-- Video placeholder — 16:9 --><div style="background:#e8edf2;border-radius:10px;aspect-ratio:16/9"></div>`;
+}
+
+// THE clone-wide media frame for the generated outputs, mirroring
+// the app preview's AdaptiveMediaFrame: a full-width wrapper whose
+// aspect starts at the fallback and ADAPTS to the media's own
+// format via ADAPT_SCRIPT (the source pages build their frames from
+// the media's intrinsic size — Dawn's media--adapt / ratio wrappers
+// — so a square, portrait or landscape video shows IN FULL). The
+// media inside is stretched over the whole frame (absolute inset 0,
+// w/h 100%) with object-fit: cover as the guarantee: it always fills
+// the frame edge-to-edge, no letterbox, pillarbox or inset gap. The
+// poster (the video's own thumbnail, same aspect) seeds the ratio
+// before the video's metadata arrives.
+function adaptFrameHtml(
+  mediaHtml: string,
+  fallbackRatio: string,
+  posterUrl?: string,
+): string {
+  const poster = posterUrl
+    ? ` data-adapt-poster="${esc(posterUrl)}"`
+    : "";
+  return `<div data-adapt-frame${poster} style="position:relative;width:100%;aspect-ratio:${fallbackRatio};overflow:hidden;border-radius:10px;background:#000">${mediaHtml}</div>`;
+}
+
+// Wires every [data-adapt-frame] in the document once (idempotent —
+// modules that emit frames include it, the first copy wins): poster
+// estimate first, the media's own intrinsic size when it loads.
+const ADAPT_SCRIPT = `<script>(function(){if(window.__cspAdapt)return;window.__cspAdapt=1;function wire(){document.querySelectorAll('[data-adapt-frame]').forEach(function(w){if(w.__cspWired)return;w.__cspWired=1;var apply=function(nw,nh){if(nw>0&&nh>0)w.style.aspectRatio=nw+'/'+nh;};var poster=w.getAttribute('data-adapt-poster');if(poster){var pi=new Image();pi.onload=function(){apply(pi.naturalWidth,pi.naturalHeight);};pi.src=poster;}var v=w.querySelector('video');if(v){if(v.videoWidth>0)apply(v.videoWidth,v.videoHeight);v.addEventListener('loadedmetadata',function(){apply(v.videoWidth,v.videoHeight);});}var im=w.querySelector('img');if(im){if(im.naturalWidth>0)apply(im.naturalWidth,im.naturalHeight);im.addEventListener('load',function(){apply(im.naturalWidth,im.naturalHeight);});}});}if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',wire);else wire();})();</script>`;
+
+const ADAPT_MEDIA_STYLE =
+  "position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block";
+
+// Click-to-play wiring for exported file-video players (idempotent,
+// first copy wins): a click on a [data-video-play] button swaps the
+// frame's poster for a real <video> WITH the full native control
+// bar — play/pause, elapsed/total time, mute toggle, fullscreen,
+// progress — starting playback immediately (the play() call below
+// is the click's own playback start, never a page-load autoplay),
+// with the loop/muted behaviour the source player declared.
+const VIDEO_PLAY_SCRIPT = `<script>(function(){if(window.__cspVideoPlay)return;window.__cspVideoPlay=1;document.addEventListener('click',function(e){var b=e.target.closest('[data-video-play]');if(!b)return;var f=b.closest('[data-click-video]');if(!f)return;var v=document.createElement('video');v.src=f.getAttribute('data-click-video');v.controls=true;v.playsInline=true;v.setAttribute('playsinline','');v.style.cssText='position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;background:#000';f.innerHTML='';f.appendChild(v);var p=v.play();if(p&&p.catch)p.catch(function(){});});})();</script>`;
+
+// A PLAYABLE file video always renders as poster + orange play
+// button, and the click swaps in a controlled <video> that plays
+// in place (the full native bar: play/pause, time, mute,
+// fullscreen, progress). It never autoplays — the ambient
+// construct (ambientVideoHtml) is the separate decorative case.
+// Playback uses the app's DEFAULT
+// player configuration only — the analyzer sanitized the source
+// players down to URL + poster (pipeline Step 2), so no source
+// loop/muted/autoplay attribute exists in the data to apply.
+function sourceVideoHtml(
+  form: CloneForm,
+  src: string,
+  poster: string | undefined,
+  accent: string,
+): string {
+  const player = playerForVideo(form, src, poster);
+  const effPoster = poster?.trim() || player?.poster || "";
+  const inner = `${effPoster ? `<img src="${esc(effPoster)}" alt="" loading="lazy" style="${ADAPT_MEDIA_STYLE}">` : ""}<button type="button" data-video-play aria-label="Play video" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:60px;height:60px;border-radius:50%;border:0;background:${accent};cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 6px 20px rgba(0,0,0,.35);z-index:2"><svg viewBox="0 0 24 24" style="width:28px;height:28px;fill:#fff;margin-left:3px"><path d="M8 5v14l11-7z"/></svg></button>`;
+  const frame = adaptFrameHtml(inner, "16/9", effPoster || undefined);
+  const wired = frame.replace(
+    "data-adapt-frame",
+    `data-adapt-frame data-click-video="${esc(src)}"`,
+  );
+  return wired + ADAPT_SCRIPT + VIDEO_PLAY_SCRIPT;
+}
+
+// Ambient (decorative) video for the exported surfaces: the intro's
+// assigned media is a video's POSTER still (the analyzer's
+// decorative-media representation), and the construct the user ruled
+// (2026-11-27) is the video itself playing silently in place —
+// autoplay + muted + loop + playsinline, with NO player chrome: no
+// play button, no controls, no control bar, no click-to-play wiring.
+function ambientVideoHtml(src: string, poster: string): string {
+  const inner = `<video src="${esc(src)}" poster="${esc(poster)}" data-ambient-video autoplay muted loop playsinline preload="auto" style="${ADAPT_MEDIA_STYLE};background:#000"></video>`;
+  return adaptFrameHtml(inner, "16/9", poster) + ADAPT_SCRIPT;
+}
+
+// Real video block for an extracted/included video link: YouTube & Vimeo
+// become proper iframe embeds (autoplay/muted/loop/no-controls params),
+// direct files become an autoplay muted looping <video> with NO
+// controls, and anything else degrades to a labelled link block.
+function videoEmbedHtml(form: CloneForm): string | null {
+  const v = includedVideos(form)[0];
+  if (!v) return null;
+  const embed = videoEmbedUrl(v.url, v.kind);
+  if (v.kind === "youtube" || v.kind === "vimeo" || v.kind === "embed") {
+    return `<div style="position:relative;aspect-ratio:16/9;border-radius:10px;overflow:hidden;background:#000"><iframe src="${esc(embed)}" title="Product video" style="position:absolute;inset:0;width:100%;height:100%;border:0" loading="lazy" allow="accelerometer;autoplay;encrypted-media;picture-in-picture" allowfullscreen></iframe></div>`;
+  }
+  if (v.kind === "file") {
+    // The file player: poster + orange play button with
+    // click-to-play and the full native control bar (play/pause,
+    // time, mute, fullscreen, progress) — never autoplay, even
+    // when the source player declared it. The frame keeps the
+    // clone-wide adapt behaviour (the video's own aspect).
+    return sourceVideoHtml(
+      form,
+      v.url,
+      v.poster?.trim() || undefined,
+      normalizeHex(form.accentHex, "#E4571D"),
+    );
+  }
+  return `<div style="border:1px solid #ddd;border-radius:10px;padding:14px;text-align:center"><a href="${esc(v.url)}" target="_blank" rel="noopener">▶ Watch the product video</a></div>`;
+}
+
+// Section wrapper honouring the module's "Kiểu section" settings:
+// the background colour and top/bottom padding go on a full-width
+// outer band, the text alignment on it too, and the content keeps the
+// app's centered 1100px column inside.
+function sectionWrap(form: CloneForm, id: string, inner: string): string {
+  const st = moduleStyleFor(form, id);
+  const bg = st.bg.trim() ? `background:${esc(st.bg.trim())};` : "";
+  return `<div style="${bg}padding:${st.padTop}px 16px ${st.padBottom}px;text-align:${st.align}"><div style="max-width:1100px;margin:0 auto;font-family:system-ui,sans-serif;color:#1c1c1e;font-size:16px;line-height:1.55">${inner}</div></div>`;
+}
+// Section heading at the module's configured desktop title size,
+// weight and line-height (defaults reproduce the measured sample
+// spec: h0 headings at 42px / 700 / 1.3). The Heading sub-section's
+// own settings win: a code override replaces the generated heading,
+// a text override replaces the words, and the heading spacing
+// (headPadTop/headPadBottom) becomes its margins.
+const h2s = (form: CloneForm, section: string, text: string) => {
+  // The tree's eye on the Heading sub-section removes the heading
+  // from every export surface.
+  if (blockHidden(form, `${section}:heading`)) return "";
+  const codeOv = form.codeOverrides?.[`${section}:heading`];
+  if (codeOv) return codeOv;
+  const st = moduleStyleFor(form, section);
+  const override = form.moduleHeadings?.[section]?.trim();
+  const shown = override ? override : text;
+  const color = st.titleColor?.trim() ? `color:${esc(st.titleColor.trim())};` : "";
+  const align = st.align && st.align !== "left" ? `text-align:${st.align};` : "";
+  const mt = st.headPadTop != null ? `${st.headPadTop}px` : "0";
+  const mb = st.headPadBottom != null ? `${st.headPadBottom}px` : "14px";
+  const hiColor = st.highlightColor?.trim() || normalizeHex(form.accentHex, "#E4571D");
+  // The analyzer's heading record (2026-11-27): the heading renders
+  // as its own segments — each highlight span in its own resolved
+  // colour/style — and a fluid source size keeps its expression.
+  const record = headingRecordFor(form, section);
+  const recTypo = recordTypographyCss(record);
+  const segs = record ? headingSegmentsFor(form, section, shown) : null;
+  let inner: string;
+  if (segs && segs.some((s) => s.span)) {
+    inner = segs
+      .map((s) => {
+        if (!s.span) return esc(s.text);
+        const sp = s.span;
+        const bits: string[] = [];
+        if (sp.gradient) {
+          bits.push(`background:${esc(sp.gradient)}`);
+          bits.push("-webkit-background-clip:text");
+          bits.push("background-clip:text");
+          bits.push("color:transparent");
+        } else {
+          bits.push(`color:${esc(st.highlightColor?.trim() ? hiColor : sp.color || hiColor)}`);
+          if (sp.background) bits.push(`background:${esc(sp.background)}`);
+        }
+        if (sp.weight > 0 && sp.weight !== (st.titleWeight ?? 800)) {
+          bits.push(`font-weight:${sp.weight}`);
+        }
+        if (sp.italic) bits.push("font-style:italic");
+        return `<span style="${bits.join(";")}">${esc(s.text)}</span>`;
+      })
+      .join("");
+  } else {
+    // The segment the source page itself highlighted (extracted from
+    // its heading markup) renders in the highlight colour — the
+    // editor's Title-group highlight colour when set, else the accent.
+    const seg = splitHeadingHighlight(shown, headingHighlightFor(form, section));
+    inner = seg
+      ? `${esc(seg[0])}<span style="color:${esc(hiColor)}">${esc(seg[1])}</span>${esc(seg[2])}`
+      : esc(shown);
+  }
+  const fontSize = recTypo.fontSizeRaw ?? `${st.titlePxDesktop}px`;
+  const extra = [
+    recTypo.letterSpacing ? `letter-spacing:${esc(recTypo.letterSpacing)};` : "",
+    recTypo.textTransform ? `text-transform:${esc(recTypo.textTransform)};` : "",
+    recTypo.fontFamily ? `font-family:${esc(recTypo.fontFamily)};` : "",
+  ].join("");
+  return `<h2 style="font-size:${fontSize};${color}${align}${extra}line-height:${st.titleLineHeight ?? 1.2};margin:${mt} 0 ${mb};font-weight:${st.titleWeight ?? 800}">${inner}</h2>`;
+};
+
+// Page header strip for the exports, mirroring the sample page's own
+// header: menu icon left, the store logo CENTERED (the logo image
+// when one is set, the brand name as bold text when it is not — never
+// a broken frame), search + cart icons right. Rendered at the very
+// top of the exported page (directly under the announcement marquee
+// section when that module is enabled and renders first).
+function headerHtml(form: CloneForm): string {
+  const accent = normalizeHex(form.accentHex, "#E4571D");
+  const icon =
+    "width:22px;height:22px;flex:none;color:#1c1c1e;display:block";
+  const center = form.logoUrl.trim()
+    ? `<img src="${esc(form.logoUrl)}" alt="${esc(form.brand || "Store logo")}" style="height:36px;width:auto;max-width:220px;object-fit:contain;display:block">`
+    : `<span style="font-size:20px;font-weight:800;color:${accent};white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(form.brand || "Brand")}</span>`;
+  return `<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;background:#fff;border-bottom:1px solid #e6eaee;padding:10px 16px;font-family:system-ui,sans-serif"><span style="display:flex;width:64px;align-items:center"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="${icon}"><path d="M4 7h16M4 12h16M4 17h16"/></svg></span><span style="display:flex;flex:1;min-width:0;align-items:center;justify-content:center">${center}</span><span style="display:flex;width:64px;align-items:center;justify-content:flex-end;gap:14px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="${icon}"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/></svg><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="${icon}"><path d="M6 8h15l-1.5 9h-12z"/><path d="M6 8 5.2 3.8A1 1 0 0 0 4.2 3H2"/><circle cx="9" cy="20" r="1.4"/><circle cx="17" cy="20" r="1.4"/></svg></span></div>`;
+}
+
+// ---------------------------------------------------------------------
+// Self-contained interactive blocks. Clone Studio Pro does NOT copy the
+// source store's theme code, CSS or JS (that code belongs to the source
+// store / its theme author). Instead it generates fresh, equivalent,
+// dependency-free implementations from the extracted structure — the
+// markup, <style> and <script> below are written for this app and work
+// as-is inside a Shopify custom-liquid section (Dawn / Horizon) or in a
+// standalone HTML file.
+// ---------------------------------------------------------------------
+
+function galleryCarouselHtml(form: CloneForm, opts: ExportOptions): string {
+  const accent = normalizeHex(form.accentHex, "#E4571D");
+  // Only the product's own gallery images — page graphics extracted
+  // from elsewhere on the source page never enter the product slider.
+  const imgs = galleryImages(form);
+  // The Media Slider renders from its {% schema %} values (the ONE
+  // resolver, galleryValues) — the same values the Right Inspector
+  // edits and the OS 2.0 template JSON carries: presentation,
+  // icons, desktop pagination (this standalone document is the
+  // desktop rendering), aspect, fit, radius, thumbnails, padding.
+  const gv = galleryValues(form);
+  const fit = gv.media_fit === "contain" ? "contain" : "cover";
+  const radius =
+    typeof gv.media_radius === "number"
+      ? Math.max(0, Math.min(32, gv.media_radius))
+      : 12;
+  const aspectRaw = String(gv.aspect_ratio ?? "adapt");
+  const aspect = aspectRaw === "adapt" ? "1/1" : aspectRaw;
+  const pagination = String(gv.slideshow_controls_style ?? "dots");
+  const iconsStyle = String(gv.icons_style ?? "arrow");
+  const glyphs: Record<string, [string, string]> = {
+    arrow: ["←", "→"],
+    chevron: ["‹", "›"],
+    arrows_large: ["←", "→"],
+    chevron_large: ["‹", "›"],
+  };
+  const [gPrev, gNext] = glyphs[iconsStyle] ?? ["←", "→"];
+  const largeIcons = iconsStyle.endsWith("_large");
+  const pad = (k: string) =>
+    typeof gv[k] === "number" ? (gv[k] as number) : 0;
+  const wrapPad = `padding:${pad("padding-block-start")}px ${pad("padding-inline-end")}px ${pad("padding-block-end")}px ${pad("padding-inline-start")}px`;
+  if (imgs.length === 0) {
+    return opts.showImageFrames
+      ? frame(
+          "Main buy box: No image yet — analyze a source page link",
+          "1/1",
+        )
+      : "";
+  }
+  // --- Grid presentation (the schema's Grid group) ----------------
+  if (gv.media_presentation === "grid") {
+    const two = gv.media_columns === "two";
+    const gap = typeof gv.image_gap === "number" ? (gv.image_gap as number) : 0;
+    const cells = imgs
+      .map(
+        (im, i) =>
+          `<img src="${esc(im.url)}" alt="${esc(im.alt || form.productName)}" loading="lazy" draggable="false" style="width:100%;aspect-ratio:${aspect};object-fit:${fit};border-radius:${radius}px;display:block${two && gv.large_first_image === true && i === 0 ? ";grid-column:span 2" : ""}">`,
+      )
+      .join("");
+    return `<div class="cspg-wrap" style="${wrapPad}"><div data-gallery data-gallery-mode="grid" style="display:grid;grid-template-columns:${two ? "1fr 1fr" : "1fr"};gap:${gap}px">${cells}</div></div>`;
+  }
+  if (imgs.length === 1) {
+    const im = imgs[0];
+    if (!im) return "";
+    return `<div class="cspg-wrap" style="${wrapPad}"><img src="${esc(im.url)}" alt="${esc(im.alt || form.productName)}" style="width:100%;aspect-ratio:${aspect};object-fit:${fit};border-radius:${radius}px;display:block"></div>`;
+  }
+  const slides = imgs
+    .map(
+      (im) =>
+        `<div class="cspg-slide"><img src="${esc(im.url)}" alt="${esc(im.alt || form.productName)}" loading="lazy" draggable="false"></div>`,
+    )
+    .join("");
+  const showThumbs = pagination === "thumbnails";
+  const dots =
+    pagination === "dots"
+      ? `<div class="cspg-dots">${imgs
+          .map(
+            (_, i) =>
+              `<button type="button" class="cspg-dot${i === 0 ? " on" : ""}" data-gallery-dot="${i}" aria-label="Go to slide ${i + 1}"></button>`,
+          )
+          .join("")}</div>`
+      : "";
+  const counter =
+    pagination === "counter"
+      ? `<div class="cspg-counter" data-gallery-counter>1 / ${imgs.length}</div>`
+      : "";
+  const thumbs = showThumbs
+    ? `<div class="cspg-thumbs">${imgs
+        .map(
+          (im, i) =>
+            `<button type="button" class="cspg-thumb${i === 0 ? " on" : ""}" data-gallery-thumb="${i}" aria-label="View slide ${i + 1}"><img src="${esc(im.url)}" alt="" loading="lazy"></button>`,
+        )
+        .join("")}</div>`
+    : "";
+  const thumbsCss = showThumbs
+    ? `
+.cspg-thumbs{display:flex;gap:6px;margin-top:8px;overflow-x:auto;padding-bottom:2px}
+.cspg-thumb{flex:none;width:${typeof gv.thumbnail_width === "number" ? (gv.thumbnail_width as number) : 64}px;height:${typeof gv.thumbnail_width === "number" ? (gv.thumbnail_width as number) : 64}px;border-radius:${typeof gv.thumbnail_radius === "number" ? (gv.thumbnail_radius as number) : 0}px;border:0;padding:0;overflow:hidden;cursor:pointer;opacity:.65;background:#eef1f4}
+.cspg-thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.cspg-thumb.on{opacity:1;outline:2px solid ${accent};outline-offset:1px}`
+    : "";
+  const thumbsJsDecl = showThumbs
+    ? `var thumbs=w.querySelectorAll('[data-gallery-thumb]');`
+    : "";
+  const thumbsJsGo = showThumbs
+    ? `thumbs.forEach(function(d,k){d.classList.toggle('on',k===i)});`
+    : "";
+  const thumbsJsClick = showThumbs
+    ? `thumbs.forEach(function(d,k){d.addEventListener('click',function(){go(k)})});`
+    : "";
+  const counterJsGo =
+    pagination === "counter"
+      ? `var c=w.querySelector('[data-gallery-counter]');if(c)c.textContent=(i+1)+' / '+slides.length;`
+      : "";
+  const navSize = largeIcons ? 44 : 34;
+  const navFont = largeIcons ? 26 : 19;
+  return `<div class="cspg-wrap" style="${wrapPad}">
+<style>
+.cspg{position:relative}
+.cspg-view{overflow:hidden;border-radius:${radius}px;cursor:grab;touch-action:pan-y${gv.constrain_to_viewport === true ? ";max-height:85vh" : ""}}
+.cspg-track{display:flex;transition:transform .3s ease}
+.cspg-slide{flex:0 0 100%}
+.cspg-slide img{width:100%;aspect-ratio:${aspect};object-fit:${fit};display:block;-webkit-user-drag:none;user-select:none}
+.cspg-dots{position:absolute;left:0;right:0;bottom:10px;display:flex;gap:6px;justify-content:center;flex-wrap:wrap;z-index:3}
+.cspg-dot{width:10px;height:10px;min-width:0;min-height:0;border-radius:50%;border:0;background:rgba(255,255,255,.88);box-shadow:0 1px 3px rgba(0,0,0,.45);cursor:pointer;padding:0}
+.cspg-dot.on{background:${accent}}
+.cspg-counter{position:absolute;bottom:10px;left:50%;transform:translateX(-50%);background:rgba(0,0,0,.55);color:#fff;font:600 12px/1 system-ui,sans-serif;padding:5px 10px;border-radius:999px;z-index:3}
+.cspg-nav{position:absolute;top:50%;transform:translateY(-50%);width:${navSize}px;height:${navSize}px;border-radius:50%;border:0;background:rgba(255,255,255,.92);box-shadow:0 1px 4px rgba(0,0,0,.35);font-size:${navFont}px;line-height:1;color:#1c1c1e;cursor:pointer;z-index:3;display:flex;align-items:center;justify-content:center;padding:0}
+.cspg-nav.prev{left:8px}.cspg-nav.next{right:8px}${thumbsCss}
+</style>
+<div class="cspg" data-gallery data-gallery-mode="carousel" data-icon-style="${esc(iconsStyle)}">
+<div class="cspg-view"><div class="cspg-track" data-gallery-track>${slides}</div></div>
+<button type="button" class="cspg-nav prev" data-gallery-prev data-icon-style="${esc(iconsStyle)}" aria-label="Previous slide">${gPrev}</button>
+<button type="button" class="cspg-nav next" data-gallery-next data-icon-style="${esc(iconsStyle)}" aria-label="Next slide">${gNext}</button>
+${dots}${counter}
+</div>${thumbs}
+<script>
+(function(){var w=document.currentScript.parentElement;if(!w)return;var track=w.querySelector('[data-gallery-track]');var view=w.querySelector('.cspg-view');var slides=w.querySelectorAll('.cspg-slide');var dots=w.querySelectorAll('[data-gallery-dot]');${thumbsJsDecl}var i=0;function go(n){i=((n%slides.length)+slides.length)%slides.length;track.style.transform='translateX(-'+(i*100)+'%)';dots.forEach(function(d,k){d.classList.toggle('on',k===i)});${thumbsJsGo}${counterJsGo}}dots.forEach(function(d,k){d.addEventListener('click',function(){go(k)})});${thumbsJsClick}var pv=w.querySelector('[data-gallery-prev]');var nx=w.querySelector('[data-gallery-next]');if(pv)pv.addEventListener('click',function(){go(i-1)});if(nx)nx.addEventListener('click',function(){go(i+1)});var sx=null,dx=0;view.addEventListener('pointerdown',function(e){if(e.target.closest('button'))return;e.preventDefault();try{view.setPointerCapture(e.pointerId);}catch(_){}sx=e.clientX;dx=0;track.style.transition='none';});view.addEventListener('pointermove',function(e){if(sx===null)return;dx=e.clientX-sx;track.style.transform='translateX(calc(-'+(i*100)+'% + '+dx+'px))';});function endDrag(){if(sx===null)return;track.style.transition='';if(dx<=-48)go(i+1);else if(dx>=48)go(i-1);else go(i);sx=null;dx=0;}view.addEventListener('pointerup',endDrag);view.addEventListener('pointercancel',endDrag);})();
+</script>
+</div>`;
+}
+
+// Before/After comparison slider with the geometry measured on the
+// sample page: ONE composited frame at a near-square aspect (~0.95:1) —
+// the Before layer clipped over the After layer — the Before/After
+// labels as small orange pills ABOVE the frame (outside the image), a
+// thin BLACK divider, and a 48px circular handle with a dark border and
+// ◀ ▶ arrows, driven by a range input (0–100, default 50, keyboard
+// accessible; pointer/touch drag works through it). With fewer than two
+// distinct included images it renders two DISTINCT placeholder frames
+// instead of duplicating a single photo onto both sides.
+function beforeAfterHtml(form: CloneForm, opts: ExportOptions): string {
+  const accent = normalizeHex(form.accentHex, "#E4571D");
+  const pair = beforeAfterImages(form);
+  const ph = (label: string, bg: string) =>
+    `<!-- Image placeholder — ${esc(label)} --><div style="position:absolute;inset:0;background:${bg}"></div>`;
+  const beforeInner = pair
+    ? `<img src="${esc(pair.before.url)}" alt="${esc(pair.before.alt || `${form.productName} — Before`)}" loading="lazy">`
+    : opts.showImageFrames
+      ? ph("Difference: Before", "#20242b")
+      : `<div style="position:absolute;inset:0;background:#20242b"></div>`;
+  const afterInner = pair
+    ? `<img src="${esc(pair.after.url)}" alt="${esc(pair.after.alt || `${form.productName} — After`)}" loading="lazy">`
+    : opts.showImageFrames
+      ? ph("Difference: After", "#31363f")
+      : `<div style="position:absolute;inset:0;background:#31363f"></div>`;
+  return `<div class="cspba-wrap">
+<style>
+.cspba-labels{display:flex;justify-content:space-between;align-items:center;max-width:680px;margin:0 auto 8px}
+.cspba-label{background:${accent};color:#fff;font:700 13px/1 system-ui,sans-serif;padding:7px 14px;border-radius:999px}
+.cspba{position:relative;max-width:680px;margin:0 auto;aspect-ratio:19/20;border-radius:14px;overflow:hidden;background:#e9edf1;--pos:50%}
+.cspba-layer{position:absolute;inset:0}
+.cspba-layer img{width:100%;height:100%;object-fit:cover;display:block}
+.cspba-before{clip-path:inset(0 calc(100% - var(--pos)) 0 0);-webkit-clip-path:inset(0 calc(100% - var(--pos)) 0 0);z-index:2}
+.cspba-divider{position:absolute;top:0;bottom:0;left:var(--pos);width:2px;background:#111;transform:translateX(-50%);z-index:4}
+.cspba-handle{position:absolute;top:50%;left:var(--pos);transform:translate(-50%,-50%);width:48px;height:48px;border-radius:50%;background:#fff;border:2px solid #1c1c1e;box-shadow:0 2px 12px rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;font-size:13px;letter-spacing:1px;color:#1c1c1e;z-index:5;pointer-events:none}
+.cspba-range{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:ew-resize;z-index:6;margin:0;padding:0}
+</style>
+<div class="cspba-labels" data-ba-labels><span class="cspba-label">Before</span><span class="cspba-label">After</span></div>
+<div class="cspba" data-ba-slider>
+<div class="cspba-layer">${afterInner}</div>
+<div class="cspba-layer cspba-before" data-ba-before>${beforeInner}</div>
+<div class="cspba-divider" data-ba-divider></div>
+<div class="cspba-handle" data-ba-handle aria-hidden="true">◀ ▶</div>
+<input class="cspba-range" data-ba-range type="range" min="0" max="100" value="50" step="1" aria-label="Drag to compare Before and After">
+</div>
+<script>
+(function(){var w=document.currentScript.parentElement;if(!w)return;var box=w.querySelector('[data-ba-slider]');var range=w.querySelector('[data-ba-range]');if(!box||!range)return;range.addEventListener('input',function(){box.style.setProperty('--pos',range.value+'%');});})();
+</script>
+</div>`;
+}
+
+// Use-cases carousel, as measured on the sample page: portrait (~4:5)
+// cards, 3 visible at once on desktop (2 on small screens).
+// Navigation follows the clone-wide carousel standard (same as the
+// gallery): NO prev/next arrow buttons — pointer drag / touch swipe
+// with snap, plus clickable dots. Self-contained markup + vanilla
+// JS, same drag pattern as the gallery carousel.
+function useCasesCarouselHtml(form: CloneForm, opts: ExportOptions): string {
+  const accent = normalizeHex(form.accentHex, "#E4571D");
+  // A case whose photo cannot be resolved is dropped from the
+  // rendered carousel (no empty frame on a storefront surface);
+  // only the labelled-frame template mode keeps a placeholder the
+  // user can assign in Shopify. The gate flags the missing photo
+  // on the draft as a critical.
+  const cases = form.useCases
+    .filter((u) => u.label.trim())
+    .filter(
+      (u) => opts.showImageFrames || useCaseImage(form, u) !== undefined,
+    );
+  const cards = cases
+    .map((u) => {
+      const img = useCaseImage(form, u);
+      return `<div class="cspuc-card">${img ? `<img src="${esc(img.url)}" alt="${esc(u.label)}" loading="lazy" draggable="false" style="width:100%;aspect-ratio:4/5;object-fit:cover;${focusPosition(u) ? `object-position:${focusPosition(u)};` : ""}border-radius:10px;display:block">` : frame(`Use case: ${u.label}`, "4/5")}<p style="font-weight:700;margin:8px 0 0;font-size:14px">${esc(u.label)}</p></div>`;
+    })
+    .join("");
+  const dots = cases
+    .map(
+      (_, i) =>
+        `<button type="button" class="cspuc-dot${i === 0 ? " on" : ""}" data-uc-dot="${i}" aria-label="Go to position ${i + 1}"></button>`,
+    )
+    .join("");
+  return `<div class="cspuc-wrap">
+<style>
+.cspuc-view{overflow:hidden;cursor:grab;touch-action:pan-y}
+.cspuc-track{display:flex;transition:transform .45s ease}
+.cspuc-card{flex:0 0 50%;padding:0 5px;box-sizing:border-box;text-align:center}
+.cspuc-card img{-webkit-user-drag:none;user-select:none}
+@media(min-width:768px){.cspuc-card{flex-basis:33.333%}}
+.cspuc-nav{display:flex;align-items:center;justify-content:center;margin-top:10px}
+.cspuc-dots{display:flex;gap:6px}
+.cspuc-dot{width:9px;height:9px;border-radius:50%;border:0;background:#cfd6dd;cursor:pointer;padding:0}
+.cspuc-dot.on{background:${accent}}
+</style>
+<div class="cspuc" data-uc-carousel>
+<div class="cspuc-view"><div class="cspuc-track" data-uc-track>${cards}</div></div>
+<div class="cspuc-nav"><span class="cspuc-dots">${dots}</span></div>
+</div>
+<script>
+(function(){var w=document.currentScript.parentElement;if(!w)return;var view=w.querySelector('.cspuc-view');var track=w.querySelector('[data-uc-track]');var cards=w.querySelectorAll('.cspuc-card');var dots=w.querySelectorAll('[data-uc-dot]');var i=0;function vis(){return window.innerWidth>=768?3:2;}function max(){return Math.max(0,cards.length-vis());}function go(n){i=Math.max(0,Math.min(max(),n));track.style.transform='translateX(-'+(i*(100/vis()))+'%)';dots.forEach(function(d,k){d.classList.toggle('on',k===i)});}dots.forEach(function(d,k){d.addEventListener('click',function(){go(k)})});var sx=null,dx=0;view.addEventListener('pointerdown',function(e){if(e.target.closest('button'))return;e.preventDefault();try{view.setPointerCapture(e.pointerId);}catch(_){}sx=e.clientX;dx=0;track.style.transition='none';});view.addEventListener('pointermove',function(e){if(sx===null)return;dx=e.clientX-sx;track.style.transform='translateX(calc(-'+(i*(100/vis()))+'% + '+dx+'px))';});function endDrag(){if(sx===null)return;track.style.transition='';var th=Math.max(48,view.clientWidth*0.18);if(dx<=-th)go(i+1);else if(dx>=th)go(i-1);else go(i);sx=null;dx=0;}view.addEventListener('pointerup',endDrag);view.addEventListener('pointercancel',endDrag);go(0);})();
+</script>
+</div>`;
+}
+
+// UGC VIDEO CAROUSEL for the exports — the same construct as the
+// live preview (and the source pages): ONE full portrait card at a
+// time (~5:6 per the latest direct measurement at ~514px, which
+// supersedes an earlier ~2:3 estimate at ~411px; rounded),
+// neighbours peeking ~22px at each edge, dark round prev/next
+// buttons with white chevrons overlaid on the card edges, a dot
+// row directly under the card (current dot dark). Nothing
+// autoplays: each card is a poster with an orange round play
+// button sized by the frame (≈19% of the frame width, clamped
+// 46–72px — the source measured ~50px on a ~260px desktop frame,
+// ~70px on a ~435px mobile frame) and the source player's own
+// progress element (an `internal-video__timeline` div in the
+// source markup) as a thin accent segment at the frame's
+// bottom-left (~20% of the frame width at rest). The player was
+// observed playing on the source: the centre button is the ONLY
+// control — clicking it plays the video in the card with the
+// button gone and NO control bar (no time, no volume, no
+// fullscreen, no scrubber); clicking the frame again pauses with
+// the button back over the frozen frame, and the timeline segment
+// grows with the real playback progress. Arrows and drag/swipe
+// step one card, clamped.
+function ugcSliderHtml(form: CloneForm, accent: string): string {
+  const items = (form.ugcImages ?? []).filter((im) => im.url.trim());
+  const cards = items
+    .map((im, i) => {
+      const poster =
+        im.url && im.url !== im.video ? im.url : im.url;
+      const play = im.video
+        ? `<button type="button" data-ugc-play="${i}" aria-label="Play video ${i + 1}" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:clamp(46px,19%,72px);aspect-ratio:1/1;border-radius:50%;border:0;background:${accent};cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 2px rgba(255,255,255,.85),0 6px 20px rgba(0,0,0,.35)"><span aria-hidden="true" style="width:32%;height:36%;background:#fff;clip-path:polygon(0 0,100% 50%,0 100%);margin-left:6%"></span></button>`
+        : "";
+      const timeline = im.video
+        ? `<div data-ugc-timeline="${i}" aria-hidden="true" style="position:absolute;left:0;bottom:0;height:5px;width:20%;background:${accent}"></div>`
+        : "";
+      return `<div class="cspugc-card"><div class="cspugc-frame" data-ugc-frame="${i}"${im.video ? ` data-video="${esc(im.video)}"` : ""}><img src="${esc(poster)}" alt="${esc(im.alt)}" loading="lazy" draggable="false" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block">${play}${timeline}</div></div>`;
+    })
+    .join("");
+  const dots = items
+    .map(
+      (_, i) =>
+        `<button type="button" class="cspugc-dot${i === 0 ? " on" : ""}" data-ugc-dot="${i}" aria-label="Go to video ${i + 1}"></button>`,
+    )
+    .join("");
+  const arrows =
+    items.length > 1
+      ? `<button type="button" class="cspugc-arrow prev" data-ugc-prev aria-label="Previous video"><span class="cspugc-chev prev" aria-hidden="true"></span></button><button type="button" class="cspugc-arrow next" data-ugc-next aria-label="Next video"><span class="cspugc-chev next" aria-hidden="true"></span></button>`
+      : "";
+  const nav =
+    items.length > 1
+      ? `<div class="cspugc-nav"><span class="cspugc-dots">${dots}</span></div>`
+      : "";
+  return `<div class="cspugc-wrap">
+<style>
+.cspugc{position:relative}
+.cspugc-stage{position:relative}
+.cspugc-view{overflow:hidden;cursor:grab;touch-action:pan-y}
+.cspugc-track{display:flex;transition:transform .45s ease}
+.cspugc-card{flex:0 0 calc(100% - 44px);box-sizing:border-box}
+@media(min-width:768px){.cspugc-card{flex-basis:62%}}
+.cspugc-frame{position:relative;width:100%;aspect-ratio:5/6;border-radius:16px;overflow:hidden;background:#111}
+.cspugc-frame video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;background:#000}
+.cspugc-arrow{position:absolute;top:50%;z-index:5;width:40px;height:40px;border-radius:50%;border:0;background:rgba(0,0,0,.7);cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0}
+.cspugc-chev{width:11px;height:11px;border-top:3px solid #fff;border-right:3px solid #fff}
+.cspugc-chev.prev{transform:rotate(-135deg)}
+.cspugc-chev.next{transform:rotate(45deg)}
+.cspugc-arrow.prev{left:22px;transform:translate(-50%,-50%)}
+.cspugc-arrow.next{right:22px;transform:translate(50%,-50%)}
+@media(min-width:768px){.cspugc-arrow.next{right:calc(38% - 22px)}}
+.cspugc-arrow[disabled]{opacity:.35;cursor:default}
+.cspugc-nav{display:flex;align-items:center;justify-content:center;margin-top:12px}
+.cspugc-dots{display:flex;gap:6px}
+.cspugc-dot{width:10px;height:10px;border-radius:50%;border:0;background:#cfd6dd;cursor:pointer;padding:0}
+.cspugc-dot.on{background:#1c1c1e}
+</style>
+<div class="cspugc" data-ugc-slider>
+<div class="cspugc-stage"><div class="cspugc-view"><div class="cspugc-track" data-ugc-track>${cards}</div></div>
+${arrows}</div>
+${nav}
+</div>
+<script>
+(function(){var w=document.currentScript.parentElement;if(!w)return;var view=w.querySelector('.cspugc-view');var track=w.querySelector('[data-ugc-track]');var cards=w.querySelectorAll('.cspugc-card');var dots=w.querySelectorAll('[data-ugc-dot]');var prev=w.querySelector('[data-ugc-prev]');var next=w.querySelector('[data-ugc-next]');var i=0;function step(){return cards.length?cards[0].offsetWidth:0;}function max(){return Math.max(0,cards.length-1);}function paint(dx){track.style.transform='translateX('+(-i*step()+22+(dx||0))+'px)';dots.forEach(function(d,k){d.classList.toggle('on',k===i)});if(prev)prev.disabled=i===0;if(next)next.disabled=i===max();}function go(n){i=Math.max(0,Math.min(max(),n));paint(0);}dots.forEach(function(d,k){d.addEventListener('click',function(){go(k)})});if(prev)prev.addEventListener('click',function(){go(i-1)});if(next)next.addEventListener('click',function(){go(i+1)});w.querySelectorAll('[data-ugc-play]').forEach(function(b){b.addEventListener('click',function(){var f=b.closest('[data-ugc-frame]');var url=f?f.getAttribute('data-video'):null;if(!url)return;var v=document.createElement('video');v.src=url;v.playsInline=true;v.setAttribute('playsinline','');f.innerHTML='';f.appendChild(v);var tl=document.createElement('div');tl.setAttribute('aria-hidden','true');tl.style.cssText='position:absolute;left:0;bottom:0;height:5px;width:0;background:${accent}';f.appendChild(tl);var tg=document.createElement('button');tg.type='button';tg.setAttribute('data-ugc-toggle','');tg.setAttribute('aria-label','Play video');tg.style.cssText='position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:clamp(46px,19%,72px);aspect-ratio:1/1;border-radius:50%;border:0;background:${accent};cursor:pointer;display:none;align-items:center;justify-content:center;box-shadow:0 0 0 2px rgba(255,255,255,.85),0 6px 20px rgba(0,0,0,.35);z-index:3';tg.innerHTML='<span aria-hidden="true" style="width:32%;height:36%;background:#fff;clip-path:polygon(0 0,100% 50%,0 100%);margin-left:6%"></span>';f.appendChild(tg);function toggle(){if(v.paused)v.play().catch(function(){});else v.pause();}v.addEventListener('click',toggle);tg.addEventListener('click',toggle);v.addEventListener('play',function(){tg.style.display='none';});v.addEventListener('pause',function(){tg.style.display='flex';});v.addEventListener('timeupdate',function(){if(v.duration>0)tl.style.width=(v.currentTime/v.duration*100)+'%';});v.play().catch(function(){});});});var sx=null,dx=0;view.addEventListener('pointerdown',function(e){if(e.target.closest('button'))return;e.preventDefault();try{view.setPointerCapture(e.pointerId);}catch(_){}sx=e.clientX;dx=0;track.style.transition='none';});view.addEventListener('pointermove',function(e){if(sx===null)return;dx=e.clientX-sx;paint(dx);});function endDrag(){if(sx===null)return;track.style.transition='';var th=Math.max(48,view.clientWidth*0.18);if(dx<=-th)go(i+1);else if(dx>=th)go(i-1);else go(i);sx=null;dx=0;}view.addEventListener('pointerup',endDrag);view.addEventListener('pointercancel',endDrag);paint(0);})();
+</script>
+</div>`;
+}
+
+// Profession-reviews carousel for the exports, mirroring the live
+// preview card for card: ONE review at a time — portrait photo,
+// orange quote badge overlapping the photo's bottom-right, star row,
+// bold role, verbatim text, reviewer name — with the sample's own
+// pagination: dots flanked by small prev/next arrows (this module
+// genuinely has them on the sample). Drag/swipe works too; no
+// auto-advance; no section heading (the sample has none here).
+function reviewsCarouselHtml(form: CloneForm, accent: string): string {
+  const revs = form.reviews.filter((r) => r.text.trim());
+  const cards = revs
+    .map((r) => {
+      const photo = r.avatar.trim()
+        ? `<img src="${esc(r.avatar)}" alt="${esc(r.name || r.role)}" loading="lazy" draggable="false" style="width:100%;aspect-ratio:1/1;object-fit:cover;display:block">`
+        : `<div style="width:100%;aspect-ratio:1/1;background:#eef1f4;display:flex;align-items:center;justify-content:center;font-size:48px;font-weight:800;color:#8b96a3">${esc((r.name.trim()[0] ?? "★").toUpperCase())}</div>`;
+      return `<div class="csprv-card"><figure data-review-card style="max-width:430px;margin:0 auto;background:#fff;border:1px solid #e6eaee;border-radius:16px;overflow:hidden;box-shadow:0 1px 3px rgba(16,24,40,.08)"><div style="position:relative">${photo}<span data-quote-badge aria-hidden="true" style="position:absolute;right:16px;bottom:-20px;width:44px;height:44px;border-radius:50%;background:${accent};color:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 10px rgba(16,24,40,.25)"><svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M10.2 7.2H6.6a3.4 3.4 0 0 0-3.4 3.4v6.2h6.4v-6.4H6.4c0-1.8 1.5-3.2 3.3-3.2h.5V7.2zm10 0h-3.6a3.4 3.4 0 0 0-3.4 3.4v6.2h6.4v-6.4h-3.2c0-1.8 1.5-3.2 3.3-3.2h.5V7.2z"/></svg></span></div><div style="padding:28px 20px 20px;text-align:center"><div style="color:${accent};font-size:17px;letter-spacing:2px">${"★".repeat(Math.max(0, Math.min(5, Math.round(r.stars))))}</div>${r.role.trim() ? `<p style="margin:8px 0 0;font-size:17px;font-weight:800;color:#1c1c1e">${esc(r.role)}</p>` : ""}<blockquote style="margin:8px 0 0;color:#39424d;line-height:1.55;font-size:15px">${esc(r.text)}</blockquote>${r.name.trim() ? `<figcaption style="margin-top:12px;color:#5b6672;font-size:15px">${esc(r.name)}</figcaption>` : ""}</div></figure></div>`;
+    })
+    .join("");
+  const dots = revs
+    .map(
+      (_, i) =>
+        `<button type="button" class="csprv-dot${i === 0 ? " on" : ""}" data-reviews-dot="${i}" aria-label="Go to review ${i + 1}"></button>`,
+    )
+    .join("");
+  return `<div class="csprv-wrap">
+<style>
+.csprv-view{overflow:hidden;cursor:grab;touch-action:pan-y}
+.csprv-track{display:flex;transition:transform .45s ease}
+.csprv-card{flex:0 0 100%;padding:0 4px;box-sizing:border-box}
+.csprv-card img{-webkit-user-drag:none;user-select:none}
+.csprv-nav{display:flex;align-items:center;justify-content:center;gap:16px;margin-top:12px}
+.csprv-arrow{width:32px;height:32px;border:0;background:transparent;font-size:20px;font-weight:700;line-height:1;cursor:pointer;color:#5b6672}
+.csprv-arrow:disabled{opacity:.35;cursor:default}
+.csprv-dots{display:flex;gap:6px}
+.csprv-dot{width:9px;height:9px;border-radius:50%;border:0;background:#cfd6dd;cursor:pointer;padding:0}
+.csprv-dot.on{background:#1c1c1e}
+</style>
+<div class="csprv" data-reviews-carousel>
+<div class="csprv-view"><div class="csprv-track" data-reviews-track>${cards}</div></div>
+${revs.length > 1 ? `<div class="csprv-nav"><button type="button" class="csprv-arrow" data-reviews-prev aria-label="Previous review">‹</button><span class="csprv-dots">${dots}</span><button type="button" class="csprv-arrow" data-reviews-next aria-label="Next review">›</button></div>` : ""}
+</div>
+<script>
+(function(){var w=document.currentScript.parentElement;if(!w)return;var view=w.querySelector('.csprv-view');var track=w.querySelector('[data-reviews-track]');var cards=w.querySelectorAll('.csprv-card');var dots=w.querySelectorAll('[data-reviews-dot]');var prev=w.querySelector('[data-reviews-prev]');var next=w.querySelector('[data-reviews-next]');var i=0;function go(n){i=Math.max(0,Math.min(cards.length-1,n));track.style.transform='translateX(-'+(i*100)+'%)';dots.forEach(function(d,k){d.classList.toggle('on',k===i)});if(prev)prev.disabled=i<=0;if(next)next.disabled=i>=cards.length-1;}if(prev)prev.addEventListener('click',function(){go(i-1)});if(next)next.addEventListener('click',function(){go(i+1)});dots.forEach(function(d,k){d.addEventListener('click',function(){go(k)})});var sx=null,dx=0;view.addEventListener('pointerdown',function(e){if(e.target.closest('button'))return;e.preventDefault();try{view.setPointerCapture(e.pointerId);}catch(_){}sx=e.clientX;dx=0;track.style.transition='none';});view.addEventListener('pointermove',function(e){if(sx===null)return;dx=e.clientX-sx;track.style.transform='translateX(calc(-'+(i*100)+'% + '+dx+'px))';});function endDrag(){if(sx===null)return;track.style.transition='';var th=Math.max(48,view.clientWidth*0.18);if(dx<=-th)go(i+1);else if(dx>=th)go(i-1);else go(i);sx=null;dx=0;}view.addEventListener('pointerup',endDrag);view.addEventListener('pointercancel',endDrag);go(0);})();
+</script>
+</div>`;
+}
+
+// The FAQ accordion's inner markup (heading + rows), shared by the
+// standalone FAQ section and the buy-column placement in the exported
+// preview page: on the source page the accordion sits INSIDE the main
+// product section's info column under the buy buttons, so when the
+// FAQ module immediately follows Main Product, buildPreviewHtml
+// nests this markup in the buy column instead of emitting a separate
+// section (on narrow screens the flex buy box wraps and the FAQ
+// stacks full-width under it, like the sample's mobile layout).
+function faqRowHtml(form: CloneForm, f: CloneForm["faqs"][number], open: boolean): string {
+  const marker =
+    form.faqIconStyle === "plus"
+      ? ` <span aria-hidden="true" style="float:right;font-weight:800">+</span>`
+      : form.faqIconStyle === "caret"
+        ? ` <span aria-hidden="true" style="float:right;font-weight:800">▾</span>`
+        : "";
+  return `<details${open ? " open" : ""} style="border-bottom:1px solid #e3e3e3;padding:10px 0"><summary style="font-weight:700;cursor:pointer">${slotIconHtml(f, { color: "#1c1c1e", filled: true, fallback: "check" })} ${esc(f.q)}${marker}</summary><p style="color:#444;margin:8px 0 0">${esc(f.a)}</p></details>`;
+}
+
+function faqInnerHtml(form: CloneForm): string | null {
+  // Rows keep their ORIGINAL indices: the tree's per-row eye keys
+  // off `faq:row-<original i>`, exactly like the canvas.
+  const faqs = form.faqs
+    .map((f, i) => ({ f, i }))
+    .filter(({ f }) => f.q.trim());
+  if (faqs.length === 0) return null;
+  const heading = h2s(form, "faq", headingTextFor(form, "faq"));
+  // The Content eye hides the rows, keeping the heading.
+  if (blockHidden(form, "faq:content")) return heading;
+  return `${heading}${faqs
+    .filter(({ i }) => !blockHidden(form, `faq:row-${i}`))
+    .map(({ f }, pos) =>
+      faqRowHtml(form, f, form.faqOpenFirst === true && pos === 0),
+    )
+    .join("")}`;
+}
+
+// The testimonial carousel's inner markup (orange panel + cards +
+// dots), shared by the standalone testimonials section and the
+// buy-column placement in the exported preview page: on the source
+// page the extracted quotes are a block in the main product
+// section's tail (inside the info column, after the FAQ), so when
+// the module sits in the buy-box cluster, buildPreviewHtml nests
+// this markup in the buy column instead of emitting a separate
+// section — the same splice as the FAQ.
+function testimonialsInnerHtml(
+  form: CloneForm,
+  accent: string,
+): string | null {
+  const items = (form.testimonials ?? []).filter((t) => t.text.trim());
+  if (items.length === 0) return null;
+  // The Content eye keeps only the heading (mirrors the canvas).
+  if (blockHidden(form, "testimonials:content")) {
+    if (!form.testimonialsHeading?.trim()) return null;
+    return `<div data-tm-carousel style="background:${accent};border-radius:16px;padding:20px 16px"><h2 style="color:#fff;text-align:center;font-size:${moduleStyleFor(form, "testimonials").titlePxDesktop}px;margin:0;font-weight:800">${esc(form.testimonialsHeading.trim())}</h2></div>`;
+  }
+  const cards = items
+    .map(
+      (t) =>
+        `<figure style="flex:0 0 100%;scroll-snap-align:start;background:#fff;border-radius:16px;padding:16px;margin:0;box-sizing:border-box"><div style="display:flex;align-items:center;gap:12px">${t.avatar.trim() ? `<img src="${esc(t.avatar)}" alt="" loading="lazy" draggable="false" style="width:44px;height:44px;border-radius:50%;object-fit:cover">` : `<span style="width:44px;height:44px;border-radius:50%;background:${accent};color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800">${esc((t.name.trim()[0] ?? "?").toUpperCase())}</span>`}<figcaption style="font-weight:700">${esc(t.name)}</figcaption></div><blockquote style="margin:8px 0 0;color:#39424d;line-height:1.55">“${esc(t.text)}”</blockquote></figure>`,
+    )
+    .join("");
+  const dots = items
+    .map(
+      (_, i) =>
+        `<button type="button" data-tm-dot="${i}" aria-label="Go to testimonial ${i + 1}" style="width:9px;height:9px;border-radius:50%;border:0;padding:0;cursor:pointer;background:${i === 0 ? "#1c1c1e" : "rgba(255,255,255,.65)"}"></button>`,
+    )
+    .join("");
+  // Navigation: drag/swipe the scroll-snap strip (mouse drag via
+  // drag-to-scroll) + clickable dots. No arrow buttons.
+  return `<div data-tm-carousel style="background:${accent};border-radius:16px;padding:20px 16px">${form.testimonialsHeading?.trim() ? `<h2 style="color:#fff;text-align:center;font-size:${moduleStyleFor(form, "testimonials").titlePxDesktop}px;margin:0 0 14px;font-weight:800">${esc(form.testimonialsHeading.trim())}</h2>` : ""}<div data-tm-strip style="display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:4px;cursor:grab">${cards}</div>${items.length > 1 ? `<div style="display:flex;gap:6px;justify-content:center;margin-top:10px">${dots}</div><script>(function(){var w=document.currentScript.parentElement;if(!w)return;var strip=w.querySelector('[data-tm-strip]');var dots=w.querySelectorAll('[data-tm-dot]');function paint(){var k=strip.clientWidth?Math.round(strip.scrollLeft/strip.clientWidth):0;dots.forEach(function(d,j){d.style.background=j===k?'#1c1c1e':'rgba(255,255,255,.65)';});}dots.forEach(function(d,k){d.addEventListener('click',function(){strip.scrollTo({left:k*strip.clientWidth,behavior:'smooth'});});});strip.addEventListener('scroll',paint,{passive:true});var sx=null,sl=0;strip.addEventListener('pointerdown',function(e){if(e.target.closest('button'))return;e.preventDefault();try{strip.setPointerCapture(e.pointerId);}catch(_){}sx=e.clientX;sl=strip.scrollLeft;});strip.addEventListener('pointermove',function(e){if(sx===null)return;strip.scrollLeft=sl-(e.clientX-sx);});function up(){sx=null;}strip.addEventListener('pointerup',up);strip.addEventListener('pointercancel',up);})();</script>` : ""}</div>`;
+}
+
+// The cross-sell card's inner markup, shared by the standalone
+// upsell section and the buy-column placement in the exported
+// preview page: on the source page the card is a block inside the
+// main section's info column (under the payment row, above the
+// FAQ), so when the module sits in the buy-box cluster,
+// buildPreviewHtml nests this markup in the buy column instead of
+// emitting a separate section — the same splice as the FAQ.
+function upsellInnerHtml(form: CloneForm, accent: string): string | null {
+  if (!form.upsellTitle?.trim()) return null;
+  // The card is the module's content; its Content eye hides it.
+  if (blockHidden(form, "upsell:content")) return null;
+  return `<a href="#" style="display:flex;gap:16px;align-items:center;background:#fff5ee;border:1px solid #ffd9bd;border-radius:12px;padding:12px;text-decoration:none;color:inherit">${form.upsellImage?.trim() ? `<img src="${esc(form.upsellImage)}" alt="${esc(form.upsellTitle)}" loading="lazy" style="width:96px;aspect-ratio:2/3;object-fit:cover;border-radius:8px;flex:none">` : ""}<span>${form.upsellBadge?.trim() ? `<span data-upsell-badge style="display:inline-block;background:${accent};color:#fff;font-size:10px;font-weight:700;letter-spacing:.8px;text-transform:uppercase;padding:5px 10px;border-radius:100px;line-height:1;margin-bottom:4px">${esc(form.upsellBadge.trim())}</span>` : ""}<strong style="display:block;font-size:17px;margin-top:2px">${esc(form.upsellTitle)}</strong>${form.upsellText?.trim() ? `<span style="display:block;color:#5b6672;margin-top:2px">${esc(form.upsellText)}</span>` : ""}${form.upsellCta?.trim() ? `<span style="display:block;color:${accent};font-weight:700;margin-top:6px">${esc(form.upsellCta)}</span>` : ""}</span></a>`;
+}
+
+// NO description-bullet block is emitted on any export surface
+// (user ruling 2026-11-26, applied at the analysis/assembly
+// level): the raw description bullets stay in the form's data
+// (descriptionPoints, product content) but are never assembled
+// into a rendered module — the block no longer exists in the
+// block model, so no export path can emit it.
+
+// Stats as circular progress rings (the sample's results construct):
+// a vertical list; each stat is an SVG ring filled to its percentage
+// with the % centred, and the bold lead-in + sentence to its right.
+// The clinical-studies footnote closes the list, and the section's
+// own call-to-action button (the page's verbatim text) follows.
+export function statsRingsHtml(form: CloneForm, accent: string): string {
+  const stats = form.stats.filter((s) => s.value.trim());
+  const ring = (pct: number) => {
+    const c = 2 * Math.PI * 34;
+    const filled = Math.max(0, Math.min(100, pct));
+    return `<svg data-stat-ring width="84" height="84" viewBox="0 0 84 84" role="img" aria-label="${filled}%"><circle cx="42" cy="42" r="34" fill="none" stroke="#f3e2d8" stroke-width="9"/><circle cx="42" cy="42" r="34" fill="none" stroke="${accent}" stroke-width="9" stroke-linecap="round" stroke-dasharray="${((filled / 100) * c).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 42 42)"/><text x="42" y="48" text-anchor="middle" font-size="19" font-weight="800" fill="#1c1c1e">${filled}%</text></svg>`;
+  };
+  const rows = stats
+    .map((s) => {
+      const pct = Number.parseFloat(s.value.replace(/[^0-9.]/g, ""));
+      const label = s.label.trim();
+      const colon = label.indexOf(":");
+      const title = colon > 0 ? label.slice(0, colon + 1) : "";
+      const rest = colon > 0 ? label.slice(colon + 1).trim() : label;
+      return `<div style="display:flex;gap:18px;align-items:center;margin:0 0 18px"><div style="flex:none">${ring(Number.isFinite(pct) ? pct : 0)}</div><p style="margin:0;font-size:16px;line-height:1.55;color:#39424d">${title ? `<strong style="color:#1c1c1e">${esc(title)}</strong> ` : ""}${esc(rest)}</p></div>`;
+    })
+    .join("");
+  return `<div data-stats-rings>${rows}<p style="margin:4px 0 0;font-size:13px;color:#5b6672">* Results according to clinical/consumer studies.</p>${form.statsCta?.trim() ? `<div style="text-align:center;margin-top:18px"><a href="#" style="display:inline-block;background:${accent};color:#fff;padding:13px 34px;border-radius:999px;font-weight:800;text-decoration:none">${esc(form.statsCta.trim())}</a></div>` : ""}</div>`;
+}
+
+// The comparison table as the sample's CARD: rounded corners, the
+// criteria column solid accent-orange with white bold text, the
+// brand column's header an orange pill carrying the white wordmark,
+// the rival header plain text, green ✓ / dark ✕ centred. The first
+// column's header cell is blank on the sample.
+export function comparisonCardHtml(form: CloneForm, accent: string): string {
+  const parsedRows = (form.comparisonRows ?? []).filter((r) => r.label.trim());
+  const rival = form.comparisonRival?.trim() || "Regular";
+  const feats = form.features.filter((f) => f.title.trim()).slice(0, 7);
+  const mark = (yes: boolean) =>
+    yes
+      ? `<span style="color:#53af01;font-weight:800;font-size:18px">✓</span>`
+      : `<span style="color:#121212;font-weight:800;font-size:18px">✗</span>`;
+  const rows =
+    parsedRows.length > 0
+      ? parsedRows
+          .map(
+            (r) =>
+              `<tr><td style="background:${accent};color:#fff;font-weight:700;padding:12px 14px;border-bottom:1px solid rgba(255,255,255,.35)">${esc(r.label)}</td><td style="padding:12px;text-align:center;border-bottom:1px solid #eef1f4">${mark(r.ours)}</td><td style="padding:12px;text-align:center;border-bottom:1px solid #eef1f4">${mark(r.theirs)}</td></tr>`,
+          )
+          .join("")
+      : feats
+          .map(
+            (f) =>
+              `<tr><td style="background:${accent};color:#fff;font-weight:700;padding:12px 14px;border-bottom:1px solid rgba(255,255,255,.35)">${esc(f.title)}</td><td style="padding:12px;text-align:center;border-bottom:1px solid #eef1f4">${mark(true)}</td><td style="padding:12px;text-align:center;border-bottom:1px solid #eef1f4">${mark(false)}</td></tr>`,
+          )
+          .join("");
+  const brandCell = form.logoUrl.trim()
+    ? `<img src="${esc(form.logoUrl)}" alt="${esc(form.brand || "Brand")}" style="height:26px;width:auto;max-width:150px;object-fit:contain;display:inline-block;vertical-align:middle">`
+    : esc(form.brand || "Ours");
+  return `<div data-comparison-card style="border-radius:20px;overflow:hidden;border:1px solid #e6eaee;box-shadow:0 2px 10px rgba(16,24,40,.06)"><table style="width:100%;border-collapse:collapse;background:#fff"><thead><tr><th style="padding:12px 14px;text-align:left"></th><th style="padding:10px;text-align:center"><span style="display:inline-block;background:${accent};color:#fff;font-weight:800;padding:5px 16px;border-radius:8px">${brandCell}</span></th><th style="padding:12px;text-align:center;font-weight:800">${esc(rival)}</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+// The sample's eBook card: a black "eBook" badge overlapping the
+// card's top centre, an orange header band with a curved (scooped)
+// bottom edge holding the white title, the "FREE with every
+// purchase" line, the orange-check list and a full-width orange
+// CLAIM OFFER button; rounded card, soft shadow.
+export function ebookCardHtml(form: CloneForm, accent: string): string {
+  const points = (form.ebookPoints ?? []).filter((p) => p.trim());
+  const list = points.length
+    ? `<ul style="list-style:none;margin:14px 0 18px;padding:0">${points
+        .map(
+          (p) =>
+            `<li style="display:flex;gap:10px;align-items:flex-start;margin:9px 0;font-size:16px;color:#1c1c1e"><span aria-hidden="true" style="color:${accent};font-weight:900;font-size:18px;line-height:1.3">✓</span><span>${esc(p)}</span></li>`,
+        )
+        .join("")}</ul>`
+    : "";
+  return `<div data-ebook-card style="position:relative;max-width:430px;margin:14px auto 0;background:#fff;border-radius:18px;box-shadow:0 10px 34px rgba(16,24,40,.16);padding:0 22px 22px;text-align:left"><span style="position:absolute;top:-13px;left:50%;transform:translateX(-50%);background:#111;color:#fff;font-weight:800;font-size:14px;padding:4px 16px;border-radius:8px">eBook</span><div style="background:${accent};margin:0 -22px;padding:30px 22px 34px;border-radius:0 0 50% 50% / 0 0 26px 26px;text-align:center"><h3 style="margin:0;color:#fff;font-size:23px;line-height:1.25;font-weight:800">${esc(form.ebookTitle)}</h3></div><p style="text-align:center;margin:16px 0 0;font-size:17px;color:#1c1c1e"><strong style="font-size:19px">FREE</strong> with every purchase</p>${list}<a href="#" style="display:block;text-align:center;background:${accent};color:#fff;padding:14px;border-radius:10px;font-weight:800;text-decoration:none;letter-spacing:.02em">CLAIM OFFER</a></div>`;
+}
+
+// The buy column's trust row: the page's own icon-with-text items
+// (icon above label), centred in a row under the buy buttons.
+export function trustRowHtml(form: CloneForm): string {
+  const items = trustItemsFor(form);
+  return `<div data-trust-row style="display:flex;gap:8px;justify-content:space-between;margin-top:18px;text-align:center">${items
+    .map(
+      (t) =>
+        `<div style="flex:1;min-width:0">${slotIconHtml({ icon: t.icon, iconImage: "", iconWidth: 34 }, { color: "#1c1c1e", filled: true, fallback: "check" })}<p style="margin:5px 0 0;font-size:13.5px;font-weight:700;line-height:1.3;color:#1c1c1e">${esc(t.label)}</p></div>`,
+    )
+    .join("")}</div>`;
+}
+
+// One Product Details block's generated HTML. The buy column is
+// composed from these blocks (in the user's block order), and the
+// editor's Edit code shows exactly this per block. A block the user
+// hid or deleted generates nothing; a code override replaces the
+// generated block unless `raw` asks for the generated code itself.
+export function detailsBlockHtml(
+  form: CloneForm,
+  key: string,
+  raw = false,
+): string {
+  const accent = normalizeHex(form.accentHex, "#E4571D");
+  const blockId = `details:${key}`;
+  if (!raw) {
+    const ov = form.codeOverrides?.[blockId];
+    if (ov) return ov;
+    if (blockHidden(form, blockId)) return "";
+    // Group / sub-section eyes (2026-11-27), mirroring the canvas:
+    // Product Details → Content, the Details group and the Header
+    // group each hide every block under them.
+    if (blockHidden(form, "product_details:content")) return "";
+    if (blockHidden(form, "details:group")) return "";
+    if (
+      blockHidden(form, "details:group-header") &&
+      ["rating", "title", "text", "price"].includes(key)
+    ) {
+      return "";
+    }
+  }
+  const labels = pageLabels(form);
+  switch (key) {
+    case "rating":
+      return form.ratingText?.trim()
+        ? `<p style="margin:0 0 6px;font-size:15px;font-weight:600"><span style="color:${accent}">★★★★★</span> ${esc(form.ratingText.trim())}</p>`
+        : "";
+    case "title": {
+      // The Product title block (standard frame): the schema values
+      // render into the h1's style — alignment, colour, background,
+      // padding, max width, typography preset — the same values the
+      // canvas consumes through textBlockCssFor.
+      const tc = textBlockCssFor(form, "details:title");
+      const tStyle = [
+        `font-size:${tc.presetFontPx > 0 ? tc.presetFontPx : headingPxFor(form, "product_details")}px`,
+        "line-height:1.15",
+        "margin:4px 0 8px",
+        `text-align:${tc.textAlign}`,
+        tc.color ? `color:${tc.color}` : "",
+        tc.backgroundColor ? `background:${tc.backgroundColor}` : "",
+        tc.cornerRadius ? `border-radius:${tc.cornerRadius}px` : "",
+        tc.paddingTop ? `padding-top:${tc.paddingTop}px` : "",
+        tc.paddingBottom ? `padding-bottom:${tc.paddingBottom}px` : "",
+        tc.paddingLeft ? `padding-left:${tc.paddingLeft}px` : "",
+        tc.paddingRight ? `padding-right:${tc.paddingRight}px` : "",
+        tc.maxWidth ? `max-width:${tc.maxWidth}` : "",
+        tc.uppercase ? "text-transform:uppercase" : "",
+        tc.fontFamily ? `font-family:${tc.fontFamily}` : "",
+        tc.lineHeight ? `line-height:${tc.lineHeight}` : "",
+        tc.letterSpacing ? `letter-spacing:${tc.letterSpacing}` : "",
+      ].filter(Boolean).join(";");
+      return `<h1 style="${tStyle}">${esc(form.productName)}</h1>`;
+    }
+    case "text": {
+      // The short description as its OWN Text block (blocks/text.liquid).
+      if (!form.tagline?.trim()) return "";
+      const xc = textBlockCssFor(form, "details:text");
+      const xStyle = [
+        "margin:2px 0 0",
+        `font-size:${xc.presetFontPx > 0 ? xc.presetFontPx : 15}px`,
+        `color:${xc.color || "#5b6672"}`,
+        `text-align:${xc.textAlign}`,
+        xc.backgroundColor ? `background:${xc.backgroundColor}` : "",
+        xc.cornerRadius ? `border-radius:${xc.cornerRadius}px` : "",
+        xc.paddingTop ? `padding-top:${xc.paddingTop}px` : "",
+        xc.paddingBottom ? `padding-bottom:${xc.paddingBottom}px` : "",
+        xc.paddingLeft ? `padding-left:${xc.paddingLeft}px` : "",
+        xc.paddingRight ? `padding-right:${xc.paddingRight}px` : "",
+        xc.maxWidth ? `max-width:${xc.maxWidth}` : "",
+        xc.uppercase ? "text-transform:uppercase" : "",
+      ].filter(Boolean).join(";");
+      return `<p style="${xStyle}">${esc(form.tagline.trim())}</p>`;
+    }
+    case "price": {
+      const pc = textBlockCssFor(form, "details:price");
+      const badgeHtml = form.priceBadge?.trim()
+        ? ` <span style="background:${accent};color:#fff;font-size:12px;font-weight:800;padding:3px 9px;border-radius:6px;vertical-align:middle">${esc(form.priceBadge.trim())}</span>`
+        : "";
+      const saleFirst =
+        libraryValuesFor(form, "details:price").show_sale_price_first !== false;
+      const saleHtml = esc(money(form, form.price));
+      const compareHtml = form.compareAtPrice.trim()
+        ? `<s style="color:#999;font-weight:400;font-size:17px">${esc(money(form, form.compareAtPrice))}</s>`
+        : "";
+      const ordered = saleFirst
+        ? `${saleHtml} ${compareHtml}`
+        : `${compareHtml} ${saleHtml}`;
+      return `<p style="font-size:22px;font-weight:800;margin:6px 0;text-align:${pc.textAlign}${pc.color ? `;color:${pc.color}` : ""}${pc.paddingTop ? `;padding-top:${pc.paddingTop}px` : ""}${pc.paddingBottom ? `;padding-bottom:${pc.paddingBottom}px` : ""}">${ordered}${badgeHtml}</p>`;
+    }
+    case "benefits": {
+      const bens = buyBoxBenefits(form).filter((b) => b.text.trim());
+      if (bens.length === 0) return "";
+      return `<ul style="padding-left:0;list-style:none;color:#333;font-size:15px;margin:8px 0">${bens.map((b) => `<li style="margin:5px 0;display:flex;gap:8px;align-items:flex-start">${slotIconHtml(b, { color: "#1c1c1e", filled: false, fallback: "check" })}<span>${esc(b.text)}</span></li>`).join("")}</ul>`;
+    }
+    case "colors": {
+      const colors = form.colors.filter((c) => c.name.trim());
+      if (colors.length === 0) return "";
+      const gImgs = galleryImages(form);
+      const swatchHtml = colors
+        .map((c) => {
+          const mi =
+            colorSwatchType(c) === "image"
+              ? imageIndexForColor(form, c.name)
+              : -1;
+          const img = mi >= 0 ? gImgs[mi] : undefined;
+          return img
+            ? `<span title="${esc(c.name)}" style="width:30px;height:30px;border-radius:50%;background:${normalizeHex(c.hex)};border:2px solid #ddd;display:inline-block;overflow:hidden;vertical-align:middle"><img src="${esc(img.url)}" alt="" loading="lazy" style="width:100%;height:100%;object-fit:cover;display:block"></span>`
+            : `<span title="${esc(c.name)}" style="width:30px;height:30px;border-radius:50%;background:${normalizeHex(c.hex)};border:2px solid #ddd;display:inline-block"></span>`;
+        })
+        .join("");
+      return `<p style="margin:10px 0 4px;font-weight:700">${esc(labels.color)}</p><div style="display:flex;gap:8px">${swatchHtml}</div>`;
+    }
+    case "sizes": {
+      // Variant picker construct: the option list as an EVEN pill
+      // grid (two equal columns in the buy column); the first
+      // option carries the selected state (accent border), exactly
+      // the picker's initial render.
+      const sizes = form.sizes.map((x) => x.trim()).filter(Boolean);
+      if (sizes.length === 0) return "";
+      return `<p style="margin:10px 0 4px;font-weight:700">${esc(labels.size)}</p><div data-variant-picker style="display:grid;grid-template-columns:1fr 1fr;gap:6px">${sizes.map((sz, i) => `<span data-size-option="${esc(sz)}" style="border:2px solid ${i === 0 ? accent : "#c9d1d9"};border-radius:8px;padding:7px 10px;font-size:13px;text-align:center;${i === 0 ? "font-weight:700;background:#fff1e8" : ""}">${esc(sz)}</span>`).join("")}</div>`;
+    }
+    case "sizechart": {
+      // The size-chart popup construct: an underlined trigger
+      // (ruler icon + label) beside the size picker and the dialog
+      // it opens — heading + the page's own conversion table (or
+      // its chart image). Chrome (icon, underline, dialog frame)
+      // is recreated in CSS/markup, never copied as an image.
+      const chart = sizeChartFor(form);
+      if (!chart) return "";
+      const icon = slotIconHtml(
+        { icon: chart.icon, iconImage: "", iconWidth: 20 },
+        { color: "#1c1c1e", filled: true, fallback: "straighten" },
+      );
+      const table =
+        chart.rows.length > 0
+          ? `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;text-align:center;font-size:13px">${chart.columns.length > 0 ? `<thead><tr>${chart.columns.map((c) => `<th style="background:#1c1c1e;color:#fff;padding:8px 6px;font-weight:700">${esc(c)}</th>`).join("")}</tr></thead>` : ""}<tbody>${chart.rows.map((r) => `<tr>${r.map((cell) => `<td style="border-bottom:1px solid #e3e6ea;padding:6px">${esc(cell)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`
+          : chart.image
+            ? `<img src="${esc(chart.image)}" alt="${esc(chart.title || chart.label)}" loading="lazy" style="display:block;margin:0 auto;max-width:100%">`
+            : "";
+      return `<div style="margin:12px 0"><button type="button" data-size-chart-open aria-haspopup="dialog" style="background:none;border:0;padding:0;cursor:pointer;display:inline-flex;align-items:center;gap:6px;font:inherit;font-size:15px;font-weight:800;color:#1c1c1e;text-decoration:underline;text-underline-offset:4px">${icon}<span>${esc(chart.label)}</span></button><div data-size-chart-modal role="dialog" aria-modal="true" aria-label="${esc(chart.title || chart.label)}" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:999;align-items:center;justify-content:center;padding:16px"><div style="background:#fff;color:#1c1c1e;border-radius:12px;max-width:640px;width:100%;max-height:86vh;overflow:auto;padding:20px;position:relative"><button type="button" data-size-chart-close aria-label="Close size chart" style="position:absolute;right:10px;top:8px;background:none;border:0;font-size:22px;line-height:1;cursor:pointer;color:#5b6672;padding:4px 8px">×</button>${chart.title ? `<h3 style="text-align:center;margin:0 0 12px;font-size:18px">${esc(chart.title)}</h3>` : ""}${table}${chart.notes.length > 0 ? `<div data-size-chart-notes style="margin-top:12px;text-align:center">${chart.notes.map((n) => `<p style="margin:4px 0;font-size:13px;line-height:1.5;color:#39424d">${esc(n)}</p>`).join("")}</div>` : ""}</div></div><script>(function(){var w=document.currentScript.parentElement;if(!w)return;var m=w.querySelector('[data-size-chart-modal]');var o=w.querySelector('[data-size-chart-open]');var c=w.querySelector('[data-size-chart-close]');function show(v){m.style.display=v?'flex':'none';}if(o)o.addEventListener('click',function(){show(true)});if(c)c.addEventListener('click',function(){show(false)});if(m)m.addEventListener('click',function(e){if(e.target===m)show(false)});document.addEventListener('keydown',function(e){if(e.key==='Escape')show(false)});})();</script></div>`;
+    }
+    case "bundle": {
+      // Universal Bundle Cloning: the standalone HTML export ships
+      // the bundle module's self-contained fragment (scoped CSS +
+      // interactive tier switching), same as the Shopify export.
+      return bundleStandaloneHtml(bundleDataFromForm(form));
+    }
+    case "cta":
+      return `<a href="${esc((form.checkoutUrl ?? "").trim() || "#")}" style="display:inline-block;background:${accent};color:#fff;padding:13px 26px;border-radius:999px;font-weight:700;text-decoration:none">${esc(labels.addToCart)}</a><!-- payment icons are Shopify-native: not rendered -->${form.hsaNote?.trim() ? `<p style="margin:8px 0 0;text-align:center;color:#5b6672;font-size:13px">${esc(form.hsaNote.trim())}</p>` : ""}`;
+    case "trust":
+      return trustRowHtml(form);
+    default:
+      return "";
+  }
+}
+
+// The whole Product Details column: the blocks in their effective
+// order, then the in-column slots (cross-sell, FAQ, testimonials)
+// the caller nests. The description bullets are never part of
+// this column — or of any rendered part (see the note at the top
+// of this file's block model: the block no longer exists).
+export function buyBoxColumnHtml(
+  form: CloneForm,
+  slotsHtml: string,
+): string {
+  const parts = detailsBlockOrder(form)
+    .filter((k) => detailsBlockPresent(form, k))
+    .map((k) => detailsBlockHtml(form, k));
+  let html = parts.join("");
+  html += slotsHtml;
+  return html;
+}
+
+export function sectionHtml(
+  id: string,
+  form: CloneForm,
+  opts: ExportOptions,
+  raw = false,
+): string | null {
+  const accent = normalizeHex(form.accentHex, "#E4571D");
+  const btn = `display:inline-block;background:${accent};color:#fff;padding:13px 26px;border-radius:999px;font-weight:700;text-decoration:none`;
+  if (!raw) {
+    const ov = form.codeOverrides?.[id];
+    if (ov) return ov;
+    // The tree's Content eye (2026-11-27), mirroring the canvas:
+    // for modules without a dedicated inner builder, a hidden
+    // Content leaves only the heading. (FAQ / testimonials /
+    // upsell handle their own Content state in their builders;
+    // the buy-box pair handles it block by block.)
+    if (
+      blockHidden(form, `${id}:content`) &&
+      !["gallery", "product_details", "faq", "testimonials", "upsell"].includes(id)
+    ) {
+      const ht = headingTextFor(form, id);
+      const head = ht.trim() ? h2s(form, id, ht) : "";
+      return head ? sectionWrap(form, id, head) : "";
+    }
+  }
+  switch (id) {
+    case "gallery":
+      if (blockHidden(form, "gallery:content")) {
+        return sectionWrap(form, "gallery", "");
+      }
+      return sectionWrap(form, "gallery", galleryCarouselHtml(form, opts));
+    case "product_details":
+      return sectionWrap(form, "product_details", buyBoxColumnHtml(form, ""));
+    case "trust_marquee": {
+      // The page's own announcement messages win when captured
+      // (verbatim); derived items are the fallback.
+      const captured = (form.marqueeItems ?? [])
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const items =
+        captured.length > 0
+          ? captured
+          : [
+              form.guaranteeDays ? `${form.guaranteeDays}-Day Money-Back Guarantee` : "",
+              form.shippingNote,
+              "Secure Checkout",
+              form.stats[0]?.value ? `${form.stats[0].value} ${form.stats[0].label}` : "",
+            ].filter(Boolean);
+      if (items.length === 0) return null;
+      const seq = items.map((t) => esc(t)).join(" &nbsp;•&nbsp; ");
+      const mqStyle = moduleStyleFor(form, "trust_marquee");
+      return `<div data-marquee-strip style="background:${mqStyle.bg.trim() ? esc(mqStyle.bg.trim()) : "#111"};color:#fff;overflow:hidden;padding:${mqStyle.padTop}px 0 ${mqStyle.padBottom}px;font:600 13px system-ui,sans-serif;white-space:nowrap;text-align:${mqStyle.align}"><div style="display:inline-block;padding-left:100%;animation:csp-marquee 22s linear infinite">${seq} &nbsp;•&nbsp; ${seq}</div><style>@keyframes csp-marquee{to{transform:translateX(-100%)}}</style></div>`;
+    }
+    case "promo_banner": {
+      const promo = form.promoImage?.trim();
+      if (!promo) return null;
+      return sectionWrap(
+        form,
+        "promo_banner",
+        `<img src="${esc(promo)}" alt="${esc(form.promoAlt ?? "")}" loading="lazy" style="width:100%;aspect-ratio:5/1;object-fit:cover;border-radius:12px;display:block">`,
+      );
+    }
+    case "testimonials": {
+      const inner = testimonialsInnerHtml(form, accent);
+      if (inner === null) return null;
+      return sectionWrap(form, "testimonials", inner);
+    }
+    case "upsell": {
+      const inner = upsellInnerHtml(form, accent);
+      if (inner === null) return null;
+      return sectionWrap(form, "upsell", inner);
+    }
+    case "countdown": {
+      if (!form.urgencyText?.trim() && !form.hasCountdown) return null;
+      return sectionWrap(
+        form,
+        "countdown",
+        `<div style="background:#111;color:#fff;border-radius:12px;padding:14px 16px;text-align:center">${form.hasCountdown ? `<!-- Countdown timer: app block (e.g. a timer app) sits here on the live store --><p style="margin:0 0 6px;color:#c9d1d9;font-size:12px;font-weight:600" data-countdown-slot>Countdown timer — app block</p>` : ""}${form.urgencyText?.trim() ? `<p style="margin:0;font-weight:800;text-transform:uppercase;letter-spacing:.04em">${esc(form.urgencyText.trim())}</p>` : ""}</div>`,
+      );
+    }
+    case "ugc": {
+      const ugcImgs = (form.ugcImages ?? []).filter((im) => im.url.trim());
+      if (ugcImgs.length === 0) return null;
+      return sectionWrap(
+        form,
+        "ugc",
+        `${form.ugcHeading?.trim() ? h2s(form, "ugc", form.ugcHeading.trim()) : ""}${ugcSliderHtml(form, accent)}`,
+      );
+    }
+    case "sticky_bar": {
+      const thumb = galleryImages(form)[0];
+      return sectionWrap(
+        form,
+        "sticky_bar",
+        `<div data-sticky-bar style="position:sticky;bottom:8px;z-index:30;display:flex;align-items:center;gap:12px;background:rgba(255,255,255,.97);border:1px solid #d5dbe1;border-radius:999px;padding:6px 6px 6px 6px;box-shadow:0 6px 24px rgba(0,0,0,.18)">${thumb ? `<img src="${esc(thumb.url)}" alt="" loading="lazy" style="width:40px;height:40px;border-radius:50%;object-fit:cover;flex:none">` : ""}<span style="flex:1;min-width:0;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(form.productName)} <span style="color:${accent};font-weight:800">${esc(money(form, form.price))}</span></span><a href="${esc((form.checkoutUrl ?? "").trim() || "#")}" style="background:${accent};color:#fff;padding:10px 18px;border-radius:999px;font-weight:700;text-decoration:none;flex:none">${esc(pageLabels(form).addToCart)}</a></div>`,
+      );
+    }
+    case "footer": {
+      const cols = (form.footerColumns ?? []).filter(
+        (c) => c.heading.trim() && c.links.length > 0,
+      );
+      if (!form.footerNewsletter?.trim() && cols.length === 0) return null;
+      const newsHtml = form.footerNewsletter?.trim()
+        ? `<div style="text-align:center;border-bottom:1px solid #e6eaee;padding-bottom:16px;margin-bottom:16px"><h2 style="font-size:${moduleStyleFor(form, "footer").titlePxDesktop}px;margin:0 0 10px;font-weight:800">${esc(form.footerNewsletter.trim())}</h2><form style="display:flex;gap:8px;max-width:420px;margin:0 auto" onsubmit="return false"><label style="position:absolute;left:-9999px" for="csp-news-email">Email address</label><input id="csp-news-email" type="email" placeholder="Email address" style="flex:1;min-width:0;border:1px solid #c9d1d9;border-radius:999px;padding:10px 16px;font-size:14px"><button type="submit" style="background:${accent};color:#fff;border:0;border-radius:999px;padding:10px 18px;font-weight:700;cursor:pointer">Sign up</button></form></div>`
+        : "";
+      const colsHtml = cols.length
+        ? `<div style="display:flex;gap:24px;flex-wrap:wrap">${cols
+            .map(
+              (c) =>
+                `<div style="flex:1;min-width:140px"><p style="font-weight:800;margin:0 0 8px">${esc(c.heading)}</p><ul style="list-style:none;margin:0;padding:0">${c.links
+                  .map(
+                    (l) =>
+                      `<li style="margin:4px 0"><a href="#" style="color:#5b6672;text-decoration:none">${esc(l)}</a></li>`,
+                  )
+                  .join("")}</ul></div>`,
+            )
+            .join("")}</div>`
+        : "";
+      return sectionWrap(
+        form,
+        "footer",
+        `${newsHtml}${colsHtml}<p style="color:#8b96a3;font-size:13px;margin:16px 0 0">© ${esc(form.brand || "Brand")}</p>`,
+      );
+    }
+    case "intro": {
+      const introHeading = form.introHeading?.trim() ?? "";
+      if (!form.tagline.trim() && !introHeading) return null;
+      const introHead = introHeading || form.tagline;
+      const introBody = form.introText?.trim()
+        ? `<p style="color:#444;margin:0 0 6px;font-size:16px">${esc(form.introText.trim())}</p>`
+        : "";
+      const introImg = form.introImage.trim();
+      // Decorative intro media (assigned value = a video's poster
+      // still) resolves to the video behind the poster and renders
+      // as an ambient autoplay loop (user ruling, 2026-11-27).
+      const ambientIntro = ambientVideoForPoster(form, introImg);
+      const introGif = form.introGif?.trim() ?? "";
+      // The user's pasted GIF (intro GIF slot) wins the frame over
+      // any assigned image/video — an explicit per-frame choice,
+      // rendered as an animated image like every other surface.
+      const assigned = introGif
+        ? adaptFrameHtml(
+            `<img src="${esc(introGif)}" alt="${esc(form.tagline)}" data-intro-gif loading="lazy" style="${ADAPT_MEDIA_STYLE}">`,
+            "16/9",
+          ) + ADAPT_SCRIPT
+        : introImg
+          ? isVideoMediaUrl(introImg)
+          ? sourceVideoHtml(
+              form,
+              introImg,
+              form.introPoster?.trim() || undefined,
+              accent,
+            )
+          : ambientIntro
+            ? ambientVideoHtml(ambientIntro.src, introImg)
+            : adaptFrameHtml(
+                `<img src="${esc(introImg)}" alt="${esc(form.tagline)}" loading="lazy" style="${ADAPT_MEDIA_STYLE}">`,
+                "16/9",
+              ) + ADAPT_SCRIPT
+        : null;
+      const video = videoEmbedHtml(form);
+      const mediaHtml =
+        assigned ?? video ?? (opts.showVideoFrame ? videoFrame() : "");
+      const introStyle = moduleStyleFor(form, "intro");
+      if (introStyle.mediaSide !== "stack") {
+        const dir =
+          introStyle.mediaSide === "right" ? "row-reverse" : "row";
+        return sectionWrap(
+          form,
+          "intro",
+          `<div style="display:flex;gap:24px;flex-wrap:wrap;align-items:center;flex-direction:${dir}"><div style="flex:1;min-width:240px">${h2s(form, "intro", introHead)}${introBody}</div><div style="flex:1;min-width:260px">${mediaHtml}</div></div>`,
+        );
+      }
+      return sectionWrap(
+        form,
+        "intro",
+        `${h2s(form, "intro", introHead)}${introBody}${mediaHtml}`,
+      );
+    }
+    case "difference": {
+      // Heading + comparison slider ONLY — the sample's construct.
+      // (A previous build's Before/After bullet lists here were an
+      // invented block — the "After" lines came from the page's
+      // separate benefits ticker and the "Before" list was made up —
+      // removed entirely at the user's order, data fields included.)
+      return sectionWrap(
+        form,
+        "difference",
+        `${h2s(form, "difference", `The ${form.brand || "Our"} Difference`)}${beforeAfterHtml(form, opts)}`,
+      );
+    }
+    case "features": {
+      const feats = form.features.filter((f) => f.title.trim());
+      if (feats.length === 0) return null;
+      // ICON + TEXT tiles, the sample's construct (same family as
+      // the buy box's trust row): one filled accent icon centred
+      // above a bold title, description below, centred text — NO
+      // image or image frame anywhere in this module. 2 columns on
+      // narrow screens, 4 on desktop.
+      return sectionWrap(
+        form,
+        "features",
+        `<style>.cspfeat-grid{display:grid;grid-template-columns:1fr 1fr;gap:24px 12px}@media(min-width:768px){.cspfeat-grid{grid-template-columns:repeat(4,1fr)}}</style><div class="cspfeat-grid">${feats
+          .map(
+            (f) =>
+              `<div data-feature-tile style="text-align:center;padding:0 4px"><div>${slotIconHtml({ icon: f.icon, iconImage: "", iconWidth: Math.max(30, f.iconWidth) }, { color: accent, filled: true, fallback: "sparkle" })}</div><h3 style="margin:10px 0 6px;font-size:17px">${esc(f.title)}</h3><p style="margin:0;color:#444;font-size:15px">${esc(f.text)}</p></div>`,
+          )
+          .join("")}</div>`,
+      );
+    }
+    case "use_cases": {
+      const cases = form.useCases.filter((u) => u.label.trim());
+      if (cases.length === 0) return null;
+      return sectionWrap(
+        form,
+        "use_cases",
+        `${h2s(form, "use_cases", "Built for All Purposes")}${useCasesCarouselHtml(form, opts)}`,
+      );
+    }
+    case "reviews": {
+      const revs = form.reviews.filter((r) => r.text.trim());
+      if (revs.length === 0) return null;
+      // The profession-reviews carousel directly under UGC. No
+      // heading (the sample has none — a previous build rendered a
+      // mangled duplicate of the UGC heading here) and no summary
+      // block: just the sample's carousel.
+      return sectionWrap(form, "reviews", reviewsCarouselHtml(form, accent));
+    }
+    case "stats": {
+      const stats = form.stats.filter((s) => s.value.trim());
+      if (stats.length === 0) return null;
+      const heading = form.statsHeading?.trim()
+        ? h2s(form, "stats", form.statsHeading.trim())
+        : "";
+      return sectionWrap(form, "stats", `${heading}${statsRingsHtml(form, accent)}`);
+    }
+    case "sale_banner": {
+      // The bundle tiers live in exactly ONE home: the Bundle block
+      // inside Product Details. This module is only the bundle app's
+      // reserved slot — a plain banner with the heading and the slot
+      // marker, NEVER a second listing of the tier cards.
+      return sectionWrap(
+        form,
+        "sale_banner",
+        `<!-- BUNDLE APP SLOT — embed the bundle app here. The bundle picker itself is rendered by the app; the clone's tier cards live only in the Product Details bundle block. --><div data-bundle-app-slot="true" style="border:2px dashed ${accent};border-radius:14px;padding:20px;background:#fffaf6;text-align:center"><p style="margin:0;font-weight:800;font-size:20px;color:#111">${esc(headingTextFor(form, "sale_banner") || "Bundle & Save")} <span style="background:${accent};color:#fff;font-size:11px;font-weight:800;padding:3px 9px;border-radius:999px;vertical-align:middle">APP SLOT</span></p><p style="margin:6px 0 0;color:#5b6672;font-size:13px">Reserved for a bundle app — the app renders the bundle picker here and handles pricing + checkout.</p></div>`,
+      );
+    }
+    case "comparison": {
+      // The sample's comparison CARD: criteria column solid accent
+      // with white bold text, the brand header an orange pill with
+      // the wordmark, marks in the sample's colours. Rows parsed
+      // from the page's own table win; feature-derived rows are the
+      // fallback.
+      const parsedRows = (form.comparisonRows ?? []).filter((r) =>
+        r.label.trim(),
+      );
+      const feats = form.features.filter((f) => f.title.trim()).slice(0, 7);
+      if (parsedRows.length === 0 && feats.length === 0) return null;
+      return sectionWrap(
+        form,
+        "comparison",
+        `${h2s(form, "comparison", form.comparisonTitle?.trim() || `${form.brand || "Ours"} vs. ${form.comparisonRival?.trim() || "Regular"}`)}${comparisonCardHtml(form, accent)}`,
+      );
+    }
+    case "expert": {
+      if (!form.expertQuote.trim()) return null;
+      const expertImgHtml = form.expertImage.trim()
+        ? `<img src="${esc(form.expertImage)}" alt="${esc(form.expertName || "Expert")}" loading="lazy" style="width:100%;aspect-ratio:1/1;object-fit:cover;border-radius:10px;display:block">`
+        : opts.showImageFrames
+          ? frame("Expert: Expert photo", "1/1")
+          : "";
+      const expertHeadingHtml = h2s(form, "expert", headingTextFor(form, "expert") || "See Why Experts Recommend Us");
+      const expertSubHtml = form.expertSubheading?.trim()
+        ? `<h3 style="font-size:18px;font-weight:700;margin:0 0 8px">${esc(form.expertSubheading.trim())}</h3>`
+        : "";
+      const expertBodyHtml = `${expertSubHtml}<blockquote style="margin:0;font-size:18px;line-height:1.5">“${esc(form.expertQuote)}”</blockquote><p style="font-weight:700;margin:10px 0 0">${esc(form.expertName)}${form.expertRole ? ` <span style="color:#777;font-weight:400">· ${esc(form.expertRole)}</span>` : ""}</p>`;
+      const expertTextHtml = `${expertHeadingHtml}${expertBodyHtml}`;
+      const expertSide = moduleStyleFor(form, "expert").mediaSide;
+      if (expertSide !== "stack") {
+        const dir = expertSide === "right" ? "row-reverse" : "row";
+        return sectionWrap(
+          form,
+          "expert",
+          `<div style="max-width:900px;margin:0 auto;display:flex;gap:24px;flex-wrap:wrap;align-items:center;flex-direction:${dir}"><div style="flex:1;min-width:240px">${expertImgHtml}</div><div style="flex:1.2;min-width:260px">${expertTextHtml}</div></div>`,
+        );
+      }
+      // Default layout (measured directly on the sample at mobile
+      // ~514px AND desktop 1920px — the desktop re-measurement
+      // confirmed the same single centered column): text centered
+      // — the heading first, then the photo (≈1:1; the extracted
+      // photo itself is square), then the card's own sub-heading
+      // (when the source card carries one), the quote and the
+      // doctor's name BELOW it. The column caps at 650px so the
+      // desktop photo (~610–650px wide) and quote (~620–650px)
+      // land in their measured band.
+      return sectionWrap(
+        form,
+        "expert",
+        `<div style="max-width:650px;margin:0 auto;text-align:center">${expertHeadingHtml}${expertImgHtml}<div style="margin-top:16px">${expertBodyHtml}</div></div>`,
+      );
+    }
+    case "ebook": {
+      if (!form.ebookTitle.trim()) return null;
+      // The sample's eBook section is RESPONSIVE (measured
+      // directly at both widths). Mobile (~514px): the book cover
+      // ABOVE the heading, centered (~205×330px, ≈5:8) → the
+      // "Free eBook Offer" heading ("Free" in the accent) → the
+      // intro line → the eBook CARD below (badge, curved orange
+      // header, FREE line, checklist, CLAIM OFFER). Desktop
+      // (1920px): TWO columns in a ~925px centered section — the
+      // cover on the LEFT at ~165×270px, the heading + intro in a
+      // ~610px right column, and the card under the text at only
+      // ~290px wide. The layout ships as a class + media-query
+      // construct (the features-grid pattern) so one markup serves
+      // both widths.
+      const headingHtml = (() => {
+        const ov = form.codeOverrides?.["ebook:heading"];
+        if (ov) return ov;
+        const text = headingTextFor(form, "ebook");
+        const st = moduleStyleFor(form, "ebook");
+        const hi = st.highlightColor?.trim() || accent;
+        const seg = splitHeadingHighlight(text, headingHighlightFor(form, "ebook"));
+        const colored = seg
+          ? `${esc(seg[0])}<span style="color:${esc(hi)}">${esc(seg[1])}</span>${esc(seg[2])}`
+          : text.startsWith("Free")
+            ? `<span style="color:${esc(hi)}">Free</span>${esc(text.slice(4))}`
+            : esc(text);
+        const align = st.align && st.align !== "left" ? `text-align:${st.align};` : "";
+        const mt = st.headPadTop != null ? `${st.headPadTop}px` : "0";
+        const mb = st.headPadBottom != null ? `${st.headPadBottom}px` : "14px";
+        return `<h2 style="font-size:${st.titlePxDesktop}px;${align}line-height:${st.titleLineHeight ?? 1.2};margin:${mt} 0 ${mb};font-weight:${st.titleWeight ?? 800}">${colored}</h2>`;
+      })();
+      const coverHtml = form.ebookImage.trim()
+        ? `<img src="${esc(form.ebookImage)}" alt="${esc(form.ebookTitle)}" loading="lazy" style="width:100%;aspect-ratio:5/8;object-fit:cover;border-radius:10px;display:block">`
+        : opts.showImageFrames
+          ? frame("eBook: eBook cover", "5/8")
+          : "";
+      const ebookStyle = `<style>.cspebook-cover{max-width:205px;margin:0 auto 18px}.cspebook-cardwrap{max-width:430px;margin:0 auto}@media(min-width:768px){.cspebook{display:flex;gap:32px;max-width:925px;margin:0 auto;align-items:flex-start}.cspebook-cover{flex:0 0 165px;max-width:165px;margin:0}.cspebook-main{flex:1;min-width:0;max-width:610px}.cspebook-cardwrap{max-width:290px;margin:0}}</style>`;
+      const coverWrap = coverHtml
+        ? `<div class="cspebook-cover">${coverHtml}</div>`
+        : "";
+      return sectionWrap(
+        form,
+        "ebook",
+        `${ebookStyle}<div class="cspebook">${coverWrap}<div class="cspebook-main">${headingHtml}${form.ebookText.trim() ? `<p style="color:#444;margin:0 0 6px;font-size:16px">${esc(form.ebookText)}</p>` : ""}<div class="cspebook-cardwrap">${ebookCardHtml(form, accent)}</div></div></div>`,
+      );
+    }
+    case "guarantee": {
+      if (!form.guaranteeDays.trim() && !form.shippingNote.trim()) return null;
+      return sectionWrap(
+        form,
+        "guarantee",
+        `<div style="display:flex;gap:16px;flex-wrap:wrap">${form.guaranteeDays.trim() ? `<div style="flex:1;min-width:220px;border:1px solid #e3e3e3;border-radius:12px;padding:16px"><strong>${esc(form.guaranteeDays)}-Day Money-Back Guarantee</strong><p style="color:#444;margin:6px 0 0">Love them or send them back for a full refund.</p></div>` : ""}${form.shippingNote.trim() ? `<div style="flex:1;min-width:220px;border:1px solid #e3e3e3;border-radius:12px;padding:16px"><strong>Shipping &amp; Delivery</strong><p style="color:#444;margin:6px 0 0">${esc(form.shippingNote)}</p></div>` : ""}</div>`,
+      );
+    }
+    case "faq": {
+      const inner = faqInnerHtml(form);
+      if (inner === null) return null;
+      return sectionWrap(form, "faq", inner);
+    }
+    case "cta": {
+      if (!form.ctaHeadline.trim()) return null;
+      return sectionWrap(
+        form,
+        "cta",
+        `<div style="text-align:center">${h2s(form, "cta", form.ctaHeadline)}${form.ctaSubtext.trim() ? `<p style="color:#444;margin:0 0 16px">${esc(form.ctaSubtext)}</p>` : ""}<a href="${esc((form.checkoutUrl ?? "").trim() || "#")}" style="${btn}">Get yours — ${esc(money(form, form.price))}</a></div>`,
+      );
+    }
+    default:
+      return null;
+  }
+}
+
+export interface BuiltTemplate {
+  json: string;
+  parsed: Record<string, unknown>;
+  sectionIds: string[];
+  fileName: string;
+}
+
+export function buildTemplate(
+  form: CloneForm,
+  modules: ModuleState[],
+  opts: ExportOptions,
+): BuiltTemplate {
+  const sections: Record<string, unknown> = {};
+  const order: string[] = [];
+  for (const mod of modules) {
+    if (!mod.enabled) continue;
+    if (mod.id === "gallery") {
+      // The Gallery is its own section: the clone ships its
+      // self-contained carousel (fresh code generated by this app)
+      // right before the native main-product section whenever the
+      // clone carries at least two included GALLERY images — or a
+      // hand-written code override for the section. With fewer
+      // images the theme's own product media shows the one image.
+      const ov = form.codeOverrides?.["gallery"];
+      if (
+        !blockHidden(form, "gallery:content") &&
+        (ov || galleryImages(form).length >= 2)
+      ) {
+        sections["clone_gallery"] = {
+          type: "custom-liquid",
+          settings: {
+            custom_liquid:
+              ov ??
+              sectionWrap(
+                form,
+                "gallery",
+                `${constructComment("Gallery")}${galleryCarouselHtml(form, opts)}`,
+              ),
+            color_scheme: "scheme-1",
+            padding_top: 0,
+            padding_bottom: 0,
+          },
+        };
+        order.push("clone_gallery");
+      }
+      continue;
+    }
+    if (mod.id === "product_details") {
+      // Note on FAQ placement: the canvas/preview/HTML exports nest
+      // the FAQ accordion inside the buy column when FAQ follows
+      // Product Details (as on the source page). A template JSON
+      // cannot nest a custom-liquid section inside the theme's
+      // native main-product section, so here the FAQ section simply
+      // follows main in the order — on the live store the in-column
+      // accordion is the theme's own collapsible-tab block of the
+      // buy box.
+      const ov = form.codeOverrides?.["product_details"];
+      if (ov) {
+        // The user hand-wrote the section's code: ship it as a
+        // custom-liquid section in the native section's place.
+        sections["clone_product_details"] = {
+          type: "custom-liquid",
+          settings: {
+            custom_liquid: ov,
+            color_scheme: "scheme-1",
+            padding_top: 0,
+            padding_bottom: 0,
+          },
+        };
+        order.push("clone_product_details");
+      } else {
+        sections["main"] = { type: "main-product", settings: {} };
+        order.push("main");
+      }
+      continue;
+    }
+    const html = sectionHtml(mod.id, form, opts);
+    if (html === null) continue;
+    const key = `clone_${mod.id}`;
+    const comment = constructComment(MODULE_LABEL[mod.id] ?? "");
+    sections[key] = {
+      type: "custom-liquid",
+      settings: {
+        custom_liquid: comment ? `${comment}\n${html}` : html,
+        color_scheme: "scheme-1",
+        padding_top: 0,
+        padding_bottom: 0,
+      },
+    };
+    order.push(key);
+  }
+  // Page header section (logo strip): the cloned page shows the logo
+  // at the very top like the sample — a custom-liquid header row
+  // (menu icon left, logo/brand centered, search + cart icons right)
+  // placed first in the template order — directly under the
+  // announcement marquee section only when that module is the first
+  // section, otherwise first, so the logo is always at the very top.
+  // (On the live store the theme's own header also exists; this strip
+  // is the clone's in-template header so the exported page carries
+  // the logo at the top exactly as previewed.)
+  if (order.length > 0) {
+    sections["clone_header"] = {
+      type: "custom-liquid",
+      settings: {
+        custom_liquid: `<!-- Clone Studio Pro · Page header: store logo centered, menu icon left, search + cart icons right -->\n${form.customCss?.trim() ? `<style>\n${form.customCss.trim()}\n</style>\n` : ""}${headerHtml(form)}`,
+        color_scheme: "scheme-1",
+        padding_top: 0,
+        padding_bottom: 0,
+      },
+    };
+    const marqueeIdx = order.indexOf("clone_trust_marquee");
+    order.splice(marqueeIdx === 0 ? 1 : 0, 0, "clone_header");
+  }
+  // Repeated marquee strips as their own custom-liquid sections at
+  // the anchored positions (the analyzer read every ticker
+  // instance's place on the source page — the template models
+  // exactly those places, no fixed count).
+  if (modules.some((m) => m.id === "trust_marquee" && m.enabled)) {
+    const stripHtml = sectionHtml("trust_marquee", form, opts);
+    if (stripHtml !== null) {
+      const keyFor = (anchorId: string): string | null => {
+        const cands =
+          anchorId === "product_details"
+            ? ["main", "clone_product_details"]
+            : anchorId === "gallery"
+              ? ["clone_gallery", "main"]
+              : [`clone_${anchorId}`];
+        for (const c of cands) if (order.includes(c)) return c;
+        return null;
+      };
+      const inserts: { at: number }[] = [];
+      (form.marqueeAfter ?? []).forEach((anchorId) => {
+        const k = keyFor(anchorId);
+        if (k) inserts.push({ at: order.indexOf(k) + 1 });
+      });
+      (form.marqueeBefore ?? []).forEach((anchorId) => {
+        const k = keyFor(anchorId);
+        if (k) inserts.push({ at: order.indexOf(k) });
+      });
+      inserts
+        .sort((a, b) => b.at - a.at)
+        .forEach(({ at }, n) => {
+          const key = `clone_trust_marquee_rep_${n + 1}`;
+          sections[key] = {
+            type: "custom-liquid",
+            settings: {
+              custom_liquid: `${constructComment("Trust Marquee")}\n${stripHtml}`,
+              color_scheme: "scheme-1",
+              padding_top: 0,
+              padding_bottom: 0,
+            },
+          };
+          order.splice(at, 0, key);
+        });
+    }
+  }
+  // Traceability notes, stamped as inert HTML comments so they render
+  // nothing on the storefront: the AliExpress supplier link (which DSers
+  // product this clone belongs to) and the media extracted from the source
+  // page that the user left switched on (image URLs + video links, so the
+  // exported file itself records where the clone's media comes from).
+  const noteLines: string[] = [];
+  const supplier = form.supplierUrl.trim();
+  if (supplier) {
+    noteLines.push(`DSers supplier — AliExpress: ${esc(supplier)}`);
+  }
+  const imgs = includedImages(form);
+  if (imgs.length > 0) {
+    noteLines.push(
+      `Images from the source page (${imgs.length}): ${imgs.map((im) => esc(im.url)).join(" | ")}`,
+    );
+  }
+  const vids = includedVideos(form);
+  if (vids.length > 0) {
+    noteLines.push(
+      `Videos from the source page (${vids.length}): ${vids.map((v) => esc(v.url)).join(" | ")}`,
+    );
+  }
+  if (noteLines.length > 0) {
+    const comment = `<!-- Clone Studio Pro — ${noteLines.join(" · ")} -->`;
+    const firstCustom = order.find((k) => k !== "main");
+    const sec = firstCustom ? sections[firstCustom] : undefined;
+    const settings = (sec as { settings?: { custom_liquid?: string } } | undefined)
+      ?.settings;
+    if (settings?.custom_liquid) {
+      settings.custom_liquid = `${comment}\n${settings.custom_liquid}`;
+    } else {
+      // No custom-liquid section to ride on: add a dedicated note section
+      // holding only the comment (invisible on the storefront).
+      sections["clone_media_note"] = {
+        type: "custom-liquid",
+        settings: {
+          custom_liquid: comment,
+          color_scheme: "scheme-1",
+          padding_top: 0,
+          padding_bottom: 0,
+        },
+      };
+      const mainIdx = order.indexOf("main");
+      if (mainIdx >= 0) order.splice(mainIdx + 1, 0, "clone_media_note");
+      else order.unshift("clone_media_note");
+    }
+  }
+  const parsed: Record<string, unknown> = {
+    layout: "theme",
+    sections,
+    order,
+  };
+  return {
+    json: JSON.stringify(parsed, null, 2),
+    parsed,
+    sectionIds: order,
+    fileName: templateFileName(form),
+  };
+}
+
+// The GENERATED code of one editor node — what the editor's Edit
+// code dialog opens with (before any hand-written override), and
+// what "Reset to generated code" restores. Node ids follow the
+// editor's selection scheme: a module id, "<module>:heading",
+// "gallery:media", "details:<block>", "faq:row-<i>".
+export function generatedCodeForNode(
+  form: CloneForm,
+  opts: ExportOptions,
+  nodeId: string,
+): string {
+  if (nodeId.endsWith(":heading")) {
+    const moduleId = nodeId.slice(0, -":heading".length);
+    return h2s(form, moduleId, headingTextFor(form, moduleId));
+  }
+  if (nodeId === "gallery:media") return galleryCarouselHtml(form, opts);
+  if (nodeId.startsWith("details:")) {
+    return detailsBlockHtml(form, nodeId.slice("details:".length), true);
+  }
+  if (nodeId.startsWith("faq:row-")) {
+    const i = Number(nodeId.slice("faq:row-".length));
+    const f = form.faqs[i];
+    return f ? faqRowHtml(form, f, form.faqOpenFirst === true && i === 0) : "";
+  }
+  return sectionHtml(nodeId, form, opts, true) ?? "";
+}
+
+// ---------------------------------------------------------------------
+// Code-page formatting (Shopify code-editor mould): generated code is
+// stored compact, but the Edit code page — like Shopify's editor —
+// always shows it FORMATTED: one construct per line, two-space
+// indentation by block depth, and the {% schema %} JSON pretty
+// printed. Pure whitespace transformation: no token is added,
+// removed or reordered.
+const FORMAT_BLOCK_TAGS = new Set([
+  "address", "article", "aside", "blockquote", "button", "dd", "details",
+  "div", "dl", "dt", "fieldset", "figcaption", "figure", "footer",
+  "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "li", "main",
+  "nav", "ol", "p", "section", "select", "summary", "table", "tbody",
+  "td", "tfoot", "th", "thead", "tr", "ul", "video",
+]);
+const FORMAT_VOID_TAGS = new Set([
+  "area", "base", "br", "col", "embed", "hr", "img", "input", "link",
+  "meta", "source", "track", "wbr", "path", "circle", "rect", "use",
+]);
+const LIQUID_OPEN_RE =
+  /\{%-?\s*(if|for|unless|case|form|capture|raw|schema|style|javascript|paginate|tablerow)\b/g;
+const LIQUID_CLOSE_RE =
+  /\{%-?\s*end(if|for|unless|case|form|capture|raw|schema|style|javascript|paginate|tablerow)\b/g;
+
+export function formatLiquidCode(code: string): string {
+  let src = code.replace(
+    /\{%-?\s*schema\s*-?%\}([\s\S]*?)\{%-?\s*endschema\s*-?%\}/g,
+    (_m, json: string) => {
+      try {
+        return `{% schema %}\n${JSON.stringify(JSON.parse(json), null, 2)}\n{% endschema %}`;
+      } catch {
+        return _m;
+      }
+    },
+  );
+  src = src
+    .replace(/>\s*</g, ">\n<")
+    .replace(/%\}\s*</g, "%}\n<")
+    .replace(/>\s*\{%/g, ">\n{%")
+    .replace(/\}\}\s*</g, "}}\n<")
+    .replace(/>\s*\{\{/g, ">\n{{");
+  const rawLines = src
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+  const out: string[] = [];
+  let depth = 0;
+  let jsonDepth = 0;
+  let inSchema = false;
+  for (const line of rawLines) {
+    if (/\{%-?\s*schema\s*-?%\}/.test(line)) {
+      out.push("  ".repeat(depth) + line);
+      inSchema = true;
+      jsonDepth = 0;
+      continue;
+    }
+    if (inSchema) {
+      if (/\{%-?\s*endschema\s*-?%\}/.test(line)) {
+        inSchema = false;
+        out.push("  ".repeat(depth) + line);
+        continue;
+      }
+      const dedent = /^[}\]]/.test(line) ? 1 : 0;
+      out.push(
+        "  ".repeat(depth + Math.max(0, jsonDepth - dedent)) + line,
+      );
+      const opens = (line.match(/[{[]/g) ?? []).length;
+      const closes = (line.match(/[}\]]/g) ?? []).length;
+      jsonDepth = Math.max(0, jsonDepth + opens - closes);
+      continue;
+    }
+    const startsClose =
+      /^<\//.test(line) ||
+      /^\{%-?\s*end(if|for|unless|case|form|capture|raw|schema|style|javascript|paginate|tablerow)\b/.test(
+        line,
+      );
+    const startsMid = /^\{%-?\s*(else|elsif|when)\b/.test(line);
+    if (startsClose || startsMid) depth = Math.max(0, depth - 1);
+    out.push("  ".repeat(depth) + line);
+    // Net block delta of the rest of the line.
+    let delta = 0;
+    const tagRe = /<(\/?)([a-zA-Z][\w-]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>/g;
+    let tm: RegExpExecArray | null;
+    let firstTag = true;
+    while ((tm = tagRe.exec(line)) !== null) {
+      const tag = (tm[2] ?? "").toLowerCase();
+      if (!FORMAT_BLOCK_TAGS.has(tag) || FORMAT_VOID_TAGS.has(tag)) {
+        firstTag = false;
+        continue;
+      }
+      const isCloseTag = tm[1] === "/";
+      const selfClose = /\/\s*$/.test(tm[3] ?? "");
+      if (isCloseTag) {
+        if (!(firstTag && startsClose)) delta -= 1;
+      } else if (!selfClose) {
+        delta += 1;
+      }
+      firstTag = false;
+    }
+    const liquidOpens = (line.match(LIQUID_OPEN_RE) ?? []).length;
+    let liquidCloses = (line.match(LIQUID_CLOSE_RE) ?? []).length;
+    if (startsClose && liquidCloses > 0) liquidCloses -= 1;
+    delta += liquidOpens - liquidCloses;
+    if (startsMid) delta += 1;
+    depth = Math.max(0, depth + delta);
+  }
+  return out.join("\n");
+}
+
+// The exported page's body parts, in render order, each tagged
+// with the module id that produced it ("buy_box" for the Gallery +
+// Product Details pair). Shared by the plain preview document and
+// the visual editor's iframe document, which wraps every part in a
+// selectable unit. `headerAt` is where the page header (logo strip)
+// is spliced in: right under the marquee part when the marquee
+// renders first, otherwise at the very top.
+function buildPreviewParts(
+  form: CloneForm,
+  modules: ModuleState[],
+  opts: ExportOptions,
+): { parts: string[]; partIds: string[]; headerAt: number } {
+  const accent = normalizeHex(form.accentHex, "#E4571D");
+  const parts: string[] = [];
+  // Parallel to `parts`: which module produced each part, so the page
+  // header can be spliced in right under the marquee part.
+  const partIds: string[] = [];
+  // FAQ placement, mirroring the source page (see faqInnerHtml): when
+  // the FAQ module sits in the buy-box cluster after Main Product,
+  // its accordion is nested inside the buy column under the buy
+  // button instead of becoming a separate part after the buy box.
+  // The buy box is a
+  // wrapping flex row, so on narrow screens the column (FAQ included)
+  // stacks full-width under the gallery — the sample's mobile layout.
+  const enabledIds = modules.filter((m) => m.enabled).map((m) => m.id);
+  // The buy box is the Gallery + Product Details pair; the cluster
+  // anchor for the nesting rules is the pair's LAST position.
+  const pairIdxs = ["gallery", "product_details"]
+    .map((id) => enabledIds.indexOf(id))
+    .filter((i) => i >= 0);
+  const mainOrderIdx =
+    pairIdxs.length > 0 ? Math.max(...pairIdxs) : -1;
+  // Same buy-box-cluster rule as the live preview: the FAQ nests
+  // when only the other in-main constructs (sticky bar, cross-sell
+  // card) sit between it and the buy box — strict adjacency never
+  // fired on pages whose cluster carries those blocks.
+  const faqOrderIdx = enabledIds.indexOf("faq");
+  const faqNestedHtml =
+    mainOrderIdx >= 0 &&
+    faqOrderIdx > mainOrderIdx &&
+    enabledIds
+      .slice(mainOrderIdx + 1, faqOrderIdx)
+      .every((id) => ["sticky_bar", "upsell"].includes(id))
+      ? faqInnerHtml(form)
+      : null;
+  // Testimonials placement, same rule as the live preview: when the
+  // module sits in the buy-box cluster (only sticky_bar / upsell /
+  // faq between it and main), its carousel nests in the buy column
+  // after the FAQ instead of becoming a separate section.
+  const testimonialsIdx = enabledIds.indexOf("testimonials");
+  const testimonialsNested =
+    mainOrderIdx >= 0 &&
+    testimonialsIdx > mainOrderIdx &&
+    enabledIds
+      .slice(mainOrderIdx + 1, testimonialsIdx)
+      .every((id) => ["sticky_bar", "upsell", "faq"].includes(id));
+  const testimonialsNestedHtml = testimonialsNested
+    ? testimonialsInnerHtml(form, accent)
+    : null;
+  // Cross-sell placement, same rule as the live preview: the card
+  // nests in the buy column whenever it sits anywhere inside the
+  // buy-box cluster — from right after the Gallery (even dragged
+  // between Gallery and Product Details) through the cluster tail.
+  const galleryIdx = enabledIds.indexOf("gallery");
+  const upsellIdx = enabledIds.indexOf("upsell");
+  const upsellNested =
+    galleryIdx >= 0 &&
+    upsellIdx > galleryIdx &&
+    enabledIds
+      .slice(galleryIdx + 1, upsellIdx)
+      .every((id) => ["product_details", "sticky_bar"].includes(id));
+  const upsellNestedHtml = upsellNested
+    ? upsellInnerHtml(form, accent)
+    : null;
+  for (const mod of modules) {
+    if (!mod.enabled) continue;
+    if (mod.id === "gallery" || mod.id === "product_details") {
+      // The buy box renders ONCE, at the position of whichever of
+      // the pair comes first: Gallery left (~52%), Product Details
+      // right (~48%); on narrow screens the column stacks under the
+      // gallery. A code override replaces its own section's markup.
+      const firstBuyId = enabledIds.find(
+        (id) => id === "gallery" || id === "product_details",
+      );
+      if (mod.id !== firstBuyId) continue;
+      const galleryHtml =
+        form.codeOverrides?.["gallery"] ?? galleryCarouselHtml(form, opts);
+      const slots = `${upsellNestedHtml ? `<div style="margin-top:22px">${upsellNestedHtml}</div>` : ""}${faqNestedHtml ? `<div style="margin-top:22px">${faqNestedHtml}</div>` : ""}${testimonialsNestedHtml ? `<div style="margin-top:22px">${testimonialsNestedHtml}</div>` : ""}`;
+      const columnHtml =
+        form.codeOverrides?.["product_details"] ??
+        buyBoxColumnHtml(form, slots);
+      parts.push(
+        sectionWrap(
+          form,
+          "product_details",
+          `<div style="display:flex;gap:20px;flex-wrap:wrap"><div style="flex:1.08;min-width:260px">${galleryHtml}</div><div style="flex:1;min-width:260px">${columnHtml}</div></div>`,
+        ),
+      );
+      partIds.push("buy_box");
+      continue;
+    }
+    if (mod.id === "countdown") {
+      // The countdown part itself is emitted by the generic branch
+      // below.
+      const html = sectionHtml(mod.id, form, opts);
+      if (html !== null) {
+        parts.push(html);
+        partIds.push(mod.id);
+      }
+      continue;
+    }
+    // Cross-sell card already nested inside the buy column above.
+    if (mod.id === "upsell" && upsellNestedHtml !== null) continue;
+    // FAQ already nested inside the buy column above — no separate
+    // section part for it.
+    if (mod.id === "faq" && faqNestedHtml !== null) continue;
+    // Testimonials already nested inside the buy column above.
+    if (mod.id === "testimonials" && testimonialsNestedHtml !== null)
+      continue;
+    const html = sectionHtml(mod.id, form, opts);
+    if (html !== null) {
+      parts.push(html);
+      partIds.push(mod.id);
+    }
+  }
+  // Repeated marquee strips at their anchored positions (every
+  // ticker instance the analyzer found on the source page, modelled
+  // where it sits — no fixed count). Anchors pointing at the buy
+  // box or at a nested module resolve to the buy-box part.
+  if (modules.some((m) => m.id === "trust_marquee" && m.enabled)) {
+    const stripHtml = sectionHtml("trust_marquee", form, opts);
+    if (stripHtml !== null) {
+      const inserts: { at: number }[] = [];
+      const resolveIdx = (anchorId: string) => {
+        const direct = partIds.indexOf(anchorId);
+        if (direct >= 0) return direct;
+        return partIds.indexOf("buy_box");
+      };
+      (form.marqueeAfter ?? []).forEach((anchorId) => {
+        const idx = resolveIdx(anchorId);
+        if (idx >= 0) inserts.push({ at: idx + 1 });
+      });
+      (form.marqueeBefore ?? []).forEach((anchorId) => {
+        const idx = resolveIdx(anchorId);
+        if (idx >= 0) inserts.push({ at: idx });
+      });
+      inserts
+        .sort((a, b) => b.at - a.at)
+        .forEach(({ at }) => {
+          parts.splice(at, 0, stripHtml);
+          partIds.splice(at, 0, "trust_marquee");
+        });
+    }
+  }
+  // Page header (logo strip) at the very top of the exported page:
+  // directly under the announcement marquee part only when that
+  // module rendered FIRST (the sample page's arrangement); otherwise
+  // the header goes first so the logo is always at the top. The logo
+  // no longer sits inside the buy box.
+  const headerAt =
+    parts.length > 0 ? (partIds.indexOf("trust_marquee") === 0 ? 1 : 0) : 0;
+  return { parts, partIds, headerAt };
+}
+
+export function buildPreviewHtml(
+  form: CloneForm,
+  modules: ModuleState[],
+  opts: ExportOptions,
+): string {
+  const { parts, headerAt } = buildPreviewParts(form, modules, opts);
+  if (parts.length > 0) parts.splice(headerAt, 0, headerHtml(form));
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(form.brand)} — ${esc(form.productName)}</title>${form.customCss?.trim() ? `\n<style>\n${form.customCss.trim()}\n</style>` : ""}
+</head>
+<body style="margin:0;background:#fff">
+${parts.join("\n")}
+</body>
+</html>`;
+}
+
+// ---------------------------------------------------------------------
+// The visual editor's TRUE iframe preview document: the same parts
+// as the exported page, each wrapped in a [data-editor-unit] shell
+// the editor selects through a postMessage bridge (the iframe is an
+// isolated document, so the page's own @media queries respond to
+// the iframe's real width — 375px on Mobile — not the editor's).
+// Clicks/dblclicks/hovers inside the iframe report the unit id and
+// its rect; the parent posts back highlight / scroll commands.
+// Anchor navigation is suppressed inside the editor document so a
+// click selects instead of navigating the preview away.
+const EDITOR_BRIDGE_CSS = `
+[data-editor-unit]{cursor:pointer}
+[data-editor-unit]:hover{outline:1px dashed rgba(37,99,235,.75);outline-offset:-1px}
+.csp-iframe-selected{outline:2px solid #2563eb!important;outline-offset:-2px}
+`;
+
+const EDITOR_BRIDGE_SCRIPT = `<script>(function(){
+function unitOf(t){return t&&t.closest?t.closest('[data-editor-unit]'):null}
+function rectOf(el){var r=el.getBoundingClientRect();return{top:r.top,left:r.left,width:r.width,height:r.height}}
+function send(type,el,extra){var msg={source:'csp-preview',type:type};if(el){msg.id=el.getAttribute('data-editor-unit');msg.rect=rectOf(el)}if(extra){for(var k in extra)msg[k]=extra[k]}parent.postMessage(msg,'*')}
+document.addEventListener('click',function(e){var a=e.target.closest?e.target.closest('a'):null;if(a){e.preventDefault()}var u=unitOf(e.target);if(u)send('select',u)},true);
+document.addEventListener('dblclick',function(e){var u=unitOf(e.target);if(u)send('edit',u)},true);
+var hov=null;
+document.addEventListener('mousemove',function(e){var u=unitOf(e.target);if(u!==hov){hov=u;if(u)send('hover',u,{isImage:!!(e.target.closest&&e.target.closest('img'))})}},true);
+var scrollT=0;
+document.addEventListener('scroll',function(){var now=Date.now();if(now-scrollT<120)return;scrollT=now;parent.postMessage({source:'csp-preview',type:'scroll',y:window.scrollY},'*')},true);
+// --- Pull-based Asset Registry -------------------------------------
+// Media bytes NEVER travel inside this document's HTML string (the
+// old data-URL embedding ballooned the srcDoc past 30MB on a real
+// clone and froze the editor's main thread). Media elements carry
+// only an asset path: <img data-asset="PATH">, a video frame's
+// [data-click-video="PATH"] / [data-video="PATH"], a frame's
+// [data-asset-poster="PATH"]. The registry below PULLS each asset
+// from the parent editor (requestAsset) in three tiers: images at
+// or near the viewport right away (IntersectionObserver,
+// rootMargin 300px — above-the-fold images intersect immediately),
+// images further down lazily as they approach, and videos ONLY
+// when their Play button is clicked. The parent answers with the
+// file's bytes as a transferred ArrayBuffer; the blob: URL is
+// minted HERE, inside this document, so it belongs to this
+// document's origin (even an opaque one) and blob partitioning /
+// CORP / CSP on URL loads cannot apply. Every minted URL is
+// revoked when this document dies.
+var ASSETS={},ASSET_FAIL={},ASSET_SENT={},ASSET_WAIT={};
+function requestAsset(p){if(!p||ASSETS[p]||ASSET_FAIL[p]||ASSET_SENT[p])return;ASSET_SENT[p]=1;parent.postMessage({source:'csp-preview',type:'requestAsset',path:p},'*')}
+function whenAsset(p,cb){if(ASSETS[p]){cb(ASSETS[p]);return}if(ASSET_FAIL[p]){cb(null);return}(ASSET_WAIT[p]=ASSET_WAIT[p]||[]).push(cb);requestAsset(p)}
+function applyAsset(p){var u=ASSETS[p];if(!u)return;
+var imgs=document.querySelectorAll('img[data-asset]');for(var i=0;i<imgs.length;i++){if(imgs[i].getAttribute('data-asset')===p&&imgs[i].getAttribute('src')!==u)imgs[i].src=u}
+var frs=document.querySelectorAll('[data-asset-poster]');for(var j=0;j<frs.length;j++){if(frs[j].getAttribute('data-asset-poster')===p){var el=frs[j];var pi=new Image();pi.onload=function(){if(pi.naturalWidth>0)el.style.aspectRatio=pi.naturalWidth+'/'+pi.naturalHeight};pi.src=u}}
+var cvs=document.querySelectorAll('[data-click-video],[data-video]');for(var k=0;k<cvs.length;k++){if(cvs[k].getAttribute('data-click-video')===p)cvs[k].setAttribute('data-click-video',u);if(cvs[k].getAttribute('data-video')===p)cvs[k].setAttribute('data-video',u)}
+}
+var assetIo=('IntersectionObserver' in window)?new IntersectionObserver(function(es){for(var i=0;i<es.length;i++){if(es[i].isIntersecting){var t=es[i].target;assetIo.unobserve(t);requestAsset(t.getAttribute('data-asset'))}}},{rootMargin:'300px'}):null;
+function watchAssets(){var list=document.querySelectorAll('img[data-asset]');for(var i=0;i<list.length;i++){var p=list[i].getAttribute('data-asset');if(ASSETS[p])applyAsset(p);else if(assetIo)assetIo.observe(list[i]);else requestAsset(p)}}
+// Video tier: a Play click on a frame whose video bytes have not
+// arrived yet is held (capture phase, so the page's own bubble
+// click scripts stay quiet), the asset is pulled, the frame's
+// data-click-video / data-video is rewritten to the blob: URL by
+// applyAsset, and the click is re-dispatched so the page's player
+// wiring runs with a playable URL. A path the parent cannot serve
+// (assetError) is never intercepted again — the click falls
+// through to the page script with the original URL, as before.
+document.addEventListener('click',function(e){var b=e.target.closest?e.target.closest('[data-video-play],[data-ugc-play]'):null;if(!b)return;var f=b.closest('[data-click-video],[data-ugc-frame]');if(!f)return;var p=f.getAttribute('data-click-video')||f.getAttribute('data-video');if(!p||ASSETS[p]||ASSET_FAIL[p]||p.indexOf('blob:')===0||p.indexOf('data:')===0)return;e.preventDefault();e.stopPropagation();whenAsset(p,function(){b.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true}))})},true);
+window.addEventListener('message',function(e){var d=e.data||{};if(d.source!=='csp-editor')return;
+if(d.type==='highlight'){var prev=document.querySelectorAll('.csp-iframe-selected');for(var i=0;i<prev.length;i++)prev[i].classList.remove('csp-iframe-selected');if(d.id){var el=document.querySelector('[data-editor-unit="'+d.id+'"]');if(el)el.classList.add('csp-iframe-selected')}}
+if(d.type==='scrollTo'&&d.id){var t=document.querySelector('[data-editor-unit="'+d.id+'"]');if(t){var rr=t.getBoundingClientRect();if(rr.bottom<8||rr.top>window.innerHeight-8){t.scrollIntoView({block:'center'})}send('rect',t)}}
+if(d.type==='rectOf'&&d.id){var r=document.querySelector('[data-editor-unit="'+d.id+'"]');if(r)send('rect',r)}
+if(d.type==='restoreScroll'){window.scrollTo(0,d.y||0)}
+if(d.type==='asset'&&d.path&&d.buffer){try{var bu=URL.createObjectURL(new Blob([d.buffer],{type:d.mime||'application/octet-stream'}));var old=ASSETS[d.path];ASSETS[d.path]=bu;if(old&&old!==bu)URL.revokeObjectURL(old);applyAsset(d.path);var ws=ASSET_WAIT[d.path]||[];ASSET_WAIT[d.path]=[];for(var i=0;i<ws.length;i++)ws[i](bu);mediaGateKick()}catch(err){ASSET_FAIL[d.path]=1;mediaGateKick()}}
+if(d.type==='assetError'&&d.path){ASSET_FAIL[d.path]=1;var we=ASSET_WAIT[d.path]||[];ASSET_WAIT[d.path]=[];for(var j=0;j<we.length;j++)we[j](null);mediaGateKick()}
+});
+window.addEventListener('pagehide',function(){for(var k in ASSETS){try{URL.revokeObjectURL(ASSETS[k])}catch(err){}}});
+window.addEventListener('load',function(){parent.postMessage({source:'csp-preview',type:'ready'},'*')});
+for(var li=0;li<document.images.length;li++){if(document.images[li].loading==='lazy')document.images[li].loading='eager'}
+watchAssets();
+var mrTimer=0,mrTries=0;
+function mediaReport(){var imgs=document.images,total=0,broken=0,pending=0;for(var i=0;i<imgs.length;i++){var im=imgs[i];var p=im.getAttribute('data-asset');if(p){total++;if(ASSET_FAIL[p]){broken++;continue}if(!ASSETS[p]){pending++;continue}if(!im.complete)pending++;else if(im.naturalWidth===0)broken++;continue}if(!im.getAttribute('src'))continue;total++;if(!im.complete)pending++;else if(im.naturalWidth===0)broken++}parent.postMessage({source:'csp-preview',type:'mediaReport',total:total,broken:broken,pending:pending},'*');return pending}
+function mediaGate(){mrTries++;if(mediaReport()>0&&mrTries<25){mrTimer=setTimeout(mediaGate,700)}}
+function mediaGateKick(){mrTries=0;clearTimeout(mrTimer);mrTimer=setTimeout(mediaGate,250)}
+window.addEventListener('load',function(){mediaGateKick()});
+document.addEventListener('load',mediaGateKick,true);
+document.addEventListener('error',mediaGateKick,true);
+})();</script>`;
+
+export function buildEditorPreviewHtml(
+  form: CloneForm,
+  modules: ModuleState[],
+  opts: ExportOptions,
+  // The app document's own location (window.location.href),
+  // passed by callers that embed this document standalone — the
+  // media path rule for generated documents (the editor canvas
+  // itself renders same-document per AGENTS.md "Canvas Preview &
+  // Asset Path Rules", 2026-11-26, and never calls this): mirrored
+  // media URLs are stored RELATIVE ("./blobs/…") and no relative
+  // path may survive into a standalone iframe document. When a base
+  // is given, the editor document therefore (a) carries a <base>
+  // tag pointing at the app document's location, on the app's
+  // current origin, and (b) has every relative blob URL rewritten
+  // to its absolute form — new URL("./blobs/…", location).href,
+  // the exact absolute URL the app document itself loads in the
+  // form's live preview — so the iframe never resolves a media
+  // path on its own, in any environment. Without a base (exports,
+  // tests) the document is byte-identical to before. The bridge
+  // script additionally reports every <img> that finished loading
+  // with naturalWidth === 0 back to the editor (the verification
+  // gate from the same rule), so a broken frame is visible in the
+  // editor itself instead of only on the user's machine.
+  mediaBaseUrl?: string,
+  // The stored-media URLs an embedding caller serves through the
+  // bridge's pull-based Asset Registry. Media bytes NEVER enter this
+  // document's string: an earlier mechanism embedded them as
+  // base64 data: URLs, which ballooned the srcDoc past 30MB on a
+  // real clone (25MB of media ≈ 34MB of base64), rebuilt the
+  // whole document on every edit and media batch, and froze the
+  // editor's main thread so clicks were never processed. Instead,
+  // each listed asset is virtualized: an <img src> becomes
+  // <img data-asset="KEY"> (no loadable src at all) and a video
+  // frame's poster attribute becomes data-asset-poster="KEY",
+  // where KEY is the asset's absolute URL (the same absolutized
+  // form the base rewrite below produces; the stored form when no
+  // base is given). The bridge requests each KEY from the parent
+  // editor — images near the viewport immediately, the rest
+  // lazily, videos only on a Play click — and the parent answers
+  // with the bytes as a transferred ArrayBuffer, from which the
+  // bridge mints a blob: URL inside this document and assigns it.
+  // Video URLs in data-click-video / data-video attributes stay
+  // as plain KEYs: nothing loads them at rest, and the bridge
+  // rewrites the attribute to the blob: URL once the bytes land.
+  // Assets NOT listed keep the base + absolutized rewrite.
+  mediaAssets?: readonly string[],
+): string {
+  const { parts, partIds, headerAt } = buildPreviewParts(form, modules, opts);
+  const wrapped = parts.map((part, i) => {
+    const id = partIds[i] ?? "";
+    if (id === "buy_box") {
+      // The pair's two columns are separate selectable units (the
+      // gallery on the left, the details column on the right); the
+      // wrapper itself resolves to Product Details in the editor.
+      const tagged = part
+        .split('<div style="flex:1.08;min-width:260px">')
+        .join('<div data-editor-unit="gallery" style="flex:1.08;min-width:260px">')
+        .split('<div style="flex:1;min-width:260px">')
+        .join('<div data-editor-unit="product_details" style="flex:1;min-width:260px">');
+      return `<div data-editor-unit="buy_box">${tagged}</div>`;
+    }
+    return `<div data-editor-unit="${esc(id)}">${part}</div>`;
+  });
+  if (parts.length > 0) wrapped.splice(headerAt, 0, headerHtml(form));
+  let doc = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(form.brand)} — ${esc(form.productName)}</title>${form.customCss?.trim() ? `\n<style>\n${form.customCss.trim()}\n</style>` : ""}
+<style>${EDITOR_BRIDGE_CSS}</style>
+</head>
+<body style="margin:0;background:#fff">
+${wrapped.join("\n")}
+${EDITOR_BRIDGE_SCRIPT}
+</body>
+</html>`;
+  let blobsAbs: string | null = null;
+  if (mediaBaseUrl) {
+    // One shared media-resolution path with the form preview (see
+    // the parameter note above): pin this srcDoc document's base to
+    // the app document, and rewrite every relative mirrored-media
+    // URL ("./blobs/…" in src/poster attributes, CSS url() and
+    // inline styles alike) to the absolute URL the app document
+    // itself resolves it to.
+    try {
+      blobsAbs = new URL("./blobs/", mediaBaseUrl).href;
+    } catch {
+      blobsAbs = null;
+    }
+    if (blobsAbs) {
+      doc = doc.split("./blobs/").join(blobsAbs);
+      doc = doc
+        .split('"blobs/')
+        .join(`"${blobsAbs}`)
+        .split("'blobs/")
+        .join(`'${blobsAbs}`)
+        .split("(blobs/")
+        .join(`(${blobsAbs}`);
+    }
+    doc = doc.replace(
+      '<meta name="viewport" content="width=device-width, initial-scale=1">',
+      `<base href="${esc(mediaBaseUrl)}">\n<meta name="viewport" content="width=device-width, initial-scale=1">`,
+    );
+  }
+  if (mediaAssets && mediaAssets.length > 0) {
+    // Virtualize the registry-served assets (see the parameter
+    // note): the registry key is the asset's absolute URL — the
+    // exact string the absolutization above produced in the
+    // document — or the stored URL itself when no base was given.
+    // Longest key first, so a key that is a prefix of another can
+    // never rewrite the longer one's head.
+    const keys = mediaAssets
+      .map((stored) =>
+        blobsAbs
+          ? blobsAbs + stored.replace(/^\.?\/?blobs\//, "")
+          : stored,
+      )
+      .filter((k) => k.length > 0)
+      .sort((a, b) => b.length - a.length);
+    for (const key of keys) {
+      doc = doc
+        .split(`src="${key}"`)
+        .join(`data-asset="${key}"`)
+        .split(`data-adapt-poster="${key}"`)
+        .join(`data-asset-poster="${key}"`);
+    }
+  }
+  return doc;
+}
+
+// Standalone offline package: one self-contained HTML file the user can
+// keep on their own computer. It carries the product summary, the DSers
+// supplier link, the attach-to-Shopify steps, the full template JSON (with
+// a copy button), and the rendered page preview — no server needed to open
+// it. It honestly states that link analysis itself needs the online app.
+export function buildOfflineHtml(
+  form: CloneForm,
+  modules: ModuleState[],
+  opts: ExportOptions,
+): string {
+  const built = buildTemplate(form, modules, opts);
+  const previewDoc = buildPreviewHtml(form, modules, opts);
+  const bodyMatch = previewDoc.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
+  const previewBody = bodyMatch?.[1] ?? "";
+  const supplier = form.supplierUrl.trim();
+  const offImgs = includedImages(form);
+  const offVids = includedVideos(form);
+  const mediaBlock =
+    offImgs.length > 0 || offVids.length > 0
+      ? `<div class="card">
+    <h2 style="margin-top:0">Ảnh & video lấy từ trang mẫu</h2>
+    ${offImgs.length > 0 ? `<div style="display:flex;gap:8px;flex-wrap:wrap">${offImgs.map((im) => `<a href="${esc(im.url)}"><img src="${esc(im.url)}" alt="${esc(im.alt || form.productName)}" style="width:110px;height:110px;object-fit:cover;border-radius:8px;display:block"></a>`).join("")}</div>` : ""}
+    ${offVids.length > 0 ? `<p style="margin-bottom:0"><strong>Video:</strong> ${offVids.map((v) => `<a href="${esc(v.url)}">${esc(v.url)}</a>`).join(" · ")}</p>` : ""}
+    <p style="color:#555">Ảnh/video thuộc về trang mẫu — khi import sản phẩm (qua DSers hoặc tạo qua Shopify), nạp media theo các link này; khi bán thật hãy thay bằng ảnh/video của chính bạn.</p>
+  </div>`
+      : "";
+  const supplierBlock = supplier
+    ? `<p><strong>Link AliExpress (nguồn hàng DSers):</strong><br><a href="${esc(supplier)}">${esc(supplier)}</a></p>
+       <p>Import sản phẩm này qua DSers vào Shopify trước (DSers → dán link → Import list → Push to Shopify), rồi gán template bên dưới lên đúng sản phẩm DSers vừa tạo.</p>`
+    : `<p><strong>Link AliExpress (nguồn hàng DSers):</strong> chưa điền. Điền link nguồn hàng trong Clone Studio Pro trước khi xuất để mỗi bản clone luôn truy được về đúng sản phẩm AliExpress của nó.</p>`;
+  return `<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bản offline — ${esc(form.brand)} ${esc(form.productName)}</title>
+<style>
+  body{font-family:system-ui,sans-serif;margin:0;background:#f6f6f4;color:#1c1c1e}
+  .box{max-width:900px;margin:0 auto;padding:24px 16px}
+  .card{background:#fff;border:1px solid #e3e3e3;border-radius:12px;padding:18px;margin-bottom:16px}
+  pre{background:#111;color:#eee;padding:14px;border-radius:10px;overflow:auto;font-size:12px;max-height:420px}
+  button{background:#e4571d;color:#fff;border:0;padding:10px 18px;border-radius:999px;font-weight:700;cursor:pointer}
+  a{color:#c2410c;word-break:break-all}
+</style>
+</head>
+<body>
+<div class="box">
+  <div class="card">
+    <h1 style="margin:0 0 6px">${esc(form.brand)} — ${esc(form.productName)}</h1>
+    <p style="margin:0;color:#555">Bản đóng gói offline của Clone Studio Pro — mở file này trên máy tính của bạn không cần mạng.</p>
+    <p><strong>Giá:</strong> ${esc(money(form, form.price))}${form.compareAtPrice.trim() ? ` (giá gốc ${esc(money(form, form.compareAtPrice))})` : ""} · <strong>Tiền tệ:</strong> ${esc(form.currency)}</p>
+    ${supplierBlock}
+  </div>
+  ${mediaBlock}
+  <div class="card">
+    <h2 style="margin-top:0">Cách gắn lên Shopify (không cần cài app)</h2>
+    <ol>
+      <li>Nếu bán qua DSers: import sản phẩm AliExpress ở trên vào Shopify bằng DSers trước.</li>
+      <li>Shopify Admin → Online Store → Themes → nút ⋯ ở theme → Edit code.</li>
+      <li>Thư mục Templates → Add a new template → tạo file <strong>${esc(built.fileName)}</strong> (loại product, JSON), xoá nội dung mặc định rồi dán toàn bộ template JSON ở mục dưới vào → Save.</li>
+      <li>Products → mở sản phẩm → mục Theme template → chọn template vừa tạo → Save.</li>
+    </ol>
+    <p><strong>Lưu ý về kết nối mạng:</strong> file offline này chỉ chứa form đã điền và file xuất. Tính năng “dán link → app tự đọc trang” cần bản Clone Studio Pro trực tuyến, vì việc đọc trang mẫu chạy trên máy chủ của Muse — bản tải về máy không tự đọc được link mới.</p>
+    <p><strong>Lưu ý về code:</strong> app không sao chép nguyên văn code theme / CSS / JS của trang mẫu (code đó thuộc bản quyền của cửa hàng và tác giả theme gốc). Slider Before/After và carousel ảnh trong file này là code mới do app tự sinh ra từ cấu trúc đã trích xuất (bố cục, hàng/cột, cỡ chữ, nội dung) — chạy độc lập, không phụ thuộc thư viện ngoài.</p>
+  </div>
+  <div class="card">
+    <h2 style="margin-top:0">Template JSON (${esc(built.fileName)})</h2>
+    <button type="button" onclick="navigator.clipboard.writeText(document.getElementById('tpl').textContent)">Copy template JSON</button>
+    <pre id="tpl">${esc(built.json)}</pre>
+  </div>
+  <div class="card">
+    <h2 style="margin-top:0">Xem trước trang</h2>
+    ${previewBody}
+  </div>
+</div>
+</body>
+</html>`;
+}
+
+export function downloadFile(name: string, content: string, type: string) {
+  const blob = new Blob([content], { type });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}

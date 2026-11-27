@@ -1,0 +1,7814 @@
+// Actions for Clone Studio Pro.
+//
+// Core flow: the user pastes a product-page URL → `analyzeUrl` fetches the
+// page live (Shopify stores answer a structured /products/<handle>.js
+// endpoint; any other page is read as HTML), runs one schema-validated
+// inference pass to map the page copy onto the clone form, saves the result
+// to the `analyses` history, and returns the draft for the client to load
+// into the form. Everything extracted stays user-editable; nothing is
+// treated as verified fact beyond what the page itself returned.
+
+import {
+  defineAction,
+  z,
+  type ActionsModule,
+  type Ctx,
+} from "@hatch/space-sdk";
+import { desc, eq } from "drizzle-orm";
+import { privileged } from "@space/privileged";
+import * as schema from "./schema";
+import {
+  detectBundle,
+  detectBundleFootprint,
+} from "../../client/src/modules/bundle/detect";
+import type { BundleModel } from "../../client/src/modules/bundle/schema";
+import {
+  extractHeadingRecords,
+  rgbChannelDiff,
+  stylesheetHrefs,
+  type HeadingRecord,
+  type HeadingStylesheetInput,
+} from "./heading-css";
+
+export type { HeadingRecord } from "./heading-css";
+
+// The clone modules, in the app's default order. `detectedSections` from
+// the extraction refers to these ids; the client module panel uses the same
+// list (labels live client-side). The second block models the page regions
+// the first fidelity passes left out — the giveaway/promo banner above the
+// buy box, the short testimonial carousel, the in-buy-box cross-sell card,
+// the countdown / not-sold-on strip, the UGC gallery, the sticky buy bar
+// and the footer + newsletter — as generic constructs: a page that lacks
+// one simply never detects it.
+//
+// The buy box is TWO consecutive sections, mirroring the theme structure
+// (Shopify's "Product information" = Product media + Details): "gallery"
+// (the product media slider) immediately followed by "product_details"
+// (the details column of child blocks). There is deliberately NO
+// Customer-Reviews module: a Shopify review app owns that section on the
+// real store, so the clone never models it (the reviewSummary /
+// fullReviews draft fields below stay in the schema, inert, only so
+// analyses saved before the removal still parse).
+export const MODULE_IDS = [
+  "gallery",
+  "product_details",
+  "trust_marquee",
+  "promo_banner",
+  "testimonials",
+  "upsell",
+  "countdown",
+  "intro",
+  "difference",
+  "features",
+  "use_cases",
+  "ugc",
+  "reviews",
+  "stats",
+  "sale_banner",
+  "comparison",
+  "expert",
+  "ebook",
+  "guarantee",
+  "faq",
+  "cta",
+  "sticky_bar",
+  "footer",
+] as const;
+
+// Normalise a detected-section list (from the inference pass, or from
+// an analysis saved before the buy-box split) to the current module
+// model: a legacy "main" expands into the gallery + product_details
+// pair, the removed reviews_full module drops out, and the pair is
+// always adjacent with gallery first.
+export function normalizeDetectedSections(
+  sections: readonly string[],
+): string[] {
+  const valid = new Set<string>(MODULE_IDS as readonly string[]);
+  const out: string[] = [];
+  for (const raw of sections) {
+    if (raw === "main") {
+      if (!out.includes("gallery")) out.push("gallery");
+      if (!out.includes("product_details")) out.push("product_details");
+      continue;
+    }
+    if (raw === "reviews_full") continue;
+    if (valid.has(raw) && !out.includes(raw)) out.push(raw);
+  }
+  const g = out.indexOf("gallery");
+  const d = out.indexOf("product_details");
+  if (g >= 0 && d < 0) out.splice(g + 1, 0, "product_details");
+  else if (d >= 0 && g < 0) out.splice(d, 0, "gallery");
+  else if (g >= 0 && d >= 0 && d !== g + 1) {
+    out.splice(d, 1);
+    out.splice(out.indexOf("gallery") + 1, 0, "product_details");
+  }
+  return out;
+}
+
+const draftColor = z.object({
+  name: z.string().max(60),
+  hex: z.string().max(9),
+  // How the buy-box swatch renders, mirroring the sample page's own
+  // COLOR selector: "color" = plain solid disc in the colour's hex;
+  // "image" = the colourway's product photo cropped into the circle
+  // (pattern/theme colourways — Freedom, Spooky, Santa…). Always
+  // (re)derived deterministically from the name in post-processing
+  // (swatchTypeForColorName below), never trusted from the model.
+  // `.default("color")` keeps analyses saved before this field
+  // parseable.
+  swatch: z.enum(["color", "image"]).default("color"),
+});
+
+const bundleTier = z.object({
+  qty: z.number().int().min(1).max(99),
+  label: z.string().max(80),
+  discountPct: z.number().min(0).max(100),
+  // Universal Bundle Cloning (client/src/modules/bundle): the full
+  // per-tier fields the bundle scraper reads deterministically from
+  // the source widget's markup. All defaulted — drafts saved before
+  // this round, and tiers the inference pass fills on pages whose
+  // widget leaves no markup trace, carry only qty/label/discountPct.
+  subtitle: z.string().max(200).default(""),
+  discountBadge: z.string().max(60).default(""),
+  highlightBadge: z.string().max(60).default(""),
+  price: z.string().max(40).default(""),
+  compareAtPrice: z.string().max(40).default(""),
+  unitSuffix: z.string().max(40).default(""),
+  giftBar: z.string().max(200).default(""),
+  nestedVariants: z.array(z.string().max(60)).max(12).default([]),
+  selected: z.boolean().default(false),
+  // Inferred-price guardrail flags (detection pipeline): a price the
+  // pipeline INFERRED by formula instead of scraping carries
+  // inferredPrice until the user confirms it (priceConfirmed).
+  // Defaulted — tiers saved before the wiring round parse clean.
+  inferredPrice: z.boolean().default(false),
+  priceConfirmed: z.boolean().default(false),
+});
+
+// One bundle typography element (Bundle Typography inspector
+// group): every field optional — the client fills gaps from the
+// bundle module's defaults (client/src/modules/bundle/schema.ts,
+// DEFAULT_BUNDLE_TYPOGRAPHY). Bounds mirror the inspector sliders.
+const bundleTextStyleSchema = z.object({
+  fontSizePx: z.number().min(8).max(40).optional(),
+  bold: z.boolean().optional(),
+  italic: z.boolean().optional(),
+  letterSpacingPx: z.number().min(-2).max(10).optional(),
+  lineHeight: z.number().min(0.8).max(2.5).optional(),
+});
+
+// Media extracted deterministically from the source page itself (Shopify
+// product JSON `images`/`media`, or og:image / <img> / video embeds in the
+// page HTML) — never invented by the inference pass.
+const draftImage = z.object({
+  url: z.string().max(2048),
+  alt: z.string().max(300),
+  // Where the image sat on the source page: "gallery" = the product's
+  // OWN media gallery (for Shopify pages the product JSON endpoint's
+  // images array, in the main slider's order — the authoritative
+  // source), "page" = any other graphic found on the page (promo
+  // banners, section illustrations, reviewer avatars, other products'
+  // photos). Only gallery images may feed the wizard step-2 strip,
+  // the buy-box gallery and the exported clone_gallery; page images
+  // stay available in form section 03 for per-frame assignment.
+  // `.default("gallery")` keeps analyses saved before origin tagging
+  // parseable — untagged images behave as gallery, as before.
+  origin: z.enum(["gallery", "page"]).default("gallery"),
+  // Media-mirror provenance (pipeline Step 1): when the analyzer
+  // downloaded this file into the app's own blob storage, `url`
+  // points at the app's copy and `sourceUrl` keeps the original
+  // source-page URL it came from. `mirrorFailed` marks a file whose
+  // download failed — the draft then keeps the original link, and
+  // the comparison gate treats the file as a dead link (critical)
+  // when that link is ALSO unreachable. All three carry defaults so
+  // analyses saved before mirroring parse unchanged.
+  sourceUrl: z.string().max(2048).default(""),
+  mirrored: z.boolean().default(false),
+  mirrorFailed: z.boolean().default(false),
+});
+
+export type DraftImage = z.infer<typeof draftImage>;
+
+const draftVideo = z.object({
+  url: z.string().max(2048),
+  kind: z.enum(["youtube", "vimeo", "file", "embed"]),
+});
+
+export type DraftVideo = z.infer<typeof draftVideo>;
+
+// One <video> element of the source page, SANITIZED per pipeline
+// Step 2: the draft keeps ONLY the video file URL and its poster.
+// Every source player attribute (autoplay, muted, loop, controls,
+// inline style…) is stripped at extraction time — the clone's
+// players always run the app's own default player configuration,
+// never the source page's. (An earlier round deliberately mirrored
+// the source attributes; the 5-step pipeline spec the user ratified
+// on 2026-11-26 overrides that at the data level.) Analyses saved
+// with the old attribute-carrying shape parse cleanly: zod drops
+// the unknown keys, leaving exactly {src, poster}.
+const draftVideoPlayer = z.object({
+  src: z.string().max(2048).default(""),
+  poster: z.string().max(2048).default(""),
+});
+
+export type DraftVideoPlayer = z.infer<typeof draftVideoPlayer>;
+
+// Design tokens read from the source page's own CSS (pipeline
+// Step 1): page background, primary button colour, accent colour,
+// body font family and button corner radius. Applied to the clone
+// up front (the accent seeds the palette; the font rides on the
+// draft so previews can use it). Empty/0 = the page's CSS did not
+// reveal that token. Defaults keep older analyses parseable.
+const designTokens = z.object({
+  background: z.string().max(9).default(""),
+  buttonColor: z.string().max(9).default(""),
+  accentColor: z.string().max(9).default(""),
+  fontFamily: z.string().max(80).default(""),
+  buttonRadius: z.number().int().min(0).max(60).default(0),
+});
+
+export type DesignTokens = z.infer<typeof designTokens>;
+
+// A source-page trace found inside the clone's copy (pipeline
+// Step 2): the source store's brand name or an email address left
+// in a text field. The text itself is NOT rewritten — the flag
+// tells the user exactly where to fix it.
+const sourceFlag = z.object({
+  field: z.string().max(60),
+  term: z.string().max(120),
+  kind: z.enum(["brand", "email"]),
+});
+
+export type SourceFlag = z.infer<typeof sourceFlag>;
+
+// One divergence from the comparison gate (pipeline Step 4):
+// "critical" blocks and feeds the retry loop; "warning" still
+// opens the editor with the list shown.
+const analysisDiffItem = z.object({
+  level: z.enum(["critical", "warning"]),
+  code: z.string().max(60),
+  module: z.string().max(60).default(""),
+  message: z.string().max(300),
+});
+
+export type AnalysisDiffItem = z.infer<typeof analysisDiffItem>;
+
+// Heading typography record schemas (mirror heading-css.ts types).
+const headingSourceEnum = z.enum([
+  "inline_style",
+  "section_style",
+  "head_style",
+  "stylesheet_css",
+  "inherited_ancestor",
+  "html_root_default",
+  "global_accent_fallback",
+  "unresolved",
+]);
+const headingConfidenceEnum = z.enum(["high", "medium", "low"]);
+const headingResolvedNum = z.object({
+  value: z.number(),
+  source: headingSourceEnum,
+  confidence: headingConfidenceEnum,
+  matchedSelector: z.string().max(200).optional(),
+  rawExpr: z.string().max(300).optional(),
+  resolvedVars: z.array(z.string().max(80)).max(10).optional(),
+});
+const headingResolvedStr = z.object({
+  value: z.string().max(300),
+  source: headingSourceEnum,
+  confidence: headingConfidenceEnum,
+  matchedSelector: z.string().max(200).optional(),
+  rawExpr: z.string().max(300).optional(),
+  resolvedVars: z.array(z.string().max(80)).max(10).optional(),
+});
+const headingSpanSchema = z.object({
+  text: z.string().max(300),
+  start: z.number().int().min(0),
+  end: z.number().int().min(0),
+  occurrence: z.number().int().min(0).default(0),
+  color: z.string().max(40),
+  gradient: z.string().max(400).default(""),
+  weight: z.number().int().min(0).max(1000).default(0),
+  italic: z.boolean().default(false),
+  background: z.string().max(40).default(""),
+  accentFallback: z.boolean().default(false),
+});
+const headingRecordSchema = z.object({
+  text: z.string().max(400),
+  tag: z.string().max(4).default("h2"),
+  offset: z.number().int().min(0).default(0),
+  fontFamily: headingResolvedStr,
+  fontSizeDesktop: headingResolvedNum,
+  fontSizeMobile: headingResolvedNum,
+  fontSizeRaw: z.string().max(300).default(""),
+  fontWeight: headingResolvedNum,
+  lineHeight: headingResolvedNum,
+  color: headingResolvedStr,
+  textAlign: headingResolvedStr,
+  letterSpacing: headingResolvedStr,
+  textTransform: headingResolvedStr,
+  spans: z.array(headingSpanSchema).max(12).default([]),
+  needsReview: z.boolean().default(false),
+  trace: z
+    .object({
+      rootFontSizePx: z.number().default(16),
+      cssAvailable: z.boolean().default(false),
+      notes: z.array(z.string().max(200)).max(8).default([]),
+    })
+    .default({ rootFontSizePx: 16, cssAvailable: false, notes: [] }),
+});
+
+const analysisDiff = z.object({
+  rounds: z.number().int().min(0).max(9).default(0),
+  score: z.number().int().min(0).max(100).default(0),
+  items: z.array(analysisDiffItem).max(40).default([]),
+});
+
+export type AnalysisDiff = z.infer<typeof analysisDiff>;
+
+// Layout hints: how each detected section was actually laid out on the
+// source page — carousel/slider vs grid vs list, how many columns the grid
+// used, and the heading size when the page HTML reveals one. Deterministic
+// heuristics fill these in after the inference pass (see
+// computeLayoutHints); the inference pass may also propose them. Stored on
+// the draft so the form, the preview and the exporters can mirror the
+// source page's rows/columns instead of guessing.
+const layoutHint = z.object({
+  section: z.enum(MODULE_IDS),
+  layout: z
+    .enum(["carousel", "slider", "grid", "list", "single", "unknown"])
+    .default("unknown"),
+  columns: z.number().int().min(1).max(6).default(1),
+  headingPx: z.number().int().min(0).max(80).default(0),
+  // Measured DESKTOP heading size when the deterministic pass could
+  // read the heading's own scale on the page (Dawn h-classes);
+  // headingPx then carries the measured mobile size. Absent = the
+  // size is a guess/default, not a measurement.
+  headingPxDesktop: z.number().int().min(0).max(80).optional(),
+});
+
+export type LayoutHint = z.infer<typeof layoutHint>;
+
+// The full clone-form draft. The inference schema and the action response
+// share this shape so the client can load a draft without translation.
+export const formDraftSchema = z.object({
+  brand: z.string().max(120),
+  productName: z.string().max(200),
+  tagline: z.string().max(300),
+  price: z.string().max(20),
+  compareAtPrice: z.string().max(20),
+  currency: z.string().max(8),
+  colors: z.array(draftColor).max(12),
+  // The variant picker's options as a LIST — one entry per size,
+  // never a comma-joined string (the consolidated editor round: the
+  // SIZE block is a variant-picker construct, edited row by row).
+  // Analyses saved with the old comma string are migrated on read
+  // (see getAnalysis).
+  sizes: z.array(z.string().max(80)).max(30).default([]),
+  // The source page's OWN buy-box labels, verbatim in the page's own
+  // language (e.g. "COLOR", "SHOE SIZE", "Add to Cart"): the cloned
+  // page must render in the source page's language, never the tool's.
+  // The Shopify path fills colour/size labels deterministically from
+  // the product JSON option names when the inference pass missed
+  // them. `.default("")` keeps older saved analyses parseable.
+  colorLabel: z.string().max(60).default(""),
+  sizeLabel: z.string().max(60).default(""),
+  addToCartText: z.string().max(80).default(""),
+  buyNowText: z.string().max(80).default(""),
+  // The buy box's own rating line and price badge, verbatim from the
+  // page (e.g. "Excellent 4.8 | 88,552 Reviews", "BLACK FRIDAY") —
+  // rendered exactly where the source page shows them; empty when
+  // the page shows none. `.default("")` keeps older analyses
+  // parseable.
+  ratingText: z.string().max(120).default(""),
+  priceBadge: z.string().max(60).default(""),
+  benefits: z.array(z.string().max(200)).max(8),
+  bundleTiers: z.array(bundleTier).max(5),
+  guaranteeDays: z.number().int().min(0).max(3650),
+  shippingNote: z.string().max(300),
+  // Feature tiles are icon + text only — the module carries no
+  // per-feature image at all (the source pages' feature grids have
+  // none; a previous schema field for one produced invented image
+  // frames the user rejected).
+  features: z
+    .array(
+      z.object({
+        title: z.string().max(120),
+        text: z.string().max(400),
+      }),
+    )
+    .max(8),
+  useCases: z.array(z.string().max(120)).max(8),
+  reviews: z
+    .array(
+      z.object({
+        name: z.string().max(80),
+        role: z.string().max(80),
+        text: z.string().max(600),
+        stars: z.number().min(0).max(5),
+        // Optional reviewer avatar the USER assigns in the form.
+        avatar: z.string().max(2048).default(""),
+      }),
+    )
+    .max(6),
+  stats: z
+    .array(z.object({ value: z.string().max(40), label: z.string().max(120) }))
+    .max(6),
+  expertName: z.string().max(120),
+  expertRole: z.string().max(120),
+  expertQuote: z.string().max(600),
+  // The expert card's own sub-heading: on pages whose expert module
+  // is a testimonial-style card, a small heading sits INSIDE the
+  // card between the portrait and the quote (on the sample: the
+  // doctor's photo, then "Targeted Relief", then the quote, then
+  // the author line). Read DETERMINISTICALLY from the markup after
+  // the inference pass (see extractExpertSubheading); the pass is
+  // told to leave it empty. `.default("")` keeps analyses saved
+  // before this field parseable; empty = the page's expert card
+  // carries no such line and nothing renders there.
+  expertSubheading: z.string().max(120).default(""),
+  ebookTitle: z.string().max(200),
+  ebookText: z.string().max(400),
+  ctaHeadline: z.string().max(200),
+  ctaSubtext: z.string().max(300),
+  faqs: z
+    .array(z.object({ q: z.string().max(300), a: z.string().max(800) }))
+    .max(8),
+  // The comparison table's rows, parsed DETERMINISTICALLY from the
+  // page's own comparison-table markup when it has one (see
+  // extractComparisonTable): each criterion verbatim, with the
+  // Yes/No the page itself shows for the product's column (ours) and
+  // the competitor column (theirs). The inference pass never fills
+  // these — the deterministic parse overwrites them after the pass,
+  // exactly like images/videos. `.default([])` keeps analyses saved
+  // before this field parseable; empty = the page showed no parseable
+  // table and the clone falls back to feature-derived rows.
+  comparisonRows: z
+    .array(
+      z.object({
+        label: z.string().max(120),
+        ours: z.boolean(),
+        theirs: z.boolean(),
+      }),
+    )
+    .max(12)
+    .default([]),
+  // The competitor column's header, verbatim from the page's table
+  // (e.g. "Others"). Empty when no table was parsed.
+  comparisonRival: z.string().max(60).default(""),
+  // The comparison section's own heading, verbatim from the page
+  // (the heading directly above the table — e.g. "What Makes
+  // Stepprs So Special ?" on the sample). Captured by the same
+  // deterministic table parse. Empty = no heading found; the clone
+  // then falls back to a constructed "<brand> vs. <rival>" title.
+  comparisonTitle: z.string().max(200).default(""),
+  // Product-description bullet points, split OUT of `benefits` after
+  // the inference pass (see splitDescriptionBenefits): the sample's
+  // buy box shows only its own short checkmark lines, while the long
+  // descriptive bullets belong to the product description, rendered
+  // as a plain text block in the Details area (the clone carries no
+  // "View full details" expander — the consolidated round removed it
+  // from every surface).
+  // Keeping the two apart stops description copy from being rendered
+  // as buy-box benefits. `.default([])` keeps older saves parseable.
+  descriptionPoints: z.array(z.string().max(300)).max(8).default([]),
+  // The buy column's trust row (Dawn icon-with-text blocks under the
+  // buy buttons): Material icon name + label, verbatim from the page,
+  // read deterministically from the markup (see extractTrustItems).
+  // Empty = the page shows no such row; the client then renders its
+  // standard three items. `.default([])` keeps older saves parseable.
+  trustItems: z
+    .array(
+      z.object({
+        icon: z.string().max(60),
+        label: z.string().max(120),
+      }),
+    )
+    .max(4)
+    .default([]),
+  // The buy box's SIZE CHART element: a popup trigger (ruler icon +
+  // underlined label, e.g. "SIZE CHART") sitting beside the size
+  // picker, opening a dialog with the page's own sizing table (or a
+  // chart image). Read DETERMINISTICALLY from the markup (see
+  // extractSizeChart) — the inference pass is told to leave these
+  // empty. This element was silently dropped by every analysis
+  // until 2026-11-27 because no field, extractor or gate check knew
+  // it existed; the gate now inventories it independently (see
+  // buildSourceInventory / compareDraftWithSource). All fields
+  // carry defaults so analyses saved before they existed parse.
+  sizeChartLabel: z.string().max(80).default(""),
+  sizeChartIcon: z.string().max(60).default(""),
+  sizeChartTitle: z.string().max(120).default(""),
+  sizeChartColumns: z.array(z.string().max(60)).max(8).default([]),
+  sizeChartRows: z
+    .array(z.array(z.string().max(40)).max(8))
+    .max(30)
+    .default([]),
+  sizeChartImage: z.string().max(2048).default(""),
+  sizeChartNotes: z.array(z.string().max(300)).max(4).default([]),
+  // The buy box's BUNDLE / QUANTITY-BREAK widget (Universal Bundle
+  // Cloning — client/src/modules/bundle, spec in
+  // .agents/skills/bundle-cloning/SKILL.md): the widget's header
+  // line, its real CSS tokens (accent, selected-card background,
+  // badge colours/style, corner radius), its layout and, for exotic
+  // layouts only, the sanitized Tier 2 fallback fragment. Read
+  // DETERMINISTICALLY from the markup by the bundle detection
+  // pipeline (detectBundle) — the inference pass is told to leave
+  // these at their defaults. All fields carry defaults so older
+  // analyses parse.
+  bundleHeader: z.string().max(120).default(""),
+  bundleAccent: z.string().max(40).default(""),
+  bundleSelectedBg: z.string().max(60).default(""),
+  bundleBadgeBg: z.string().max(40).default(""),
+  bundleBadgeColor: z.string().max(40).default(""),
+  bundleBadgeStyle: z.enum(["floating", "inline"]).default("floating"),
+  bundleRadius: z.number().min(0).max(40).default(0),
+  bundleLayout: z.enum(["stack", "grid"]).default("stack"),
+  bundleFallbackHtml: z.string().max(30000).default(""),
+  // Detection-pipeline provenance (client/src/modules/bundle/
+  // detect.ts, wired into analyzeUrl 2026-11-27): HOW the bundle
+  // was found, HOW SURE the pipeline is, the gate verdict, the
+  // archetype/preset it routed to, and the Tier 3 diagnostics
+  // (reason, warning codes, token provenance, app signature, block
+  // signature). Written DETERMINISTICALLY by applyBundleModelToDraft
+  // — the inference pass is told to leave them at their defaults.
+  // All defaulted so analyses saved before the wiring parse.
+  bundlePreset: z.string().max(40).default(""),
+  bundlePriceLayout: z.enum(["stacked", "inline"]).default("stacked"),
+  bundleDetectionSource: z
+    .enum([
+      "dom_scoring",
+      "embedded_json",
+      "app_mount_only",
+      "script_footprint_only",
+      "pasted_html",
+      "none",
+    ])
+    .default("none"),
+  bundleDetectionConfidence: z.number().min(0).max(100).default(0),
+  bundleGateStatus: z
+    .enum(["pass", "flag_uncertain", "flag_ambiguous", "flag_requires_review"])
+    .default("pass"),
+  bundleArchetype: z.string().max(40).default(""),
+  bundleRenderTier: z.number().int().min(0).max(3).default(0),
+  bundleTokenSource: z.string().max(40).default(""),
+  bundleDiagReason: z.string().max(200).default(""),
+  bundleDiagWarnings: z.array(z.string().max(80)).max(12).default([]),
+  bundleBlockSignature: z.string().max(60).default(""),
+  bundleAppSignature: z.string().max(80).default(""),
+  bundleHasInferredPrices: z.boolean().default(false),
+  // Bundle typography (2026-11-27): the widget-wide type styles the
+  // user sets in the Bundle Typography inspector group (font size /
+  // bold / italic / letter spacing / line height for the tier
+  // title, subtitle, price and badge). A USER styling choice — the
+  // analyzer never writes it; the client normalizes the partial
+  // value against the bundle module's defaults, so an absent field
+  // renders exactly as before this round. Optional (no default) so
+  // analyses saved before it parse untouched.
+  bundleTypography: z
+    .object({
+      title: bundleTextStyleSchema.optional(),
+      subtitle: bundleTextStyleSchema.optional(),
+      price: bundleTextStyleSchema.optional(),
+      badge: bundleTextStyleSchema.optional(),
+    })
+    .optional(),
+  // The eBook card's checklist lines, verbatim from the page's
+  // pricing-plan benefit list (see extractEbookPoints). Empty = the
+  // page's card listed none the parser could read.
+  ebookPoints: z.array(z.string().max(160)).max(8).default([]),
+  // The stats section's own heading + closing button text, verbatim
+  // from the page (e.g. "The Future Is Foot Pain-Free" / "CLAIM
+  // OFFER"), read deterministically around the results rows.
+  statsHeading: z.string().max(200).default(""),
+  statsCta: z.string().max(80).default(""),
+  // Per-frame images the USER assigns in the form (Before/After pair,
+  // expert portrait, eBook cover, intro media). Extraction never fills
+  // them — they are forced back to "" after the inference pass — but
+  // they live on the draft so the shape round-trips; `.default("")`
+  // keeps older saved analyses parseable.
+  beforeImage: z.string().max(2048).default(""),
+  afterImage: z.string().max(2048).default(""),
+  expertImage: z.string().max(2048).default(""),
+  ebookImage: z.string().max(2048).default(""),
+  introImage: z.string().max(2048).default(""),
+  // `.default([])` keeps analyses saved before media extraction existed
+  // parseable when reopened from the history.
+  images: z.array(draftImage).max(30).default([]),
+  videos: z.array(draftVideo).max(5).default([]),
+  // Every <video> player found in the source markup, SANITIZED to
+  // just the file URL + poster (pipeline Step 2 — see the schema
+  // above). Renderers look a clone video's poster up here; playback
+  // behaviour is always the app's default player configuration.
+  videoPlayers: z.array(draftVideoPlayer).max(12).default([]),
+  // Sections whose source markup HAS an image the extractor could
+  // not assign to the section's frame (id list, e.g. "expert").
+  // Non-empty forces partial=true with a note naming the gap — a
+  // missing section image is never silently presented as complete.
+  mediaGaps: z.array(z.string().max(40)).max(8).default([]),
+  // --- Page regions beyond the original 15 modules. Every field here is
+  // filled DETERMINISTICALLY from the page markup after the inference
+  // pass (exactly like images/videos/comparisonRows) — the pass is told
+  // to leave them empty — except the testimonial quotes, which some
+  // pages render as plain text the pass can copy verbatim. All fields
+  // carry defaults so analyses saved before they existed still parse.
+  // The announcement marquee's own messages, verbatim (emoji included).
+  marqueeItems: z.array(z.string().max(120)).max(8).default([]),
+  // Promo/giveaway banner image above the buy box ("" = the page has
+  // no such banner section).
+  promoImage: z.string().max(2048).default(""),
+  promoAlt: z.string().max(300).default(""),
+  // Short testimonial carousel (heading + quote cards). On the sample
+  // page this carousel is injected by a reviews app script, so its
+  // quotes never appear in the static HTML and the fields stay empty
+  // there — the module then simply isn't detected.
+  testimonialsHeading: z.string().max(200).default(""),
+  testimonials: z
+    .array(
+      z.object({
+        name: z.string().max(80),
+        text: z.string().max(600),
+        avatar: z.string().max(2048).default(""),
+      }),
+    )
+    .max(6)
+    .default([]),
+  // In-buy-box cross-sell card (e.g. a kids version of the product).
+  upsellTitle: z.string().max(200).default(""),
+  upsellText: z.string().max(400).default(""),
+  upsellCta: z.string().max(80).default(""),
+  upsellImage: z.string().max(2048).default(""),
+  // The cross-sell card's own badge pill text, verbatim from the
+  // source card (e.g. the pill above the card's headline). It is the
+  // card's content, never a hard-coded label: empty = the source
+  // card carries no badge and the clone shows none.
+  upsellBadge: z.string().max(80).default(""),
+  // Countdown / urgency strip under the buy box: the verbatim urgency
+  // line (e.g. "NOT SOLD ON AMAZON/EBAY") and whether the page carries
+  // a countdown-timer app block (the timer itself is an app part).
+  urgencyText: z.string().max(200).default(""),
+  hasCountdown: z.boolean().default(false),
+  // The page shows a sticky add-to-cart bar when scrolled.
+  stickyBar: z.boolean().default(false),
+  // Payment icons are Shopify-native (the theme renders them from
+  // the shop's enabled providers), so the clone never models them:
+  // this field stays in the schema only so older saved drafts still
+  // parse — it is always false and nothing renders from it.
+  paymentIcons: z.boolean().default(false),
+  // An HSA/FSA eligibility note when the page carries one ("" = none).
+  hsaNote: z.string().max(300).default(""),
+  // The intro (media-with-text) section's OWN heading + body text,
+  // verbatim from the page (e.g. "Walk Pain-Free" / "Meet Stepprs
+  // insoles — …"), read deterministically from the first content
+  // heading after the buy box (see extractIntroSection). Empty = the
+  // page shows no such section heading; the clone's intro then falls
+  // back to the tagline as before.
+  introHeading: z.string().max(200).default(""),
+  introText: z.string().max(600).default(""),
+  // Per-module highlighted phrase inside the module's heading,
+  // verbatim from the source page: the words the page itself wraps
+  // in <strong> (Dawn's title-with-highlight construct) or colours
+  // with an inline style. Keyed by module id; the renderers wrap
+  // exactly this phrase in the accent colour. Read deterministically
+  // for EVERY heading (see extractPageHeadings) so one section can
+  // no longer come back highlighted while another loses its segment.
+  headingHighlights: z.record(z.string(), z.string().max(200)).default({}),
+  // Per-module heading typography records (2026-11-27 fix): every
+  // module heading's OWN resolved typography from the source page —
+  // font sizes at Desktop 1280 / Mobile 390 (media queries, clamp()
+  // and the html root font-size all resolved), weight, line-height,
+  // colour, alignment, letter-spacing, text-transform, plus the
+  // heading's highlight spans at exact offsets with their own
+  // colours. Read by the static CSS resolver (heading-css.ts);
+  // renderers paint each heading from its record, and the
+  // comparison gate diffs records against a fresh inventory read.
+  // `.default({})` keeps analyses saved before records existed
+  // parseable — the gate flags their missing records on reopen
+  // instead of scoring typography it never checked.
+  headingRecords: z
+    .record(z.string(), headingRecordSchema)
+    .default({}),
+  // Extra marquee/ticker strips beyond the top announcement strip:
+  // the module ids a repeated strip directly FOLLOWS (marqueeAfter)
+  // or directly PRECEDES (marqueeBefore) on the source page, read
+  // deterministically from every ticker instance's position (see
+  // extractMarqueePositions). Empty = the strip appears only at the
+  // top. Nothing here is a count copied from any one page — the
+  // positions come from the page's own markup, per page.
+  marqueeAfter: z.array(z.enum(MODULE_IDS)).max(10).default([]),
+  marqueeBefore: z.array(z.enum(MODULE_IDS)).max(10).default([]),
+  // UGC gallery: the section's own heading verbatim + its media. On
+  // the sample the section is a VIDEO slider: `url` is the video's
+  // poster face, `video` the source video file itself.
+  ugcHeading: z.string().max(200).default(""),
+  ugcImages: z
+    .array(
+      z.object({
+        url: z.string().max(2048),
+        alt: z.string().max(300),
+        video: z.string().max(2048).optional(),
+      }),
+    )
+    .max(8)
+    .default([]),
+  // Full review-app section summary (Judge.me-style widget): average
+  // ("4.80"), total review count, the verbatim "Based on N reviews"
+  // line and the star-breakdown rows in 5→1 order. null when the page
+  // has no parseable review summary.
+  reviewSummary: z
+    .object({
+      average: z.string().max(10),
+      total: z.number().int().min(0),
+      basedOn: z.string().max(120),
+      rows: z
+        .array(
+          z.object({
+            stars: z.number().int().min(1).max(5),
+            pct: z.number().min(0).max(100),
+            count: z.number().int().min(0),
+          }),
+        )
+        .max(5),
+    })
+    .nullable()
+    .default(null),
+  // Individual review cards of the full review section, parsed from
+  // the widget's server-rendered markup when it has any.
+  fullReviews: z
+    .array(
+      z.object({
+        name: z.string().max(80),
+        title: z.string().max(200).default(""),
+        text: z.string().max(1200),
+        stars: z.number().min(0).max(5),
+      }),
+    )
+    .max(6)
+    .default([]),
+  // Footer: the newsletter block's heading verbatim + link columns.
+  footerNewsletter: z.string().max(200).default(""),
+  footerColumns: z
+    .array(
+      z.object({
+        heading: z.string().max(80),
+        links: z.array(z.string().max(80)).max(10),
+      }),
+    )
+    .max(5)
+    .default([]),
+  detectedSections: z.array(z.enum(MODULE_IDS)).max(24),
+  // `.default([])` keeps analyses saved before layout hints existed
+  // parseable when reopened from the history.
+  layoutHints: z.array(layoutHint).max(24).default([]),
+  // Set server-side AFTER extraction (never trusted from the inference
+  // pass): true when the draft stayed degraded through every retry, so
+  // the UI can warn instead of presenting a partial clone as complete.
+  // `.default(false)` keeps analyses saved before this flag existed
+  // parseable when reopened from the history.
+  // The source page's own styling of its product-title element,
+  // read deterministically from the page HTML (Workstream A,
+  // 2026-11-27): the analyzer maps the title into the standard
+  // Product title block and pre-fills Alignment / Text color /
+  // Padding from what the source element actually declares — never
+  // a guess. Absent fields mean the page declared nothing readable
+  // for them. `.default({})` keeps older saved analyses parseable.
+  titleStyle: z
+    .object({
+      alignment: z.enum(["left", "center", "right"]).optional(),
+      color: z.string().max(40).optional(),
+      paddingTop: z.number().int().min(0).max(100).optional(),
+      paddingBottom: z.number().int().min(0).max(100).optional(),
+      paddingLeft: z.number().int().min(0).max(100).optional(),
+      paddingRight: z.number().int().min(0).max(100).optional(),
+    })
+    .default({}),
+  partial: z.boolean().default(false),
+  partialNote: z.string().max(600).default(""),
+  // --- 5-step pipeline fields (spec: ~/workspace/phantichtrang/AGENTS.md).
+  // All carry defaults so analyses saved before the pipeline existed
+  // still parse; getAnalysis re-runs sanitize + the comparison gate
+  // over saved drafts so reopening one applies the same pipeline.
+  // Design tokens from the source page's CSS (Step 1).
+  designTokens: designTokens.default({
+    background: "",
+    buttonColor: "",
+    accentColor: "",
+    fontFamily: "",
+    buttonRadius: 0,
+  }),
+  // Source brand names / emails detected inside the copy (Step 2) —
+  // flagged for the user to fix, never silently rewritten.
+  sourceFlags: z.array(sourceFlag).max(30).default([]),
+  // Page blocks the extraction saw but that map to NO module in the
+  // standard whitelist (Step 3): skipped, never forced into another
+  // module, and noted here for the analysis result.
+  unmappedNotes: z.array(z.string().max(200)).max(8).default([]),
+  // The comparison gate's verdict for this draft (Step 4 + the
+  // Step 5 retry loop): rounds run, match score, and the remaining
+  // divergences with their levels. The editor opens with this list.
+  analysisDiff: analysisDiff.default({ rounds: 0, score: 0, items: [] }),
+  // Provenance log for the media mirror (Step 1): one entry per
+  // file the analyzer tried to copy into the app's own storage —
+  // the source URL, the app's copy it now points at ("" when the
+  // copy failed and the draft kept the original link), and whether
+  // the copy succeeded.
+  mediaProvenance: z
+    .array(
+      z.object({
+        sourceUrl: z.string().max(2048),
+        mirroredUrl: z.string().max(2048).default(""),
+        ok: z.boolean(),
+      }),
+    )
+    .max(60)
+    .default([]),
+  // Per-step health of THIS analysis run (pipeline hardening,
+  // 2026-11-26): one entry per pipeline step — fetch, extract,
+  // mirror, map, gate, retry — ok=false with the step's verbatim
+  // error message when that step degraded. Recorded so a real-run
+  // failure is visible in the result UI and the editor instead of
+  // dying silently in a server log. `.default([])` keeps analyses
+  // saved before this field existed parseable.
+  stepStatuses: z
+    .array(
+      z.object({
+        step: z.string().max(40),
+        ok: z.boolean(),
+        message: z.string().max(300).default(""),
+      }),
+    )
+    .max(8)
+    .default([]),
+});
+
+export type AnalysisStepStatus = z.infer<
+  typeof formDraftSchema.shape.stepStatuses
+>[number];
+
+export type FormDraft = z.infer<typeof formDraftSchema>;
+
+const COLOR_HEX: Record<string, string> = {
+  orange: "#F97316",
+  black: "#1C1C1E",
+  grey: "#9AA0A3",
+  gray: "#9AA0A3",
+  white: "#FFFFFF",
+  blue: "#2563EB",
+  navy: "#1E3A5F",
+  red: "#DC2626",
+  green: "#16A34A",
+  pink: "#EC4899",
+  brown: "#92400E",
+  beige: "#D6C7A8",
+  purple: "#7C3AED",
+  yellow: "#FACC15",
+  freedom: "#1E3A5F",
+  spooky: "#7C3AED",
+  santa: "#DC2626",
+};
+
+// THE one canonical name→hex table for both extraction paths
+// (Shopify-JSON facts and the HTML/inference path both resolve through
+// hexForColor below, and the client's COLOR_HEX mirrors this table).
+// Stability rule: a color whose name is in the table ALWAYS resolves to
+// the table hex. The inference pass's own hex guesses are not stable
+// between runs (Orange came back as both #F97316 and #FF6B00 on the same
+// page), so a model-supplied hex is only trusted for names the table
+// does not know — e.g. a genuinely page-specific shade name.
+function hexForColor(name: string, given: string): string {
+  const canonical = COLOR_HEX[name.trim().toLowerCase()];
+  if (canonical) return canonical;
+  if (/^#[0-9a-fA-F]{6}$/.test(given)) return given.toUpperCase();
+  return "#CCCCCC";
+}
+
+// Words that name a PLAIN colour (possibly inside a shade name like
+// "Midnight Blue"). A colourway whose name contains one renders as a
+// solid hex disc; a name with NO plain-colour word (Freedom, Spooky,
+// Santa, Camo, Floral…) is a pattern/theme colourway and renders as a
+// circular image swatch from its matched product photo — the same
+// construct the sample pages' own COLOR selectors use (Stepprs shows
+// solid discs for Orange/Black/Grey and photo discs for
+// Freedom/Spooky/Santa). Mirrors the client's PLAIN_COLOR_WORDS in
+// client/src/clone-shared.ts — keep the two lists in sync. (The
+// freedom/spooky/santa entries in COLOR_HEX above stay only as the
+// fallback disc background behind the photo.)
+const PLAIN_COLOR_WORDS = new Set([
+  "orange", "black", "grey", "gray", "white", "blue", "navy", "red",
+  "green", "pink", "brown", "beige", "purple", "yellow", "teal",
+  "turquoise", "gold", "golden", "silver", "cream", "ivory", "khaki",
+  "olive", "maroon", "burgundy", "coral", "lavender", "mint", "peach",
+  "tan", "charcoal", "violet", "indigo", "magenta", "cyan", "bronze",
+  "copper", "rose", "aqua", "emerald", "ruby", "sapphire", "denim",
+  "sand", "nude", "taupe", "mauve", "lilac", "dark", "light", "neon",
+  "pastel", "multi", "multicolor", "colorful", "colourful", "clear",
+  "transparent", "natural",
+]);
+
+function swatchTypeForColorName(name: string): "color" | "image" {
+  const words = name
+    .toLowerCase()
+    .split(/[^a-z]+/)
+    .filter(Boolean);
+  if (words.length === 0) return "color";
+  return words.some((w) => PLAIN_COLOR_WORDS.has(w)) ? "color" : "image";
+}
+
+function htmlToText(html: string): string {
+  return html
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<svg[\s\S]*?<\/svg>/gi, " ")
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<\/(p|div|li|h1|h2|h3|h4|h5|tr|section|article|ul|ol)>/gi, "\n")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/[ \t]+/g, " ")
+    .replace(/\n\s*\n+/g, "\n")
+    .trim();
+}
+
+const UA =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
+
+// Outbound page/media transport.
+//
+// This deliberately does NOT use the global `fetch`: Bun's fetch
+// presents a TLS fingerprint that Shopify's bot protection
+// (Cloudflare "Verifying your connection…" challenge) rejects on
+// real stores — measured live on stepprs.com: global fetch got a
+// 403 challenge on /products/<handle>.js and an ECONNRESET on the
+// page itself, while the host's node:http(s) stack (and curl, and
+// Node's own fetch) received the real 200 responses. The actual
+// HTTP work therefore lives in the privileged host function
+// `fetchHttp` (server/src/privileged.ts); this wrapper is the only
+// way action code reaches the network. Every outbound request the
+// analyzer makes — page HTML, the Shopify JSON endpoint, media
+// liveness probes and the media mirror downloads — goes through
+// here, so a store that challenges the fetch fingerprint cannot
+// kill an analysis whose page is publicly readable in any
+// ordinary client.
+interface TransportResult {
+  status: number;
+  contentType: string;
+  body: Uint8Array;
+}
+
+function base64ToBytes(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+
+async function transportFetch(
+  ctx: Ctx,
+  url: string,
+  opts: {
+    method?: string;
+    headers?: Record<string, string>;
+    timeoutMs?: number;
+  } = {},
+): Promise<TransportResult> {
+  const r = await ctx.executePrivileged(privileged.fetchHttp, {
+    url,
+    method: opts.method === "HEAD" ? "HEAD" : "GET",
+    headers: opts.headers ?? {},
+    timeoutMs: opts.timeoutMs ?? 20000,
+  });
+  return {
+    status: r.status,
+    contentType: r.contentType,
+    body: base64ToBytes(r.bodyBase64),
+  };
+}
+
+async function fetchText(
+  ctx: Ctx,
+  url: string,
+): Promise<{ ok: boolean; status: number; text: string }> {
+  const r = await transportFetch(ctx, url, {
+    headers: { "User-Agent": UA, Accept: "text/html,application/json,*/*" },
+    timeoutMs: 20000,
+  });
+  return {
+    ok: r.status >= 200 && r.status < 300,
+    status: r.status,
+    text: new TextDecoder().decode(r.body),
+  };
+}
+
+interface ShopifyFacts {
+  title: string;
+  vendor: string;
+  priceMajor: string;
+  compareMajor: string;
+  colorValues: string[];
+  sizeValues: string[];
+  // The product JSON's own option names ("Color", "Shoe Size"…), kept
+  // verbatim: they are the labels the source page's buy box shows.
+  colorOptionName: string;
+  sizeOptionName: string;
+  descriptionText: string;
+  imageUrls: string[];
+  videos: DraftVideo[];
+}
+
+function normalizeMediaUrl(u: string): string {
+  const t = u.trim();
+  if (t.startsWith("//")) return `https:${t}`;
+  return t;
+}
+
+function videoKindFor(url: string): DraftVideo["kind"] {
+  if (/youtube\.com|youtu\.be/i.test(url)) return "youtube";
+  if (/vimeo\.com/i.test(url)) return "vimeo";
+  if (/\.(mp4|webm|mov)(\?|#|$)/i.test(url)) return "file";
+  return "embed";
+}
+
+function dedupeUrls(urls: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const u of urls) {
+    const key = u.split("?")[0] ?? u;
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(u);
+  }
+  return out;
+}
+
+// The same Shopify file is reachable under several hosts/paths
+// (cdn.shopify.com/s/files/… vs <shop-domain>/cdn/shop/files/…) and at
+// several widths — collapse image lists by file name so the gallery holds
+// each distinct photo once, first occurrence wins.
+function fileKeyOf(u: string): string {
+  const path = (u.split("?")[0] ?? u).toLowerCase();
+  const file = path.slice(path.lastIndexOf("/") + 1);
+  return file || path;
+}
+
+function dedupeVideos(videos: DraftVideo[]): DraftVideo[] {
+  const seen = new Set<string>();
+  const out: DraftVideo[] = [];
+  for (const v of videos) {
+    const key = v.url.split("?")[0] ?? v.url;
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(v);
+  }
+  return out;
+}
+
+function resolveUrl(u: string, base: string): string | null {
+  try {
+    const url = new URL(normalizeMediaUrl(u.replace(/&amp;/g, "&")), base);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
+// Lazy-load resolution (pipeline Step 1): pages defer most of their
+// imagery — the real file sits in `data-src` / `data-lazy-src` /
+// `data-original`, or in a `data-srcset` / `srcset` list while `src`
+// holds a 1px placeholder. Reading only `src` silently loses the
+// page's real media, so every <img> read goes through here: srcset
+// lists resolve to their LARGEST candidate (the clone wants the
+// best copy on offer), then the data-* URL, then plain `src`.
+export function pickSrcsetUrl(srcset: string): string {
+  let best = "";
+  let bestW = -1;
+  for (const part of srcset.split(",")) {
+    const t = part.trim();
+    if (!t) continue;
+    const m = t.match(/^(\S+)(?:\s+(\d+(?:\.\d+)?)(w|x))?$/);
+    if (!m?.[1]) continue;
+    const w = m[2] ? Number(m[2]) * (m[3] === "x" ? 1000 : 1) : 0;
+    if (!best || w > bestW) {
+      best = m[1];
+      bestW = w;
+    }
+  }
+  return best;
+}
+
+export function bestImageSrc(tag: string): string {
+  const attr = (name: string) =>
+    tag.match(new RegExp(`\\b${name}=["']([^"']+)["']`, "i"))?.[1];
+  const fromSrcset = (v: string | undefined) =>
+    v ? pickSrcsetUrl(v.replace(/&amp;/g, "&")) : "";
+  return (
+    fromSrcset(attr("data-srcset")) ||
+    attr("data-src") ||
+    attr("data-lazy-src") ||
+    attr("data-original") ||
+    fromSrcset(attr("srcset")) ||
+    attr("src") ||
+    ""
+  );
+}
+
+// Deterministic media extraction from raw page HTML: og:image / twitter
+// image first, then product <img> tags, plus YouTube/Vimeo embeds and
+// direct video files from <video>/<source>/iframe tags. Every image is
+// classified by ORIGIN: "gallery" when it belongs to the product's own
+// media gallery (the og:image, an <img> inside a gallery/slider
+// container, or a Shopify CDN /products/ file) and "page" for
+// everything else on the page (promo banners, section illustrations,
+// reviewer avatars, other products' photos). Logos and UI chrome are
+// still filtered out entirely. When Shopify product facts exist, the
+// caller re-classifies against the product JSON gallery, which is
+// authoritative; this HTML read is the fallback for other pages.
+export function extractMediaFromHtml(
+  html: string,
+  baseUrl: string,
+): { images: DraftImage[]; videos: DraftVideo[] } {
+  // Start offsets of the page regions that form the main product
+  // media gallery/slider: an opening tag whose class or id names a
+  // gallery, slider, slideshow, carousel or product-media container.
+  // An <img> inside such a region (the next 30k chars comfortably
+  // cover a product gallery's markup) belongs to the product gallery.
+  const regionStarts: number[] = [];
+  for (const m of html.matchAll(
+    /<(?:div|section|ul|figure)[^>]+(?:class|id)=["'][^"']*(?:gallery|slider|slideshow|carousel|product-media|product__media|media-list|main-media)[^"']*["']/gi,
+  )) {
+    if (typeof m.index === "number") regionStarts.push(m.index);
+  }
+  // The product gallery lives INSIDE the main product section —
+  // page-body sliders (the before/after comparison slider, the
+  // use-case image slider, testimonial carousels) match the same
+  // class keywords but are NOT the gallery, and their photos are
+  // page media. Bound the region test at the end of the main
+  // section (the next shopify-section wrapper after it; the whole
+  // page when the markup names no following section): without the
+  // bound, an HTML-only analysis of the sample page classified
+  // every use-case photo, the before/after pair and the expert
+  // portrait as "gallery", which starved the page-image matcher
+  // the use-case slides resolve through (production run
+  // 2026-11-26: 7 spurious usecase_image_missing criticals).
+  const mainStart = mainSectionStart(html);
+  let galleryBound = html.length;
+  for (const m of html.matchAll(/<div id="shopify-section-/gi)) {
+    const i = m.index ?? 0;
+    if (i > mainStart + 200) {
+      galleryBound = i;
+      break;
+    }
+  }
+  const inGalleryRegion = (idx: number) =>
+    idx < galleryBound &&
+    regionStarts.some((s) => idx >= s && idx <= s + 30000);
+
+  const found: DraftImage[] = [];
+  // Document offset of each found image, parallel to `found` —
+  // the capped ordering below ranks page graphics by where they
+  // sit, and the dedupe keeps the FIRST occurrence's offset.
+  const foundAt: number[] = [];
+  const pushImg = (
+    raw: string | undefined,
+    origin: DraftImage["origin"],
+    at = 0,
+  ) => {
+    if (!raw) return;
+    const u = resolveUrl(raw.trim(), baseUrl);
+    if (!u) return;
+    if (/data:/i.test(u)) return;
+    if (!/\.(jpe?g|png|webp|gif)(\?|#|$)/i.test(u) && !/cdn\.shopify\.com/i.test(u))
+      return;
+    if (/(logo|favicon|sprite|payment|badge|icon[-_.])/i.test(u)) return;
+    found.push({
+      url: u,
+      alt: "",
+      origin,
+      sourceUrl: "",
+      mirrored: false,
+      mirrorFailed: false,
+    });
+    foundAt.push(at);
+  };
+  for (const m of html.matchAll(/<meta[^>]+>/gi)) {
+    const tag = m[0];
+    if (/(?:property|name)=["'](?:og:image(?::secure_url)?|twitter:image)["']/i.test(tag)) {
+      // The og:image is the page's chosen representative product
+      // photo → gallery.
+      pushImg(tag.match(/content=["']([^"']+)["']/i)?.[1], "gallery");
+    }
+  }
+  for (const m of html.matchAll(/<img[^>]+>/gi)) {
+    const tag = m[0];
+    // Lazy-load aware: data-srcset / data-src win over the (often
+    // placeholder) src — see bestImageSrc.
+    const raw = bestImageSrc(tag) || undefined;
+    const isGallery =
+      inGalleryRegion(m.index ?? 0) || (raw ? /\/products\//i.test(raw) : false);
+    pushImg(raw, isGallery ? "gallery" : "page", m.index ?? 0);
+  }
+  // <picture> sources carry the same lazy srcsets without an <img>
+  // of their own on some themes.
+  for (const m of html.matchAll(/<source[^>]+>/gi)) {
+    const tag = m[0];
+    if (!/image/i.test(tag.match(/type=["']([^"']+)["']/i)?.[1] ?? "image")) {
+      // A <source> with no image type belongs to a <video>/<audio>.
+      if (!/srcset/i.test(tag)) continue;
+    }
+    const raw = bestImageSrc(tag) || undefined;
+    if (raw && /\.(jpe?g|png|webp|gif)(\?|#|$)/i.test(raw)) {
+      pushImg(raw, raw && /\/products\//i.test(raw) ? "gallery" : "page", m.index ?? 0);
+    }
+  }
+  // JSON-LD data islands: a Product node lists the product's own
+  // image set even when the visible markup lazy-loads everything —
+  // those are gallery images by definition.
+  for (const m of html.matchAll(
+    /<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi,
+  )) {
+    try {
+      const data = JSON.parse(m[1] ?? "") as unknown;
+      const nodes = Array.isArray(data) ? data : [data];
+      for (const node of nodes) {
+        if (!node || typeof node !== "object") continue;
+        const rec = node as Record<string, unknown>;
+        if (!/product/i.test(String(rec["@type"] ?? ""))) continue;
+        const imgs = Array.isArray(rec.image)
+          ? rec.image
+          : typeof rec.image === "string"
+            ? [rec.image]
+            : [];
+        for (const im of imgs) {
+          if (typeof im === "string") pushImg(im, "gallery");
+        }
+      }
+    } catch {
+      // A malformed island is skipped, never fatal.
+    }
+  }
+  // Dedupe by file name, first occurrence wins (the og:image / gallery
+  // copy of a file beats a later page copy of the same file). Gallery
+  // images come first, in page order, then page images; the cap can
+  // therefore never let page graphics crowd out gallery photos.
+  // Among PAGE images, the ones sitting in the page BODY (after the
+  // main product section) rank first: they are the section graphics
+  // the clone's frames resolve from — use-case card photos, the
+  // before/after pair, the expert portrait, the eBook cover — while
+  // loose graphics inside/above the main section (other products'
+  // thumbnails, cross-sell art, reviewer avatars) are assignment
+  // candidates only. Ranking body graphics first keeps the cap from
+  // cutting a frame's photo in favour of a thumbnail (on the sample
+  // page the uncapped pool is 34 files against a 30 cap, and plain
+  // document order cut exactly the last two use-case photos).
+  const seenFiles = new Set<string>();
+  const deduped: { im: DraftImage; at: number }[] = [];
+  found.forEach((im, i) => {
+    const key = fileKeyOf(im.url);
+    if (seenFiles.has(key)) return;
+    seenFiles.add(key);
+    deduped.push({ im, at: foundAt[i] ?? 0 });
+  });
+  const pageImgs = deduped.filter((d) => d.im.origin === "page");
+  const orderedImages = [
+    ...deduped.filter((d) => d.im.origin === "gallery").map((d) => d.im),
+    ...pageImgs.filter((d) => d.at >= galleryBound).map((d) => d.im),
+    ...pageImgs.filter((d) => d.at < galleryBound).map((d) => d.im),
+  ].slice(0, 30);
+
+  const videos: DraftVideo[] = [];
+  const pushVideo = (raw: string | undefined) => {
+    if (!raw) return;
+    const u = resolveUrl(raw.trim(), baseUrl);
+    if (!u) return;
+    videos.push({ url: u, kind: videoKindFor(u) });
+  };
+  for (const m of html.matchAll(/<iframe[^>]+>/gi)) {
+    const src = m[0].match(/src=["']([^"']+)["']/i)?.[1];
+    if (src && /youtube|youtu\.be|vimeo/i.test(src)) pushVideo(src);
+  }
+  for (const m of html.matchAll(
+    /https?:\/\/(?:www\.)?(?:youtube\.com\/watch\?v=[\w-]+|youtu\.be\/[\w-]+|youtube\.com\/embed\/[\w-]+|player\.vimeo\.com\/video\/\d+|vimeo\.com\/\d+)/gi,
+  )) {
+    pushVideo(m[0]);
+  }
+  for (const m of html.matchAll(/<(?:video|source)[^>]+>/gi)) {
+    // Lazy-loaded videos defer the file to data-src exactly like
+    // images do.
+    const src =
+      m[0].match(/data-src=["']([^"']+)["']/i)?.[1] ??
+      m[0].match(/src=["']([^"']+)["']/i)?.[1];
+    if (src && /\.(mp4|webm|mov)(\?|#|$)/i.test(src)) pushVideo(src);
+  }
+  return { images: orderedImages, videos: dedupeVideos(videos).slice(0, 5) };
+}
+
+// ---------------------------------------------------------------------
+// Comparison-table extraction: many product pages carry a real
+// "us vs them" <table> (Dawn-style themes render one with class
+// `comparison-table`, the Yes/No values as inline SVG icons carrying
+// aria-label="Yes"/"No"). The inference pass under-reads these tables
+// (it summarised the Stepprs table's 7 criteria as 4 feature rows), so
+// the table is parsed DETERMINISTICALLY from the markup: criterion
+// text verbatim from the first cell, Yes/No per column from the
+// cell's own signals — an aria-label/alt of Yes or No, a ✓/✗ glyph,
+// a Yes/No word, or the FontAwesome check / xmark path signatures
+// those themes inline. Returns null when no table qualifies (the
+// caller then keeps the inference pass's feature-derived fallback).
+// ---------------------------------------------------------------------
+
+// FontAwesome path-data signatures inlined by comparison-table themes:
+// fa-check starts "M438.6 105.4…", fa-xmark starts "M342.6 150.6…".
+const FA_CHECK_PATH = "M438.6 105.4";
+const FA_XMARK_PATH = "M342.6 150.6";
+
+function cellYesNo(cellHtml: string): boolean | null {
+  const labelled = cellHtml.match(
+    /(?:aria-label|alt|title)\s*=\s*["']\s*(yes|no)\s*["']/i,
+  );
+  if (labelled?.[1]) return labelled[1].toLowerCase() === "yes";
+  if (cellHtml.includes(FA_CHECK_PATH)) return true;
+  if (cellHtml.includes(FA_XMARK_PATH)) return false;
+  const text = htmlToText(cellHtml).trim();
+  if (/^[✓✔]/u.test(text)) return true;
+  if (/^[✗✘×]/u.test(text)) return false;
+  if (/^yes$/i.test(text)) return true;
+  if (/^no$/i.test(text)) return false;
+  // Icon file names are the last resort (check/tick vs cross/close).
+  const img = cellHtml.match(/<img[^>]+src\s*=\s*["']([^"']+)["']/i)?.[1] ?? "";
+  const file = (img.split("/").pop() ?? "").toLowerCase();
+  if (/(check|tick)/.test(file)) return true;
+  if (/(cross|close)/.test(file)) return false;
+  return null;
+}
+
+export function extractComparisonTable(html: string): {
+  rows: { label: string; ours: boolean; theirs: boolean }[];
+  rival: string;
+  title: string;
+} | null {
+  if (!html) return null;
+  const tableMatches = [...html.matchAll(/<table[\s\S]*?<\/table>/gi)];
+  let best: {
+    rows: { label: string; ours: boolean; theirs: boolean }[];
+    rival: string;
+    title: string;
+  } | null = null;
+  for (const tm of tableMatches) {
+    const table = tm[0];
+    const isComparisonTable = /comparison/i.test(
+      table.match(/<table[^>]*>/i)?.[0] ?? "",
+    );
+    const trs = [...table.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)].map(
+      (m) => m[1] ?? "",
+    );
+    if (trs.length < 3) continue;
+    const cellsOf = (tr: string) =>
+      [...tr.matchAll(/<t[hd][^>]*>([\s\S]*?)<\/t[hd]>/gi)].map(
+        (m) => m[1] ?? "",
+      );
+    // Header row: the competitor column's name is the third cell's
+    // text ("Others" on the sample); the product column is usually a
+    // logo image, so only the rival label is worth capturing.
+    const headerCells = cellsOf(trs[0] ?? "");
+    const rival =
+      headerCells.length >= 3
+        ? htmlToText(headerCells[2] ?? "").split("\n")[0]?.trim() ?? ""
+        : "";
+    const rows: { label: string; ours: boolean; theirs: boolean }[] = [];
+    for (const tr of trs.slice(1)) {
+      const cells = cellsOf(tr);
+      if (cells.length < 3) continue;
+      const label = htmlToText(cells[0] ?? "")
+        .split("\n")
+        .map((s) => s.trim())
+        .filter(Boolean)[0];
+      if (!label) continue;
+      const ours = cellYesNo(cells[1] ?? "");
+      const theirs = cellYesNo(cells[2] ?? "");
+      if (ours === null || theirs === null) continue;
+      rows.push({ label: label.slice(0, 120), ours, theirs });
+    }
+    // A table only counts as THE comparison table when it is marked
+    // as one or at least 3 of its rows carry readable Yes/No pairs —
+    // a size chart (the sample's other table) has neither.
+    if (rows.length >= 3 && (isComparisonTable || rows.length >= 4)) {
+      if (!best || rows.length > best.rows.length) {
+        // The section's own heading: the last heading before the
+        // table, within the same section-sized window (on the sample
+        // it is "What Makes Stepprs So Special ?" — it belongs to
+        // the comparison section, not to the features grid).
+        const before = html.slice(Math.max(0, (tm.index ?? 0) - 3000), tm.index ?? 0);
+        const headings = [...before.matchAll(/<h[123][^>]*>([\s\S]*?)<\/h[123]>/gi)];
+        const lastHeading = headings[headings.length - 1];
+        // The heading's punctuation often sits in its own span,
+        // which text extraction joins with a space ("Special ?") —
+        // reattach it so the heading reads as the page shows it.
+        const title = lastHeading
+          ? htmlToText(lastHeading[1] ?? "")
+              .replace(/\s+/g, " ")
+              .replace(/\s+([?!.,;:])/g, "$1")
+              .trim()
+          : "";
+        best = {
+          rows: rows.slice(0, 12),
+          rival: rival.slice(0, 60),
+          title: title.slice(0, 200),
+        };
+      }
+    }
+  }
+  return best;
+}
+
+// The buy box's SIZE CHART construct, read deterministically from
+// the markup. The general shape (Dawn-family themes and most
+// size-guide apps): a popup TRIGGER in the buy column beside the
+// variant picker — a <modal-opener> or button carrying a ruler
+// icon and an underlined label ("SIZE CHART", "Size Guide", …) —
+// whose data-modal points at a dialog elsewhere in the document
+// holding the chart itself: a heading plus a conversion TABLE
+// (or, on some pages, a chart IMAGE). The extractor resolves the
+// trigger → dialog link exactly like the page does; a dialog that
+// cannot be resolved still yields the trigger (the clone renders
+// the button and the editor lets the user fill the table), but a
+// trigger outside the main product section (a footer "size guide"
+// link) never counts. Pure + exported for the test suite.
+export interface SizeChartData {
+  label: string;
+  icon: string;
+  title: string;
+  columns: string[];
+  rows: string[][];
+  image: string;
+  /** Footnote lines under the table inside the dialog, verbatim
+   *  (the sample carries two: the cutting-lines note and the
+   *  between-sizes advice). Dropped silently until 2026-11-27 —
+   *  the first extractor read only the table/image. */
+  notes: string[];
+}
+
+/** The dialog's footnote lines: <p> elements AFTER the sizing
+ *  table inside the resolved dialog scope (the theme wraps them
+ *  in a caption block, e.g. .sizing-chart__caption). Paragraphs
+ *  inside the table itself never count; duplicates collapse. */
+function parseSizeChartNotes(scope: string): string[] {
+  if (!scope) return [];
+  const tableEnd = scope.search(/<\/table>/i);
+  const tail = tableEnd >= 0 ? scope.slice(tableEnd) : scope;
+  const notes: string[] = [];
+  const seen = new Set<string>();
+  for (const m of tail.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)) {
+    const text = htmlToText(m[1] ?? "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 300);
+    if (text.length < 8) continue;
+    const key = text.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    notes.push(text);
+    if (notes.length >= 4) break;
+  }
+  return notes;
+}
+
+const SIZE_CHART_TEXT_RE = /size\s*chart|size\s*guide|sizing\s*chart|shoe\s*sizing/i;
+const SIZE_CHART_CLASS_RE = /sizing[-_ ]?chart|size[-_ ]?chart|size[-_ ]?guide/i;
+
+function parseSizeChartTable(scope: string): {
+  columns: string[];
+  rows: string[][];
+} {
+  const table = scope.match(/<table[\s\S]*?<\/table>/i)?.[0] ?? "";
+  if (!table) return { columns: [], rows: [] };
+  const cellText = (cellHtml: string) =>
+    htmlToText(cellHtml).replace(/\s+/g, " ").trim().slice(0, 40);
+  const trs = [...table.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)].map(
+    (m) => m[1] ?? "",
+  );
+  const cellsOf = (tr: string, tag: "th" | "td") =>
+    [...tr.matchAll(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`, "gi"))].map(
+      (m) => cellText(m[1] ?? ""),
+    );
+  let columns: string[] = [];
+  let headerIdx = -1;
+  trs.forEach((tr, i) => {
+    if (columns.length > 0) return;
+    const ths = cellsOf(tr, "th");
+    if (ths.some(Boolean)) {
+      columns = ths.slice(0, 8);
+      headerIdx = i;
+    }
+  });
+  const rows: string[][] = [];
+  trs.forEach((tr, i) => {
+    if (i === headerIdx) return;
+    const tds = cellsOf(tr, "td");
+    if (tds.length === 0) return;
+    // A body row with no header row above it: the first row is the
+    // header when it carries no digits at all (plain-text labels).
+    if (columns.length === 0 && rows.length === 0 && !/\d/.test(tds.join(" "))) {
+      columns = tds.slice(0, 8);
+      return;
+    }
+    rows.push(tds.slice(0, 8));
+  });
+  return { columns, rows: rows.slice(0, 30) };
+}
+
+export function extractSizeChart(
+  html: string,
+  baseUrl: string,
+): SizeChartData | null {
+  if (!html) return null;
+  // Candidate triggers in document order: Dawn's <modal-opener>
+  // popup construct first-class, plus any button/anchor the page
+  // itself classes or labels as the size chart/guide.
+  interface Trigger {
+    index: number;
+    inner: string;
+    modalId: string;
+  }
+  const triggers: Trigger[] = [];
+  for (const m of html.matchAll(/<modal-opener\b[^>]*>([\s\S]*?)<\/modal-opener>/gi)) {
+    const openTag = m[0].slice(0, m[0].indexOf(">") + 1);
+    const modalId =
+      openTag.match(/data-modal="#([^"]+)"/i)?.[1] ??
+      openTag.match(/data-modal="([^"]+)"/i)?.[1]?.replace(/^#/, "") ??
+      "";
+    triggers.push({ index: m.index ?? 0, inner: m[1] ?? "", modalId });
+  }
+  for (const m of html.matchAll(/<(?:button|a)\b[^>]*>([\s\S]*?)<\/(?:button|a)>/gi)) {
+    const openTag = m[0].slice(0, m[0].indexOf(">") + 1);
+    const cls = openTag.match(/class="([^"]*)"/i)?.[1] ?? "";
+    if (!SIZE_CHART_CLASS_RE.test(cls)) continue;
+    const modalId =
+      openTag.match(/data-modal="#([^"]+)"/i)?.[1] ??
+      openTag.match(/data-target="#([^"]+)"/i)?.[1] ??
+      openTag.match(/href="#([^"]+)"/i)?.[1] ??
+      "";
+    triggers.push({ index: m.index ?? 0, inner: m[1] ?? "", modalId });
+  }
+  triggers.sort((a, b) => a.index - b.index);
+  // Buy-box scoping: the trigger must sit inside the main product
+  // section when the page marks one (mainSectionEnd is where that
+  // section's wrapper closes). Pages without section wrappers keep
+  // every candidate.
+  const start = mainSectionStart(html);
+  const end = mainSectionEnd(html);
+  const scoped =
+    end > start
+      ? triggers.filter((t) => t.index >= start - 2000 && t.index < end)
+      : triggers;
+  for (const t of scoped.length > 0 ? scoped : triggers) {
+    const label = htmlToText(t.inner)
+      .split("\n")
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .filter((s) => !/^[a-z_]+$/.test(s) || s.length > 30)
+      .join(" ")
+      .replace(/\s+/g, " ")
+      .trim();
+    const icon =
+      t.inner.match(
+        /class="[^"]*material-(?:icon|symbols)[^"]*"[^>]*>\s*([a-z_]+)\s*</i,
+      )?.[1] ?? "";
+    if (!SIZE_CHART_TEXT_RE.test(label) && !SIZE_CHART_CLASS_RE.test(t.inner)) {
+      // A popup opener for something else (e.g. a pickup-availability
+      // dialog): not the size chart — keep looking.
+      if (!t.modalId || !/sizing|size[-_ ]?chart|size[-_ ]?guide/i.test(t.modalId)) {
+        continue;
+      }
+    }
+    // Resolve the dialog the trigger points at, the way the page's
+    // own JS does: the element carrying that id, read from its own
+    // opening tag to its close. (Anchoring on the tag itself
+    // matters: dialogs sit side by side in the markup, and a window
+    // reaching BACKWARD from the id swallows the previous dialog's
+    // closing tag and truncates the scope to nothing — the first
+    // cut of this extractor did exactly that on the sample page.)
+    let scope = "";
+    if (t.modalId) {
+      const escId = t.modalId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const tagMatch = html.match(
+        new RegExp(`<([a-z][a-z0-9-]*)\\b[^>]*\\bid="${escId}"`, "i"),
+      );
+      if (tagMatch && typeof tagMatch.index === "number") {
+        const tagName = tagMatch[1] ?? "div";
+        const from = tagMatch.index;
+        const tail = html.slice(from, from + 40000);
+        const closeAt = tail.search(new RegExp(`</${tagName}>`, "i"));
+        scope = closeAt > 0 ? tail.slice(0, closeAt) : tail;
+      }
+    }
+    if (!scope) {
+      // No resolvable dialog: the chart may sit inline in a marked
+      // container (accordion-style size guides).
+      const marked = html.match(
+        /<(?:div|section|details)\b[^>]*(?:class|id)="[^"]*(?:sizing[-_ ]?chart|size[-_ ]?chart|size[-_ ]?guide)[^"]*"[^>]*>([\s\S]{0,20000})/i,
+      );
+      if (marked?.[1] && /<table/i.test(marked[1])) scope = marked[1];
+    }
+    const title = scope
+      ? (htmlToText(scope.match(/<h[1-4][^>]*>([\s\S]*?)<\/h[1-4]>/i)?.[1] ?? "")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 120))
+      : "";
+    const { columns, rows } = scope
+      ? parseSizeChartTable(scope)
+      : { columns: [] as string[], rows: [] as string[][] };
+    let image = "";
+    if (scope && rows.length === 0) {
+      const imgTag = scope.match(/<img\b[^>]*>/i)?.[0] ?? "";
+      const src = imgTag ? bestImageSrc(imgTag) : "";
+      if (src) image = resolveUrl(src, baseUrl) ?? "";
+    }
+    return {
+      label: (label || "SIZE CHART").slice(0, 80),
+      icon: icon.slice(0, 60),
+      title,
+      columns,
+      rows,
+      image,
+      notes: scope ? parseSizeChartNotes(scope) : [],
+    };
+  }
+  return null;
+}
+
+// Does this draft carry the size-chart element at all (trigger or
+// content)? The comparison gate's buy-box check reads exactly this.
+export function draftHasSizeChart(draft: FormDraft): boolean {
+  return (
+    (draft.sizeChartLabel ?? "").trim().length > 0 ||
+    (draft.sizeChartRows ?? []).length > 0 ||
+    (draft.sizeChartImage ?? "").trim().length > 0
+  );
+}
+
+// Split the inference pass's merged benefit list into the buy box's
+// own short lines and the product description's bullets. The pass
+// reads the buy-box checkmark lines AND the description copy (the
+// Shopify product description is part of its input) into one list;
+// on the sample that produced a buy box carrying 3 short lines plus
+// 5 long descriptive bullets the real buy box never shows — the
+// description renders as a plain text block in the Details area
+// instead (no expander anywhere in the clone). A benefit counts as description copy when its
+// normalised text appears in the product description text. Pure +
+// exported for the test suite.
+export function splitDescriptionBenefits(
+  benefits: readonly string[],
+  descriptionText: string,
+): { benefits: string[]; descriptionPoints: string[] } {
+  const norm = (s: string) =>
+    s.toLowerCase().replace(/[^a-z0-9à-ỹ\s]/gi, " ").replace(/\s+/g, " ").trim();
+  const desc = norm(descriptionText);
+  const kept: string[] = [];
+  const moved: string[] = [];
+  for (const b of benefits) {
+    const nb = norm(b);
+    if (nb.length >= 12 && desc.includes(nb)) moved.push(b);
+    else kept.push(b);
+  }
+  return { benefits: kept, descriptionPoints: moved.slice(0, 8) };
+}
+
+// The buy box's own benefit lines, read deterministically from the
+// rendered markup: pages render them as short checkmark lines
+// ("✔ Instant Relief") in a dedicated block by the buy buttons.
+// The inference pass is unreliable here — it sometimes merges them
+// with the description bullets, sometimes drops them entirely —
+// while the markup read is exact whenever the page uses the
+// checkmark construct. Fewer than 2 lines is not a benefits list
+// (a stray checkmark proves nothing) and yields []. Pure +
+// exported for the test suite.
+export function extractBuyBoxBenefits(html: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const m of html.matchAll(/[✔✓]\s*([^<✔✓\n"'>=]{2,60})/g)) {
+    const text = (m[1] ?? "")
+      .replace(/&[a-z]+;/gi, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .replace(/[.,;:]+$/, "");
+    if (!/[a-zà-ỹ]/i.test(text)) continue;
+    const key = text.toLowerCase();
+    if (text.length < 2 || seen.has(key)) continue;
+    seen.add(key);
+    out.push(text);
+    if (out.length >= 6) break;
+  }
+  return out.length >= 2 ? out : [];
+}
+
+// The product description's bullet block, read deterministically
+// from the description text: a short heading line ("Why They
+// Work") followed by a run of long, sentence-like lines without a
+// terminal period. Used only to rescue runs where the inference
+// pass under-delivered the description points (it has returned as
+// little as one fragment); when the pass's own split found the
+// bullets, they stand. Pure + exported for the test suite.
+export function extractDescriptionPoints(descriptionText: string): string[] {
+  const lines = descriptionText.split("\n").map((s) => s.trim());
+  const isHeading = (s: string) =>
+    s.length > 0 && s.length <= 40 && !/[.!?]$/.test(s);
+  const isBullet = (s: string) =>
+    s.length > 40 && s.length <= 200 && !/[.!?]$/.test(s);
+  for (let i = 0; i < lines.length; i++) {
+    if (!isHeading(lines[i] ?? "")) continue;
+    const run: string[] = [];
+    for (let j = i + 1; j < lines.length; j++) {
+      const l = lines[j] ?? "";
+      if (!isBullet(l)) break;
+      run.push(l);
+    }
+    if (run.length >= 3) return run.slice(0, 8);
+  }
+  return [];
+}
+
+// Do the extracted testimonial quotes sit in the main product
+// section's tail (after the buy box's FAQ block), rather than above
+// the buy box? On the sample the quote carousel is a block inside
+// the main section, after the FAQ — while the carousel that renders
+// above the buy box on the live page is injected by a reviews-app
+// script and never appears in the static HTML at all. Position is
+// read from the markup: the first quote's offset vs the first FAQ
+// question's offset (falling back to the product form's offset).
+export function testimonialsSitInMainTail(
+  html: string,
+  quoteText: string,
+  faqQuestionText: string,
+): boolean {
+  if (!html || !quoteText) return false;
+  const probe = quoteText.replace(/\s+/g, " ").trim().slice(0, 40);
+  if (!probe) return false;
+  const flat = html.replace(/\s+/g, " ");
+  const qi = flat.indexOf(probe);
+  if (qi < 0) return false;
+  if (faqQuestionText) {
+    const fq = faqQuestionText.replace(/\s+/g, " ").trim().slice(0, 40);
+    const fi = fq ? flat.indexOf(fq) : -1;
+    if (fi >= 0) return qi > fi;
+  }
+  const form = flat.search(/name="add"|product-form|id="MainProduct-/i);
+  return form >= 0 ? qi > form : false;
+}
+
+// A standalone "Bundle & Save"-style section exists only when a
+// heading actually says so. The buy box's own bundle selector is
+// not a page section — without this evidence check, the inference
+// pass's habit of listing the bundle content twice (once in the buy
+// box, once as a `sale_banner` module) leaves a phantom section
+// between the stats and the comparison table that the sample page
+// does not have.
+export function hasStandaloneSaleBanner(html: string): boolean {
+  if (!html) return false;
+  for (const m of html.matchAll(/<h[123][^>]*>([\s\S]*?)<\/h[123]>/gi)) {
+    const t = htmlToText(m[1] ?? "").replace(/\s+/g, " ").trim();
+    if (/bundle\s*(?:&|and)\s*save/i.test(t)) return true;
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------------
+// Page-region extraction for the sections beyond the original 15
+// modules. All deterministic reads of the page's own markup (the same
+// approach as the comparison table): the announcement marquee's items,
+// the promo banner above the buy box, the in-buy-box cross-sell card,
+// the urgency/countdown strip, the sticky buy bar, the payment row,
+// the UGC gallery, the review-app summary + its review cards, and the
+// footer. Each returns empty/null when the page doesn't carry the
+// region — the module then simply isn't detected for that page.
+// ---------------------------------------------------------------------
+
+// The main product section's start offset: most region reads are
+// anchored to it (the promo banner is the last section before it; the
+// payment row and sticky bar live inside it).
+function mainSectionStart(html: string): number {
+  const m = html.search(/id="MainProduct-|id="shopify-section-[^"]*__main"/i);
+  if (m >= 0) return m;
+  const h1 = html.search(/<h1[\s>]/i);
+  return h1 >= 0 ? h1 : Math.floor(html.length / 3);
+}
+
+// Announcement-marquee messages, verbatim (emoji are part of the
+// page's own text). Only the strip above the buy box counts — pages
+// repeat ticker strips mid-page with different items, and the clone's
+// marquee module models the top one.
+export function extractMarqueeItems(html: string): string[] {
+  if (!html) return [];
+  // Strip style/script first: the ticker's CSS rules mention the
+  // item class too and would otherwise be read as messages.
+  const region = html
+    .slice(0, mainSectionStart(html))
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<script[\s\S]*?<\/script>/gi, " ");
+  const out: string[] = [];
+  for (const chunk of region.split(/horizontal-ticker__item|announcement-bar__message|marquee__item/i).slice(1)) {
+    // The split lands inside the item's opening tag (its class list
+    // continues past the token) — drop everything up to the tag's
+    // end before reading text.
+    const afterTag = chunk.slice(chunk.indexOf(">") + 1);
+    const text = htmlToText(afterTag.slice(0, 400))
+      .split("\n")
+      .map((s) => s.trim())
+      .filter(Boolean)[0];
+    if (!text) continue;
+    const item = text.slice(0, 120);
+    if (item.length < 3) continue;
+    // Residue of the split landing in a class list / attribute can
+    // survive as a "message" ("--uppercase", "style=…") — real
+    // announcement messages never look like that.
+    if (/^-|[=>"]/.test(item)) continue;
+    if (!out.includes(item)) out.push(item);
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+
+// --- Testimonial / quote-card avatars --------------------------------
+// The short-quote carousel's items reach the draft through the
+// inference pass (quote + author name copied verbatim), but the pass
+// cannot carry the author's PHOTO — so every card rendered with the
+// initial-letter placeholder even though the source card shows a
+// real avatar beside the name (user report, 2026-11-27: "ảnh ava
+// lấy luôn của web họ"). This read is deterministic and general, in
+// the same style as the profession-reviews read: it parses
+// the source's quote cards — slider slides and card containers that
+// carry a quote, an author name and an image — and the caller
+// matches draft items (testimonials, profession reviews) to source
+// cards by quote text + name and copies the card's avatar onto the
+// item. The letter circle remains ONLY for items whose source card
+// genuinely has no image; a card WITH an image whose clone item
+// ends up avatar-less is a gate finding (testimonial_avatar_missing
+// / review_avatar_missing), and a filled avatar that fails to
+// mirror stays hotlinked and is flagged by the post-mirror verdict
+// (mediaGaps + partial) — never silently replaced by the letter.
+export interface SourceQuoteCard {
+  name: string;
+  text: string;
+  avatar: string;
+}
+
+export function extractSourceQuoteCards(
+  html: string,
+  baseUrl: string,
+): SourceQuoteCard[] {
+  if (!html) return [];
+  // Card boundaries: slider slides (<li …slide…>) and containers
+  // whose class names a review/testimonial/quote card. A chunk runs
+  // from one boundary to the next, capped — a quote card's markup
+  // (photo, quote, stars, author line) sits well inside that span.
+  const starts: number[] = [];
+  for (const m of html.matchAll(
+    /<li\b[^>]*class=["'][^"']*(?:slide|review-item|testimonial|quote)[^"']*["']/gi,
+  )) {
+    if (typeof m.index === "number") starts.push(m.index);
+  }
+  for (const m of html.matchAll(
+    /<(?:div|article|figure|blockquote)\b[^>]*class=["'][^"']*(?:review-item|testimonial-card|testimonial-item|quote-card|review-card)(?=["'\s]|--)[^"']*["']/gi,
+  )) {
+    if (typeof m.index === "number") starts.push(m.index);
+  }
+  starts.sort((a, b) => a - b);
+  const cards: SourceQuoteCard[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < starts.length; i++) {
+    const start = starts[i] ?? 0;
+    const end = Math.min(starts[i + 1] ?? html.length, start + 12000);
+    const chunk = html.slice(start, end);
+    // Quote: the longest paragraph / rich-text block in the card.
+    let text = "";
+    let textIdx = -1;
+    for (const m of chunk.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)) {
+      const t = htmlToText(m[1] ?? "").replace(/\s+/g, " ").trim();
+      if (t.length > text.length) {
+        text = t;
+        textIdx = m.index ?? -1;
+      }
+    }
+    if (text.length < 30) {
+      for (const m of chunk.matchAll(
+        /<(?:div|blockquote)\b[^>]*class=["'][^"']*(?:rte|__text|quote-text|review-text)[^"']*["'][^>]*>([\s\S]*?)<\/(?:div|blockquote)>/gi,
+      )) {
+        const t = htmlToText(m[1] ?? "").replace(/\s+/g, " ").trim();
+        if (t.length > text.length) {
+          text = t;
+          textIdx = m.index ?? -1;
+        }
+      }
+    }
+    if (text.length < 30) continue;
+    // Author name: the text an author/byline-named element carries
+    // (star SVGs strip out, leaving e.g. "- James"), else nothing —
+    // matching by quote text alone still works.
+    let name = "";
+    const authorTag = chunk.match(
+      /<(?:div|p|span|footer)\b[^>]*class=["'][^"']*(?:author|byline|reviewer)[^"']*["'][^>]*>/i,
+    );
+    if (authorTag && typeof authorTag.index === "number") {
+      const region = chunk.slice(
+        authorTag.index + authorTag[0].length,
+        authorTag.index + authorTag[0].length + 6000,
+      );
+      const t = htmlToText(region).replace(/\s+/g, " ").trim();
+      // First name word, plus a second capitalized word when it is
+      // a name word (not an ALL-CAPS strip line like "NOT SOLD…"
+      // that follows the author block on some pages).
+      const nm = t.match(
+        /^[-–—\s]*([A-Z][\w.'’-]*(?:\s+(?![A-Z]{3,}\b)[A-Z][\w.'’-]*)?)/,
+      );
+      if (nm?.[1]) name = nm[1].trim();
+    }
+    // Avatar candidates: every <img> in the card that could be a
+    // photo (no data: URIs, no SVG/icon/star/badge files, no 1px
+    // trackers). Preference: an image wrapped in an avatar/author/
+    // photo/image-named container, then the image nearest before
+    // the quote, then the card's first image.
+    interface Cand {
+      url: string;
+      idx: number;
+      wrapped: boolean;
+    }
+    const cands: Cand[] = [];
+    for (const m of chunk.matchAll(/<img\b[^>]*>/gi)) {
+      const tag = m[0];
+      const raw = bestImageSrc(tag).trim();
+      if (!raw || /^data:/i.test(raw)) continue;
+      const file = (raw.split("?")[0] ?? raw).split("/").pop() ?? "";
+      if (/\.svg$/i.test(file)) continue;
+      if (/star|icon|check|logo|badge|pixel|spacer|arrow|placeholder/i.test(file)) continue;
+      const wAttr = Number(tag.match(/\bwidth=["'](\d+)["']/i)?.[1] ?? NaN);
+      const hAttr = Number(tag.match(/\bheight=["'](\d+)["']/i)?.[1] ?? NaN);
+      if (Number.isFinite(wAttr) && Number.isFinite(hAttr) && Math.max(wAttr, hAttr) <= 2) continue;
+      const url = resolveUrl(raw, baseUrl);
+      if (!url) continue;
+      const before = chunk.slice(Math.max(0, (m.index ?? 0) - 260), m.index ?? 0);
+      const wrapped =
+        /class=["'][^"']*(?:avatar|author|photo|portrait|profile|image)[^"']*["']/i.test(before) ||
+        /class=["'][^"']*(?:avatar|author|photo|portrait|profile)[^"']*["']/i.test(tag);
+      cands.push({ url, idx: m.index ?? 0, wrapped });
+    }
+    let avatar = "";
+    const wrappedCand = cands.find((c) => c.wrapped);
+    if (wrappedCand) avatar = wrappedCand.url;
+    else if (textIdx >= 0) {
+      const beforeQuote = cands.filter((c) => c.idx < textIdx);
+      avatar = (beforeQuote[beforeQuote.length - 1] ?? cands[0])?.url ?? "";
+    } else {
+      avatar = cands[0]?.url ?? "";
+    }
+    const dedupeKey = text.slice(0, 80).toLowerCase();
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+    cards.push({
+      name: name.slice(0, 120),
+      text: text.slice(0, 1200),
+      avatar,
+    });
+    if (cards.length >= 12) break;
+  }
+  return cards;
+}
+
+const normQuoteText = (s: string): string =>
+  s
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+// A draft quote item matches a source card when their quote texts
+// agree on the first ~40 normalized characters (either may be the
+// truncated one) and, when both sides carry a name, the names do
+// not contradict each other.
+export function quoteCardMatches(
+  card: SourceQuoteCard,
+  item: { name: string; text: string },
+): boolean {
+  const ct = normQuoteText(card.text);
+  const it = normQuoteText(item.text);
+  if (ct.length < 30 || it.length < 20) return false;
+  const probe = (a: string, b: string): boolean =>
+    a.startsWith(b.slice(0, 40)) || b.startsWith(a.slice(0, 40));
+  if (!probe(ct, it)) return false;
+  const cn = normQuoteText(card.name);
+  const iname = normQuoteText(item.name);
+  if (cn && iname && cn !== iname && !cn.includes(iname) && !iname.includes(cn)) {
+    return false;
+  }
+  return true;
+}
+
+// Copy each matching source card's avatar onto the draft items
+// that still lack one. Items whose avatar is already set (the
+// profession-reviews read, a user's own assignment) never change.
+export function fillQuoteAvatars<
+  T extends { name: string; text: string; avatar: string },
+>(items: T[], cards: SourceQuoteCard[]): T[] {
+  if (cards.length === 0) return items;
+  return items.map((it) => {
+    if (it.avatar.trim()) return it;
+    const card = cards.find((c) => c.avatar && quoteCardMatches(c, it));
+    return card ? { ...it, avatar: card.avatar } : it;
+  });
+}
+
+// ---------------------------------------------------------------------
+// Headings, highlights, intro heading and marquee positions — the
+// consolidated round's deterministic reads. All four work on ANY
+// page that uses the standard constructs (a heading whose own markup
+// marks a highlighted phrase; a ticker strip repeated between
+// sections; a media-with-text intro section after the buy box) —
+// nothing here knows any particular store's copy.
+// ---------------------------------------------------------------------
+
+// Where the main product section ENDS: the next top-level
+// shopify-section wrapper after the one carrying the main product
+// marker. Content headings live after this offset; the buy box's own
+// headings (FAQ questions, size-chart prompts…) live before it and
+// must never be mistaken for section headings. Fallback for pages
+// without section wrappers: the end of the FAQ cluster, else the
+// main section's start.
+export function mainSectionEnd(html: string): number {
+  const start = mainSectionStart(html);
+  const starts: number[] = [];
+  for (const m of html.matchAll(/<div id="shopify-section-/gi)) {
+    if (typeof m.index === "number") starts.push(m.index);
+  }
+  const after = starts.filter((i) => i > start + 200);
+  if (after.length > 0) return after[0] ?? html.length;
+  return start;
+}
+
+export interface PageHeading {
+  text: string;
+  // The phrase the page itself marks as highlighted inside this
+  // heading ("" = the heading carries no highlight segment).
+  highlight: string;
+  offset: number;
+}
+
+const normHeadingText = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/[^a-z0-9à-ỹ ]+/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+// Every h1/h2 on the page, in document order, with its highlighted
+// segment when the heading's own markup declares one: Dawn's
+// title-with-highlight construct wraps the segment in <strong> and
+// names the colour in a --highlight-color / --hightlight-color
+// custom property; other themes colour a <span>/<strong> inline.
+// A plain bold word with no highlight signal is NOT a segment.
+export function extractPageHeadings(html: string): PageHeading[] {
+  if (!html) return [];
+  const out: PageHeading[] = [];
+  for (const m of html.matchAll(/<h([12])([^>]*)>([\s\S]*?)<\/h\1>/gi)) {
+    const attrs = m[2] ?? "";
+    const inner = m[3] ?? "";
+    const text = htmlToText(inner).replace(/\s+/g, " ").trim();
+    if (!text || text.length > 200) continue;
+    let highlight = "";
+    const signalsHighlight =
+      /title-with-highlight/i.test(attrs) ||
+      /--hight?light-color/i.test(attrs) ||
+      /--hight?light-color/i.test(inner);
+    const strong = /<strong[^>]*>([\s\S]*?)<\/strong>/i.exec(inner);
+    const coloured =
+      /<(?:span|strong|em)[^>]*style=["'][^"']*color\s*:/i.exec(inner);
+    if (strong && signalsHighlight) {
+      highlight = htmlToText(strong[1] ?? "").replace(/\s+/g, " ").trim();
+    } else if (coloured) {
+      const seg =
+        /<(?:span|strong|em)[^>]*style=["'][^"']*color\s*:[^"']*["'][^>]*>([\s\S]*?)<\/(?:span|strong|em)>/i.exec(
+          inner,
+        );
+      if (seg) highlight = htmlToText(seg[1] ?? "").replace(/\s+/g, " ").trim();
+    }
+    if (highlight && !text.toLowerCase().includes(highlight.toLowerCase())) {
+      highlight = "";
+    }
+    out.push({ text, highlight, offset: m.index ?? 0 });
+  }
+  return out;
+}
+
+// Assign page headings to clone modules. Direct evidence wins first
+// (the heading text IS a field the extraction already captured
+// verbatim — UGC, stats, comparison, CTA, testimonials), then the
+// app's own construct patterns (a "… Difference" heading belongs to
+// the Before/After module; "See Why Experts Recommend…" to the
+// expert module; the app's default use-case heading), and finally
+// plain document order for whatever heading-bearing modules remain
+// (intro → difference → features → use_cases → expert). FAQ
+// questions and anything inside the buy box never take part.
+export function mapHeadingsToModules(
+  headings: PageHeading[],
+  opts: {
+    contentStart: number;
+    detected: readonly string[];
+    knownTexts: Partial<Record<string, string>>;
+    faqTexts?: readonly string[];
+  },
+): Map<string, PageHeading> {
+  return mapHeadingsDetailed(headings, opts).map;
+}
+
+/** The mapping plus which assignments are FIRM: steps 1–2
+ *  (verbatim field matches + construct patterns) never depend on
+ *  the module order, so the assembly and the gate's inventory —
+ *  which legitimately see different module orders (assembler
+ *  order vs document order) — always agree on them. Step 3's
+ *  positional leftovers are order-dependent and therefore soft:
+ *  the gate compares them when both sides carry a record, but
+ *  never demands one. */
+export function mapHeadingsDetailed(
+  headings: PageHeading[],
+  opts: {
+    contentStart: number;
+    detected: readonly string[];
+    knownTexts: Partial<Record<string, string>>;
+    faqTexts?: readonly string[];
+  },
+): { map: Map<string, PageHeading>; firm: Set<string> } {
+  const out = new Map<string, PageHeading>();
+  const firm = new Set<string>();
+  const used = new Set<PageHeading>();
+  const faqSet = new Set((opts.faqTexts ?? []).map(normHeadingText));
+  const candidates = headings.filter(
+    (h) => h.offset >= opts.contentStart && !faqSet.has(normHeadingText(h.text)),
+  );
+  const take = (mod: string, h: PageHeading | undefined, isFirm = false) => {
+    if (!h || used.has(h) || out.has(mod)) return;
+    if (!opts.detected.includes(mod)) return;
+    out.set(mod, h);
+    used.add(h);
+    if (isFirm) firm.add(mod);
+  };
+  // 1. Verbatim matches against fields captured from the page.
+  for (const [mod, text] of Object.entries(opts.knownTexts)) {
+    if (!text?.trim()) continue;
+    take(
+      mod,
+      candidates.find((h) => normHeadingText(h.text) === normHeadingText(text)),
+      true,
+    );
+  }
+  // 2. Construct patterns.
+  take(
+    "ebook",
+    candidates.find(
+      (h) => !used.has(h) && /ebook/i.test(h.text) && h.text.length < 60,
+    ),
+    true,
+  );
+  take(
+    "difference",
+    candidates.find((h) => !used.has(h) && /\bdifference\b/i.test(h.text)),
+    true,
+  );
+  take(
+    "expert",
+    candidates.find(
+      (h) => !used.has(h) && /^see why experts recommend/i.test(h.text.trim()),
+    ),
+    true,
+  );
+  take(
+    "use_cases",
+    candidates.find(
+      (h) => !used.has(h) && normHeadingText(h.text) === "built for all purposes",
+    ),
+    true,
+  );
+  // 3. Document order for the rest — bounded by the modules
+  // already placed: a leftover heading may only fill a module when
+  // it sits between that module's placed neighbours in the detected
+  // order (so a review-app section's heading late on the page can
+  // never be claimed by an early module that simply has no heading
+  // of its own, like the icon-tile features grid).
+  const detIdx = new Map(opts.detected.map((id, i) => [id, i] as const));
+  const remaining = ["intro", "difference", "features", "use_cases", "expert"]
+    .filter((r) => !out.has(r) && opts.detected.includes(r))
+    .sort((a, b) => (detIdx.get(a) ?? 0) - (detIdx.get(b) ?? 0));
+  for (const mod of remaining) {
+    const mi = detIdx.get(mod) ?? 0;
+    let lo = -1;
+    let hi = Infinity;
+    for (const [m2, h2] of out) {
+      const i2 = detIdx.get(m2) ?? 0;
+      if (i2 < mi) lo = Math.max(lo, h2.offset);
+      if (i2 > mi) hi = Math.min(hi, h2.offset);
+    }
+    const cand = candidates.find(
+      (h) => !used.has(h) && h.offset > lo && h.offset < hi,
+    );
+    if (cand) take(mod, cand);
+  }
+  return { map: out, firm };
+}
+
+// The intro section's own heading + body text: the heading the
+// alignment assigned to the intro module, plus the first paragraph
+// that follows it (the media-with-text section's rich text). Null
+// when no heading aligned to intro.
+export function extractIntroSection(
+  html: string,
+  mapped: Map<string, PageHeading>,
+): { heading: string; highlight: string; text: string } | null {
+  const h = mapped.get("intro");
+  if (!h) return null;
+  const after = html.slice(h.offset, h.offset + 4000);
+  const p = /<p[^>]*>([\s\S]*?)<\/p>/i.exec(after);
+  const text = p
+    ? htmlToText(p[1] ?? "").replace(/\s+/g, " ").trim().slice(0, 600)
+    : "";
+  return { heading: h.text, highlight: h.highlight, text };
+}
+
+// Per-module heading typography records for a mapped heading set:
+// the static CSS resolver (heading-css.ts) reads every h1/h2 on the
+// page; the records of the headings the module mapping claimed are
+// keyed by module id. This is the assembly the renderers and the
+// comparison gate consume — one mechanism for every page, driven by
+// the page's own CSS, never by a global heading preset.
+export function headingRecordsForModules(
+  html: string,
+  mapped: Map<string, PageHeading>,
+  opts: {
+    stylesheets?: HeadingStylesheetInput[];
+    baseUrl?: string;
+    accentFallback?: string;
+  } = {},
+): Record<string, HeadingRecord> {
+  const out: Record<string, HeadingRecord> = {};
+  if (!html || mapped.size === 0) return out;
+  const byOffset = extractHeadingRecords(html, opts);
+  for (const [mod, h] of mapped) {
+    const rec = byOffset.get(h.offset);
+    if (rec) out[mod] = rec;
+  }
+  return out;
+}
+
+// Align layout hints with record-measured heading sizes: when the
+// CSS resolver actually READ a heading's size (a real declaration,
+// not a UA/default fallback), that measurement replaces the
+// scale-class read / inference guess in the module's hint — the
+// client seeds the module's title sizes from the hint, so canvas,
+// preview and exports all inherit the measured pair.
+export function alignLayoutHintsWithRecords(
+  hints: FormDraft["layoutHints"],
+  records: Record<string, HeadingRecord>,
+): FormDraft["layoutHints"] {
+  const realSize = (rec: HeadingRecord): { d: number; m: number } | null => {
+    const d = rec.fontSizeDesktop;
+    const m = rec.fontSizeMobile;
+    const real = (v: typeof d) =>
+      v.value >= 12 &&
+      v.value <= 80 &&
+      v.source !== "html_root_default" &&
+      v.source !== "unresolved";
+    if (!real(d) || !real(m)) return null;
+    // Floored: the app's measured h0 pair is 42/32 for the source's
+    // exact 42.5/32.5 — the integer settings carry the floor.
+    return { d: Math.floor(d.value), m: Math.floor(m.value) };
+  };
+  const out = [...hints];
+  for (const [mod, rec] of Object.entries(records)) {
+    const size = realSize(rec);
+    if (!size) continue;
+    const idx = out.findIndex((h) => (h.section as string) === mod);
+    const existing = idx >= 0 ? out[idx] : undefined;
+    const hint = {
+      section: mod as FormDraft["layoutHints"][number]["section"],
+      layout: existing?.layout ?? ("single" as const),
+      columns: existing?.columns ?? 1,
+      headingPx: size.m,
+      headingPxDesktop: size.d,
+    };
+    if (idx >= 0) out[idx] = hint;
+    else out.push(hint);
+  }
+  return out;
+}
+
+// Every ticker/marquee strip position on the page. Strips are found
+// by clustering the ticker items' offsets (one strip's items sit
+// close together; separate strips sit far apart). The FIRST strip
+// is the announcement strip the trust_marquee module already
+// models; each later strip is anchored to the module whose heading
+// directly precedes it — or, when the heading before it belongs to
+// a section the clone does not model (a review-app section, say),
+// to the module whose heading directly follows it.
+export function extractMarqueePositions(
+  html: string,
+  headings: PageHeading[],
+  mapped: Map<string, PageHeading>,
+): { after: string[]; before: string[] } {
+  const after: string[] = [];
+  const before: string[] = [];
+  if (!html) return { after, before };
+  const offsets: number[] = [];
+  for (const m of html.matchAll(
+    /horizontal-ticker__item|announcement-bar__message|marquee__item/gi,
+  )) {
+    if (typeof m.index === "number") offsets.push(m.index);
+  }
+  if (offsets.length === 0) return { after, before };
+  const clusters: number[] = [];
+  let last = -Infinity;
+  for (const o of offsets) {
+    if (o - last > 4000) clusters.push(o);
+    last = o;
+  }
+  if (clusters.length <= 1) return { after, before };
+  const mappedList = [...mapped.entries()]
+    .map(([mod, h]) => ({ mod, offset: h.offset }))
+    .sort((a, b) => a.offset - b.offset);
+  const headingModuleAt = new Map<number, string>();
+  for (const [mod, h] of mapped) headingModuleAt.set(h.offset, mod);
+  for (const c of clusters.slice(1)) {
+    const prevHeadings = headings.filter((h) => h.offset < c);
+    const prev = prevHeadings[prevHeadings.length - 1];
+    const prevMod = prev ? headingModuleAt.get(prev.offset) : undefined;
+    if (prevMod) {
+      if (!after.includes(prevMod)) after.push(prevMod);
+      continue;
+    }
+    const next = mappedList.find((x) => x.offset > c);
+    if (next && !before.includes(next.mod)) before.push(next.mod);
+  }
+  return { after, before };
+}
+
+// The promo/giveaway banner: the last <section> before the main
+// product section, when it carries a wide banner image (the sample's
+// "$25,000 CASH GIVEAWAY" 1500×300 creative). Returns null when that
+// section has no plausible banner image.
+export function extractPromoBanner(
+  html: string,
+  baseUrl: string,
+): { url: string; alt: string } | null {
+  if (!html) return null;
+  const mainIdx = mainSectionStart(html);
+  const before = html.slice(0, mainIdx);
+  // Section starts before the main section's id: the LAST one is the
+  // main section's own tag when the id sits inside it (the usual
+  // case — the id attribute is a few dozen chars into the tag), so
+  // the promo candidate is the section before that one; when the id
+  // sits deep inside the main section, the last start is an inner
+  // section and the candidate is the one before it too — either way
+  // the region to scan ends where the main wrapper begins.
+  const starts: number[] = [];
+  for (const m of before.matchAll(/<section[\s>]/gi)) {
+    if (typeof m.index === "number") starts.push(m.index);
+  }
+  if (starts.length < 2) return null;
+  const secStart = starts[starts.length - 2] ?? -1;
+  const secEnd = starts[starts.length - 1] ?? before.length;
+  if (secStart < 0) return null;
+  const region = html.slice(secStart, secEnd);
+  const imgs: { url: string; alt: string; score: number }[] = [];
+  for (const m of region.matchAll(/<img[^>]+>/gi)) {
+    const tag = m[0];
+    const raw =
+      tag.match(/data-src=["']([^"']+)["']/i)?.[1] ??
+      tag.match(/src=["']([^"']+)["']/i)?.[1];
+    if (!raw) continue;
+    const u = resolveUrl(raw.trim(), baseUrl);
+    if (!u || /data:/i.test(u)) continue;
+    if (/(logo|favicon|sprite|icon[-_.])/i.test(u)) continue;
+    const width = Number(tag.match(/width=["']?(\d+)/i)?.[1] ?? 0);
+    let score = width;
+    if (/banner|giveaway|cash|hero|promo|black-friday/i.test(u)) score += 5000;
+    imgs.push({
+      url: u,
+      alt: tag.match(/alt=["']([^"']*)["']/i)?.[1] ?? "",
+      score,
+    });
+  }
+  imgs.sort((a, b) => b.score - a.score);
+  const best = imgs[0];
+  if (!best || best.score < 900) return null;
+  return { url: best.url, alt: best.alt.slice(0, 300) };
+}
+
+// The in-buy-box cross-sell card (a linked card promoting a sibling
+// product — the sample's "Bundle Stacks / Got Kids on Their Feet
+// Too?"). Anchored on the xsell / cross-sell / upsell class names
+// such cards carry; returns its image, heading, text and CTA label.
+export function extractUpsell(
+  html: string,
+  baseUrl: string,
+): { title: string; text: string; cta: string; image: string; badge: string } | null {
+  if (!html) return null;
+  // Pages carry several cross-sell cards (the cart drawer has its
+  // own); the one that belongs to the buy box sits INSIDE the main
+  // product section, so matches there win over earlier ones.
+  const mainIdx = mainSectionStart(html);
+  const matches = [
+    ...html.matchAll(/class=["'][^"']*(?:xsell|cross-sell|cross_sell|upsell)[^"']*["']/gi),
+  ];
+  const m =
+    matches.find((x) => (x.index ?? 0) > mainIdx) ?? matches[0];
+  if (!m || typeof m.index !== "number") return null;
+  const start = Math.max(0, m.index - 600);
+  const region = html
+    .slice(start, m.index + 5000)
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<script[\s\S]*?<\/script>/gi, " ");
+  const imgRaw =
+    region.match(/<img[^>]+(?:data-src|src)=["']([^"']+)["']/i)?.[1] ?? "";
+  const image = imgRaw ? (resolveUrl(imgRaw.trim(), baseUrl) ?? "") : "";
+  const title =
+    htmlToText(region.match(/<h[234][^>]*>([\s\S]*?)<\/h[234]>/i)?.[1] ?? "")
+      .split("\n")[0]
+      ?.trim() ?? "";
+  if (!title) return null;
+  const text =
+    htmlToText(region.match(/<p[^>]*>([\s\S]*?)<\/p>/i)?.[1] ?? "")
+      .split("\n")[0]
+      ?.trim() ?? "";
+  // CTA: the short line AFTER the title that isn't the body text —
+  // on the sample it is the card's "Shop Kids →" span. (Lines before
+  // the title are the card's eyebrow label, e.g. "Bundle Stacks".)
+  const lines = htmlToText(region)
+    .split("\n")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const titleIdx = lines.findIndex((l) => l === title);
+  const cta =
+    lines.slice(titleIdx + 1).find(
+      (l) =>
+        l !== text &&
+        l.length <= 40 &&
+        /[A-Za-z]{2,}/.test(l) &&
+        !/^\{/.test(l) &&
+        !/class=|style=/.test(l),
+    ) ?? "";
+  // The card's badge pill: an element whose class names it a badge,
+  // else the short line directly above the headline. It is the
+  // card's OWN text (on the sample a small orange pill) — the clone
+  // renders it as a badge, never as a section eyebrow.
+  const badgeEl = region.match(
+    /<[^>]*class=["'][^"']*badge[^"']*["'][^>]*>([\s\S]*?)<\//i,
+  );
+  const badge = (
+    badgeEl?.[1]
+      ? htmlToText(badgeEl[1]).replace(/\s+/g, " ").trim()
+      : (lines
+          .slice(0, Math.max(0, titleIdx))
+          .filter((l) => l.length <= 40 && /[A-Za-z]{2,}/.test(l))
+          .pop() ?? "")
+  ).slice(0, 80);
+  return {
+    title: title.slice(0, 200),
+    text: text.slice(0, 400),
+    cta: cta.slice(0, 80),
+    image,
+    badge,
+  };
+}
+
+// The urgency line under the buy box ("NOT SOLD ON AMAZON/EBAY" on
+// the sample) + whether the page carries a countdown-timer block
+// (the timer itself is an app part — only its presence is recorded).
+export function extractUrgency(html: string): {
+  text: string;
+  hasCountdown: boolean;
+} {
+  if (!html) return { text: "", hasCountdown: false };
+  const strong =
+    html.match(/<strong[^>]*>([^<]*\bSOLD ON\b[^<]*)<\/strong>/i)?.[1] ??
+    html.match(/\bNOT SOLD ON [A-Z][A-Z/ ]{1,40}/)?.[0] ??
+    "";
+  return {
+    text: strong.trim().slice(0, 200),
+    hasCountdown: /countdown/i.test(html),
+  };
+}
+
+// Sticky add-to-cart bar presence (theme component markup).
+export function extractStickyBar(html: string): boolean {
+  return /<sticky-atc|sticky-atc__|data-sticky-atc|sticky-add-to-cart/i.test(
+    html ?? "",
+  );
+}
+
+// Payment icons are Shopify-native chrome (the theme renders them
+// from the shop's enabled payment providers), so — per the user's
+// instruction — the analyzer deliberately does NOT extract or model
+// them, exactly like other platform chrome. There is intentionally
+// no extractPaymentIcons anymore; the draft field stays inert.
+
+// An HSA/FSA eligibility sentence, verbatim, when the page has one.
+export function extractHsaNote(html: string): string {
+  if (!html || !/\b(?:HSA|FSA)\b/.test(html)) return "";
+  const text = htmlToText(html);
+  const m = text.match(/[^.!?\n]*\b(?:HSA|FSA)\b[^.!?\n]*[.!?]?/);
+  return (m?.[0] ?? "").trim().slice(0, 300);
+}
+
+// The UGC gallery: the section whose heading says customers are
+// "loving their" product — its heading verbatim + its own media, in
+// page order. On the sample this section is a VIDEO slider: each
+// slide is a <video> whose poster is its still face. The extractor
+// therefore keeps BOTH: `url` = the poster (used only as the video
+// element's poster attribute downstream) and `video` = the source
+// video file itself, so the clone renders real <video> elements,
+// never <img> substitutes. Plain <img> slides (other pages) keep
+// `video` unset.
+export function extractUgc(
+  html: string,
+  baseUrl: string,
+): {
+  heading: string;
+  images: { url: string; alt: string; video?: string }[];
+} | null {
+  if (!html) return null;
+  let heading = "";
+  let headingIdx = -1;
+  for (const m of html.matchAll(/<h[23][^>]*>([\s\S]*?)<\/h[23]>/gi)) {
+    const t = htmlToText(m[1] ?? "").trim();
+    if (/loving their/i.test(t)) {
+      heading = t;
+      headingIdx = m.index ?? -1;
+      break;
+    }
+  }
+  if (headingIdx < 0) return null;
+  const secStart = html.lastIndexOf("<section", headingIdx);
+  const nextSec = html.indexOf("<section", headingIdx);
+  const region = html.slice(
+    secStart >= 0 ? secStart : headingIdx,
+    nextSec >= 0 ? nextSec : headingIdx + 200000,
+  );
+  const seen = new Set<string>();
+  const images: { url: string; alt: string; video?: string }[] = [];
+  const pushUgc = (
+    raw: string | undefined,
+    alt: string,
+    videoRaw?: string,
+  ) => {
+    if (images.length >= 8) return;
+    const video = videoRaw
+      ? (resolveUrl(videoRaw.trim(), baseUrl) ?? undefined)
+      : undefined;
+    // A video slide with no poster still counts: its face is the
+    // video itself, so the video URL stands in as the item key/url
+    // and the renderer omits the poster attribute.
+    const face = raw ?? (video ? videoRaw : undefined);
+    if (!face) return;
+    const u = resolveUrl(face.trim(), baseUrl);
+    if (!u || /data:/i.test(u)) return;
+    if (/(logo|favicon|sprite|icon[-_.])/i.test(u)) return;
+    const key = fileKeyOf(video ?? u);
+    if (seen.has(key)) return;
+    seen.add(key);
+    images.push({
+      url: u,
+      alt: alt.slice(0, 300),
+      ...(video ? { video } : {}),
+    });
+  };
+  // The section's slides in document order: plain <img> slides and
+  // VIDEO blocks (opening tag + any <source> child up to </video>).
+  type Found = { index: number; kind: "img" | "video"; open: string; block: string };
+  const found: Found[] = [];
+  for (const m of region.matchAll(/<img[^>]+>/gi)) {
+    found.push({ index: m.index ?? 0, kind: "img", open: m[0], block: m[0] });
+  }
+  for (const m of region.matchAll(/<video\b[^>]*>[\s\S]*?<\/video>/gi)) {
+    found.push({
+      index: m.index ?? 0,
+      kind: "video",
+      open: m[0].match(/<video\b[^>]*>/i)?.[0] ?? m[0],
+      block: m[0],
+    });
+  }
+  found.sort((a, b) => a.index - b.index);
+  for (const f of found) {
+    if (f.kind === "img") {
+      pushUgc(
+        bestImageSrc(f.open) || undefined,
+        f.open.match(/alt=["']([^"']*)["']/i)?.[1] ?? "",
+      );
+    } else {
+      // Prefer a direct .mp4 source: Shopify video blocks list the
+      // HLS (.m3u8) source first, but a plain <video> element can
+      // only play HLS in Safari — the clone's player needs the mp4.
+      const sources = [
+        ...f.block.matchAll(/<source[^>]+src=["']([^"']+)["']/gi),
+      ].map((s) => s[1] ?? "");
+      const src =
+        f.open.match(/src=["']([^"']+)["']/i)?.[1] ??
+        sources.find((s) => /\.mp4($|\?)/i.test(s)) ??
+        sources[0];
+      pushUgc(
+        f.open.match(/poster=["']([^"']+)["']/i)?.[1],
+        f.open.match(/aria-label=["']([^"']*)["']/i)?.[1] ?? "",
+        src,
+      );
+    }
+  }
+  if (images.length < 2) return null;
+  return { heading: heading.slice(0, 200), images };
+}
+
+// The profession-reviews carousel that sits directly under the UGC
+// section on the sample: a Splide slider of Dawn "testimonial-card"
+// multicolumn cards. Each card is read verbatim from the markup —
+// the reviewer's own photo (the card's full-width image), the star
+// count (the card's star SVGs), the role (the card's h3), the review
+// text (the card's .rte) and the reviewer name (the card's author
+// line) — in page order. Deterministic, like the comparison table:
+// when at least two cards parse, they win over the inference pass's
+// partial capture of this section.
+export function extractProfessionReviews(
+  html: string,
+  baseUrl: string,
+): { name: string; role: string; text: string; stars: number; avatar: string }[] {
+  if (!html) return [];
+  // Scope to ONE slider: the page carries several Splide lists, and
+  // the expert section's lone testimonial-card must not leak into
+  // this module. The profession carousel is the list whose slides
+  // are (nearly) all testimonial-cards — pick the list with the most
+  // of them. (Splide loop clones repeat cards inside the same list;
+  // the parse below dedupes by role + name.)
+  let region = "";
+  let bestCount = 0;
+  for (const m of html.matchAll(/<ul[^>]*splide__list[^>]*>/gi)) {
+    const end = html.indexOf("</ul>", m.index ?? 0);
+    if (end < 0) continue;
+    // Include the closing tag: the slide-splitting lookahead needs
+    // it as the last slide's terminator.
+    const block = html.slice(m.index ?? 0, end + "</ul>".length);
+    const n = (block.match(/testimonial-card/g) ?? []).length;
+    if (n > bestCount) {
+      bestCount = n;
+      region = block;
+    }
+  }
+  if (!region || bestCount < 2) return [];
+  const out: {
+    name: string;
+    role: string;
+    text: string;
+    stars: number;
+    avatar: string;
+  }[] = [];
+  const seenCards = new Set<string>();
+  for (const m of region.matchAll(
+    /<li class="splide__slide">([\s\S]*?)(?=<li class="splide__slide">|<\/ul>)/gi,
+  )) {
+    const card = m[1] ?? "";
+    if (!/testimonial-card/.test(card)) continue;
+    const role = htmlToText(
+      card.match(/<h3[^>]*>([\s\S]*?)<\/h3>/i)?.[1] ?? "",
+    ).trim();
+    const text = htmlToText(
+      card.match(/<div class="rte">([\s\S]*?)<\/div>/i)?.[1] ?? "",
+    )
+      .replace(/\s+/g, " ")
+      .trim();
+    const name = htmlToText(
+      card.match(/testimonial-card__author"[^>]*>([\s\S]*?)<\/p>/i)?.[1] ??
+        "",
+    ).trim();
+    const imgRaw =
+      card.match(/<img[^>]+data-src=["']([^"']+)["']/i)?.[1] ??
+      card.match(/<img[^>]+src=["']([^"']+)["']/i)?.[1] ??
+      "";
+    const avatar = imgRaw ? (resolveUrl(imgRaw.trim(), baseUrl) ?? "") : "";
+    // Stars: the rating row's star SVGs (the quote badge's glyph is
+    // a different path, so count only the star path's signature).
+    const stars = Math.max(
+      0,
+      Math.min(5, (card.match(/M316\.9 18C/g) ?? []).length),
+    );
+    if (!role || !text) continue;
+    const dedupeKey = `${role}|${name}`;
+    if (seenCards.has(dedupeKey)) continue;
+    seenCards.add(dedupeKey);
+    out.push({
+      name: name.slice(0, 120),
+      role: role.slice(0, 120),
+      text: text.slice(0, 1200),
+      stars: stars || 5,
+      avatar,
+    });
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+
+// The expert card's own sub-heading: on pages whose expert module
+// is a testimonial-style card, a small heading (h3–h5) sits INSIDE
+// the card between the portrait and the quote (on the sample: the
+// doctor's photo, then "Targeted Relief", then the quote, then the
+// author line). Anchored on the expert quote the draft already
+// carries: the read locates the quote in the markup, walks back to
+// the card's image, and takes the FIRST sub-heading between that
+// image and the quote. Guards keep the read inside the one card —
+// a section heading (h1/h2) or a previous card's author line
+// between the image and the quote means the image belongs to an
+// earlier block, not to this card. Pages whose card has no such
+// line yield "" and the clone renders nothing there; the line is
+// never invented.
+export function extractExpertSubheading(html: string, quote: string): string {
+  if (!html || !quote.trim()) return "";
+  const words = quote.trim().split(/\s+/).slice(0, 6);
+  if (words.length < 3) return "";
+  const escRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const anchor = new RegExp(words.map(escRe).join("\\s+"), "gi");
+  for (const m of html.matchAll(anchor)) {
+    const qIdx = m.index ?? 0;
+    const before = html.slice(Math.max(0, qIdx - 12000), qIdx);
+    const imgIdx = before.lastIndexOf("<img");
+    if (imgIdx < 0) continue;
+    const between = before.slice(imgIdx);
+    if (/<h[12]\b/i.test(between)) continue;
+    if (/testimonial-card__author/i.test(between)) continue;
+    const h = between.match(/<h[3-5]\b[^>]*>([\s\S]*?)<\/h[3-5]>/i);
+    if (!h?.[1]) continue;
+    const text = htmlToText(h[1]).replace(/\s+/g, " ").trim();
+    if (text) return text.slice(0, 120);
+  }
+  return "";
+}
+
+// Measured heading sizes for a Dawn-family page: Dawn sizes headings
+// through scale classes (h0…h5) whose rem values are fixed by the
+// framework, scaled by the theme's --font-heading-scale setting
+// (declared inline in the page) at Dawn's 62.5% root (1rem = 10px).
+// Returns heading TEXT → { mobile, desktop } px, read off the page's
+// own h1/h2 elements — a measurement, not a guess. Pages that don't
+// use the scale classes yield an empty map and callers fall back to
+// the previous behaviour.
+const DAWN_HEADING_REM: Record<string, [number, number]> = {
+  h0: [3.25, 4.25],
+  h1: [2.25, 3],
+  h2: [2, 2.4],
+  h3: [1.7, 1.8],
+  h4: [1.45, 1.45],
+  h5: [1.2, 1.3],
+};
+export function extractHeadingScales(
+  html: string,
+): Map<string, { mobile: number; desktop: number }> {
+  const map = new Map<string, { mobile: number; desktop: number }>();
+  if (!html) return map;
+  const scaleRaw = Number(
+    html.match(/--font-heading-scale:\s*([\d.]+)/)?.[1] ?? 1,
+  );
+  const scale = Number.isFinite(scaleRaw) && scaleRaw > 0 ? scaleRaw : 1;
+  for (const m of html.matchAll(
+    /<h[12]\b[^>]*class=["']([^"']*)["'][^>]*>([\s\S]*?)<\/h[12]>/gi,
+  )) {
+    const key = (m[1] ?? "")
+      .split(/\s+/)
+      .find((c) => /^h[0-5]$/.test(c));
+    if (!key) continue;
+    const rem = DAWN_HEADING_REM[key];
+    if (!rem) continue;
+    // Tag boundaries leave a space before trailing punctuation
+    // ("So <strong>Special</strong>?" → "So Special ?") — collapse
+    // it so keys match the draft's own heading strings.
+    const text = htmlToText(m[2] ?? "")
+      .replace(/\s+/g, " ")
+      .replace(/\s+([?!.,;:])/g, "$1")
+      .trim();
+    if (!text || map.has(text)) continue;
+    map.set(text, {
+      mobile: Math.round(rem[0] * 10 * scale),
+      desktop: Math.round(rem[1] * 10 * scale),
+    });
+  }
+  return map;
+}
+
+// The page's dominant section-heading pair: the scale shared by the
+// most h1/h2 headings (on the sample every section heading is h0).
+export function dominantHeadingPair(
+  html: string,
+): { mobile: number; desktop: number } | null {
+  const scales = extractHeadingScales(html);
+  if (scales.size === 0) return null;
+  const counts = new Map<string, { n: number; mobile: number; desktop: number }>();
+  for (const v of scales.values()) {
+    const k = `${v.mobile}/${v.desktop}`;
+    const cur = counts.get(k) ?? { n: 0, mobile: v.mobile, desktop: v.desktop };
+    cur.n += 1;
+    counts.set(k, cur);
+  }
+  let best: { n: number; mobile: number; desktop: number } | null = null;
+  for (const v of counts.values()) {
+    if (!best || v.n > best.n) best = v;
+  }
+  return best ? { mobile: best.mobile, desktop: best.desktop } : null;
+}
+
+// The full review-app section's summary, parsed from the widget's
+// server-rendered markup (Judge.me renders it into the page): the
+// average rating attribute, the total review count, the verbatim
+// "Based on N reviews" line and the histogram rows (percentage +
+// frequency pairs in document order = 5★ down to 1★).
+export function extractReviewSummary(html: string): {
+  average: string;
+  total: number;
+  basedOn: string;
+  rows: { stars: number; pct: number; count: number }[];
+} | null {
+  if (!html) return null;
+  // The page carries several widget stubs (a header badge with a
+  // 0.00 placeholder among them); the REAL summary is the one whose
+  // average-rating sits next to the largest data-number-of-reviews.
+  const totals = [
+    ...html.matchAll(/data-number-of-reviews=['"](\d+)['"]/g),
+  ]
+    .map((m) => ({ n: Number(m[1]), idx: m.index ?? -1 }))
+    .filter((t) => Number.isFinite(t.n) && t.n > 0)
+    .sort((a, b) => b.n - a.n);
+  const mainTotal = totals[0];
+  let average = "";
+  if (mainTotal && mainTotal.idx >= 0) {
+    const near = html.slice(
+      Math.max(0, mainTotal.idx - 400),
+      mainTotal.idx + 400,
+    );
+    average =
+      near.match(/average-rating=['"](\d+(?:\.\d+)?)['"]/)?.[1] ?? "";
+  }
+  if (!average) {
+    average =
+      html.match(/average-rating=['"]([1-9]\d*(?:\.\d+)?)['"]/)?.[1] ??
+      html.match(/(\d+\.\d+)\s*out of 5/i)?.[1] ??
+      "";
+  }
+  const totalRaw =
+    mainTotal?.n != null
+      ? String(mainTotal.n)
+      : (html.match(/Based on ([\d,]+) reviews/i)?.[1]?.replace(/,/g, "") ??
+        "");
+  const total = Number(totalRaw);
+  if (!average || !Number.isFinite(total) || total <= 0) return null;
+  const basedOn =
+    html.match(/Based on [\d,]+ reviews/i)?.[0] ??
+    `Based on ${total.toLocaleString("en-US")} reviews`;
+  const rows: { stars: number; pct: number; count: number }[] = [];
+  for (const m of html.matchAll(
+    /jdgm-histogram__percentage[^>]*>\s*(\d+)%[\s\S]{0,240}?jdgm-histogram__frequency[^>]*>\s*\(([\d,]+)\)/g,
+  )) {
+    rows.push({
+      stars: 5 - rows.length,
+      pct: Number(m[1]),
+      count: Number((m[2] ?? "0").replace(/,/g, "")),
+    });
+    if (rows.length >= 5) break;
+  }
+  if (rows.length < 3) return null;
+  return { average, total, basedOn, rows };
+}
+
+// Individual review cards of the full review section, from the
+// widget's server-rendered review blocks (author, star score, title,
+// body). Empty when the widget renders its reviews client-side only.
+export function extractFullReviews(
+  html: string,
+): { name: string; title: string; text: string; stars: number }[] {
+  if (!html) return [];
+  const starts: number[] = [];
+  for (const m of html.matchAll(/<div class=['"]jdgm-rev[\s'"]/g)) {
+    if (typeof m.index === "number") starts.push(m.index);
+  }
+  const out: { name: string; title: string; text: string; stars: number }[] =
+    [];
+  for (let i = 0; i < starts.length && out.length < 6; i++) {
+    const block = html.slice(starts[i], (starts[i + 1] ?? starts[i]! + 8000));
+    const name = htmlToText(
+      block.match(/jdgm-rev__author[^>]*>([\s\S]*?)<\/span>/i)?.[1] ?? "",
+    ).trim();
+    const body = htmlToText(
+      block.match(/jdgm-rev__body[^>]*>([\s\S]*?)<\/div>/i)?.[1] ?? "",
+    ).trim();
+    if (!name || !body) continue;
+    const title = htmlToText(
+      block.match(/jdgm-rev__title[^>]*>([\s\S]*?)<\/strong>/i)?.[1] ?? "",
+    ).trim();
+    const stars = Number(
+      block.match(/jdgm-rev__rating[^>]*data-score=['"](\d)['"]/)?.[1] ?? 5,
+    );
+    out.push({
+      name: name.slice(0, 80),
+      title: title.slice(0, 200),
+      text: body.slice(0, 1200),
+      stars: Number.isFinite(stars) ? stars : 5,
+    });
+  }
+  return out;
+}
+
+// The buy column's trust row: Dawn "icon with text" blocks under the
+// buy buttons (Material icon name + label, e.g. local_shipping /
+// "Tracked & Shipped Fast"). Read from the FIRST icon-with-text list
+// that sits inside the main product section (before the cross-sell /
+// FAQ blocks); lists elsewhere on the page (feature columns reusing
+// the same block type) are not the buy column's row — the search
+// window ends where the cross-sell card begins.
+export function extractTrustItems(
+  html: string,
+): { icon: string; label: string }[] {
+  if (!html) return [];
+  const mainIdx = html.indexOf("__main");
+  const scope = mainIdx >= 0 ? html.slice(mainIdx, mainIdx + 480000) : html;
+  const listMatch = scope.match(
+    /<ul[^>]*class="[^"]*icon-with-text[^"]*"[^>]*>([\s\S]*?)<\/ul>/i,
+  );
+  const listHtml = listMatch?.[1];
+  if (!listHtml) return [];
+  const out: { icon: string; label: string }[] = [];
+  for (const m of listHtml.matchAll(
+    /<li[^>]*class="[^"]*icon-with-text__item[^"]*"[^>]*>([\s\S]*?)<\/li>/gi,
+  )) {
+    const block = m[1] ?? "";
+    const icon =
+      htmlToText(
+        block.match(
+          /<span[^>]*class="[^"]*material-icon[^"]*"[^>]*>([\s\S]*?)<\/span>/i,
+        )?.[1] ?? "",
+      ).trim() ||
+      (block.match(/material-symbols[^>]*>\s*([a-z_]+)/i)?.[1] ?? "");
+    const label = htmlToText(
+      block.match(/<span[^>]*class="[^"]*h[1-6][^"]*"[^>]*>([\s\S]*?)<\/span>/i)?.[1] ??
+        "",
+    ).trim();
+    if (icon && label) out.push({ icon, label: label.slice(0, 120) });
+    if (out.length >= 4) break;
+  }
+  return out;
+}
+
+// The eBook card's checklist: the pricing-plan benefit items of the
+// page's eBook pricing table (checkmark icon + one line each, e.g.
+// "Comprehensive Foot Knowledge"). Verbatim, in page order.
+export function extractEbookPoints(html: string): string[] {
+  if (!html) return [];
+  const out: string[] = [];
+  for (const m of html.matchAll(
+    /pricing-plan__benefit-item__text[^>]*>([\s\S]*?)<\/p>/gi,
+  )) {
+    const t = htmlToText(m[1] ?? "").trim();
+    if (t && !out.includes(t)) out.push(t.slice(0, 160));
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+
+// The Before/After comparison slider's own pair of images, read
+// deterministically from the page's comparison-slider markup: the
+// overlay layer's image is the Before side, the underlay layer's is
+// the After side (on the sample: Left_1.jpg / Right_1.jpg — a foot
+// without / with the insole). Fallback: a Left/Right (or Before/
+// After) file-name pair sharing the same suffix anywhere in the
+// page's images. Returns null when the page names no pair — the
+// renderer then falls back to its own pair preference and never to
+// an unrelated promo graphic picked by the inference pass.
+export function extractBeforeAfterPair(
+  html: string,
+  pageUrl: string,
+): { before: string; after: string } | null {
+  if (!html) return null;
+  const layerImg = (marker: string): string | null => {
+    const idx = html.indexOf(marker);
+    if (idx < 0) return null;
+    const m = html
+      .slice(idx, idx + 4000)
+      .match(/<img[^>]*\ssrc="([^"]+)"/i);
+    if (!m?.[1]) return null;
+    return resolveUrl(m[1], pageUrl);
+  };
+  const before = layerImg("comparison-slider__overlay");
+  const after = layerImg("comparison-slider__underlay");
+  if (before && after && before !== after) return { before, after };
+  const srcs: string[] = [];
+  for (const m of html.matchAll(/<img[^>]*\ssrc="([^"]+)"/gi)) {
+    const u = m[1] ? resolveUrl(m[1], pageUrl) : null;
+    if (u && !srcs.includes(u)) srcs.push(u);
+  }
+  const base = (u: string) =>
+    ((u.split("?")[0] ?? "").split("/").pop() ?? "").toLowerCase();
+  const findPair = (first: string, second: string) => {
+    for (const f of srcs) {
+      const fb = base(f);
+      if (!fb.startsWith(first)) continue;
+      const suffix = fb.slice(first.length);
+      const s = srcs.find(
+        (x) => x !== f && base(x) === `${second}${suffix}`,
+      );
+      if (s) return { before: f, after: s };
+    }
+    return null;
+  };
+  return findPair("left", "right") ?? findPair("before", "after");
+}
+
+// Section-position media assignment: a section's frame image is the
+// image that sits INSIDE (or immediately beside) the section carrying
+// the section's heading in the source markup — the same positional
+// logic the Before/After pair uses, generalised to any headed
+// section. Chrome files (logos, icons, payment marks, badges) are
+// never a section's photo. When the section contains a <video>, its
+// poster is the section's still visual. Returns what was found plus
+// whether the section demonstrably HAS media at all, so the caller
+// can flag a genuine extraction gap instead of silently shipping an
+// empty frame.
+const SECTION_CHROME_FILE =
+  /logo|icon|payment|badge|seal|sprite|favicon|star|check|cross|arrow/i;
+export function extractSectionMedia(
+  html: string,
+  pageUrl: string,
+  headingRe: RegExp,
+): {
+  image: string;
+  poster: string;
+  video: string;
+  videoDecorative: boolean;
+  hasMedia: boolean;
+  headingFound: boolean;
+} {
+  const none = {
+    image: "",
+    poster: "",
+    video: "",
+    videoDecorative: false,
+    hasMedia: false,
+    headingFound: false,
+  };
+  if (!html) return none;
+  // Locate the section's heading (h1–h3 whose visible text matches).
+  let headingIdx = -1;
+  for (const m of html.matchAll(/<h[123][^>]*>([\s\S]*?)<\/h[123]>/gi)) {
+    const t = htmlToText(m[1] ?? "").replace(/\s+/g, " ").trim();
+    if (t && headingRe.test(t)) {
+      headingIdx = m.index ?? -1;
+      break;
+    }
+  }
+  if (headingIdx < 0) return none;
+  // Bound the search to the enclosing Shopify section: from the last
+  // section marker at or before the heading to the next one after it.
+  const markers: number[] = [];
+  for (const m of html.matchAll(
+    /<div id="shopify-section-|<section[^>]*class="[^"]*shopify-section/gi,
+  )) {
+    markers.push(m.index ?? 0);
+  }
+  let start = 0;
+  let end = html.length;
+  for (const mk of markers) {
+    if (mk <= headingIdx) start = mk;
+    if (mk > headingIdx) {
+      end = mk;
+      break;
+    }
+  }
+  const region = html.slice(start, end);
+  const regionHeadingAt = headingIdx - start;
+  const imgs: { url: string; at: number }[] = [];
+  for (const m of region.matchAll(
+    /<img[^>]*\s(?:data-src|src)=["']([^"']+)["']/gi,
+  )) {
+    const raw = (m[1] ?? "").trim();
+    if (!raw || raw.startsWith("data:")) continue;
+    const file = (raw.split("?")[0] ?? "").split("/").pop() ?? "";
+    if (SECTION_CHROME_FILE.test(file)) continue;
+    if (!/\.(?:jpe?g|png|webp|gif|avif)(?:$|\?)/i.test(raw)) continue;
+    const u = resolveUrl(raw, pageUrl);
+    if (u && !imgs.some((x) => x.url === u))
+      imgs.push({ url: u, at: m.index ?? 0 });
+  }
+  // The section's own photo sits after its heading; an image before
+  // the heading inside the same section block is the fallback (some
+  // themes place the media column first in DOM order).
+  const image =
+    imgs.find((x) => x.at >= regionHeadingAt)?.url ?? imgs[0]?.url ?? "";
+  let poster = "";
+  const vm = region.match(/<video[^>]*\sposter=["']([^"']+)["']/i);
+  if (vm?.[1]) poster = resolveUrl(vm[1].trim(), pageUrl) ?? "";
+  // The section's own playable video file, when its media IS a
+  // video (the sample's intro is an image-with-text section whose
+  // media column is a <video>): the first <video> in the region
+  // with a direct file source, an .mp4 source preferred over an
+  // HLS playlist — the same picking extractVideoPlayers applies
+  // page-wide. A section whose media is a video must be able to
+  // ASSIGN that media to its frame; reporting only the poster
+  // left the intro frame formally unassigned (introImage "")
+  // even though the section's media was fully extracted.
+  let video = "";
+  let videoDecorative = false;
+  for (const m of region.matchAll(/<video\b([^>]*)>([\s\S]*?)<\/video>/gi)) {
+    const attrs = m[1] ?? "";
+    const body = m[2] ?? "";
+    const sources = [
+      ...body.matchAll(/<source[^>]*\s(?:data-src|src)=["']([^"']+)["']/gi),
+    ].map((s) => s[1] ?? "");
+    const mp4 = sources.find((s) => /\.mp4(?:$|\?)/i.test(s));
+    const src =
+      mp4 ??
+      attrs.match(/\s(?:data-src|src)=["']([^"']+)["']/i)?.[1] ??
+      sources.find((s) => /\.(?:webm|mov)(?:$|\?)/i.test(s)) ??
+      "";
+    if (src && /\.(?:mp4|webm|mov)(?:$|\?)/i.test(src)) {
+      video = resolveUrl(src.trim(), pageUrl) ?? "";
+      if (video) {
+        // Decorative vs player, decided from the SOURCE element's
+        // own declared behaviour: an ambient loop (muted + loop,
+        // no controls) is decoration the page never offers to
+        // play/pause — the sample's intro video is exactly this
+        // (muted, loop, playsinline, no controls; measured live it
+        // shows no play button and clicking does nothing). A video
+        // the source presents as a player (controls, or no ambient
+        // signature) keeps its player in the clone.
+        videoDecorative =
+          /\bmuted\b/i.test(attrs) &&
+          /\bloop\b/i.test(attrs) &&
+          !/\bcontrols\b/i.test(attrs);
+        break;
+      }
+    }
+  }
+  return {
+    image,
+    poster,
+    video,
+    videoDecorative,
+    hasMedia: image !== "" || poster !== "" || video !== "",
+    headingFound: true,
+  };
+}
+
+// Every <video> player in the source markup with the behaviour the
+// source itself declares. The clone's players reproduce these
+// attributes (poster + click-to-play when the source doesn't
+// autoplay; native controls only when the source shows them or the
+// viewer starts playback — see the renderers).
+// Every <video> player in the source markup, SANITIZED (pipeline
+// Step 2): only the playable file URL and the poster survive —
+// autoplay / muted / loop / controls / style and every other
+// source attribute are dropped here, at extraction, so no surface
+// downstream can resurrect them. The clone's players always use
+// the app's default configuration.
+export function extractVideoPlayers(
+  html: string,
+  pageUrl: string,
+): DraftVideoPlayer[] {
+  if (!html) return [];
+  const out: DraftVideoPlayer[] = [];
+  for (const m of html.matchAll(/<video\b([^>]*)>([\s\S]*?)<\/video>/gi)) {
+    const attrs = m[1] ?? "";
+    const body = m[2] ?? "";
+    let src =
+      attrs.match(/\s(?:data-src|src)=["']([^"']+)["']/i)?.[1] ??
+      body.match(/<source[^>]*\s(?:data-src|src)=["']([^"']+)["']/i)?.[1] ??
+      "";
+    // Prefer a directly playable file over an HLS playlist when the
+    // player lists several sources.
+    const sources = [
+      ...body.matchAll(/<source[^>]*\s(?:data-src|src)=["']([^"']+)["']/gi),
+    ].map((s) => s[1] ?? "");
+    const mp4 = sources.find((s) => /\.mp4(?:$|\?)/i.test(s));
+    if (mp4) src = mp4;
+    const poster = attrs.match(/\sposter=["']([^"']+)["']/i)?.[1] ?? "";
+    out.push({
+      src: src ? (resolveUrl(src.trim(), pageUrl) ?? "") : "",
+      poster: poster ? (resolveUrl(poster.trim(), pageUrl) ?? "") : "",
+    });
+    if (out.length >= 12) break;
+  }
+  return out;
+}
+
+// The results/stats rows: circular percentage rings (the sample's
+// results__percentage carries --percentage + the % text) with the
+// bold lead-in + sentence beside each ring. Read deterministically
+// so the values AND their labels match the page (the inference pass
+// reliably got the percentages but dropped the labels).
+export function extractStats(
+  html: string,
+): { value: string; label: string }[] {
+  if (!html) return [];
+  const out: { value: string; label: string }[] = [];
+  for (const m of html.matchAll(
+    /results__row[^>]*>([\s\S]*?)results__text[^>]*>([\s\S]*?)<\/div>/gi,
+  )) {
+    const rowHtml = m[1] ?? "";
+    const pct =
+      rowHtml.match(/--percentage:\s*(\d+(?:\.\d+)?%)/)?.[1] ??
+      htmlToText(rowHtml.match(/<p[^>]*>([\s\S]*?)<\/p>/i)?.[1] ?? "").trim();
+    const textHtml = m[2] ?? "";
+    const strong = htmlToText(
+      textHtml.match(/<strong[^>]*>([\s\S]*?)<\/strong>/i)?.[1] ?? "",
+    ).trim();
+    const rest = htmlToText(textHtml.replace(/<strong[\s\S]*?<\/strong>/i, " "))
+      .replace(/\s+/g, " ")
+      .trim();
+    const label = [strong, rest].filter(Boolean).join(" ").slice(0, 120);
+    if (pct && /%$/.test(pct)) out.push({ value: pct, label });
+    if (out.length >= 6) break;
+  }
+  return out;
+}
+
+// The stats section's heading + closing button: the last heading
+// before the results rows, and the first button-styled anchor after
+// the results caption (on the sample: "The Future Is Foot Pain-Free"
+// and "CLAIM OFFER"). Empty strings when the page doesn't show them.
+export function extractStatsMeta(html: string): {
+  heading: string;
+  cta: string;
+} {
+  if (!html) return { heading: "", cta: "" };
+  const rowIdx = html.indexOf("results__row");
+  if (rowIdx < 0) return { heading: "", cta: "" };
+  let heading = "";
+  const before = html.slice(Math.max(0, rowIdx - 12000), rowIdx);
+  for (const m of before.matchAll(/<h[12][^>]*>([\s\S]*?)<\/h[12]>/gi)) {
+    const t = htmlToText(m[1] ?? "").trim();
+    if (t) heading = t;
+  }
+  let cta = "";
+  const capIdx = html.indexOf("results__caption", rowIdx);
+  const after = html.slice(capIdx >= 0 ? capIdx : rowIdx, (capIdx >= 0 ? capIdx : rowIdx) + 3000);
+  const am = after.match(/<a[^>]*class="[^"]*button[^"]*"[^>]*>([\s\S]*?)<\/a>/i);
+  if (am) cta = htmlToText(am[1] ?? "").trim();
+  return { heading: heading.slice(0, 200), cta: cta.slice(0, 80) };
+}
+
+// Footer + newsletter: the newsletter block's heading verbatim (it
+// sits in its own section above the footer on the sample) and the
+// footer's link columns (heading + link texts). Country/language
+// picker columns are chrome, not content, and are skipped.
+export function extractFooter(html: string): {
+  newsletter: string;
+  columns: { heading: string; links: string[] }[];
+} {
+  const empty = { newsletter: "", columns: [] };
+  if (!html) return empty;
+  let newsletter = "";
+  for (const m of html.matchAll(/<h[23][^>]*>([\s\S]*?)<\/h[23]>/gi)) {
+    const t = htmlToText(m[1] ?? "").trim();
+    if (/subscribe|newsletter|join our (?:mailing|email)/i.test(t)) {
+      newsletter = t.slice(0, 200);
+      break;
+    }
+  }
+  const footIdx = html.indexOf("<footer");
+  if (footIdx < 0) return { newsletter, columns: [] };
+  const foot = html.slice(footIdx, footIdx + 80000);
+  const headings = [...foot.matchAll(/<h[23][^>]*>([\s\S]*?)<\/h[23]>/gi)];
+  const columns: { heading: string; links: string[] }[] = [];
+  headings.forEach((h, i) => {
+    const heading = htmlToText(h[1] ?? "").trim();
+    if (!heading || /country|language|region/i.test(heading)) return;
+    const segStart = (h.index ?? 0) + h[0].length;
+    const segEnd = headings[i + 1]?.index ?? foot.length;
+    const segFull = foot.slice(segStart, Math.min(segEnd, segStart + 12000));
+    // A footer column's links live in its first list; anything after
+    // the list (mission text, contact emails, social row) belongs to
+    // other footer blocks, not this column.
+    const seg = segFull.match(/<ul[\s\S]*?<\/ul>/i)?.[0] ?? segFull;
+    const links: string[] = [];
+    for (const a of seg.matchAll(/<a[^>]*>([\s\S]*?)<\/a>/gi)) {
+      const t = htmlToText(a[1] ?? "").trim();
+      if (t && t.length <= 80 && !links.includes(t)) links.push(t);
+      if (links.length >= 10) break;
+    }
+    if (links.length >= 2) {
+      columns.push({ heading: heading.slice(0, 80), links });
+    }
+  });
+  return { newsletter, columns: columns.slice(0, 5) };
+}
+
+// Assemble the final detected-section order: the inference pass's
+// order for the modules it knows, with the deterministically-found
+// regions spliced at the positions they occupy on real pages (promo
+// banner above the buy box, cross-sell + sticky bar + countdown
+// strip in/around the buy box, UGC after the use-cases carousel,
+// the full review section after the eBook, the footer last). The
+// testimonial carousel's splice follows its measured position on
+// the page (opts.testimonialsTail, see testimonialsSitInMainTail):
+// quotes found in the main section's tail land after the FAQ block
+// inside the buy-box cluster; quotes found above the buy box keep
+// the above-the-buy-box placement. Pure + exported so the fidelity
+// test suite can pin the contract.
+export function assembleDetectedSections(
+  inferenceOrder: readonly string[],
+  found: ReadonlySet<string>,
+  opts?: { testimonialsTail?: boolean; hasFaq?: boolean },
+): string[] {
+  const out: string[] = [...normalizeDetectedSections(inferenceOrder)];
+  const place = (
+    id: string,
+    anchors: string[],
+    where: "before" | "after",
+  ) => {
+    const cur = out.indexOf(id);
+    if (cur >= 0) out.splice(cur, 1);
+    for (const a of anchors) {
+      const ai = out.indexOf(a);
+      if (ai >= 0) {
+        out.splice(where === "before" ? ai : ai + 1, 0, id);
+        return;
+      }
+    }
+    if (where === "before") out.unshift(id);
+    else out.push(id);
+  };
+  // The FAQ accordion is deterministic content (the draft carries
+  // the extracted Q&As) but the inference pass occasionally omits
+  // "faq" from its section list — without this guard a refresh
+  // could silently drop the whole module. Its home is the buy-box
+  // cluster, after the cross-sell/sticky bar.
+  if (opts?.hasFaq && !out.includes("faq"))
+    place("faq", ["upsell", "sticky_bar", "product_details"], "after");
+  if (found.has("promo_banner")) place("promo_banner", ["gallery"], "before");
+  if (found.has("testimonials") && !opts?.testimonialsTail)
+    place("testimonials", ["gallery"], "before");
+  if (found.has("sticky_bar"))
+    place("sticky_bar", ["product_details"], "after");
+  if (found.has("upsell"))
+    place("upsell", ["sticky_bar", "product_details"], "after");
+  if (found.has("countdown"))
+    place(
+      "countdown",
+      ["faq", "upsell", "sticky_bar", "product_details"],
+      "after",
+    );
+  // Tail testimonials are placed AFTER the countdown splice on
+  // purpose: on the sample the quote carousel sits between the FAQ
+  // block and the urgency strip inside the main section's tail, so
+  // inserting after the FAQ anchor (with the countdown already
+  // placed after it) lands the carousel exactly there.
+  if (found.has("testimonials") && opts?.testimonialsTail)
+    place(
+      "testimonials",
+      ["faq", "upsell", "sticky_bar", "product_details"],
+      "after",
+    );
+  if (found.has("ugc")) place("ugc", ["use_cases", "features"], "after");
+  // The profession-reviews carousel sits IMMEDIATELY under the UGC
+  // section on the sample — pin that adjacency whatever order the
+  // inference pass proposed for the reviews module.
+  if (out.includes("reviews") && out.includes("ugc"))
+    place("reviews", ["ugc"], "after");
+  // No reviews_full placement: the Customer Reviews section is not
+  // cloned (a Shopify review app owns it on the real store).
+  if (found.has("footer")) place("footer", [], "after");
+  // The buy box always leaves as the adjacent gallery →
+  // product_details pair, whatever the pass proposed.
+  return normalizeDetectedSections(out);
+}
+
+// The gallery/page classification merge, factored out of the analyze
+// handler so the test suite can pin it: when Shopify product facts
+// exist, the product JSON images array IS the product gallery (in the
+// main slider's order) — every image whose file appears there is
+// "gallery" and every other image found in the page HTML is a page
+// graphic. Without facts, the HTML extraction's own classification
+// decides. Gallery copies come first, deduped by file name.
+export function mergeDetMedia(
+  facts: ShopifyFacts | null,
+  htmlMedia: { images: DraftImage[]; videos: DraftVideo[] },
+): DraftImage[] {
+  const factsFiles = new Set((facts?.imageUrls ?? []).map(fileKeyOf));
+  const merged: DraftImage[] = [
+    ...(facts?.imageUrls ?? []).map((u) => ({
+      url: u,
+      alt: "",
+      origin: "gallery" as const,
+      sourceUrl: "",
+      mirrored: false,
+      mirrorFailed: false,
+    })),
+    ...htmlMedia.images.map((im) => ({
+      url: im.url,
+      alt: "",
+      origin: facts
+        ? factsFiles.has(fileKeyOf(im.url))
+          ? ("gallery" as const)
+          : ("page" as const)
+        : im.origin,
+      sourceUrl: "",
+      mirrored: false,
+      mirrorFailed: false,
+    })),
+  ];
+  const seen = new Set<string>();
+  const deduped: DraftImage[] = [];
+  for (const im of merged) {
+    const key = fileKeyOf(im.url);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    deduped.push(im);
+  }
+  return [
+    ...deduped.filter((im) => im.origin === "gallery"),
+    ...deduped.filter((im) => im.origin === "page"),
+  ].slice(0, 30);
+}
+
+// Heading size the source page itself uses, when its HTML reveals one:
+// an inline font-size on an h1/h2, or a CSS rule for h1/h2 in a style
+// block. Returns 0 when nothing determinable is found (callers then fall
+// back to the app's 28–32px heading scale, which matches typical Shopify
+// product pages like the Stepprs sample).
+function extractHeadingPx(html: string): number {
+  if (!html) return 0;
+  const plausible = (n: number) => (n >= 18 && n <= 60 ? n : 0);
+  for (const m of html.matchAll(/<h[12][^>]*style=["'][^"']*font-size:\s*(\d+(?:\.\d+)?)px/gi)) {
+    const v = plausible(Math.round(Number(m[1])));
+    if (v) return v;
+  }
+  for (const m of html.matchAll(/(?:^|[{}])\s*h[12][^{]*\{[^}]*font-size:\s*(\d+(?:\.\d+)?)px/gi)) {
+    const v = plausible(Math.round(Number(m[1])));
+    if (v) return v;
+  }
+  return 0;
+}
+
+// The source product title's own declared styling (Workstream A):
+// find the page's product-title <h1> (the one whose text matches the
+// extracted product name; otherwise the first <h1>) and read the
+// alignment / colour / padding IT declares — inline style first,
+// then the common alignment utility classes (text-center /
+// text-right, as utility-first themes emit them). Only values the
+// markup actually states are returned; anything else stays absent
+// so the block keeps its schema defaults.
+export function extractTitleStyle(
+  html: string,
+  titleText: string,
+): FormDraft["titleStyle"] {
+  if (!html) return {};
+  const want = titleText.replace(/\s+/g, " ").trim().toLowerCase();
+  let attrs = "";
+  let fallback = "";
+  for (const m of html.matchAll(/<h1([^>]*)>([\s\S]*?)<\/h1>/gi)) {
+    const a = m[1] ?? "";
+    if (!fallback) fallback = a;
+    const text = htmlToText(m[2] ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+    if (want && text === want) {
+      attrs = a;
+      break;
+    }
+  }
+  if (!attrs) attrs = fallback;
+  if (!attrs) return {};
+  const out: FormDraft["titleStyle"] = {};
+  const style =
+    /style\s*=\s*"([^"]*)"/i.exec(attrs)?.[1] ??
+    /style\s*=\s*'([^']*)'/i.exec(attrs)?.[1] ??
+    "";
+  const decl = (name: string): string => {
+    const m = new RegExp(`(?:^|;)\\s*${name}\\s*:\\s*([^;]+)`, "i").exec(style);
+    return (m?.[1] ?? "").trim();
+  };
+  const alignDecl = decl("text-align").toLowerCase();
+  if (alignDecl === "center" || alignDecl === "right" || alignDecl === "left") {
+    out.alignment = alignDecl;
+  } else {
+    const cls =
+      /class\s*=\s*"([^"]*)"/i.exec(attrs)?.[1] ??
+      /class\s*=\s*'([^']*)'/i.exec(attrs)?.[1] ??
+      "";
+    if (/(?:^|\s)text-center(?:\s|$)/.test(cls)) out.alignment = "center";
+    else if (/(?:^|\s)text-right(?:\s|$)/.test(cls)) out.alignment = "right";
+  }
+  const color = decl("color");
+  if (/^#[0-9a-f]{3,8}$/i.test(color) || /^rgba?\([\d\s.,%]+\)$/i.test(color)) {
+    out.color = color;
+  }
+  const px = (v: string): number | null => {
+    const m = /^(\d+(?:\.\d+)?)px$/.exec(v.trim());
+    if (!m) return null;
+    const n = Math.round(Number(m[1]));
+    return n >= 0 && n <= 100 ? n : null;
+  };
+  const pad = decl("padding");
+  if (pad) {
+    const parts = pad.split(/\s+/).map(px);
+    if (parts.every((p) => p !== null)) {
+      const [a, b, c, d] = parts as number[];
+      if (parts.length === 1) {
+        out.paddingTop = a; out.paddingBottom = a; out.paddingLeft = a; out.paddingRight = a;
+      } else if (parts.length === 2) {
+        out.paddingTop = a; out.paddingBottom = a; out.paddingLeft = b; out.paddingRight = b;
+      } else if (parts.length === 3) {
+        out.paddingTop = a; out.paddingLeft = b; out.paddingRight = b; out.paddingBottom = c;
+      } else if (parts.length >= 4) {
+        out.paddingTop = a; out.paddingRight = b; out.paddingBottom = c; out.paddingLeft = d;
+      }
+    }
+  }
+  const longhand = (
+    name: string,
+    key: "paddingTop" | "paddingBottom" | "paddingLeft" | "paddingRight",
+  ) => {
+    const v = px(decl(name));
+    if (v !== null) out[key] = v;
+  };
+  longhand("padding-top", "paddingTop");
+  longhand("padding-bottom", "paddingBottom");
+  longhand("padding-left", "paddingLeft");
+  longhand("padding-right", "paddingRight");
+  return out;
+}
+
+// Deterministic layout hints for the detected sections, derived from the
+// page HTML + the extracted draft's own counts. The inference pass may
+// propose hints too; computeLayoutHints merges both (page-derived facts
+// win for the gallery/difference modules, where the HTML is unambiguous
+// about sliders and carousels).
+export function computeLayoutHints(
+  html: string,
+  detected: readonly string[],
+  counts: {
+    images: number;
+    features: number;
+    useCases: number;
+    reviews: number;
+    stats: number;
+  },
+  proposed: LayoutHint[],
+): LayoutHint[] {
+  const lower = html.toLowerCase();
+  const hasCarouselTech =
+    /(swiper|slick|flickity|carousel|slider|slideshow)/.test(lower);
+  const hasBeforeAfter =
+    /(before|after|comparison|twentytwenty|ba-slider|image-compare)/.test(lower) &&
+    /(before|after)/.test(lower);
+  const headingPx = extractHeadingPx(html);
+  // Measured heading scale: when the page's headings carry Dawn
+  // scale classes, the dominant pair (mobile/desktop px) is a
+  // measurement of the page's own section headings and wins over
+  // both the px scan and any inference guess.
+  const dominant = dominantHeadingPair(html);
+  const bySection = new Map(proposed.map((h) => [h.section, h]));
+  const out: LayoutHint[] = [];
+  for (const id of detected) {
+    const p = bySection.get(id as LayoutHint["section"]);
+    const base: LayoutHint = {
+      section: id as LayoutHint["section"],
+      layout: "single",
+      columns: 1,
+      headingPx: dominant
+        ? dominant.mobile
+        : headingPx || (id === "product_details" ? 32 : 28),
+      ...(dominant ? { headingPxDesktop: dominant.desktop } : {}),
+    };
+    switch (id) {
+      case "gallery":
+        base.layout =
+          counts.images >= 2 || hasCarouselTech ? "carousel" : "single";
+        base.columns = 1;
+        break;
+      case "product_details":
+        base.layout = "single";
+        base.columns = 1;
+        break;
+      case "difference":
+        base.layout = hasBeforeAfter ? "slider" : "slider";
+        base.columns = 1;
+        break;
+      case "features":
+        base.layout = "grid";
+        base.columns =
+          counts.features >= 4 ? 4 : Math.max(1, Math.min(4, counts.features || 2));
+        break;
+      case "use_cases":
+        // Measured on the sample page: a carousel of portrait cards,
+        // 3 visible at once on desktop — not a static tile grid.
+        base.layout = "carousel";
+        base.columns = 3;
+        break;
+      case "reviews":
+        // Measured on the sample page: a one-card-at-a-time carousel
+        // (Splide) directly under the UGC section — not a grid.
+        base.layout = "carousel";
+        base.columns = 1;
+        break;
+      case "stats":
+        base.layout = "list";
+        base.columns = Math.max(1, Math.min(4, counts.stats || 3));
+        break;
+      case "comparison":
+        base.layout = "list";
+        base.columns = 3;
+        break;
+      case "expert":
+        // Measured on the sample page: one narrow centered column —
+        // portrait image with the quote block below it, not 2 columns.
+        base.layout = "single";
+        base.columns = 1;
+        break;
+      case "ebook":
+      case "guarantee":
+        base.layout = "grid";
+        base.columns = 2;
+        break;
+      case "trust_marquee":
+      case "faq":
+        base.layout = "list";
+        base.columns = 1;
+        break;
+      case "testimonials":
+        base.layout = "carousel";
+        base.columns = 1;
+        break;
+      case "ugc":
+        // Measured on the sample page: a VIDEO slider (portrait
+        // video cards, several visible, drag/swipe + dots) — not a
+        // static grid.
+        base.layout = "carousel";
+        base.columns = 4;
+        break;
+      case "footer":
+        base.layout = "grid";
+        base.columns = 3;
+        break;
+      case "promo_banner":
+      case "upsell":
+      case "countdown":
+      case "sticky_bar":
+        base.layout = "single";
+        base.columns = 1;
+        break;
+      default:
+        base.layout = "single";
+        base.columns = 1;
+        break;
+    }
+    // Inference proposals fill in only the heading size when the HTML
+    // itself revealed none. Layout kind + column counts stay with the
+    // deterministic read above: the model's guesses there proved noisy
+    // (it labelled tile grids "carousel"), while the module structure of
+    // a Shopify product page is regular enough to read directly.
+    if (p && !headingPx && !dominant && p.headingPx > 0) {
+      base.headingPx = p.headingPx;
+    }
+    out.push(base);
+  }
+  return out;
+}
+
+function centsToMajor(cents: unknown): string {
+  const n = typeof cents === "number" ? cents : Number(cents);
+  if (!Number.isFinite(n) || n <= 0) return "";
+  const v = n / 100;
+  return Number.isInteger(v) ? String(v) : v.toFixed(2);
+}
+
+export function parseShopifyJson(raw: string): ShopifyFacts | null {
+  try {
+    const j = JSON.parse(raw) as Record<string, unknown>;
+    if (typeof j.title !== "string" || !j.title) return null;
+    const options = Array.isArray(j.options)
+      ? (j.options as { name?: string; values?: unknown[] }[])
+      : [];
+    let colorValues: string[] = [];
+    let sizeValues: string[] = [];
+    let colorOptionName = "";
+    let sizeOptionName = "";
+    for (const opt of options) {
+      const values = (opt.values ?? []).map((v) => String(v));
+      const name = (opt.name ?? "").toLowerCase();
+      if (name.includes("color") || name.includes("colour")) {
+        colorValues = values;
+        colorOptionName = (opt.name ?? "").trim();
+      } else if (name.includes("size")) {
+        sizeValues = values;
+        sizeOptionName = (opt.name ?? "").trim();
+      }
+    }
+    const imageUrls: string[] = [];
+    if (Array.isArray(j.images)) {
+      for (const im of j.images as unknown[]) {
+        const u =
+          typeof im === "string"
+            ? im
+            : typeof (im as { src?: unknown })?.src === "string"
+              ? ((im as { src: string }).src as string)
+              : "";
+        if (u) imageUrls.push(normalizeMediaUrl(u));
+      }
+    }
+    if (
+      typeof j.featured_image === "string" &&
+      j.featured_image &&
+      imageUrls.length === 0
+    ) {
+      imageUrls.push(normalizeMediaUrl(j.featured_image));
+    }
+    const videos: DraftVideo[] = [];
+    if (Array.isArray(j.media)) {
+      for (const m of j.media as {
+        media_type?: string;
+        sources?: { url?: unknown; format?: unknown }[];
+        embed_url?: unknown;
+      }[]) {
+        if (m.media_type === "video" && Array.isArray(m.sources)) {
+          const best =
+            m.sources.find((s) => s.format === "mp4") ?? m.sources[0];
+          if (typeof best?.url === "string" && best.url) {
+            videos.push({
+              url: normalizeMediaUrl(best.url),
+              kind: "file",
+            });
+          }
+        } else if (
+          m.media_type === "external_video" &&
+          typeof m.embed_url === "string" &&
+          m.embed_url
+        ) {
+          const u = normalizeMediaUrl(m.embed_url);
+          videos.push({ url: u, kind: videoKindFor(u) });
+        }
+      }
+    }
+    return {
+      title: j.title,
+      vendor: typeof j.vendor === "string" ? j.vendor : "",
+      priceMajor: centsToMajor(j.price),
+      compareMajor: centsToMajor(j.compare_at_price),
+      colorValues,
+      sizeValues,
+      colorOptionName,
+      sizeOptionName,
+      descriptionText:
+        typeof j.description === "string" ? htmlToText(j.description) : "",
+      imageUrls: dedupeUrls(imageUrls).slice(0, 20),
+      videos: dedupeVideos(videos).slice(0, 5),
+    };
+  } catch {
+    return null;
+  }
+}
+
+// The OTHER structured Shopify endpoint, /products/<handle>.json:
+// the same product wrapped as { product: { … } }, with images as
+// { src } objects, the description under body_html, and prices on
+// the variants as MAJOR-unit decimal strings ("22.00") instead of
+// the .js endpoint's cent integers. It exists as a second chance
+// for the structured path: a store's bot protection can challenge
+// one endpoint while serving the other (measured live on the
+// user's store run of 2026-11-26 — the .js read failed in
+// production while the page HTML came through, silently degrading
+// the analysis to the HTML path). The payload is normalised into
+// the .js shape and parsed by parseShopifyJson itself, so both
+// endpoints yield identical facts. The .json payload carries no
+// media array — videos still come from the page HTML, exactly as
+// the merge already handles them.
+export function parseShopifyProductJson(raw: string): ShopifyFacts | null {
+  try {
+    const outer = JSON.parse(raw) as Record<string, unknown>;
+    const p = (outer.product ?? outer) as Record<string, unknown>;
+    if (typeof p.title !== "string" || !p.title) return null;
+    const variants = Array.isArray(p.variants)
+      ? (p.variants as Record<string, unknown>[])
+      : [];
+    // The .js endpoint's price is the LOWEST variant price; mirror
+    // that choice here (and take the compare-at from that variant).
+    let first: Record<string, unknown> = variants[0] ?? {};
+    let firstPrice = Number(first.price);
+    for (const v of variants) {
+      const n = Number(v.price);
+      if (Number.isFinite(n) && n > 0 && (!Number.isFinite(firstPrice) || firstPrice <= 0 || n < firstPrice)) {
+        first = v;
+        firstPrice = n;
+      }
+    }
+    const toCents = (v: unknown): number => {
+      const n = typeof v === "number" ? v : Number(v);
+      return Number.isFinite(n) && n > 0 ? Math.round(n * 100) : 0;
+    };
+    const images = Array.isArray(p.images)
+      ? (p.images as unknown[]).map((im) =>
+          typeof im === "string"
+            ? im
+            : typeof (im as { src?: unknown })?.src === "string"
+              ? ((im as { src: string }).src as string)
+              : "",
+        )
+      : [];
+    return parseShopifyJson(
+      JSON.stringify({
+        title: p.title,
+        vendor: typeof p.vendor === "string" ? p.vendor : "",
+        price: toCents(first.price),
+        compare_at_price: toCents(first.compare_at_price),
+        options: Array.isArray(p.options) ? p.options : [],
+        images,
+        description:
+          typeof p.body_html === "string" ? p.body_html : "",
+      }),
+    );
+  } catch {
+    return null;
+  }
+}
+
+// Deterministic fallback draft from Shopify facts alone, used only if the
+// inference pass fails: every value still comes from the page itself.
+function basicDraft(facts: ShopifyFacts): FormDraft {
+  const bullets = facts.descriptionText
+    .split("\n")
+    .map((s) => s.trim())
+    .filter((s) => s.length > 10 && s.length <= 200);
+  return {
+    brand: facts.vendor,
+    productName: facts.title,
+    titleStyle: {},
+    tagline: bullets[0] ?? "",
+    price: facts.priceMajor,
+    compareAtPrice: facts.compareMajor,
+    currency: "USD",
+    colors: facts.colorValues.map((name) => ({
+      name,
+      hex: hexForColor(name, ""),
+      swatch: swatchTypeForColorName(name),
+    })),
+    sizes: [...facts.sizeValues],
+    colorLabel: facts.colorOptionName,
+    sizeLabel: facts.sizeOptionName,
+    addToCartText: "",
+    buyNowText: "",
+    ratingText: "",
+    priceBadge: "",
+    // The description's lines are description copy, not buy-box
+    // benefits (see splitDescriptionBenefits) — the fallback draft
+    // keeps them apart the same way.
+    benefits: [],
+    descriptionPoints: bullets.slice(1, 6),
+    bundleTiers: [],
+    guaranteeDays: 0,
+    shippingNote: "",
+    features: [],
+    useCases: [],
+    reviews: [],
+    stats: [],
+    expertName: "",
+    expertRole: "",
+    expertQuote: "",
+    expertSubheading: "",
+    ebookTitle: "",
+    ebookText: "",
+    ctaHeadline: "",
+    ctaSubtext: "",
+    faqs: [],
+    comparisonRows: [],
+    comparisonRival: "",
+    comparisonTitle: "",
+    marqueeItems: [],
+    introHeading: "",
+    introText: "",
+    headingHighlights: {},
+    headingRecords: {},
+    marqueeAfter: [],
+    marqueeBefore: [],
+    promoImage: "",
+    promoAlt: "",
+    testimonialsHeading: "",
+    testimonials: [],
+    upsellTitle: "",
+    upsellText: "",
+    upsellCta: "",
+    upsellImage: "",
+    upsellBadge: "",
+    urgencyText: "",
+    hasCountdown: false,
+    stickyBar: false,
+    paymentIcons: false,
+    hsaNote: "",
+    ugcHeading: "",
+    ugcImages: [],
+    reviewSummary: null,
+    fullReviews: [],
+    footerNewsletter: "",
+    footerColumns: [],
+    beforeImage: "",
+    afterImage: "",
+    expertImage: "",
+    ebookImage: "",
+    introImage: "",
+    images: facts.imageUrls.map((u) => ({
+      url: u,
+      alt: facts.title,
+      origin: "gallery" as const,
+      sourceUrl: "",
+      mirrored: false,
+      mirrorFailed: false,
+    })),
+    videos: facts.videos,
+    videoPlayers: [],
+    mediaGaps: [],
+    partial: false,
+    partialNote: "",
+    designTokens: {
+      background: "",
+      buttonColor: "",
+      accentColor: "",
+      fontFamily: "",
+      buttonRadius: 0,
+    },
+    sourceFlags: [],
+    unmappedNotes: [],
+    analysisDiff: { rounds: 0, score: 0, items: [] },
+    mediaProvenance: [],
+    stepStatuses: [],
+    trustItems: [],
+    sizeChartLabel: "",
+    sizeChartIcon: "",
+    sizeChartTitle: "",
+    sizeChartColumns: [],
+    sizeChartRows: [],
+    sizeChartImage: "",
+    sizeChartNotes: [],
+    bundleHeader: "",
+    bundleAccent: "",
+    bundleSelectedBg: "",
+    bundleBadgeBg: "",
+    bundleBadgeColor: "",
+    bundleBadgeStyle: "floating",
+    bundleRadius: 0,
+    bundleLayout: "stack",
+    bundleFallbackHtml: "",
+    bundlePreset: "",
+    bundlePriceLayout: "stacked",
+    bundleDetectionSource: "none",
+    bundleDetectionConfidence: 0,
+    bundleGateStatus: "pass",
+    bundleArchetype: "",
+    bundleRenderTier: 0,
+    bundleTokenSource: "",
+    bundleDiagReason: "",
+    bundleDiagWarnings: [],
+    bundleBlockSignature: "",
+    bundleAppSignature: "",
+    bundleHasInferredPrices: false,
+    ebookPoints: [],
+    statsHeading: "",
+    statsCta: "",
+    detectedSections: ["gallery", "product_details"],
+    layoutHints: computeLayoutHints(
+      "",
+      ["gallery", "product_details"],
+      {
+        images: facts.imageUrls.length,
+        features: 0,
+        useCases: 0,
+        reviews: 0,
+        stats: 0,
+      },
+      [],
+    ),
+  };
+}
+
+// A draft is "degraded" when the deep extraction clearly under-read the
+// page: almost no sections detected, or — when the page HTML was fetched
+// successfully — both reviews and FAQs came back empty. The same URL was
+// observed returning a full draft on one run and a degraded one
+// (detectedSections ["main"], empty reviews/FAQs/bundles, guaranteeDays
+// 0) on the next, so analyzeUrl retries the whole fetch + extraction
+// instead of silently saving whichever draft happened to come back.
+const MAX_ANALYZE_ATTEMPTS = 3;
+
+function isDegradedDraft(draft: FormDraft, hadHtml: boolean): boolean {
+  if (draft.detectedSections.length <= 1) return true;
+  if (hadHtml && draft.reviews.length === 0 && draft.faqs.length === 0)
+    return true;
+  return false;
+}
+
+// Rough richness score so that, when every attempt comes back degraded,
+// the least-degraded draft is the one that gets saved and flagged.
+function draftRichness(draft: FormDraft): number {
+  return (
+    draft.detectedSections.length * 4 +
+    draft.reviews.length +
+    draft.faqs.length +
+    draft.features.length +
+    draft.bundleTiers.length +
+    draft.benefits.length
+  );
+}
+
+// Stability merge (the consolidated round's item on consistent
+// results): when the retry loop ran more than one extraction attempt
+// of the SAME page, the attempts are merged FIELD BY FIELD instead
+// of keeping one whole draft and discarding the rest — a field one
+// attempt captured and another missed (the tagline, the expert's
+// name, a text-form guarantee line…) must not flicker in and out
+// between runs. Rules, applied in richness order (richest first):
+//   - strings: majority vote among the non-empty values; ties go to
+//     the richest attempt's value;
+//   - numbers: majority vote among the non-zero values, same ties;
+//   - booleans: true when any attempt found true;
+//   - arrays: the longest list wins (the most complete extraction
+//     of that list); ties go to the richest attempt;
+//   - records (heading highlights): merged per key, richest wins;
+//   - detectedSections: the richest attempt's order, unioned with
+//     any section another attempt found (inserted before footer).
+// Deterministic fields were already overwritten identically inside
+// every attempt, so the merge only arbitrates the inference pass's
+// variance. Pure + exported for the test suite.
+export function mergeDraftAttempts(drafts: FormDraft[]): FormDraft {
+  const ordered = [...drafts].sort(
+    (a, b) => draftRichness(b) - draftRichness(a),
+  );
+  const base = ordered[0];
+  if (!base) throw new Error("Không có bản nháp nào để hợp nhất.");
+  if (ordered.length === 1) return base;
+  const rows = ordered as unknown as Record<string, unknown>[];
+  const out: Record<string, unknown> = {
+    ...(base as unknown as Record<string, unknown>),
+  };
+  const majority = (values: string[]): string => {
+    const counts = new Map<string, number>();
+    for (const v of values) if (v) counts.set(v, (counts.get(v) ?? 0) + 1);
+    let best = "";
+    let bestCount = 0;
+    for (const v of values) {
+      const c = counts.get(v) ?? 0;
+      if (c > bestCount) {
+        best = v;
+        bestCount = c;
+      }
+    }
+    return best;
+  };
+  for (const key of Object.keys(out)) {
+    if (key === "partial" || key === "partialNote") continue;
+    if (key === "detectedSections") continue;
+    const values = rows.map((r) => r[key]);
+    const v0 = values[0];
+    if (typeof v0 === "string") {
+      out[key] = majority(values as string[]);
+    } else if (typeof v0 === "number") {
+      const nz = (values as number[]).filter((v) => v !== 0);
+      out[key] = nz.length > 0 ? Number(majority(nz.map(String))) || 0 : 0;
+    } else if (typeof v0 === "boolean") {
+      out[key] = values.some((v) => v === true);
+    } else if (Array.isArray(v0)) {
+      let bestArr: unknown[] = v0;
+      for (const v of values) {
+        if (Array.isArray(v) && v.length > bestArr.length) bestArr = v;
+      }
+      out[key] = bestArr;
+    } else if (v0 === null) {
+      out[key] = values.find((v) => v !== null && v !== undefined) ?? null;
+    } else if (v0 && typeof v0 === "object") {
+      const merged: Record<string, unknown> = {};
+      for (const v of [...values].reverse()) {
+        if (v && typeof v === "object" && !Array.isArray(v)) {
+          Object.assign(merged, v as Record<string, unknown>);
+        }
+      }
+      out[key] = merged;
+    }
+  }
+  const sections = [...base.detectedSections];
+  for (const d of ordered.slice(1)) {
+    for (const s of d.detectedSections) {
+      if (sections.includes(s)) continue;
+      const fi = sections.indexOf("footer");
+      if (fi >= 0) sections.splice(fi, 0, s);
+      else sections.push(s);
+    }
+  }
+  out.detectedSections = sections;
+  return out as unknown as FormDraft;
+}
+
+function partialNoteFor(draft: FormDraft, hadHtml: boolean): string {
+  const missing: string[] = [];
+  if (draft.detectedSections.length <= 1)
+    missing.push("chỉ nhận diện được 1 khối nội dung trên trang");
+  if (hadHtml && draft.reviews.length === 0 && draft.faqs.length === 0)
+    missing.push("chưa trích xuất được reviews và FAQ dù đã đọc được HTML của trang");
+  if ((draft.mediaGaps ?? []).length > 0)
+    missing.push(
+      `chưa gán được ảnh cho các section: ${(draft.mediaGaps ?? []).join(", ")} (trang nguồn có ảnh ở các section này — hãy tự gán ảnh trong trình sửa hoặc phân tích lại)`,
+    );
+  return `Đã thử phân tích ${MAX_ANALYZE_ATTEMPTS} lần nhưng kết quả vẫn chưa đầy đủ (${missing.join("; ")}). Nội dung trong form chỉ là bản trích xuất một phần — hãy bấm “Phân tích lại” để thử lại, hoặc tự bổ sung các mục còn thiếu.`;
+}
+
+// =====================================================================
+// THE 5-STEP ANALYSIS PIPELINE (spec: ~/workspace/phantichtrang/
+// AGENTS.md — invoked on every page analysis). The analysis is the
+// INPUT of everything downstream: a wrong draft here makes every
+// later step wrong, so extraction is followed by sanitize (Step 2),
+// fixed-schema assembly (Step 3), a comparison gate against the
+// source page (Step 4) and a targeted retry loop (Step 5).
+// =====================================================================
+
+// Step 3 — the standard module whitelist is the single source of
+// truth: extracted data must map onto one of these ids before it
+// may enter the form/editor. Anything that maps nowhere is skipped
+// and noted (see collectUnmappedNotes), never forced into another
+// module. Zones pin the hard Buy Box / Page Body split: the buy box
+// holds ONLY the product core (media gallery + name, price,
+// variants, bundles, buy buttons, rating); description bullets and
+// feature blocks are Page Body, always.
+export const MODULE_WHITELIST = MODULE_IDS;
+export const MODULE_ZONES: Record<string, "buybox" | "body" | "chrome"> = {
+  gallery: "buybox",
+  product_details: "buybox",
+  trust_marquee: "body",
+  promo_banner: "body",
+  testimonials: "body",
+  upsell: "buybox",
+  countdown: "body",
+  intro: "body",
+  difference: "body",
+  features: "body",
+  use_cases: "body",
+  ugc: "body",
+  reviews: "body",
+  stats: "body",
+  sale_banner: "body",
+  comparison: "body",
+  expert: "body",
+  ebook: "body",
+  guarantee: "body",
+  faq: "body",
+  cta: "body",
+  sticky_bar: "chrome",
+  footer: "chrome",
+};
+// Modules whose absence from the clone is a CRITICAL divergence
+// (Step 4): the buy box pair and the page's major content sections.
+// Anything else missing is a warning.
+const IMPORTANT_MODULES = new Set([
+  "gallery",
+  "product_details",
+  "intro",
+  "difference",
+  "ugc",
+  "comparison",
+  "expert",
+  "ebook",
+  "faq",
+]);
+// Modules a deterministic extractor can prove or disprove from the
+// markup: when the draft claims one the inventory cannot see (or
+// vice versa) the gate speaks up. Inference-only modules (features,
+// reviews, testimonials…) are not judged either way here.
+const DETERMINISTIC_MODULES = new Set([
+  "promo_banner",
+  "upsell",
+  "countdown",
+  "sticky_bar",
+  "ugc",
+  "comparison",
+  "stats",
+  "difference",
+]);
+
+// --- Step 1: design tokens from the source page's CSS --------------
+function tripletToHex(r: number, g: number, b: number): string {
+  const h = (n: number) =>
+    Math.max(0, Math.min(255, n)).toString(16).padStart(2, "0");
+  return `#${h(r)}${h(g)}${h(b)}`;
+}
+
+function mostFrequent(values: string[]): string {
+  const counts = new Map<string, number>();
+  for (const v of values) counts.set(v, (counts.get(v) ?? 0) + 1);
+  let best = "";
+  let bestCount = 0;
+  for (const v of values) {
+    const c = counts.get(v) ?? 0;
+    if (c > bestCount) {
+      best = v;
+      bestCount = c;
+    }
+  }
+  return best;
+}
+
+// The buy button's colour, read ONLY from declarations that can
+// actually govern it: global scopes (:root / body / html / a bare
+// scheme class) or a scope tied to the main product section.
+// A global most-frequent vote over every --color-button in the
+// document is wrong: themes like the sample's declare per-section
+// scheme overrides (.color-scheme-<template>__<section>.color-
+// custom) for OTHER sections (image-with-text, pricing table,
+// rich text, newsletter…), and those outvoted everything else —
+// the extractor reported a red #dd1d1d that belongs to those
+// sections while the buy box carries no such override (its button
+// follows the theme default + the page accent). When no global or
+// main-scoped declaration exists, the honest answer is "unknown"
+// (empty), never another section's colour.
+export function scopedButtonColors(html: string): string[] {
+  const out: string[] = [];
+  if (!html) return out;
+  const re = /--color-button:\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})/gi;
+  for (const m of html.matchAll(re)) {
+    const idx = m.index ?? 0;
+    // Enclosing rule's selector: text between the previous rule's
+    // closing brace (or the previous opening brace of an at-rule
+    // wrapper) and this declaration block's opening brace.
+    const openBrace = html.lastIndexOf("{", idx);
+    if (openBrace < 0) continue;
+    const selStart =
+      Math.max(
+        html.lastIndexOf("}", openBrace),
+        html.lastIndexOf("{", openBrace - 1),
+      ) + 1;
+    const selector = html.slice(selStart, openBrace).trim();
+    const scoped = /color-scheme-[^\s,{}]*__([A-Za-z0-9_]+)/i.exec(selector);
+    if (scoped) {
+      const sectionKey = (scoped[1] ?? "").toLowerCase();
+      // A scheme scoped to a non-main section governs THAT
+      // section's buttons only — never the buy button.
+      if (!sectionKey.startsWith("main")) continue;
+    }
+    out.push(
+      tripletToHex(Number(m[1] ?? 0), Number(m[2] ?? 0), Number(m[3] ?? 0)),
+    );
+  }
+  return out;
+}
+
+export function extractDesignTokens(html: string): DesignTokens {
+  const out: DesignTokens = {
+    background: "",
+    buttonColor: "",
+    accentColor: "",
+    fontFamily: "",
+    buttonRadius: 0,
+  };
+  if (!html) return out;
+  // Body font: the theme's own body-font variable (Dawn and most
+  // Shopify themes declare it), else the most common font-family.
+  const fontVar = html.match(/--font-body-family:\s*([^;]+)/i)?.[1] ?? "";
+  const fontName = fontVar
+    .split(",")[0]
+    ?.replace(/["']/g, "")
+    .trim() ?? "";
+  if (/^[A-Za-z0-9][A-Za-z0-9 .'-]*$/.test(fontName)) {
+    out.fontFamily = fontName.slice(0, 80);
+  }
+  // Accent: the heading-highlight colour these themes declare (the
+  // sample theme even ships the misspelled --hightlight-color), or
+  // an explicit accent variable — the most frequent value wins.
+  // Values declared ON a heading element itself (the
+  // title-with-highlight pattern: an h1/h2/h3 whose own style
+  // attribute carries the variable) outrank every other
+  // declaration: a live run once shipped a green play button +
+  // green heading highlights because a widget/app stylesheet
+  // declaring its own --highlight-color outvoted the page's real
+  // heading colour in the global count. The headings' own colour
+  // is the page's accent by definition — it is also the colour
+  // the clone's players and heading highlights render with.
+  const headingAccents: string[] = [];
+  for (const m of html.matchAll(
+    /<h[1-3]\b[^>]*?--(?:hightlight|highlight)-color:\s*(#[0-9a-f]{6})/gi,
+  )) {
+    if (m[1]) headingAccents.push(m[1].toLowerCase());
+  }
+  if (headingAccents.length > 0) {
+    out.accentColor = mostFrequent(headingAccents);
+  } else {
+    const accents: string[] = [];
+    for (const m of html.matchAll(
+      /--(?:hightlight|highlight)-color:\s*(#[0-9a-f]{6})/gi,
+    )) {
+      if (m[1]) accents.push(m[1].toLowerCase());
+    }
+    for (const m of html.matchAll(/--color-accent:\s*(#[0-9a-f]{6})/gi)) {
+      if (m[1]) accents.push(m[1].toLowerCase());
+    }
+    if (accents.length > 0) out.accentColor = mostFrequent(accents);
+  }
+  // Button colour: only declarations that can govern the BUY
+  // button count (see scopedButtonColors) — a document-wide vote
+  // reports other sections' scheme overrides instead. Page
+  // background: body rule first, else the most frequent
+  // --color-background triplet.
+  const triplets = (name: string): string[] => {
+    const vals: string[] = [];
+    const re = new RegExp(
+      `--${name}:\\s*(\\d{1,3})\\s*,\\s*(\\d{1,3})\\s*,\\s*(\\d{1,3})`,
+      "gi",
+    );
+    for (const m of html.matchAll(re)) {
+      vals.push(
+        tripletToHex(Number(m[1] ?? 0), Number(m[2] ?? 0), Number(m[3] ?? 0)),
+      );
+    }
+    return vals;
+  };
+  const buttons = scopedButtonColors(html);
+  if (buttons.length > 0) out.buttonColor = mostFrequent(buttons);
+  const bodyBg = html.match(
+    /body\s*\{[^}]*?background(?:-color)?:\s*(#[0-9a-f]{6})/i,
+  )?.[1];
+  if (bodyBg) out.background = bodyBg.toLowerCase();
+  else {
+    const bgs = triplets("color-background");
+    if (bgs.length > 0) out.background = mostFrequent(bgs);
+  }
+  const radius = html.match(/--buttons-radius:\s*(\d+(?:\.\d+)?)px/i)?.[1];
+  if (radius) {
+    out.buttonRadius = Math.max(0, Math.min(60, Math.round(Number(radius))));
+  }
+  return out;
+}
+
+// --- Step 2: sanitize + source-trace flags --------------------------
+const EMAIL_RE = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
+
+export function sanitizeDraftTraces(
+  draft: FormDraft,
+  pageUrl: string,
+): FormDraft {
+  let host = "";
+  try {
+    host = new URL(pageUrl).hostname.replace(/^www\./i, "");
+  } catch {
+    host = "";
+  }
+  const stripLinks = (text: string): string => {
+    if (!text) return text;
+    let t = text;
+    if (host) {
+      const esc = host.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      // Markdown links to the source domain keep their label only.
+      t = t.replace(
+        new RegExp(
+          `\\[([^\\]]+)\\]\\(\\s*(?:https?:)?//(?:[a-z0-9-]+\\.)*${esc}[^)\\s]*\\)`,
+          "gi",
+        ),
+        "$1",
+      );
+      // Anchors to the source domain keep their text only.
+      t = t.replace(
+        new RegExp(
+          `<a\\b[^>]*href=["'][^"']*(?:[a-z0-9-]+\\.)*${esc}[^"']*["'][^>]*>([\\s\\S]*?)</a>`,
+          "gi",
+        ),
+        "$1",
+      );
+      // Bare source-domain URLs are removed outright.
+      t = t.replace(
+        new RegExp(`(?:https?:)?//(?:[a-z0-9-]+\\.)*${esc}[^\\s)<]*`, "gi"),
+        "",
+      );
+      // Scheme-less source-domain paths ("stepprs.com/help") are
+      // links too — removed the same way. The lookbehind keeps an
+      // email's domain part (help@stepprs.com) intact: emails are
+      // flagged below, not treated as links.
+      t = t.replace(
+        new RegExp(
+          `(?<![\\w@])(?:[a-z0-9-]+\\.)*${esc}/[^\\s)<]*`,
+          "gi",
+        ),
+        "",
+      );
+      t = t.replace(/[ \t]{2,}/g, " ").replace(/\s+([.,;:!?])/g, "$1").trim();
+    }
+    return t;
+  };
+  draft.descriptionPoints = draft.descriptionPoints.map(stripLinks);
+  draft.faqs = draft.faqs.map((f) => ({
+    q: stripLinks(f.q),
+    a: stripLinks(f.a),
+  }));
+  draft.shippingNote = stripLinks(draft.shippingNote);
+  draft.introText = stripLinks(draft.introText);
+  draft.ctaSubtext = stripLinks(draft.ctaSubtext);
+  draft.ebookText = stripLinks(draft.ebookText);
+
+  // Flag (never rewrite) the source brand name and any email left
+  // inside the copy, field by field, so the user can fix them.
+  const flags: SourceFlag[] = [];
+  const seen = new Set<string>();
+  const push = (field: string, term: string, kind: SourceFlag["kind"]) => {
+    const key = `${field}|${kind}|${term.toLowerCase()}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    if (flags.length < 30) flags.push({ field, term: term.slice(0, 120), kind });
+  };
+  const brand = draft.brand.trim();
+  const scan = (field: string, text: string) => {
+    if (!text) return;
+    if (brand.length >= 3) {
+      const re = new RegExp(
+        brand.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+        "i",
+      );
+      const hit = text.match(re);
+      if (hit?.[0]) push(field, hit[0], "brand");
+    }
+    for (const m of text.matchAll(EMAIL_RE)) push(field, m[0], "email");
+  };
+  draft.descriptionPoints.forEach((p, i) => scan(`descriptionPoints[${i}]`, p));
+  draft.faqs.forEach((f, i) => {
+    scan(`faqs[${i}].q`, f.q);
+    scan(`faqs[${i}].a`, f.a);
+  });
+  scan("tagline", draft.tagline);
+  scan("introHeading", draft.introHeading);
+  scan("introText", draft.introText);
+  scan("ebookTitle", draft.ebookTitle);
+  scan("ebookText", draft.ebookText);
+  scan("ctaHeadline", draft.ctaHeadline);
+  scan("ctaSubtext", draft.ctaSubtext);
+  scan("expertQuote", draft.expertQuote);
+  scan("shippingNote", draft.shippingNote);
+  scan("testimonialsHeading", draft.testimonialsHeading);
+  draft.testimonials.forEach((t, i) => scan(`testimonials[${i}]`, t.text));
+  draft.reviews.forEach((r, i) => scan(`reviews[${i}]`, r.text));
+  draft.sourceFlags = flags;
+  return draft;
+}
+
+// --- Step 3: page blocks that map to NO whitelist module ------------
+const UNMAPPED_PATTERNS: { re: RegExp; label: string }[] = [
+  { re: /blog|journal|our stories|latest news/i, label: "blog/bài viết" },
+  { re: /instagram|follow us|social feed/i, label: "Instagram/social feed" },
+  { re: /as seen in|featured in|press mentions/i, label: "báo chí/đối tác" },
+  { re: /find a store|store locator|our stores|visit us in/i, label: "hệ thống cửa hàng" },
+  { re: /loyalty|rewards program|earn points/i, label: "khách hàng thân thiết" },
+];
+
+export function collectUnmappedNotes(html: string): string[] {
+  if (!html) return [];
+  const notes: string[] = [];
+  const seenLabels = new Set<string>();
+  for (const m of html.matchAll(/<h[23][^>]*>([\s\S]*?)<\/h[23]>/gi)) {
+    const text = htmlToText(m[1] ?? "").trim();
+    if (!text || text.length > 120) continue;
+    for (const p of UNMAPPED_PATTERNS) {
+      if (p.re.test(text) && !seenLabels.has(p.label)) {
+        seenLabels.add(p.label);
+        notes.push(
+          `Trang có mục “${text}” (${p.label}) — không thuộc danh sách module chuẩn nên đã bỏ qua, không ép vào module khác.`,
+        );
+      }
+    }
+    if (notes.length >= 5) break;
+  }
+  return notes.slice(0, 5);
+}
+
+// Notes recording which player/gallery CHROME the clone recreates
+// in pure CSS (user rule, 2026-11-27: anything easy to build in
+// CSS — chevrons, play buttons, progress segments, pagination
+// dots, overlay badges — is recreated natively in CSS so it sits
+// balanced, never copied as an image asset, and the clone's notes
+// say which elements were recreated). The notes ride on
+// draft.unmappedNotes, the note list the editor's source-check
+// panel shows; they are factual records of how THIS draft renders,
+// derived from the modules the draft actually carries.
+export function cssChromeNotes(draft: FormDraft): string[] {
+  const notes: string[] = [];
+  if ((draft.ugcImages ?? []).some((u) => u.video)) {
+    notes.push(
+      "Chrome trình phát UGC — nút play tròn + vòng nhẫn mảnh, chevron chuyển slide, đoạn tiến độ, chấm phân trang — dựng lại bằng CSS thuần theo số đo trang nguồn, không chép thành file ảnh.",
+    );
+  }
+  if (
+    (draft.images ?? []).some(
+      (im) => (im.origin ?? "gallery") === "gallery",
+    )
+  ) {
+    notes.push(
+      "Chấm phân trang của gallery dựng bằng CSS thuần: tròn 10×10px, chấm đang chọn = màu nhấn, còn lại xám nhạt; không mũi tên, không chip đếm số.",
+    );
+  }
+  return notes;
+}
+
+// --- Step 4: source inventory + comparison gate ----------------------
+// The inventory is what the SOURCE page provably contains, read by
+// the deterministic extractors only. Noise is excluded by
+// construction: popups, chat widgets, cookie banners and the
+// header/footer never map onto a whitelist module, so they never
+// enter the inventory (footer/sticky chrome are not inventoried).
+export interface SourceInventory {
+  sections: string[];
+  headings: Record<string, string>;
+  // Per-module heading typography records read from the source
+  // page's own CSS (heading-css.ts), keyed by module id — the
+  // gate's ground truth for heading fidelity. Optional: callers
+  // that build an inventory without the heading pass (older test
+  // literals) simply carry no heading evidence, and the gate then
+  // performs no heading-record checks.
+  headingRecords?: Record<string, HeadingRecord>;
+  // True when the caller fetched the page's external stylesheets
+  // for this inventory (the heading records' CSS evidence is
+  // complete); low-confidence records only block the gate when the
+  // CSS was actually supposed to be available.
+  headingCssAvailable?: boolean;
+  // Modules whose heading assignment is FIRM (verbatim/construct
+  // match — order-independent; see mapHeadingsDetailed). The gate
+  // demands a draft record only for these; positional (step-3)
+  // assignments are compared when both sides carry one but never
+  // demanded, because the assembly and the inventory legitimately
+  // see different module orders. Absent → every record is treated
+  // as firm (fail closed for hand-built inventories).
+  headingFirmModules?: string[];
+  mediaSections: Record<string, boolean>;
+  buyBox: {
+    hasName: boolean;
+    hasPrice: boolean;
+    hasColors: boolean;
+    hasSizes: boolean;
+    hasBundles: boolean;
+    // The size-chart popup trigger beside the size picker, proven
+    // by its own deterministic extractor — INDEPENDENT of what the
+    // draft claims, so a clone that dropped the element is caught
+    // (the blind spot behind the silent 96/100 of 2026-11-27: the
+    // gate only ever diffed the module whitelist + name/price, and
+    // a buy-box sub-element no extractor knew was invisible to it).
+    hasSizeChart: boolean;
+  };
+  descriptionBullets: string[];
+  // Source quote cards (testimonial / review cards) that carry an
+  // author avatar image, parsed from the source markup itself —
+  // the gate's evidence that a clone item rendered with the
+  // initial-letter placeholder is missing a photo the source has.
+  // Optional: inventories built without this pass carry no avatar
+  // evidence and the gate performs no avatar check.
+  quoteCards?: SourceQuoteCard[];
+}
+
+/** Write a detection-pipeline result onto a draft (the analyzeUrl
+ *  wiring for client/src/modules/bundle/detect.ts). The detection
+ *  provenance + gate verdict + diagnostics ALWAYS persist — a Tier 3
+ *  outcome (blocked fetch, JS-only app mount, stateful widget) is a
+ *  recorded flag on the draft, never a silent "no bundle". The
+ *  render fields (tiers, header, tokens, Tier 2 fallback) are only
+ *  overwritten when the pipeline actually read them: Tier 1/2
+ *  models replace the tier list + widget chrome; a Tier 3 model
+ *  leaves whatever the inference pass found untouched. A null model
+ *  is the pipeline's true no-bundle verdict and resets the fields
+ *  to their no-detection defaults. */
+export function applyBundleModelToDraft(
+  draft: FormDraft,
+  model: BundleModel | null,
+): FormDraft {
+  if (!model) {
+    draft.bundleDetectionSource = "none";
+    draft.bundleDetectionConfidence = 0;
+    draft.bundleGateStatus = "pass";
+    draft.bundleArchetype = "";
+    draft.bundleRenderTier = 0;
+    draft.bundleTokenSource = "";
+    draft.bundleDiagReason = "";
+    draft.bundleDiagWarnings = [];
+    draft.bundleBlockSignature = "";
+    draft.bundleAppSignature = "";
+    draft.bundleHasInferredPrices = false;
+    return draft;
+  }
+  draft.bundleDetectionSource = model.detection_source;
+  draft.bundleDetectionConfidence = model.detection_confidence;
+  draft.bundleGateStatus = model.gate_status;
+  draft.bundleArchetype = model.archetype;
+  draft.bundleRenderTier = model.renderTier;
+  draft.bundleTokenSource = model.diagnostics.tokenSource;
+  draft.bundleDiagReason = model.diagnostics.reason;
+  draft.bundleDiagWarnings = [...model.diagnostics.warnings].slice(0, 12);
+  draft.bundleBlockSignature = model.diagnostics.blockSignature;
+  draft.bundleAppSignature = model.diagnostics.appSignature;
+  draft.bundleHasInferredPrices = model.tiers.some(
+    (t) => t.inferredPrice === true && t.priceConfirmed !== true,
+  );
+  if (model.tiers.length > 0) {
+    draft.bundleTiers = model.tiers.slice(0, 5).map((t) => ({
+      qty: Math.max(1, Math.min(99, t.qty || 1)),
+      label: t.title,
+      discountPct: Math.max(0, Math.min(100, t.discountPct || 0)),
+      subtitle: t.subtitle,
+      discountBadge: t.discountBadge,
+      highlightBadge: t.highlightBadge,
+      price: t.price,
+      compareAtPrice: t.compareAtPrice,
+      unitSuffix: t.unitSuffix,
+      giftBar: t.giftBar,
+      nestedVariants: t.nestedVariants,
+      selected: t.selected,
+      inferredPrice: t.inferredPrice === true,
+      priceConfirmed: t.priceConfirmed === true,
+    }));
+    draft.bundleFallbackHtml = "";
+  } else if (model.renderTier === 2 && model.fallbackHtml) {
+    // A widget whose tiers only exist in a Tier 2 fragment renders
+    // the fragment, never a half-read card list.
+    draft.bundleTiers = [];
+    draft.bundleFallbackHtml = model.fallbackHtml;
+  } else {
+    // Tier 3 diagnostic: provenance + flags only (recorded above).
+    return draft;
+  }
+  draft.bundleHeader = model.header;
+  draft.bundleAccent = model.tokens.accent;
+  draft.bundleSelectedBg = model.tokens.selectedBg;
+  draft.bundleBadgeBg =
+    model.tokens.badgeBg === "#1c1c1e" ? "" : model.tokens.badgeBg;
+  draft.bundleBadgeColor =
+    model.tokens.badgeColor === "#ffffff" ? "" : model.tokens.badgeColor;
+  draft.bundleBadgeStyle = model.tokens.badgeStyle;
+  draft.bundleRadius = model.tokens.radiusPx;
+  draft.bundleLayout = model.layout;
+  draft.bundlePreset = model.preset;
+  draft.bundlePriceLayout = model.tokens.priceLayout;
+  return draft;
+}
+
+export function buildSourceInventory(
+  html: string,
+  baseUrl: string,
+  descriptionText = "",
+  stylesheets?: HeadingStylesheetInput[],
+): SourceInventory {
+  const inv: SourceInventory = {
+    sections: [],
+    headings: {},
+    mediaSections: {},
+    buyBox: {
+      hasName: false,
+      hasPrice: false,
+      hasColors: false,
+      hasSizes: false,
+      hasBundles: false,
+      hasSizeChart: false,
+    },
+    descriptionBullets:
+      descriptionText.trim().length > 0
+        ? extractDescriptionPoints(descriptionText)
+        : [],
+  };
+  if (!html) return inv;
+  const has = (id: string) => {
+    if (!inv.sections.includes(id)) inv.sections.push(id);
+  };
+  // Buy box evidence: a product form / cart-add endpoint on the page.
+  if (/cart\/add|product-form|shopify-product-form|name="add"/i.test(html)) {
+    has("gallery");
+    has("product_details");
+    inv.buyBox.hasPrice = true;
+    inv.mediaSections.gallery = true;
+  }
+  const h1 = html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i)?.[1] ?? "";
+  if (htmlToText(h1).trim().length > 0) inv.buyBox.hasName = true;
+  if (/quantity[-_ ]?break|bundle/i.test(html.slice(0, mainSectionEnd(html) || html.length))) {
+    inv.buyBox.hasBundles = true;
+  }
+  // Size chart: inventoried by its own extractor, not by the
+  // module whitelist — it is a buy-box ELEMENT, not a module, and
+  // whitelisting is exactly how it stayed invisible until now.
+  if (extractSizeChart(html, baseUrl)) inv.buyBox.hasSizeChart = true;
+  // Quote-card avatars: inventoried from the source cards
+  // themselves (only cards WITH an author photo are evidence), so
+  // a clone item that lost its avatar is caught even though the
+  // module-level media inventory above cannot see per-item media.
+  inv.quoteCards = extractSourceQuoteCards(html, baseUrl).filter(
+    (c) => c.avatar,
+  );
+  if (extractMarqueeItems(html).length > 0) has("trust_marquee");
+  if (extractPromoBanner(html, baseUrl)) {
+    has("promo_banner");
+    inv.mediaSections.promo_banner = true;
+  }
+  if (extractUpsell(html, baseUrl)) has("upsell");
+  const urgency = extractUrgency(html);
+  if (urgency.text || urgency.hasCountdown) has("countdown");
+  if (extractStickyBar(html)) has("sticky_bar");
+  const ugc = extractUgc(html, baseUrl);
+  if (ugc) {
+    has("ugc");
+    inv.headings.ugc = ugc.heading;
+    inv.mediaSections.ugc = ugc.images.length > 0;
+  }
+  const cmp = extractComparisonTable(html);
+  if (cmp) {
+    has("comparison");
+    if (cmp.title) inv.headings.comparison = cmp.title;
+  }
+  if (extractStats(html).length >= 2) {
+    has("stats");
+    const meta = extractStatsMeta(html);
+    if (meta.heading) inv.headings.stats = meta.heading;
+  }
+  if (extractBeforeAfterPair(html, baseUrl)) {
+    has("difference");
+    inv.mediaSections.difference = true;
+  }
+  // FAQ evidence: at least two question headings on the page.
+  const questions = new Set<string>();
+  for (const m of html.matchAll(/<h[34][^>]*>([\s\S]*?)<\/h[34]>/gi)) {
+    const t = htmlToText(m[1] ?? "").trim();
+    if (t.endsWith("?") && t.length >= 8) questions.add(t.toLowerCase());
+  }
+  if (questions.size >= 2) has("faq");
+  // Section media + headings by position for expert / eBook / intro.
+  const expertMedia = extractSectionMedia(html, baseUrl, /expert|recommend/i);
+  if (expertMedia.headingFound) {
+    has("expert");
+    inv.mediaSections.expert = Boolean(expertMedia.image || expertMedia.poster);
+  }
+  const ebookMedia = extractSectionMedia(html, baseUrl, /e-?book/i);
+  if (ebookMedia.headingFound) {
+    has("ebook");
+    inv.mediaSections.ebook = Boolean(ebookMedia.image || ebookMedia.poster);
+  }
+  const headings = extractPageHeadings(html);
+  const claimed = /loving their|future is|special|expert|recommend|e-?book|help your|frequently|faq|shipping|guarantee/i;
+  const introH = headings.find(
+    (h) => h.offset > mainSectionEnd(html) && !claimed.test(h.text),
+  );
+  if (introH) {
+    has("intro");
+    inv.headings.intro = introH.text;
+    inv.mediaSections.intro =
+      extractVideoPlayers(html, baseUrl).length > 0 ||
+      Boolean(extractSectionMedia(html, baseUrl, /pain-free|introduc|meet\s/i).image);
+  }
+  if (extractVideoPlayers(html, baseUrl).length > 0 && !inv.sections.includes("intro")) {
+    // A page with product videos but no provable intro section
+    // still has main media the clone must not lose.
+    inv.mediaSections.intro = true;
+  }
+  // Heading typography inventory (2026-11-27): the same module
+  // mapping the assembly runs, resolved against the page's own CSS
+  // — the gate compares the draft's records against THESE, so a
+  // heading whose size/colour/spans drifted (or was never recorded)
+  // can no longer pass silently the way the SIZE CHART element once
+  // did. Built from the inventory's own section set + heading texts.
+  try {
+    const pageHeadings = extractPageHeadings(html);
+    const detailed = mapHeadingsDetailed(pageHeadings, {
+      contentStart: mainSectionEnd(html),
+      detected: inv.sections,
+      knownTexts: {
+        ugc: inv.headings.ugc ?? "",
+        stats: inv.headings.stats ?? "",
+        comparison: inv.headings.comparison ?? "",
+        cta: "",
+        testimonials: "",
+      },
+      faqTexts: [...questions],
+    });
+    inv.headingRecords = headingRecordsForModules(html, detailed.map, {
+      stylesheets,
+      baseUrl,
+    });
+    inv.headingFirmModules = [...detailed.firm];
+    inv.headingCssAvailable = stylesheets !== undefined;
+  } catch {
+    inv.headingRecords = {};
+    inv.headingCssAvailable = stylesheets !== undefined;
+  }
+  return inv;
+}
+
+const normCmp = (s: string) =>
+  s.toLowerCase().replace(/[^a-z0-9à-ỹ]+/gi, " ").replace(/\s+/g, " ").trim();
+
+// Render-level resolution for use-case slides, mirroring the
+// renderers' own matcher (useCaseImage in client/src/clone-shared):
+// a label resolves when some image's file name — read from its
+// SOURCE url first, because mirrored urls are opaque blob paths —
+// contains at least one label word (best score wins there;
+// existence is all the gate needs). PAGE images are the primary
+// pool (they are the section graphics by classification), but the
+// match falls back to the WHOLE media pool: the gallery/page split
+// is an extraction-path artefact (the HTML fallback path once
+// classified every use-case photo as "gallery"), and a slide whose
+// photo demonstrably exists in the pool must never be reported
+// missing — or rendered empty — over a classification detail.
+// Page-pool winners still beat pool-wide ones, so a real page
+// photo is never displaced by a same-score gallery file.
+// Returns the labels that resolve to NOTHING: those slides render
+// as empty frames, a critical display defect the data-only checks
+// cannot see (a mirrored Stepprs clone once shipped exactly that
+// while every data check passed).
+const useCaseFileNameOf = (url: string) =>
+  (url.split("/").pop() ?? "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ");
+
+function bestUseCaseMatch(
+  pool: FormDraft["images"],
+  words: string[],
+): { score: number; im: FormDraft["images"][number] | null } {
+  // Same singular-tolerant matching as the renderers.
+  const wordHit = (name: string, w: string) =>
+    name.includes(w) || (w.endsWith("s") && name.includes(w.slice(0, -1)));
+  let best = 0;
+  let bestIm: FormDraft["images"][number] | null = null;
+  for (const im of pool) {
+    const names = [im.sourceUrl, im.url]
+      .filter((x): x is string => !!x && x.trim().length > 0)
+      .map(useCaseFileNameOf);
+    const score = Math.max(
+      0,
+      ...names.map((name) => words.filter((w) => wordHit(name, w)).length),
+    );
+    if (score > best) {
+      best = score;
+      bestIm = im;
+    }
+  }
+  return { score: best, im: bestIm };
+}
+
+function resolveUseCaseImage(
+  draft: FormDraft,
+  words: string[],
+): FormDraft["images"][number] | null {
+  if (words.length === 0) return null;
+  const pageImgs = draft.images.filter((im) => im.origin === "page");
+  const primary = bestUseCaseMatch(pageImgs, words);
+  if (primary.score > 0) return primary.im;
+  return bestUseCaseMatch(draft.images, words).im;
+}
+
+export function draftUseCasesMissingImages(draft: FormDraft): string[] {
+  const missing: string[] = [];
+  for (const raw of draft.useCases) {
+    const label = raw.trim();
+    if (!label) continue;
+    const words = label
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((w) => w.length >= 3);
+    if (words.length === 0) continue;
+    if (!resolveUseCaseImage(draft, words)) missing.push(label);
+  }
+  return missing;
+}
+
+// The images at least one use-case label actually resolves to
+// (best score wins, the renderers' own rule): these render as
+// use-case slides, so they are frame media — unlike the rest of
+// the page-image library, which only offers assignment candidates
+// and may legitimately stay unmirrored when the mirror cap cuts.
+export function draftUseCaseImageKeys(draft: FormDraft): Set<string> {
+  const used = new Set<string>();
+  for (const raw of draft.useCases) {
+    const words = raw
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((w) => w.length >= 3);
+    if (words.length === 0) continue;
+    const im = resolveUseCaseImage(draft, words);
+    if (im) {
+      const key = mediaFileKey(im.sourceUrl || im.url);
+      if (key) used.add(key);
+    }
+  }
+  return used;
+}
+
+// FAQ order is SOURCE order, deterministically. The Q&As themselves
+// come from the inference pass, whose return order varies between
+// runs over the identical page (two saved Stepprs analyses carried
+// the same 7 questions with the first accordion item rotated to
+// the end). Re-sort by each question's position in the source
+// HTML: the haystack is the page's text content (tags stripped,
+// entities decoded, case/space-normalized like normCmp), and each
+// question is located by its full normalized text, falling back to
+// its leading words when the page wraps or truncates it.
+// Questions that cannot be located keep their relative order at
+// the end — the sort is stable and total, so the same page + the
+// same question set always yields the same order.
+export function orderFaqsBySourcePosition<T extends { q: string }>(
+  faqs: readonly T[],
+  html: string,
+): T[] {
+  if (faqs.length < 2 || !html) return [...faqs];
+  const haystack = normCmp(
+    html
+      .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+      .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/&amp;/gi, "&")
+      .replace(/&quot;/gi, '"')
+      .replace(/&#0?39;|&rsquo;|&apos;/gi, "'")
+      .replace(/&nbsp;/gi, " "),
+  );
+  if (!haystack) return [...faqs];
+  const positionOf = (q: string): number => {
+    const full = normCmp(q);
+    if (!full) return -1;
+    const direct = haystack.indexOf(full);
+    if (direct >= 0) return direct;
+    const words = full.split(" ").filter(Boolean);
+    for (const take of [8, 5, 3]) {
+      if (words.length <= take) continue;
+      const idx = haystack.indexOf(words.slice(0, take).join(" "));
+      if (idx >= 0) return idx;
+    }
+    return -1;
+  };
+  return faqs
+    .map((f, i) => ({ f, i, pos: positionOf(f.q) }))
+    .sort((a, b) => {
+      const pa = a.pos < 0 ? Number.POSITIVE_INFINITY : a.pos;
+      const pb = b.pos < 0 ? Number.POSITIVE_INFINITY : b.pos;
+      return pa - pb || a.i - b.i;
+    })
+    .map((x) => x.f);
+}
+
+export function compareDraftWithSource(
+  draft: FormDraft,
+  inv: SourceInventory,
+  deadUrls: readonly string[] = [],
+): AnalysisDiff {
+  const items: AnalysisDiffItem[] = [];
+  const push = (
+    level: "critical" | "warning",
+    code: string,
+    message: string,
+    module = "",
+  ) => {
+    items.push({ level, code, module, message: message.slice(0, 300) });
+  };
+  const detected = new Set<string>(draft.detectedSections as string[]);
+  // Buy Box integrity (Step 3's hard split + Step 4's criticals).
+  if (inv.sections.includes("product_details")) {
+    if (!detected.has("gallery") || !detected.has("product_details")) {
+      push(
+        "critical",
+        "buybox_missing",
+        "Trang nguồn có khung mua nhưng bản clone thiếu Gallery hoặc Product Details.",
+        "product_details",
+      );
+    }
+    if (inv.buyBox.hasName && !draft.productName.trim()) {
+      push("critical", "buybox_field", "Thiếu tên sản phẩm trong Buy Box.", "product_details");
+    }
+    if (inv.buyBox.hasPrice && !draft.price.trim()) {
+      push("critical", "buybox_field", "Thiếu giá sản phẩm trong Buy Box.", "product_details");
+    }
+    // Buy-box ELEMENTS beyond the core fields: the source page's
+    // size-chart popup (trigger + sizing table) sits in this column,
+    // and a clone missing it is an incomplete buy box — critical,
+    // named, and fed to the retry loop + partial flag like every
+    // other buy-box hole. (Added 2026-11-27 after a production
+    // analysis dropped the element and the gate still scored
+    // 96/100: the gate cannot report what its inventory never
+    // counted, so the inventory now counts buy-box elements
+    // independently of the extraction result.)
+    if (inv.buyBox.hasSizeChart && !draftHasSizeChart(draft)) {
+      push(
+        "critical",
+        "buybox_element_missing",
+        "Trang nguồn có phần tử SIZE CHART trong khung mua (nút mở bảng size cạnh dãy chọn size, kèm bảng quy đổi size) nhưng bản clone thiếu hẳn phần tử này.",
+        "product_details",
+      );
+    }
+  }
+  // Bundle detection verdict (pipeline wiring): uncertainty the
+  // detector recorded on the draft surfaces HERE as a named gate
+  // item — a blocked fetch or a JS-only widget is flagged for
+  // review, never silently scored as "no bundle". The verdict rides
+  // on the draft itself, so this check does not depend on the
+  // inventory. A "pass" verdict (the locked Stepprs regression)
+  // adds no item.
+  if (draft.bundleGateStatus === "flag_requires_review") {
+    push(
+      "warning",
+      "bundle_requires_review",
+      `Widget bundle chưa clone tự động được — cần kiểm tra lại (phát hiện: ${draft.bundleDetectionSource || "none"}${draft.bundleDiagReason ? `, lý do: ${draft.bundleDiagReason}` : ""}${draft.bundleBlockSignature ? `, ${draft.bundleBlockSignature}` : ""}). Mở khối Bundle trong trình sửa để dán HTML đã render (Paste Rendered HTML) hoặc điền gói thủ công.`,
+      "product_details",
+    );
+  } else if (draft.bundleGateStatus === "flag_ambiguous") {
+    push(
+      "warning",
+      "bundle_ambiguous",
+      `Widget bundle được phát hiện nhưng chưa chắc chắn (phát hiện: ${draft.bundleDetectionSource || "none"}, độ tin cậy ${draft.bundleDetectionConfidence}/100${draft.bundleDiagReason ? `, lý do: ${draft.bundleDiagReason}` : ""}) — kiểm tra lại khối Bundle trong trình sửa.`,
+      "product_details",
+    );
+  } else if (draft.bundleGateStatus === "flag_uncertain") {
+    push(
+      "warning",
+      "bundle_uncertain",
+      `Bundle đã clone nhưng còn điểm chưa chắc chắn${draft.bundleHasInferredPrices ? ": giá gói được SUY LUẬN theo công thức (Estimated — verify), cần xác nhận trước khi xuất" : ""}${draft.bundleTokenSource === "uncertain_tokens" ? "; màu nhấn lấy từ nguồn dự phòng, chưa đọc được CSS gốc" : ""}.`,
+      "product_details",
+    );
+  }
+  // Description bullets must NEVER sit in the buy box (Step 3).
+  const descNorm = new Set(
+    [...draft.descriptionPoints, ...inv.descriptionBullets].map(normCmp),
+  );
+  const leaked = draft.benefits.filter((b) => {
+    const n = normCmp(b);
+    return n.length > 0 && [...descNorm].some((d) => d && (d.includes(n) || n.includes(d)));
+  });
+  if (leaked.length > 0) {
+    push(
+      "critical",
+      "buybox_description_leak",
+      `${leaked.length} bullet mô tả dài đang nằm trong Buy Box — Buy Box chỉ chứa các bullet lợi ích ngắn của nó.`,
+      "product_details",
+    );
+  }
+  if (draft.detectedSections.length <= 1) {
+    push(
+      "critical",
+      "degraded",
+      "Bản phân tích nhận diện được quá ít module — trang gần như chưa được đọc.",
+    );
+  }
+  // Module inventory: missing + phantom + order.
+  for (const s of inv.sections) {
+    if (detected.has(s)) continue;
+    if (IMPORTANT_MODULES.has(s)) {
+      push("critical", "missing_module", `Thiếu module quan trọng: ${s}.`, s);
+    } else {
+      push("warning", "missing_module", `Thiếu module phụ: ${s}.`, s);
+    }
+  }
+  for (const s of detected) {
+    if (DETERMINISTIC_MODULES.has(s) && !inv.sections.includes(s)) {
+      push(
+        "warning",
+        "phantom_module",
+        `Bản clone có module ${s} nhưng không thấy bằng chứng trên trang nguồn.`,
+        s,
+      );
+    }
+  }
+  const commonInv = inv.sections.filter((s) => detected.has(s));
+  const commonDraft = (draft.detectedSections as string[]).filter((s) =>
+    inv.sections.includes(s),
+  );
+  if (commonInv.join("|") !== commonDraft.join("|")) {
+    push(
+      "warning",
+      "order_diff",
+      "Thứ tự module trên bản clone lệch nhẹ so với trang nguồn.",
+    );
+  }
+  // Main media per section.
+  const draftMedia: Record<string, boolean> = {
+    gallery: draft.images.some((im) => (im.origin ?? "gallery") === "gallery"),
+    expert: draft.expertImage.trim().length > 0,
+    ebook: draft.ebookImage.trim().length > 0,
+    intro:
+      draft.introImage.trim().length > 0 ||
+      draft.videos.length > 0 ||
+      draft.videoPlayers.length > 0,
+    ugc: draft.ugcImages.length > 0,
+    difference:
+      draft.beforeImage.trim().length > 0 || draft.afterImage.trim().length > 0,
+    promo_banner: draft.promoImage.trim().length > 0,
+  };
+  for (const [mod, hasMedia] of Object.entries(inv.mediaSections)) {
+    if (!hasMedia) continue;
+    if (draftMedia[mod]) continue;
+    const important = ["gallery", "expert", "ebook", "intro", "ugc"].includes(mod);
+    push(
+      important ? "critical" : "warning",
+      "missing_main_media",
+      `Section ${mod} trên trang nguồn có media nhưng bản clone chưa có media thật ở section này.`,
+      mod,
+    );
+  }
+  // Render-level media checks (2026-11-26): the checks above are
+  // data-level — they pass while a rendered slide is still an
+  // empty frame. A use-case slide resolves its photo by file-name
+  // matching at render time; a label that resolves to nothing IS
+  // an empty slide on the page, so it is a critical here. Gallery
+  // slides render straight from the gallery list: an entry with
+  // no URL renders a broken slide.
+  for (const label of draftUseCasesMissingImages(draft).slice(0, 8)) {
+    push(
+      "critical",
+      "usecase_image_missing",
+      `Slide use-case “${label}” không khớp được ảnh nào — khi render sẽ thành khung trống.`,
+      "use_cases",
+    );
+  }
+  const galleryUrlLess = draft.images.filter(
+    (im) => (im.origin ?? "gallery") === "gallery" && !im.url.trim(),
+  );
+  if (galleryUrlLess.length > 0) {
+    push(
+      "critical",
+      "gallery_image_missing",
+      `${galleryUrlLess.length} ảnh gallery không có URL — slide gallery sẽ render trống.`,
+      "gallery",
+    );
+  }
+  // Testimonial / review avatars (2026-11-27): a source quote card
+  // carrying a real author photo whose clone item renders the
+  // initial-letter placeholder is a missing-media defect of the
+  // same class as an empty gallery slide. The inventory carries
+  // the source cards themselves, so an extraction that dropped
+  // the avatars can no longer pass silently the way per-section
+  // media once did.
+  const quoteCards = inv.quoteCards ?? [];
+  if (quoteCards.length > 0) {
+    const missingT = draft.testimonials.filter(
+      (t) => !t.avatar.trim() && quoteCards.some((c) => quoteCardMatches(c, t)),
+    );
+    if (missingT.length > 0) {
+      push(
+        "critical",
+        "testimonial_avatar_missing",
+        `${missingT.length} trích dẫn testimonial (${missingT.map((t) => t.name || "?").join(", ")}) có ảnh đại diện tác giả trên trang nguồn nhưng bản clone chưa có — thẻ sẽ chỉ hiện vòng tròn chữ cái đầu thay cho ảnh thật.`,
+        "testimonials",
+      );
+    }
+    const missingR = draft.reviews.filter(
+      (r) => !r.avatar.trim() && quoteCards.some((c) => quoteCardMatches(c, r)),
+    );
+    if (missingR.length > 0) {
+      push(
+        "critical",
+        "review_avatar_missing",
+        `${missingR.length} thẻ review (${missingR.map((r) => r.name || r.role || "?").join(", ")}) có ảnh tác giả trên trang nguồn nhưng bản clone chưa có ảnh đó.`,
+        "reviews",
+      );
+    }
+  }
+  // Dead media links (a mirror failure whose original link is also
+  // unreachable lands here — Step 1 + Step 4).
+  for (const u of deadUrls.slice(0, 10)) {
+    push(
+      "critical",
+      "dead_media",
+      `Link media đã chết, không truy cập được: ${u.slice(0, 140)}`,
+    );
+  }
+  // Heading fidelity for the sections both sides name.
+  const draftHeadings: Record<string, string> = {
+    intro: draft.introHeading,
+    ugc: draft.ugcHeading,
+    comparison: draft.comparisonTitle,
+    stats: draft.statsHeading,
+  };
+  for (const [mod, src] of Object.entries(inv.headings)) {
+    const mine = draftHeadings[mod];
+    if (src && mine && normCmp(src) !== normCmp(mine)) {
+      push(
+        "warning",
+        "heading_mismatch",
+        `Heading của module ${mod} chưa khớp trang nguồn (“${src.slice(0, 80)}”).`,
+        mod,
+      );
+    }
+  }
+  // Heading typography records (2026-11-27 fix — the gate blind
+  // spot behind "tiêu đề lung tung, chỗ to chỗ bé, màu không như
+  // mẫu": the gate inventoried module presence and heading TEXT
+  // for four modules, but never heading typography, so wrong
+  // sizes/colours and lost highlight spans scored as a pass). The
+  // inventory now carries each source heading's resolved record;
+  // the draft must carry a matching one for every detected module.
+  // A property is only diffed when BOTH sides actually resolved it
+  // from the page's CSS (a UA/default value is not evidence), and
+  // low-confidence records block the pass only when the caller
+  // fetched the stylesheets (headingCssAvailable) — the same
+  // fail-closed standard as the buy-box element inventory.
+  const invRecs = inv.headingRecords ?? {};
+  const draftRecs = (draft.headingRecords ?? {}) as Record<
+    string,
+    HeadingRecord
+  >;
+  const comparable = (v: { source: string }): boolean =>
+    v.source !== "html_root_default" && v.source !== "unresolved";
+  const pushedHeading = new Set<string>();
+  const pushHeading = (code: string, message: string, mod: string) => {
+    const key = `${mod}|${code}`;
+    if (pushedHeading.has(key)) return;
+    pushedHeading.add(key);
+    push("critical", code, message, mod);
+  };
+  for (const [mod, src] of Object.entries(invRecs)) {
+    if (!detected.has(mod)) continue;
+    const mine = draftRecs[mod];
+    // EVERY heading check for a module — missing-record and all
+    // comparisons — applies only to FIRM heading assignments
+    // (verbatim/construct matches both mapping runs always agree
+    // on). A positional (step-3) assignment depends on the module
+    // order each side saw (assembly order vs document order), so
+    // the two sides can legitimately pair DIFFERENT headings with
+    // the same module — comparing those pairs manufactures phantom
+    // criticals. Proven live (sandbox analysis id 59, 2026-11-27):
+    // intro paired "Walk Pain-Free" (assembly) against "Customer
+    // Reviews" (inventory) → 3 false criticals, score 51, and the
+    // retry loop could never converge. Soft pairs still render
+    // from the draft's own records; they are just not gateable
+    // evidence.
+    const firm =
+      inv.headingFirmModules === undefined ||
+      inv.headingFirmModules.includes(mod);
+    if (!mine) {
+      if (firm) {
+        pushHeading(
+          "heading_records_missing",
+          `Module ${mod}: trang nguồn có heading “${src.text.slice(0, 60)}” nhưng bản clone không có bản ghi typography cho heading này (phân tích cũ hoặc khâu trích xuất bỏ qua) — phân tích lại để cổng kiểm tra được cỡ chữ/màu/đoạn highlight.`,
+          mod,
+        );
+      }
+      continue;
+    }
+    if (!firm) continue;
+    if (normCmp(src.text) !== normCmp(mine.text)) {
+      pushHeading(
+        "heading_text_mismatch",
+        `Heading của module ${mod} lệch trang nguồn: clone “${mine.text.slice(0, 60)}” ≠ nguồn “${src.text.slice(0, 60)}”.`,
+        mod,
+      );
+    }
+    if (
+      (inv.headingCssAvailable && (src.needsReview || mine.needsReview)) ||
+      mine.spans.some((s) => s.accentFallback)
+    ) {
+      pushHeading(
+        "heading_needs_review",
+        `Heading của module ${mod} (“${src.text.slice(0, 60)}”) có giá trị typography chưa resolve chắc chắn từ CSS trang nguồn (biến CSS không đọc được, stylesheet bị chặn, hoặc đoạn highlight phải dùng màu accent dự phòng) — cần kiểm tra lại, cổng không cho qua im lặng.`,
+        mod,
+      );
+    }
+    if (src.spans.length !== mine.spans.length) {
+      pushHeading(
+        "heading_span_count",
+        `Heading của module ${mod}: trang nguồn có ${src.spans.length} đoạn highlight, bản clone có ${mine.spans.length} — số đoạn phải khớp chính xác (thiếu hoặc thừa đoạn đều là lệch).`,
+        mod,
+      );
+    } else {
+      for (let i = 0; i < src.spans.length; i++) {
+        const sSpan = src.spans[i];
+        const mSpan = mine.spans[i];
+        if (!sSpan || !mSpan) continue;
+        if (normCmp(sSpan.text) !== normCmp(mSpan.text)) {
+          pushHeading(
+            "heading_span_text_mismatch",
+            `Đoạn highlight ${i + 1} của heading module ${mod} lệch: clone “${mSpan.text.slice(0, 40)}” ≠ nguồn “${sSpan.text.slice(0, 40)}”.`,
+            mod,
+          );
+        }
+        const colorDiff =
+          sSpan.color && mSpan.color
+            ? rgbChannelDiff(sSpan.color, mSpan.color)
+            : 0;
+        const collapsedToBase =
+          mSpan.color &&
+          mine.color.value &&
+          rgbChannelDiff(mSpan.color, mine.color.value) <= 12 &&
+          sSpan.color &&
+          src.color.value &&
+          rgbChannelDiff(sSpan.color, src.color.value) > 12;
+        if (colorDiff > 12 || collapsedToBase) {
+          pushHeading(
+            "heading_highlight_color_mismatch",
+            `Màu đoạn highlight “${sSpan.text.slice(0, 40)}” của heading module ${mod} lệch trang nguồn (nguồn ${sSpan.color || "?"}, clone ${mSpan.color || "không màu"}).`,
+            mod,
+          );
+        }
+      }
+    }
+    for (const key of ["fontSizeDesktop", "fontSizeMobile"] as const) {
+      const a = src[key];
+      const b = mine[key];
+      if (
+        comparable(a) &&
+        comparable(b) &&
+        Math.abs(a.value - b.value) > Math.max(3, a.value * 0.15)
+      ) {
+        pushHeading(
+          "heading_size_drift",
+          `Cỡ chữ heading của module ${mod} lệch trang nguồn (${key === "fontSizeDesktop" ? "desktop" : "mobile"}: nguồn ${a.value}px, clone ${b.value}px).`,
+          mod,
+        );
+      }
+    }
+    if (
+      comparable(src.fontWeight) &&
+      comparable(mine.fontWeight) &&
+      Math.abs(src.fontWeight.value - mine.fontWeight.value) >= 200
+    ) {
+      pushHeading(
+        "heading_weight_drift",
+        `Độ đậm heading của module ${mod} lệch trang nguồn (nguồn ${src.fontWeight.value}, clone ${mine.fontWeight.value}).`,
+        mod,
+      );
+    }
+    if (
+      comparable(src.color) &&
+      comparable(mine.color) &&
+      src.color.value &&
+      mine.color.value &&
+      rgbChannelDiff(src.color.value, mine.color.value) > 12
+    ) {
+      pushHeading(
+        "heading_color_mismatch",
+        `Màu chữ heading của module ${mod} lệch trang nguồn (nguồn ${src.color.value}, clone ${mine.color.value}).`,
+        mod,
+      );
+    }
+    if (
+      comparable(src.textAlign) &&
+      comparable(mine.textAlign) &&
+      src.textAlign.value &&
+      mine.textAlign.value &&
+      src.textAlign.value !== mine.textAlign.value
+    ) {
+      pushHeading(
+        "heading_align_mismatch",
+        `Căn lề heading của module ${mod} lệch trang nguồn (nguồn ${src.textAlign.value}, clone ${mine.textAlign.value}).`,
+        mod,
+      );
+    }
+    if (
+      comparable(src.textTransform) &&
+      comparable(mine.textTransform) &&
+      src.textTransform.value !== mine.textTransform.value
+    ) {
+      pushHeading(
+        "heading_transform_mismatch",
+        `Text-transform heading của module ${mod} lệch trang nguồn (nguồn ${src.textTransform.value}, clone ${mine.textTransform.value}).`,
+        mod,
+      );
+    }
+  }
+  // Hierarchy inversion: two modules whose source headings have a
+  // clear size order must keep that order in the clone. Firm pairs
+  // only — a soft pairing is not evidence (see the loop above).
+  {
+    const mods = Object.keys(invRecs).filter(
+      (m) =>
+        detected.has(m) &&
+        draftRecs[m] &&
+        (inv.headingFirmModules === undefined ||
+          inv.headingFirmModules.includes(m)),
+    );
+    let inverted = false;
+    for (let i = 0; i < mods.length && !inverted; i++) {
+      for (let j = i + 1; j < mods.length; j++) {
+        const a = invRecs[mods[i] ?? ""];
+        const b = invRecs[mods[j] ?? ""];
+        const am = draftRecs[mods[i] ?? ""];
+        const bm = draftRecs[mods[j] ?? ""];
+        if (!a || !b || !am || !bm) continue;
+        if (
+          !comparable(a.fontSizeDesktop) ||
+          !comparable(b.fontSizeDesktop) ||
+          !comparable(am.fontSizeDesktop) ||
+          !comparable(bm.fontSizeDesktop)
+        ) {
+          continue;
+        }
+        const srcDiff = a.fontSizeDesktop.value - b.fontSizeDesktop.value;
+        const myDiff = am.fontSizeDesktop.value - bm.fontSizeDesktop.value;
+        if (
+          Math.abs(srcDiff) > Math.max(3, Math.max(a.fontSizeDesktop.value, b.fontSizeDesktop.value) * 0.15) &&
+          Math.sign(srcDiff) !== Math.sign(myDiff) &&
+          myDiff !== 0
+        ) {
+          inverted = true;
+          pushHeading(
+            "heading_size_drift",
+            `Thứ bậc cỡ chữ heading bị đảo giữa module ${mods[i]} và ${mods[j]} so với trang nguồn.`,
+            mods[i] ?? "",
+          );
+          break;
+        }
+      }
+    }
+  }
+  const criticals = items.filter((i) => i.level === "critical").length;
+  const warnings = items.length - criticals;
+  return {
+    rounds: 0,
+    score: Math.max(0, 100 - 15 * criticals - 4 * warnings),
+    items: items.slice(0, 40),
+  };
+}
+
+// --- Step 5: retry-loop control (pure, unit-tested) ------------------
+export function gateCriticals(gate: AnalysisDiff): AnalysisDiffItem[] {
+  return gate.items.filter((i) => i.level === "critical");
+}
+
+export function shouldRunAnotherRound(
+  gate: AnalysisDiff,
+  roundsRun: number,
+): boolean {
+  return roundsRun < 3 && gateCriticals(gate).length > 0;
+}
+
+export function pickBestGateCandidate<T extends { gate: AnalysisDiff }>(
+  candidates: readonly T[],
+): T {
+  let best: T | undefined;
+  for (const c of candidates) {
+    if (!best || c.gate.score >= best.gate.score) best = c;
+  }
+  if (!best) throw new Error("Không có ứng viên nào từ cổng kiểm tra.");
+  return best;
+}
+
+// --- Pipeline hardening (2026-11-26): every step of analyzeUrl is
+// wrapped on its own, so a real-run failure in ONE step degrades
+// that step instead of collapsing the whole analysis. The step's
+// verbatim error message is recorded on the draft (stepStatuses)
+// and shown in the result UI / editor — never swallowed into a
+// server log. The compare/sanitize functions are injectable so the
+// failure paths are unit-testable with throwing stand-ins. --------
+export function stepErrorMessage(e: unknown): string {
+  return (e instanceof Error ? e.message : String(e)).slice(0, 300);
+}
+
+// The gate verdict used when the comparison itself threw (e.g. an
+// unexpected source-HTML shape): score 0 with ONE warning item
+// carrying the verbatim message, so the draft still saves, opens,
+// and the retry loop stops (a warning never triggers another
+// round) instead of the analysis dying with the gate.
+export function fallbackGate(message: string, rounds: number): AnalysisDiff {
+  return {
+    rounds,
+    score: 0,
+    items: [
+      {
+        level: "warning",
+        code: "gate_error",
+        module: "",
+        message: `Lỗi khi đối chiếu với trang gốc: ${message}`.slice(0, 300),
+      },
+    ],
+  };
+}
+
+export function safeGate(
+  draft: FormDraft,
+  inv: SourceInventory,
+  dead: string[],
+  compare: typeof compareDraftWithSource = compareDraftWithSource,
+): { gate: AnalysisDiff; error: string | null } {
+  try {
+    return { gate: compare(draft, inv, dead), error: null };
+  } catch (e) {
+    return { gate: fallbackGate(stepErrorMessage(e), 0), error: stepErrorMessage(e) };
+  }
+}
+
+export function safeSanitize(
+  draft: FormDraft,
+  url: string,
+  sanitize: typeof sanitizeDraftTraces = sanitizeDraftTraces,
+): { draft: FormDraft; error: string | null } {
+  try {
+    return { draft: sanitize(draft, url), error: null };
+  } catch (e) {
+    // Keep the un-sanitized draft: the analysis continues and the
+    // failure is recorded on the map step.
+    return { draft, error: stepErrorMessage(e) };
+  }
+}
+
+// Assemble the draft's stepStatuses from the run's collected notes,
+// in the pipeline's own step order (fetch → extract → mirror →
+// map → gate → retry). A step with no note ran clean.
+export interface PipelineStepNotes {
+  fetchNote?: string | null;
+  extractNote?: string | null;
+  mirrorError?: string | null;
+  mirrorFailed?: number;
+  mirrorTotal?: number;
+  mapError?: string | null;
+  gateError?: string | null;
+  retryError?: string | null;
+}
+
+export function buildStepStatuses(
+  notes: PipelineStepNotes,
+): AnalysisStepStatus[] {
+  const out: AnalysisStepStatus[] = [];
+  const push = (step: string, bad: string | null | undefined, msg?: string) =>
+    out.push({ step, ok: !bad, message: bad ? (msg ?? bad) : "" });
+  push("fetch", notes.fetchNote);
+  push("extract", notes.extractNote);
+  if (notes.mirrorError) {
+    out.push({ step: "mirror", ok: false, message: notes.mirrorError });
+  } else if ((notes.mirrorFailed ?? 0) > 0) {
+    out.push({
+      step: "mirror",
+      ok: false,
+      message: `${notes.mirrorFailed}/${notes.mirrorTotal ?? 0} file không tải được về storage của app — đã giữ link gốc (cờ mirrorFailed trên từng file).`,
+    });
+  } else {
+    out.push({ step: "mirror", ok: true, message: "" });
+  }
+  push("map", notes.mapError);
+  push(
+    "gate",
+    notes.gateError,
+    notes.gateError
+      ? `Lỗi khi đối chiếu với trang gốc: ${notes.gateError}`
+      : undefined,
+  );
+  push(
+    "retry",
+    notes.retryError,
+    notes.retryError
+      ? `Vòng tự sửa dừng sớm vì lỗi: ${notes.retryError}`
+      : undefined,
+  );
+  return out;
+}
+
+// --- Step 1: media mirror plan + apply (pure halves) -----------------
+export interface MirrorTarget {
+  url: string;
+  kind: "image" | "video";
+}
+
+const MIRROR_SKIP = /^(data:|blob:|\.\/blobs\/|\/blobs\/)/i;
+
+// Identity of a media FILE, independent of how the source page
+// happened to reference it: CDN host form (stepprs.com/cdn/shop/
+// files/X vs cdn.shopify.com/s/files/1/<id>/files/X) and sizing
+// query params (width=832 vs width=1420) differ between the
+// images list and the per-frame fields for one and the same file.
+// The last two path segments (e.g. "files/Left_1.jpg") are the
+// stable key: keying the mirror by FULL URL was the root cause of
+// per-frame fields (Before/After pair, expert photo, eBook cover,
+// upsell image, review avatars) staying hotlinked while the very
+// same files sat mirrored in the app under a different URL form.
+export function mediaFileKey(url: string): string {
+  const clean = (url ?? "").split(/[?#]/)[0] ?? "";
+  const parts = clean.split("/").filter(Boolean);
+  if (parts.length === 0) return "";
+  return parts.slice(-2).join("/").toLowerCase();
+}
+
+function widthParamOf(url: string): number {
+  const m = /[?&]width=(\d+)/i.exec(url);
+  return m ? Number(m[1] ?? 0) : 0;
+}
+
+export function planMediaMirror(draft: FormDraft): MirrorTarget[] {
+  // One download per FILE: targets are keyed by mediaFileKey, and
+  // when several URL forms of one file compete, the widest variant
+  // is the one downloaded (every field referencing the file then
+  // re-attaches to that single copy in applyMediaMirror).
+  const byKey = new Map<string, MirrorTarget & { width: number }>();
+  const add = (url: string | undefined, kind: "image" | "video") => {
+    const u = (url ?? "").trim();
+    if (!u || MIRROR_SKIP.test(u)) return;
+    if (!/^https?:\/\//i.test(u)) return;
+    const key = mediaFileKey(u);
+    if (!key) return;
+    const width = widthParamOf(u);
+    const cur = byKey.get(key);
+    if (!cur) {
+      byKey.set(key, { url: u, kind, width });
+    } else if (width > cur.width) {
+      byKey.set(key, { url: u, kind: cur.kind, width });
+    }
+  };
+  // Per-frame fields FIRST: each one backs a single visible frame
+  // on the cloned page, so the 40-file cap must never starve them
+  // behind the bulk image list (the old plan order appended them
+  // after up to 30 gallery/page images + videos, and the cap cut
+  // the plan before the expert photo and eBook cover were ever
+  // downloaded).
+  add(draft.promoImage, "image");
+  add(draft.expertImage, "image");
+  add(draft.ebookImage, "image");
+  // An image-based size chart renders inside the buy box's dialog:
+  // frame media too, mirrored with the same priority.
+  add(draft.sizeChartImage, "image");
+  // The intro frame's assigned media can be the section's VIDEO
+  // file (an image-with-text section whose media column is a
+  // <video>): mirror it under the video cap, not the image cap,
+  // or a >8MB intro video would fail its download and stay
+  // hotlinked while the same file mirrors fine as a videoPlayer.
+  add(
+    draft.introImage,
+    /\.(?:mp4|webm|mov)(?:\?|#|$)/i.test(draft.introImage) ? "video" : "image",
+  );
+  add(draft.beforeImage, "image");
+  add(draft.afterImage, "image");
+  add(draft.upsellImage, "image");
+  for (const r of draft.reviews) add(r.avatar, "image");
+  for (const t of draft.testimonials) add(t.avatar, "image");
+  for (const p of draft.videoPlayers) {
+    add(p.src, "video");
+    add(p.poster, "image");
+  }
+  for (const u of draft.ugcImages) {
+    add(u.url, "image");
+    if (u.video) add(u.video, "video");
+  }
+  // The image list itself: gallery files (they render as slides)
+  // first, then page files a use-case slide resolves to (they
+  // render too), then the remaining page files (assignment
+  // candidates) — so the cap, when it cuts, cuts only media no
+  // frame displays.
+  for (const im of draft.images) {
+    if ((im.origin ?? "gallery") === "gallery") add(im.url, "image");
+  }
+  const usedKeys = draftUseCaseImageKeys(draft);
+  for (const im of draft.images) {
+    if (
+      (im.origin ?? "gallery") !== "gallery" &&
+      usedKeys.has(mediaFileKey(im.sourceUrl || im.url))
+    ) {
+      add(im.url, "image");
+    }
+  }
+  for (const im of draft.images) {
+    if ((im.origin ?? "gallery") !== "gallery") add(im.url, "image");
+  }
+  for (const v of draft.videos) {
+    if (v.kind === "file") add(v.url, "video");
+  }
+  return [...byKey.values()]
+    .slice(0, 40)
+    .map(({ url, kind }) => ({ url, kind }));
+}
+
+// Applies mirror results (original URL → the app's stored copy, or
+// null when the download failed) to a draft: every slot that
+// referenced a mirrored file now references the app's copy, image
+// rows gain their provenance, failed files keep the original link
+// flagged, and the full provenance log lands on the draft.
+export function applyMediaMirror(
+  draft: FormDraft,
+  results: ReadonlyMap<string, string | null>,
+): FormDraft {
+  // Successful downloads indexed by FILE key as well as by exact
+  // URL: a field referencing the same file under another host
+  // form or width variant re-attaches to the stored copy instead
+  // of staying hotlinked (see mediaFileKey).
+  const byKey = new Map<string, string>();
+  for (const [src, m] of results) {
+    if (typeof m === "string" && m) {
+      const k = mediaFileKey(src);
+      if (k && !byKey.has(k)) byKey.set(k, m);
+    }
+  }
+  const rw = (u: string): string => {
+    const m = results.get(u);
+    if (typeof m === "string" && m) return m;
+    const k = mediaFileKey(u);
+    if (k) {
+      const byFile = byKey.get(k);
+      if (byFile) return byFile;
+    }
+    return u;
+  };
+  draft.images = draft.images.map((im) => {
+    const m = results.get(im.url);
+    if (typeof m === "string" && m) {
+      return {
+        ...im,
+        sourceUrl: im.sourceUrl || im.url,
+        url: m,
+        mirrored: true,
+        mirrorFailed: false,
+      };
+    }
+    // Not downloaded under this exact URL — but the same file may
+    // have been mirrored via another field's URL form.
+    const k = mediaFileKey(im.sourceUrl || im.url);
+    const byFile = k ? byKey.get(k) : undefined;
+    if (byFile && byFile !== im.url) {
+      return {
+        ...im,
+        sourceUrl: im.sourceUrl || im.url,
+        url: byFile,
+        mirrored: true,
+        mirrorFailed: false,
+      };
+    }
+    if (results.has(im.url)) return { ...im, mirrorFailed: true };
+    return im;
+  });
+  draft.videos = draft.videos.map((v) =>
+    v.kind === "file" ? { ...v, url: rw(v.url) } : v,
+  );
+  draft.videoPlayers = draft.videoPlayers.map((p) => ({
+    src: rw(p.src),
+    poster: rw(p.poster),
+  }));
+  draft.ugcImages = draft.ugcImages.map((u) => ({
+    ...u,
+    url: rw(u.url),
+    ...(u.video ? { video: rw(u.video) } : {}),
+  }));
+  draft.promoImage = rw(draft.promoImage);
+  draft.expertImage = rw(draft.expertImage);
+  draft.ebookImage = rw(draft.ebookImage);
+  draft.sizeChartImage = rw(draft.sizeChartImage);
+  draft.introImage = rw(draft.introImage);
+  draft.beforeImage = rw(draft.beforeImage);
+  draft.afterImage = rw(draft.afterImage);
+  draft.upsellImage = rw(draft.upsellImage);
+  draft.reviews = draft.reviews.map((r) => ({ ...r, avatar: rw(r.avatar) }));
+  draft.testimonials = draft.testimonials.map((t) => ({
+    ...t,
+    avatar: rw(t.avatar),
+  }));
+  draft.mediaProvenance = [...results.entries()].map(([sourceUrl, m]) => ({
+    sourceUrl,
+    mirroredUrl: typeof m === "string" && m ? m : "",
+    ok: typeof m === "string" && !!m,
+  }));
+  return draft;
+}
+
+// --- Post-mirror hotlink verdict --------------------------------
+// The comparison gate judges the draft BEFORE mirroring (every
+// media URL is still the source's at that point), so it structurally
+// could not see the defect the user hit: per-frame fields left
+// pointing at the source store's CDN while the gate reported
+// 96/100 and "no missing media". This scan runs AFTER
+// applyMediaMirror and lists every media slot that still holds an
+// external http(s) URL — a frame the published clone would load
+// from the competitor's storage (and which the artifact sandbox
+// blocks outright, so the frame renders broken).
+export interface HotlinkedMedia {
+  field: string;
+  module: string;
+  url: string;
+}
+
+const HOTLINK_FIELD_MODULES: Record<string, string> = {
+  promoImage: "promo_banner",
+  expertImage: "expert",
+  ebookImage: "ebook",
+  sizeChartImage: "product_details",
+  introImage: "intro",
+  beforeImage: "difference",
+  afterImage: "difference",
+  upsellImage: "upsell",
+};
+
+export function findHotlinkedMedia(draft: FormDraft): HotlinkedMedia[] {
+  const out: HotlinkedMedia[] = [];
+  const isExternal = (u: string | undefined): boolean =>
+    /^https?:\/\//i.test((u ?? "").trim());
+  const add = (field: string, module: string, url: string | undefined) => {
+    if (isExternal(url)) out.push({ field, module, url: (url ?? "").trim() });
+  };
+  for (const [field, mod] of Object.entries(HOTLINK_FIELD_MODULES)) {
+    add(field, mod, draft[field as keyof FormDraft] as string);
+  }
+  // Images list: gallery files render as slides, and page files a
+  // use-case label resolves to render as use-case slides — both
+  // are frame media. The remaining page files are an assignment
+  // library only; the mirror cap may legitimately leave them
+  // unmirrored, so they are not verdict material.
+  const usedKeys = draftUseCaseImageKeys(draft);
+  draft.images.forEach((im, i) => {
+    const renders =
+      (im.origin ?? "gallery") === "gallery" ||
+      usedKeys.has(mediaFileKey(im.sourceUrl || im.url));
+    if (renders) add(`images[${i}]`, "gallery", im.url);
+  });
+  draft.videos.forEach((v, i) => {
+    if (v.kind === "file") add(`videos[${i}]`, "intro", v.url);
+  });
+  draft.videoPlayers.forEach((p, i) => {
+    add(`videoPlayers[${i}].src`, "intro", p.src);
+    add(`videoPlayers[${i}].poster`, "intro", p.poster);
+  });
+  draft.ugcImages.forEach((u, i) => {
+    add(`ugcImages[${i}]`, "ugc", u.url);
+    if (u.video) add(`ugcImages[${i}].video`, "ugc", u.video);
+  });
+  draft.reviews.forEach((r, i) =>
+    add(`reviews[${i}].avatar`, "reviews", r.avatar),
+  );
+  draft.testimonials.forEach((t, i) =>
+    add(`testimonials[${i}].avatar`, "testimonials", t.avatar),
+  );
+  return out;
+}
+
+// Fold the hotlink scan into a gate verdict: one critical per
+// affected module (code media_not_mirrored) and the score
+// recomputed with the gate's own weights, so a clone with frames
+// still on the source CDN can never report a near-perfect score.
+export function mergeHotlinkGateItems(
+  gate: AnalysisDiff,
+  hot: readonly HotlinkedMedia[],
+): AnalysisDiff {
+  if (hot.length === 0) return gate;
+  const byModule = new Map<string, string[]>();
+  for (const h of hot) {
+    const list = byModule.get(h.module) ?? [];
+    list.push(h.field);
+    byModule.set(h.module, list);
+  }
+  const items: AnalysisDiffItem[] = [...gate.items];
+  for (const [mod, fields] of byModule) {
+    items.push({
+      level: "critical",
+      code: "media_not_mirrored",
+      module: mod,
+      message:
+        `${fields.length} media của module ${mod} chưa tải được về storage của app — vẫn giữ link gốc của trang nguồn (${fields.slice(0, 4).join(", ")}${fields.length > 4 ? "…" : ""}).`.slice(
+          0,
+          300,
+        ),
+    });
+  }
+  const criticals = items.filter((i) => i.level === "critical").length;
+  const warnings = items.length - criticals;
+  return {
+    rounds: gate.rounds,
+    score: Math.max(0, 100 - 15 * criticals - 4 * warnings),
+    items: items.slice(0, 40),
+  };
+}
+
+const analysisSummary = z.object({
+  id: z.number(),
+  url: z.string(),
+  pageTitle: z.string(),
+  source: z.enum(["shopify-json", "html"]),
+  partial: z.boolean(),
+  createdAt: z.string(),
+});
+
+export const Actions = {
+  analyzeUrl: defineAction({
+    description:
+      "Fetches a product page live from its URL, extracts its content into a clone-form draft, saves it to the analysis history, and returns the draft.",
+    request: z.object({
+      url: z
+        .string()
+        .trim()
+        .min(1, "Hãy dán link trang muốn clone")
+        .max(2048),
+    }),
+    response: z.object({
+      id: z.number(),
+      url: z.string(),
+      pageTitle: z.string(),
+      source: z.enum(["shopify-json", "html"]),
+      draft: formDraftSchema,
+    }),
+    privileged: [privileged.fetchHttp],
+    async handler(ctx, args): Promise<{
+      id: number;
+      url: string;
+      pageTitle: string;
+      source: "shopify-json" | "html";
+      draft: FormDraft;
+    }> {
+      let raw = args.url.trim();
+      if (!/^https?:\/\//i.test(raw)) raw = `https://${raw}`;
+      let parsed: URL;
+      try {
+        parsed = new URL(raw);
+      } catch {
+        throw new Error(
+          "Link không hợp lệ. Hãy dán đầy đủ địa chỉ trang sản phẩm, ví dụ https://shop.com/products/ten-san-pham",
+        );
+      }
+      const url = parsed.toString();
+
+      // One full fetch + extraction pass, kept as a closure so the
+      // handler can re-run the WHOLE pass (fresh fetch + fresh
+      // inference call) when a pass comes back degraded — reusing the
+      // same fetched text would not fix flaky sparse results.
+      const extractOnce = async (): Promise<{
+        source: "shopify-json" | "html";
+        pageTitle: string;
+        hadHtml: boolean;
+        pageHtml: string;
+        descriptionText: string;
+        draft: FormDraft;
+        // Per-step degradation notes (pipeline hardening): "" when
+        // the step ran clean, otherwise the verbatim detail that
+        // lands in the draft's stepStatuses.
+        fetchNote: string;
+        extractNote: string;
+        mapError: string;
+        // The page's external stylesheets as fetched by this pass
+        // (bounded: ≤3 files), shared with the comparison gate so
+        // its heading inventory resolves against the same CSS.
+        stylesheets: HeadingStylesheetInput[];
+      }> => {
+      // Fast path: Shopify's structured product endpoints. THREE
+      // attempts, in order: the classic .js endpoint, the .json
+      // endpoint (same product, other wrapper — a store's bot
+      // protection can challenge one while serving the other), then
+      // the .js endpoint once more (a challenge page is often
+      // per-request, so a fresh attempt can pass). Every failure is
+      // RECORDED: when no attempt yields facts, the reason rides on
+      // the fetch step status instead of the analysis silently
+      // degrading to the HTML path (the production run of
+      // 2026-11-26 did exactly that — source "html", all step
+      // statuses green, and only the degraded result gave it away).
+      let facts: ShopifyFacts | null = null;
+      let shopifyNote = "";
+      const parts = parsed.pathname.split("/").filter(Boolean);
+      const pIdx = parts.indexOf("products");
+      if (pIdx >= 0 && parts[pIdx + 1]) {
+        const handle = parts[pIdx + 1];
+        const failures: string[] = [];
+        const attempts: {
+          label: string;
+          url: string;
+          parse: (raw: string) => ShopifyFacts | null;
+        }[] = [
+          {
+            label: ".js",
+            url: `${parsed.origin}/products/${handle}.js`,
+            parse: parseShopifyJson,
+          },
+          {
+            label: ".json",
+            url: `${parsed.origin}/products/${handle}.json`,
+            parse: parseShopifyProductJson,
+          },
+          {
+            label: ".js (thử lại)",
+            url: `${parsed.origin}/products/${handle}.js`,
+            parse: parseShopifyJson,
+          },
+        ];
+        for (const a of attempts) {
+          if (facts) break;
+          try {
+            const r = await fetchText(ctx, a.url);
+            if (r.ok) {
+              facts = a.parse(r.text);
+              if (!facts) {
+                failures.push(
+                  `${a.label}: HTTP ${r.status} nhưng nội dung không phải dữ liệu sản phẩm (trang thử thách bot?)`,
+                );
+              }
+            } else {
+              failures.push(`${a.label}: HTTP ${r.status}`);
+            }
+          } catch (e) {
+            failures.push(`${a.label}: ${stepErrorMessage(e)}`);
+          }
+        }
+        if (!facts && failures.length > 0) {
+          shopifyNote = `Không đọc được dữ liệu có cấu trúc của Shopify (${failures.join("; ")}) — đã phân tích từ HTML của trang.`;
+        }
+      }
+
+      // Generic path: the page HTML itself. Step 1 (fetch)
+      // hardening: a failed HTML fetch is RECORDED, not swallowed —
+      // when the Shopify JSON carried the pass anyway, the note
+      // rides on the result and lands in the draft's stepStatuses;
+      // when nothing at all could be read, the analysis fails with
+      // the verbatim fetch detail in the message (never a silently
+      // saved empty draft).
+      let pageText = "";
+      let pageHtml = "";
+      let pageTitle = facts?.title ?? "";
+      let htmlFetchFailed = "";
+      // The HTML fetch's HTTP status, kept for the bundle
+      // detection pipeline: a 403/429 here means the bundle verdict
+      // is "blocked — needs review", never "no bundle".
+      let pageStatus = 0;
+      try {
+        const r = await fetchText(ctx, url);
+        pageStatus = r.status;
+        if (r.ok) {
+          pageHtml = r.text;
+          const titleMatch = r.text.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+          if (titleMatch?.[1] && !pageTitle) {
+            pageTitle = htmlToText(titleMatch[1]).slice(0, 200);
+          }
+          pageText = htmlToText(r.text).slice(0, 24000);
+        } else {
+          htmlFetchFailed = `Trang nguồn trả HTTP ${r.status} khi tải HTML của trang (có thể chặn bot 403/429).`;
+        }
+      } catch (e) {
+        pageText = "";
+        htmlFetchFailed = `Không tải được HTML của trang: ${stepErrorMessage(e)}`;
+      }
+      const fetchNote = [
+        htmlFetchFailed && facts
+          ? `${htmlFetchFailed} Đã tiếp tục bằng dữ liệu Shopify JSON.`
+          : "",
+        !facts ? shopifyNote : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+
+      if (!facts && !pageText) {
+        throw new Error(
+          `Không đọc được trang này — trang có thể chặn truy cập tự động hoặc link đã hỏng. Kiểm tra lại link rồi thử lại.${htmlFetchFailed ? ` Chi tiết: ${htmlFetchFailed}` : ""}`,
+        );
+      }
+
+      const source: "shopify-json" | "html" = facts ? "shopify-json" : "html";
+
+      let draft: FormDraft;
+      let extractNote = "";
+      try {
+        const shopifyBlock = facts
+          ? [
+              "DỮ LIỆU CÓ CẤU TRÚC TỪ SHOPIFY (đáng tin nhất, ưu tiên dùng):",
+              `title: ${facts.title}`,
+              `vendor/brand: ${facts.vendor}`,
+              `price: ${facts.priceMajor}`,
+              `compare_at_price: ${facts.compareMajor}`,
+              `color options: ${facts.colorValues.join(", ") || "(không có)"}`,
+              `size options: ${facts.sizeValues.join(", ") || "(không có)"}`,
+              `color option label: ${facts.colorOptionName || "(không có)"}`,
+              `size option label: ${facts.sizeOptionName || "(không có)"}`,
+              `description: ${facts.descriptionText.slice(0, 6000)}`,
+            ].join("\n")
+          : "Trang này không có dữ liệu Shopify có cấu trúc; chỉ dựa vào nội dung trang bên dưới.";
+        draft = await ctx.inference.complete(
+          `URL nguồn: ${url}\n\n${shopifyBlock}\n\nNỘI DUNG TRANG (văn bản thuần, đã lược bỏ mã):\n${pageText || "(không đọc được HTML — chỉ dùng dữ liệu Shopify ở trên)"}`,
+          {
+            system:
+              "Bạn trích xuất nội dung một trang sản phẩm thành bản nháp form clone trang bán hàng. Giữ nguyên ngôn ngữ gốc của trang cho mọi đoạn copy trích ra. colorLabel, sizeLabel, addToCartText, buyNowText: chép NGUYÊN VĂN nhãn và chữ nút mà trang mẫu hiển thị ngay tại khung mua (nhãn phía trên dãy chọn màu, nhãn phía trên dãy chọn size, chữ trên nút thêm vào giỏ và nút mua ngay — ví dụ \"COLOR\", \"SHOE SIZE\", \"Add to Cart\"), đúng ngôn ngữ và cách viết của trang; trang không hiện rõ thì để chuỗi rỗng, tuyệt đối không dịch và không tự đặt nhãn. ratingText: chép nguyên văn dòng đánh giá sao ngay tại khung mua nếu trang có (ví dụ \"Excellent 4.8 | 88,552 Reviews\"), không có thì để rỗng. priceBadge: chép nguyên văn huy hiệu khuyến mãi cạnh giá nếu trang có (ví dụ \"BLACK FRIDAY\"), không có thì để rỗng. Giá để dạng chuỗi số theo đơn vị tiền chính (ví dụ \"22\", \"29.99\"), không kèm ký hiệu tiền tệ; currency là mã như USD, VND, EUR đoán từ trang, mặc định USD. Màu: lấy từ option màu của trang nếu có, kèm mã hex phỏng đoán theo tên màu. bundleTiers chỉ điền khi trang thật sự nhắc tới mua theo combo/số lượng giảm giá. detectedSections: liệt kê id các module THẬT SỰ xuất hiện trên trang theo đúng thứ tự xuất hiện từ trên xuống, khung mua sản phẩm luôn là cặp gallery rồi product_details đứng liền nhau theo thứ tự đó; chỉ dùng các id trong schema. layoutHints: với mỗi section đã nhận diện, cho biết bố cục thật trên trang — layout là carousel (gallery trượt ảnh), slider (thanh trượt so sánh before/after), grid (lưới nhiều cột), list (danh sách/hàng dọc) hoặc single (một khối đơn); columns là số cột của lưới đó (1–6); headingPx là cỡ chữ tiêu đề của khối tính bằng px nếu đoán được từ trang, không rõ thì để 0. images và videos: luôn để mảng rỗng — hệ thống tự trích xuất media trực tiếp từ trang, không cần bạn điền. comparisonRows và comparisonRival: cũng luôn để mảng rỗng và chuỗi rỗng — hệ thống tự đọc bảng so sánh (bảng HTML us-vs-them) trực tiếp từ mã trang, không cần bạn điền. Các trường vùng trang mở rộng (expertSubheading, marqueeItems, promoImage, promoAlt, upsellTitle, upsellText, upsellCta, upsellImage, urgencyText, hasCountdown, stickyBar, paymentIcons, hsaNote, ugcHeading, ugcImages, trustItems, ebookPoints, footerNewsletter, footerColumns) cũng luôn để giá trị mặc định (rỗng / false / null) — hệ thống tự đọc các vùng đó trực tiếp từ mã trang. Các trường bảng size (sizeChartLabel, sizeChartIcon, sizeChartTitle, sizeChartColumns, sizeChartRows, sizeChartImage, sizeChartNotes) cũng vậy: luôn để mặc định, hệ thống tự đọc nút SIZE CHART và bảng quy đổi size trực tiếp từ mã trang. Các trường widget combo (bundleHeader, bundleAccent, bundleSelectedBg, bundleBadgeBg, bundleBadgeColor, bundleBadgeStyle, bundleRadius, bundleLayout, bundleFallbackHtml, bundlePreset, bundlePriceLayout, bundleDetectionSource, bundleDetectionConfidence, bundleGateStatus, bundleArchetype, bundleRenderTier, bundleTokenSource, bundleDiagReason, bundleDiagWarnings, bundleBlockSignature, bundleAppSignature, bundleHasInferredPrices) và các trường phụ của từng gói combo (subtitle, discountBadge, highlightBadge, price, compareAtPrice, unitSuffix, giftBar, nestedVariants, selected, inferredPrice, priceConfirmed) cũng vậy: luôn để mặc định, hệ thống tự đọc widget combo/quantity-break trực tiếp từ mã trang. NGOẠI LỆ duy nhất: testimonialsHeading và testimonials — nếu nội dung trang có một carousel trích dẫn ngắn (ví dụ tiêu đề kiểu \"Trusted by … happy customers\" kèm vài trích dẫn có tên người), chép NGUYÊN VĂN tiêu đề và từng trích dẫn + tên vào đây; trang không hiện rõ phần này trong nội dung thì để rỗng (nhiều trang nạp phần này bằng app bên ngoài nên không có trong HTML — tuyệt đối không bịa trích dẫn). Các trường ảnh gán theo từng khung (reviews[].avatar, beforeImage, afterImage, expertImage, ebookImage, introImage) cũng luôn để chuỗi rỗng — người dùng tự gán trong form sau (riêng cặp Before/After do hệ thống tự đọc từ slider so sánh của trang). Module Khác biệt (difference) chỉ có tiêu đề và slider so sánh — trang mẫu KHÔNG có danh sách gạch đầu dòng Before/After nào trong module này, tuyệt đối không chép danh sách lợi ích của module khác vào đây. Trường nào trang không có thông tin thì để chuỗi rỗng, mảng rỗng hoặc 0 — tuyệt đối không bịa thêm review, số liệu hay cam kết mà trang không hề nói.",
+            schema: formDraftSchema,
+            timeout_secs: 110,
+          },
+        );
+      } catch (e) {
+        if (!facts) {
+          throw new Error(
+            "Đọc được trang nhưng không trích xuất được nội dung (trang quá nặng hoặc cấu trúc lạ). Thử lại sau ít phút.",
+          );
+        }
+        // Extract-step degradation, recorded (not silent): the AI
+        // pass failed but the Shopify facts still yield a basic
+        // draft, and the step status says exactly what happened.
+        extractNote = `Trích xuất bằng AI lỗi (${stepErrorMessage(e)}) — đã dùng bản trích xuất cơ bản từ dữ liệu Shopify JSON.`;
+        draft = basicDraft(facts);
+      }
+
+      // Step 3 (module assembly) runs inside its OWN try/catch
+      // (pipeline hardening): the deterministic mappers below read
+      // unfamiliar page shapes, and one choking must not kill the
+      // analysis — the draft as assembled so far still ships,
+      // flagged on the map step, and the gate judges what is there.
+      let mapError = "";
+      // Stylesheets fetched once in the map step (shared by the
+      // bundle pipeline, the heading resolver and the gate's
+      // inventory); stays empty when the page fetch had no HTML.
+      let fetchedStylesheets: HeadingStylesheetInput[] = [];
+      try {
+      // Post-process: trustworthy Shopify facts win over model guesses, and
+      // every color gets a valid hex.
+      if (facts) {
+        if (facts.title) draft.productName = facts.title;
+        if (facts.vendor) draft.brand = facts.vendor;
+        if (facts.priceMajor) draft.price = facts.priceMajor;
+        if (facts.compareMajor) draft.compareAtPrice = facts.compareMajor;
+        if (facts.colorValues.length > 0) {
+          draft.colors = facts.colorValues.map((name) => {
+            const found = draft.colors.find(
+              (c) => c.name.toLowerCase() === name.toLowerCase(),
+            );
+            return {
+              name,
+              hex: hexForColor(name, found?.hex ?? ""),
+              swatch: swatchTypeForColorName(name),
+            };
+          });
+        }
+        if (facts.sizeValues.length > 0) {
+          draft.sizes = [...facts.sizeValues];
+        }
+        // The buy-box labels the page itself shows: the product JSON
+        // option names are the deterministic truth for colour/size
+        // when the inference pass captured no label of its own (its
+        // verbatim read of the rendered page wins when it has one,
+        // since themes may restyle the option name, e.g. "Size" →
+        // "SHOE SIZE").
+        if (!draft.colorLabel.trim() && facts.colorOptionName) {
+          draft.colorLabel = facts.colorOptionName;
+        }
+        if (!draft.sizeLabel.trim() && facts.sizeOptionName) {
+          draft.sizeLabel = facts.sizeOptionName;
+        }
+      }
+      // The rating line's review count is a plain number on the page
+      // ("88,552 Reviews"); the inference pass sometimes returns it
+      // ungrouped ("88552"). Restore en-US thousands grouping on any
+      // 5+ digit run in that one field so the clone prints the count
+      // the way the page does.
+      if (draft.ratingText) {
+        draft.ratingText = draft.ratingText.replace(
+          /\b\d{5,}\b/g,
+          (run) => Number(run).toLocaleString("en-US"),
+        );
+      }
+      draft.colors = draft.colors.map((c) => ({
+        name: c.name,
+        hex: hexForColor(c.name, c.hex),
+        swatch: swatchTypeForColorName(c.name),
+      }));
+      // Per-frame image assignments belong to the user, never to the
+      // extraction: clear anything the inference pass put there so a
+      // re-analysis can never invent or overwrite the user's picks
+      // (the client preserves existing picks across applyDraft).
+      draft.reviews = draft.reviews.map((r) => ({ ...r, avatar: "" }));
+      // The Before/After pair is the page's OWN comparison media,
+      // read deterministically from its comparison-slider markup —
+      // when the page names its pair, the draft carries it as the
+      // module's media; otherwise the frames stay unassigned.
+      const baPair = pageHtml
+        ? extractBeforeAfterPair(pageHtml, url)
+        : null;
+      draft.beforeImage = baPair?.before ?? "";
+      draft.afterImage = baPair?.after ?? "";
+      // Expert / eBook / intro frame images are NOT blanked: they are
+      // assigned deterministically further below by section position
+      // (extractSectionMedia — the image inside the section carrying
+      // the section's own heading), exactly like the Before/After
+      // pair above. Anything the inference pass guessed is discarded
+      // here and replaced by that positional read.
+      draft.expertImage = "";
+      draft.ebookImage = "";
+      draft.introImage = "";
+      // Media always comes from the deterministic extraction (Shopify JSON
+      // gallery first, then og:image / <img> / video embeds found in the
+      // page HTML) — the inference pass never sees raw media URLs, so its
+      // guesses for these fields are discarded in favour of the real ones.
+      const htmlMedia = pageHtml
+        ? extractMediaFromHtml(pageHtml, url)
+        : { images: [] as DraftImage[], videos: [] as DraftVideo[] };
+      // Origin classification: when Shopify product facts exist, the
+      // product JSON images array IS the product gallery (in the main
+      // slider's order) — every image whose file appears there is
+      // "gallery", and every other image found in the page HTML is a
+      // page graphic ("page": promo banners, section illustrations,
+      // reviewer avatars…), no matter how product-like it looks. The
+      // gallery copies come first so the facts order is preserved;
+      // dedupe is by file name, so the same photo reachable under the
+      // CDN host and the shop host collapses to its gallery copy.
+      // Without facts, the HTML extraction's own classification
+      // (gallery container / og:image / /products/ files) decides.
+      // (mergeDetMedia above carries the logic; the test suite pins
+      // it against a saved snapshot of the sample page.)
+      const detImages = mergeDetMedia(facts, htmlMedia);
+      const detVideos = dedupeVideos([
+        ...(facts?.videos ?? []),
+        ...htmlMedia.videos,
+      ]).slice(0, 5);
+      if (detImages.length > 0) {
+        draft.images = detImages.map((im) => ({
+          url: im.url,
+          alt: draft.productName || pageTitle,
+          origin: im.origin,
+          sourceUrl: "",
+          mirrored: false,
+          mirrorFailed: false,
+        }));
+      }
+      if (detVideos.length > 0) {
+        draft.videos = detVideos;
+      }
+      // Comparison table: parsed deterministically from the page's
+      // own table markup when it has one (the inference pass
+      // under-reads these — it returned 4 of the sample's 7 criteria).
+      // The parse wins over whatever the pass put in the fields; when
+      // no table qualifies, the fields stay empty and the clone falls
+      // back to feature-derived rows.
+      const cmpTable = pageHtml ? extractComparisonTable(pageHtml) : null;
+      if (cmpTable) {
+        draft.comparisonRows = cmpTable.rows;
+        draft.comparisonRival = cmpTable.rival;
+        if (cmpTable.title) draft.comparisonTitle = cmpTable.title;
+      }
+      // Buy-box benefits vs product-description bullets: the
+      // inference pass merges both into `benefits` (the product
+      // description is part of its input), but the sample's buy box
+      // renders only its own short checkmark lines — the long
+      // descriptive bullets belong to the description, reached from
+      // the plain description block in the Details area. Split them
+      // back apart deterministically against the description text.
+      if (facts?.descriptionText) {
+        const split = splitDescriptionBenefits(
+          draft.benefits,
+          facts.descriptionText,
+        );
+        draft.benefits = split.benefits;
+        if (split.descriptionPoints.length > 0) {
+          draft.descriptionPoints = split.descriptionPoints;
+        }
+      }
+      // The buy box's own checkmark lines, read straight from the
+      // markup, win over the inference pass's list: the pass is
+      // unreliable here (it has both merged the description bullets
+      // in and dropped the short lines entirely on different runs),
+      // while the rendered block is exact.
+      if (pageHtml) {
+        const detBenefits = extractBuyBoxBenefits(pageHtml);
+        if (detBenefits.length >= 2) draft.benefits = detBenefits;
+      }
+      // Same rescue for the description points: when the pass's
+      // split found fewer than 3, read the description's own bullet
+      // block deterministically instead of shipping a fragment.
+      if (draft.descriptionPoints.length < 3 && facts?.descriptionText) {
+        const detPoints = extractDescriptionPoints(facts.descriptionText);
+        if (detPoints.length >= 3) draft.descriptionPoints = detPoints;
+      }
+      // Page regions beyond the original 15 modules, read
+      // deterministically from the markup exactly like the comparison
+      // table: whatever the inference pass put in these fields is
+      // overwritten by the markup read (the testimonial quotes are
+      // the one exception — the pass copies those verbatim when the
+      // page renders them as text, and the deterministic pass only
+      // clears them when it can prove nothing; it cannot, so they
+      // stay as the pass left them).
+      const foundRegions = new Set<string>();
+      if (pageHtml) {
+        draft.marqueeItems = extractMarqueeItems(pageHtml);
+        // Source video players, SANITIZED to URL + poster only
+        // (pipeline Step 2): the source's autoplay/muted/loop/
+        // controls attributes never enter the draft.
+        draft.videoPlayers = extractVideoPlayers(pageHtml, url);
+        const promo = extractPromoBanner(pageHtml, url);
+        if (promo) {
+          draft.promoImage = promo.url;
+          draft.promoAlt = promo.alt;
+          foundRegions.add("promo_banner");
+        }
+        const upsell = extractUpsell(pageHtml, url);
+        if (upsell) {
+          draft.upsellTitle = upsell.title;
+          draft.upsellText = upsell.text;
+          draft.upsellCta = upsell.cta;
+          draft.upsellImage = upsell.image;
+          draft.upsellBadge = upsell.badge;
+          foundRegions.add("upsell");
+        }
+        const urgency = extractUrgency(pageHtml);
+        draft.urgencyText = urgency.text;
+        draft.hasCountdown = urgency.hasCountdown;
+        if (urgency.text || urgency.hasCountdown) {
+          foundRegions.add("countdown");
+        }
+        draft.stickyBar = extractStickyBar(pageHtml);
+        if (draft.stickyBar) foundRegions.add("sticky_bar");
+        // Payment icons are Shopify-native: never extracted, never
+        // modelled (the draft field stays false and inert).
+        draft.paymentIcons = false;
+        draft.hsaNote = extractHsaNote(pageHtml);
+        const ugc = extractUgc(pageHtml, url);
+        if (ugc) {
+          draft.ugcHeading = ugc.heading;
+          draft.ugcImages = ugc.images;
+          foundRegions.add("ugc");
+        }
+        // The profession-reviews carousel under the UGC section,
+        // read verbatim from its testimonial-card markup (photo,
+        // stars, role, text, name) — wins over the inference pass's
+        // partial capture of this section.
+        const profReviews = extractProfessionReviews(pageHtml, url);
+        if (profReviews.length >= 2) draft.reviews = profReviews;
+        // Quote-card avatars: fill any testimonial / review item
+        // whose avatar is still empty from the source's own quote
+        // cards (the author's photo in the same card as the quote
+        // and name). Runs BEFORE the mirror plan below, so a filled
+        // avatar mirrors with the same file identity as every other
+        // frame media; a mirror failure keeps the source link and
+        // the post-mirror hotlink verdict flags it (mediaGaps +
+        // partial) — the letter placeholder is never silently
+        // substituted for a photo the source has.
+        const quoteCards = extractSourceQuoteCards(pageHtml, url);
+        if (quoteCards.length > 0) {
+          draft.testimonials = fillQuoteAvatars(draft.testimonials, quoteCards);
+          draft.reviews = fillQuoteAvatars(draft.reviews, quoteCards);
+        }
+        // The Customer Reviews section is NOT cloned (a Shopify
+        // review app owns it on the real store): the widget's summary
+        // and cards are never read into the draft, and the inert
+        // schema fields are forced empty so no analysis can carry
+        // them.
+        draft.reviewSummary = null;
+        draft.fullReviews = [];
+        // Buy-column trust row + eBook checklist + stats rows, read
+        // deterministically from the markup (the inference pass is
+        // told to leave these empty; the markup read wins).
+        draft.trustItems = extractTrustItems(pageHtml);
+        // The buy box's SIZE CHART element (popup trigger beside
+        // the size picker + the sizing table/image inside its
+        // dialog), read deterministically like the trust row: the
+        // markup read wins unconditionally — a page without the
+        // element clears the fields, so a stale value can never
+        // survive into a clone of a page that has none.
+        const sizeChart = extractSizeChart(pageHtml, url);
+        draft.sizeChartLabel = sizeChart?.label ?? "";
+        draft.sizeChartIcon = sizeChart?.icon ?? "";
+        draft.sizeChartTitle = sizeChart?.title ?? "";
+        draft.sizeChartColumns = sizeChart?.columns ?? [];
+        draft.sizeChartRows = sizeChart?.rows ?? [];
+        draft.sizeChartImage = sizeChart?.image ?? "";
+        draft.sizeChartNotes = sizeChart?.notes ?? [];
+        // The buy box's BUNDLE / QUANTITY-BREAK widget, read by
+        // the bundle module's DETECTION PIPELINE (detect.ts —
+        // fetch-state classification, structural DOM scoring,
+        // embedded-JSON mining, app-footprint detection, token
+        // resolution, Tier 1/2/3 routing; spec in
+        // .agents/skills/bundle-cloning/SKILL.md). The pipeline
+        // result lands on the draft through applyBundleModelToDraft:
+        // readable tiers/tokens replace the inference pass's
+        // bundleTiers (the markup read wins, as before), and EVERY
+        // outcome — including a blocked fetch or a JS-only widget —
+        // persists its detection provenance + gate verdict +
+        // diagnostics on the draft instead of passing silently.
+        // External stylesheets feed token resolution only when the
+        // page shows a bundle footprint (bounded: the pipeline caps
+        // how much CSS it reads; failures here are ignored — the
+        // pipeline flags uncertain tokens rather than guessing).
+        // External stylesheets, fetched ONCE per analysis (budget:
+        // max 3 files, ~2.5s each, ~500KB each — the same files the
+        // page fetch already linked) and shared by every consumer:
+        // bundle token resolution and the heading typography
+        // resolver. A failed file stays a null entry: consumers
+        // flag the values it might have held instead of guessing.
+        const pageStylesheets: { url: string; css: string | null }[] =
+          await (async () => {
+            try {
+              const hrefs = stylesheetHrefs(pageHtml).slice(0, 3);
+              return await Promise.all(
+                hrefs.map(async (h) => {
+                  let cssUrl = h;
+                  try {
+                    cssUrl = new URL(h, url).toString();
+                  } catch {
+                    // keep the raw href as the key
+                  }
+                  try {
+                    const r = await transportFetch(ctx, cssUrl, {
+                      headers: { "User-Agent": UA },
+                      timeoutMs: 2500,
+                    });
+                    if (r.status < 200 || r.status >= 300) {
+                      return { url: cssUrl, css: null };
+                    }
+                    return {
+                      url: cssUrl,
+                      css: new TextDecoder().decode(r.body).slice(0, 500_000),
+                    };
+                  } catch {
+                    return { url: cssUrl, css: null };
+                  }
+                }),
+              );
+            } catch {
+              return [];
+            }
+          })();
+        fetchedStylesheets = pageStylesheets.filter(
+          (s): s is { url: string; css: string } => s.css !== null,
+        );
+        let bundleStylesheets: { url: string; css: string }[] = [];
+        if (detectBundleFootprint(pageHtml).source) {
+          bundleStylesheets = fetchedStylesheets;
+        }
+        const bundleModel = detectBundle({
+          html: pageHtml,
+          sourceUrl: url,
+          httpStatus: pageStatus || undefined,
+          stylesheets: bundleStylesheets,
+          pageOrigin: parsed.origin,
+          basePrice: draft.price || undefined,
+        });
+        applyBundleModelToDraft(draft, bundleModel);
+        if (
+          bundleModel &&
+          (bundleModel.tiers.length > 0 || bundleModel.fallbackHtml)
+        ) {
+          foundRegions.add("bundle");
+        }
+        // The inference pass sometimes copies the trust row's lines
+        // into the benefits list; those lines belong to the trust row
+        // at the buy column's tail and must not render twice.
+        if (draft.trustItems.length > 0) {
+          const trustLabels = new Set(
+            draft.trustItems.map((t) => t.label.trim().toLowerCase()),
+          );
+          draft.benefits = draft.benefits.filter(
+            (b) => !trustLabels.has(b.trim().toLowerCase()),
+          );
+        }
+        draft.ebookPoints = extractEbookPoints(pageHtml);
+        const detStats = extractStats(pageHtml);
+        if (detStats.length >= 2) draft.stats = detStats;
+        const statsMeta = extractStatsMeta(pageHtml);
+        if (statsMeta.heading) draft.statsHeading = statsMeta.heading;
+        if (statsMeta.cta) draft.statsCta = statsMeta.cta;
+        const footer = extractFooter(pageHtml);
+        draft.footerNewsletter = footer.newsletter;
+        draft.footerColumns = footer.columns;
+        if (footer.newsletter || footer.columns.length > 0) {
+          foundRegions.add("footer");
+        }
+      }
+      if (!pageHtml && pageStatus >= 400) {
+        // The page HTML fetch was BLOCKED (403/429/bot wall) but
+        // the Shopify JSON carried the pass, so the deterministic
+        // block above never ran. The bundle verdict is still
+        // recorded on the draft — flag_requires_review via the
+        // pipeline's fetch-state classification — instead of the
+        // analysis silently reading as "no bundle".
+        applyBundleModelToDraft(
+          draft,
+          detectBundle({ html: "", sourceUrl: url, httpStatus: pageStatus }),
+        );
+      }
+      if (draft.testimonials.length > 0) foundRegions.add("testimonials");
+      // Where do the extracted testimonial quotes actually sit? The
+      // carousel that renders above the buy box on the live sample
+      // is script-injected and absent from the markup; the quotes
+      // the pass can copy live in the main section's tail, after
+      // the FAQ block. Measure the position instead of assuming.
+      const testimonialsTail =
+        draft.testimonials.length > 0 && pageHtml
+          ? testimonialsSitInMainTail(
+              pageHtml,
+              draft.testimonials[0]?.text ?? "",
+              draft.faqs[0]?.q ?? "",
+            )
+          : false;
+      // Splice the found regions into the detected order at the
+      // positions they occupy on real pages (the pass's own order is
+      // kept for everything else).
+      draft.detectedSections = assembleDetectedSections(
+        draft.detectedSections,
+        foundRegions,
+        { testimonialsTail, hasFaq: draft.faqs.length >= 2 },
+      ) as FormDraft["detectedSections"];
+      // A `sale_banner` module is a standalone page section only
+      // when a heading on the page actually announces one. The buy
+      // box's bundle selector alone is not a section — drop the
+      // phantom instead of rendering a "Bundle & Save" block the
+      // page does not have (the sample has no such heading).
+      if (
+        pageHtml &&
+        draft.detectedSections.includes("sale_banner") &&
+        !hasStandaloneSaleBanner(pageHtml)
+      ) {
+        draft.detectedSections = draft.detectedSections.filter(
+          (s) => s !== "sale_banner",
+        ) as FormDraft["detectedSections"];
+      }
+      // Layout hints: merge whatever the inference pass proposed with the
+      // deterministic read of the page HTML (slider/carousel/grid facts),
+      // computed against the final detected sections + media counts.
+      // Text-block pre-fill (Workstream A): the title maps into the
+      // standard Product title block; whatever alignment / colour /
+      // padding the source title element itself declares seeds the
+      // block's settings (the client turns this into schemaValues).
+      draft.titleStyle = extractTitleStyle(pageHtml, draft.productName);
+      draft.layoutHints = computeLayoutHints(
+        pageHtml,
+        draft.detectedSections.includes("product_details")
+          ? draft.detectedSections
+          : ["gallery", "product_details", ...draft.detectedSections],
+        {
+          images: draft.images.length,
+          features: draft.features.length,
+          useCases: draft.useCases.length,
+          reviews: draft.reviews.length,
+          stats: draft.stats.length,
+        },
+        draft.layoutHints ?? [],
+      );
+      if (!draft.detectedSections.includes("product_details")) {
+        draft.detectedSections = [
+          "gallery",
+          "product_details",
+          ...draft.detectedSections,
+        ];
+      }
+      draft.detectedSections = normalizeDetectedSections(
+        draft.detectedSections,
+      ) as FormDraft["detectedSections"];
+      // The announcement marquee is the page's top strip by construct
+      // (product pages carry it above the header; the same strip may
+      // repeat mid-page, which is where a text scan tends to spot
+      // it). Normalise it to the front so the clone's header splice
+      // puts the strip first and the logo header directly under it,
+      // exactly as the source page stacks them.
+      if (draft.detectedSections.includes("trust_marquee")) {
+        draft.detectedSections = [
+          "trust_marquee",
+          ...draft.detectedSections.filter((s) => s !== "trust_marquee"),
+        ];
+      }
+      // Headings layer (deterministic, like the regions above): map
+      // the page's own h1/h2s to the detected modules, then read off
+      // (a) every heading's highlighted segment — so highlight
+      // extraction is uniform across sections instead of hit-or-miss
+      // per section; (b) the intro section's own heading + text; and
+      // (c) every repeated ticker strip's position, anchored to the
+      // modules around it. The inference pass never fills these.
+      if (pageHtml) {
+        const headings = extractPageHeadings(pageHtml);
+        const mapped = mapHeadingsToModules(headings, {
+          contentStart: mainSectionEnd(pageHtml),
+          detected: draft.detectedSections,
+          knownTexts: {
+            ugc: draft.ugcHeading,
+            stats: draft.statsHeading,
+            comparison: draft.comparisonTitle,
+            cta: draft.ctaHeadline,
+            testimonials: draft.testimonialsHeading,
+          },
+          faqTexts: draft.faqs.map((f) => f.q),
+        });
+        const highlights: Record<string, string> = {};
+        for (const [mod, h] of mapped) {
+          if (h.highlight) highlights[mod] = h.highlight;
+        }
+        draft.headingHighlights = highlights;
+        // Heading typography records (2026-11-27 fix): every mapped
+        // heading's own resolved typography + exact highlight spans
+        // from the page's CSS (shared fetched stylesheets above).
+        // The legacy single-phrase highlights are re-derived from
+        // the records' first span so both layers always agree.
+        draft.headingRecords = headingRecordsForModules(pageHtml, mapped, {
+          stylesheets: fetchedStylesheets,
+          baseUrl: url,
+          accentFallback: draft.designTokens?.accentColor ?? "",
+        });
+        for (const [mod, rec] of Object.entries(draft.headingRecords)) {
+          const first = rec.spans[0];
+          if (first && !highlights[mod]) highlights[mod] = first.text;
+        }
+        draft.headingHighlights = highlights;
+        draft.layoutHints = alignLayoutHintsWithRecords(
+          draft.layoutHints ?? [],
+          draft.headingRecords,
+        );
+        const intro = extractIntroSection(pageHtml, mapped);
+        if (intro) {
+          draft.introHeading = intro.heading;
+          if (intro.text) draft.introText = intro.text;
+          if (intro.highlight && !highlights.intro) {
+            draft.headingHighlights = {
+              ...highlights,
+              intro: intro.highlight,
+            };
+          }
+        }
+        const mq = extractMarqueePositions(pageHtml, headings, mapped);
+        draft.marqueeAfter = mq.after as FormDraft["marqueeAfter"];
+        draft.marqueeBefore = mq.before as FormDraft["marqueeBefore"];
+        // Per-frame images by SECTION POSITION (the rule the user
+        // set after finding the expert photo and eBook cover
+        // missing): each frame takes the image inside the source
+        // section carrying that section's heading — never a global
+        // guess, never blank-by-design. When the source section has
+        // media but none can be assigned, the gap is recorded so
+        // the draft ships partial with a note instead of silently
+        // presenting an empty frame as complete. (A server-side
+        // screenshot crop is not available to this action; the
+        // positional URL read is the primary path and the recorded
+        // gap is the honest fallback.)
+        const gaps: string[] = [];
+        const assignSectionImage = (
+          moduleId: string,
+          headingRe: RegExp,
+          apply: (img: string) => void,
+          active: boolean,
+          posterIsTheMedia = false,
+        ) => {
+          if (!active) return;
+          const media = extractSectionMedia(pageHtml, url, headingRe);
+          if (media.image) apply(media.image);
+          else if (posterIsTheMedia && media.video && !media.videoDecorative) {
+            // The section's media IS a playable video: assign the
+            // video file itself to the frame — the renderers play
+            // it with the poster resolved from videoPlayers (the
+            // introImage-as-video shape the form already models).
+            // Leaving the frame unassigned because the media moves
+            // was the defect behind "intro has heading + text but
+            // no media" on the production run of 2026-11-26.
+            apply(media.video);
+          } else if (media.poster) {
+            // A DECORATIVE video (ambient muted loop, no player
+            // behaviour on the source — see extractSectionMedia)
+            // lands as its POSTER: the poster is the frame's
+            // assigned value, and the renderers resolve the video
+            // behind it (ambientVideoForPoster) and play it as a
+            // silent autoplay loop with no play button, no control
+            // bar, no click-to-play — as the source presents it.
+            // (For still-image frames — expert/eBook — the poster
+            // is likewise the section's media frame.)
+            apply(media.poster);
+          } else if (media.video) apply(media.video);
+          else if (media.headingFound && media.hasMedia) gaps.push(moduleId);
+          else if (media.headingFound) {
+            // The source section itself carries no image: the frame
+            // legitimately stays empty (placeholder only then).
+          } else if (draft.detectedSections.includes(moduleId as FormDraft["detectedSections"][number])) {
+            gaps.push(moduleId);
+          }
+        };
+        assignSectionImage(
+          "expert",
+          /expert|recommend/i,
+          (img) => {
+            draft.expertImage = img;
+          },
+          draft.expertQuote.trim().length > 0,
+        );
+        // The expert card's sub-heading (between the portrait and
+        // the quote), read deterministically from the same markup,
+        // anchored on the quote the draft already carries.
+        const expertSub = extractExpertSubheading(
+          pageHtml,
+          draft.expertQuote,
+        );
+        if (expertSub) draft.expertSubheading = expertSub;
+        assignSectionImage(
+          "ebook",
+          /e-?book/i,
+          (img) => {
+            draft.ebookImage = img;
+          },
+          draft.ebookTitle.trim().length > 0,
+        );
+        const introHeadingRe = draft.introHeading.trim()
+          ? new RegExp(
+              draft.introHeading
+                .trim()
+                .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+                .replace(/\s+/g, "\\s+"),
+              "i",
+            )
+          : /pain-free|introduc|meet\s/i;
+        assignSectionImage(
+          "intro",
+          introHeadingRe,
+          (img) => {
+            draft.introImage = img;
+          },
+          draft.detectedSections.includes("intro"),
+          true,
+        );
+        draft.mediaGaps = gaps;
+      }
+      if (!pageTitle) pageTitle = draft.productName || url;
+      // FAQ order follows the source document, not the inference
+      // pass's return order (which varies between runs over the
+      // same page): re-sort deterministically by question position.
+      if (pageHtml && draft.faqs.length > 1) {
+        draft.faqs = orderFaqsBySourcePosition(draft.faqs, pageHtml);
+      }
+      // Pipeline Step 1 extras: design tokens from the page's CSS
+      // and the list of page blocks that map to no whitelist module
+      // (Step 3 — skipped + noted, never forced into a module).
+      draft.designTokens = extractDesignTokens(pageHtml);
+      draft.unmappedNotes = [
+        ...collectUnmappedNotes(pageHtml),
+        ...cssChromeNotes(draft),
+      ].slice(0, 8);
+      // The partial flag is decided by the retry loop below, never by
+      // the extraction itself (the inference pass may set it at random).
+      draft.partial = false;
+      draft.partialNote = "";
+      } catch (e) {
+        mapError = stepErrorMessage(e);
+      }
+      if (!pageTitle) pageTitle = draft.productName || url;
+      return {
+        source,
+        pageTitle,
+        hadHtml: pageText.trim().length > 0,
+        pageHtml,
+        descriptionText: facts?.descriptionText ?? "",
+        draft,
+        fetchNote,
+        extractNote,
+        mapError,
+        stylesheets: fetchedStylesheets,
+      };
+      };
+
+      // -------------------------------------------------------------
+      // Pipeline Steps 2/4/5 (spec: phantichtrang/AGENTS.md): every
+      // extraction is SANITIZED, then compared against the source
+      // page by the GATE; while critical divergences remain, the
+      // NEXT round receives THAT divergence list as its input and
+      // patches exactly the missing/wrong modules (targeted fixes —
+      // never a blind full re-run). The loop stops when no critical
+      // remains or after 3 rounds; the highest-scoring draft wins.
+      // -------------------------------------------------------------
+      const aliveCache = new Map<string, boolean>();
+      const checkAlive = async (u: string): Promise<boolean> => {
+        const cached = aliveCache.get(u);
+        if (cached !== undefined) return cached;
+        let alive = false;
+        try {
+          const r = await transportFetch(ctx, u, {
+            method: "HEAD",
+            headers: { "User-Agent": UA },
+            timeoutMs: 6000,
+          });
+          alive = r.status < 400;
+          if (!alive && (r.status === 403 || r.status === 405)) {
+            const g = await transportFetch(ctx, u, {
+              headers: { "User-Agent": UA, Range: "bytes=0-0" },
+              timeoutMs: 6000,
+            });
+            alive = g.status < 400;
+          }
+        } catch {
+          alive = false;
+        }
+        aliveCache.set(u, alive);
+        return alive;
+      };
+      const deadMediaOf = async (d: FormDraft): Promise<string[]> => {
+        const targets = planMediaMirror(d).map((t) => t.url);
+        const dead: string[] = [];
+        for (let i = 0; i < targets.length; i += 6) {
+          const chunk = targets.slice(i, i + 6);
+          const res = await Promise.all(chunk.map((u) => checkAlive(u)));
+          chunk.forEach((u, j) => {
+            if (!res[j]) dead.push(u);
+          });
+        }
+        return dead;
+      };
+
+      type ExtractResult = Awaited<ReturnType<typeof extractOnce>>;
+      // Targeted fix pass: the previous round's critical list is the
+      // input. Deterministic modules are re-read from a fresh fetch;
+      // inference-only gaps trigger ONE fresh extraction whose
+      // missing fields alone are copied over; the buy-box leak is
+      // re-split deterministically; dead media rows are dropped.
+      const targetedFix = async (
+        current: ExtractResult,
+        crit: AnalysisDiffItem[],
+      ): Promise<ExtractResult> => {
+        let draft = current.draft;
+        let pageHtml = current.pageHtml;
+        const codes = new Set(crit.map((i) => i.code));
+        const missingMods = new Set(
+          crit.filter((i) => i.code === "missing_module").map((i) => i.module),
+        );
+        if (codes.has("buybox_description_leak")) {
+          const descNorm = new Set(draft.descriptionPoints.map(normCmp));
+          const kept: string[] = [];
+          const moved: string[] = [];
+          for (const b of draft.benefits) {
+            const n = normCmp(b);
+            const isDesc = [...descNorm].some(
+              (d) => d && (d.includes(n) || n.includes(d)),
+            );
+            if (isDesc) moved.push(b);
+            else kept.push(b);
+          }
+          draft = {
+            ...draft,
+            benefits: kept,
+            descriptionPoints: [
+              ...draft.descriptionPoints,
+              ...moved.filter((m) => !draft.descriptionPoints.includes(m)),
+            ].slice(0, 8),
+          };
+        }
+        if (codes.has("dead_media")) {
+          const dead = new Set(await deadMediaOf(draft));
+          if (dead.size > 0) {
+            const galleryAlive = draft.images.filter(
+              (im) => (im.origin ?? "gallery") === "gallery" && !dead.has(im.url),
+            );
+            draft = {
+              ...draft,
+              images: draft.images.filter((im) => {
+                if (!dead.has(im.url)) return true;
+                // Keep at most the first gallery image when every
+                // gallery file is dead (flagged, better than none).
+                if ((im.origin ?? "gallery") === "gallery" && galleryAlive.length === 0) {
+                  return draft.images.find((x) => (x.origin ?? "gallery") === "gallery") === im;
+                }
+                return false;
+              }),
+              ugcImages: draft.ugcImages.filter(
+                (u) => !dead.has(u.url) && !(u.video && dead.has(u.video)),
+              ),
+            };
+          }
+        }
+        const needDet =
+          [...missingMods].some((m) => DETERMINISTIC_MODULES.has(m)) ||
+          crit.some((i) => i.code === "missing_main_media");
+        if (needDet) {
+          try {
+            const r = await fetchText(ctx, url);
+            if (r.ok) {
+              pageHtml = r.text;
+              const foundRegions = new Set<string>();
+              if (missingMods.has("ugc")) {
+                const ugc = extractUgc(pageHtml, url);
+                if (ugc) {
+                  draft = { ...draft, ugcHeading: ugc.heading, ugcImages: ugc.images };
+                  foundRegions.add("ugc");
+                }
+              }
+              if (missingMods.has("comparison")) {
+                const cmp = extractComparisonTable(pageHtml);
+                if (cmp) {
+                  draft = {
+                    ...draft,
+                    comparisonRows: cmp.rows,
+                    comparisonRival: cmp.rival,
+                    comparisonTitle: cmp.title || draft.comparisonTitle,
+                  };
+                  foundRegions.add("comparison");
+                }
+              }
+              if (missingMods.has("promo_banner")) {
+                const promo = extractPromoBanner(pageHtml, url);
+                if (promo) {
+                  draft = { ...draft, promoImage: promo.url, promoAlt: promo.alt };
+                  foundRegions.add("promo_banner");
+                }
+              }
+              if (missingMods.has("upsell")) {
+                const up = extractUpsell(pageHtml, url);
+                if (up) {
+                  draft = {
+                    ...draft,
+                    upsellTitle: up.title,
+                    upsellText: up.text,
+                    upsellCta: up.cta,
+                    upsellImage: up.image,
+                    upsellBadge: up.badge,
+                  };
+                  foundRegions.add("upsell");
+                }
+              }
+              if (missingMods.has("countdown")) {
+                const urg = extractUrgency(pageHtml);
+                if (urg.text || urg.hasCountdown) {
+                  draft = { ...draft, urgencyText: urg.text, hasCountdown: urg.hasCountdown };
+                  foundRegions.add("countdown");
+                }
+              }
+              if (missingMods.has("stats")) {
+                const st = extractStats(pageHtml);
+                if (st.length >= 2) {
+                  draft = { ...draft, stats: st };
+                  foundRegions.add("stats");
+                }
+              }
+              if (missingMods.has("difference")) {
+                const pair = extractBeforeAfterPair(pageHtml, url);
+                if (pair) {
+                  draft = { ...draft, beforeImage: pair.before, afterImage: pair.after };
+                  foundRegions.add("difference");
+                }
+              }
+              for (const item of crit) {
+                if (item.code !== "missing_main_media") continue;
+                if (item.module === "expert") {
+                  const media = extractSectionMedia(pageHtml, url, /expert|recommend/i);
+                  if (media.image || media.poster) {
+                    draft = { ...draft, expertImage: media.image || media.poster || "" };
+                  }
+                } else if (item.module === "ebook") {
+                  const media = extractSectionMedia(pageHtml, url, /e-?book/i);
+                  if (media.image || media.poster) {
+                    draft = { ...draft, ebookImage: media.image || media.poster || "" };
+                  }
+                } else if (item.module === "intro") {
+                  const media = extractSectionMedia(pageHtml, url, /pain-free|introduc|meet\s/i);
+                  // Same decorative rule as the main assignment: a
+                  // playable video assigns its file, a decorative
+                  // (ambient) video assigns its poster still.
+                  const v =
+                    media.image ||
+                    (media.video && !media.videoDecorative
+                      ? media.video
+                      : "") ||
+                    media.poster ||
+                    media.video;
+                  if (v) draft = { ...draft, introImage: v };
+                }
+              }
+              if (foundRegions.size > 0) {
+                draft = {
+                  ...draft,
+                  detectedSections: normalizeDetectedSections(
+                    assembleDetectedSections(draft.detectedSections, foundRegions, {
+                      testimonialsTail: false,
+                      hasFaq: draft.faqs.length >= 2,
+                    }),
+                  ) as FormDraft["detectedSections"],
+                };
+              }
+            }
+          } catch {
+            // A failed re-fetch leaves the draft as-is for this round.
+          }
+        }
+        const needsInference =
+          codes.has("degraded") ||
+          codes.has("buybox_field") ||
+          codes.has("buybox_missing") ||
+          missingMods.has("faq") ||
+          missingMods.has("intro") ||
+          missingMods.has("expert") ||
+          missingMods.has("ebook");
+        if (needsInference) {
+          try {
+            const fresh = await extractOnce();
+            const f = fresh.draft;
+            const fill = <K extends keyof FormDraft>(key: K, empty: boolean) => {
+              if (empty) {
+                (draft as unknown as Record<string, unknown>)[key as string] =
+                  f[key];
+              }
+            };
+            fill("productName", !draft.productName.trim());
+            fill("price", !draft.price.trim());
+            fill("colors", draft.colors.length === 0);
+            fill("sizes", draft.sizes.length === 0);
+            fill("bundleTiers", draft.bundleTiers.length === 0);
+            if (missingMods.has("faq") || codes.has("degraded")) {
+              fill("faqs", draft.faqs.length === 0);
+              fill("reviews", draft.reviews.length === 0);
+              fill("features", draft.features.length === 0);
+            }
+            if (missingMods.has("expert")) {
+              fill("expertQuote", !draft.expertQuote.trim());
+              fill("expertName", !draft.expertName.trim());
+              fill("expertImage", !draft.expertImage.trim());
+            }
+            if (missingMods.has("ebook")) {
+              fill("ebookTitle", !draft.ebookTitle.trim());
+              fill("ebookImage", !draft.ebookImage.trim());
+            }
+            if (missingMods.has("intro")) {
+              fill("introHeading", !draft.introHeading.trim());
+              fill("introImage", !draft.introImage.trim());
+            }
+            if (codes.has("degraded") || codes.has("buybox_missing")) {
+              const union = [...draft.detectedSections];
+              for (const s of f.detectedSections) {
+                if (!union.includes(s)) {
+                  const fi = union.indexOf("footer");
+                  if (fi >= 0) union.splice(fi, 0, s);
+                  else union.push(s);
+                }
+              }
+              draft = {
+                ...draft,
+                detectedSections: normalizeDetectedSections(
+                  union,
+                ) as FormDraft["detectedSections"],
+              };
+            }
+            return { ...fresh, draft, pageHtml: fresh.pageHtml || pageHtml };
+          } catch {
+            // Keep the current draft for this round.
+          }
+        }
+        return { ...current, draft, pageHtml };
+      };
+
+      let current: ExtractResult | null = null;
+      let lastError: unknown = null;
+      let retryError = "";
+      let sanitizeError = "";
+      const candidates: {
+        draft: FormDraft;
+        gate: AnalysisDiff;
+        source: "shopify-json" | "html";
+        pageTitle: string;
+        hadHtml: boolean;
+        fetchNote: string;
+        extractNote: string;
+        mapError: string;
+        gateError: string;
+      }[] = [];
+      for (let round = 1; round <= MAX_ANALYZE_ATTEMPTS; round++) {
+        try {
+          if (!current) {
+            current = await extractOnce();
+          } else if (candidates.length > 0) {
+            const prev = candidates[candidates.length - 1];
+            if (prev) {
+              current = await targetedFix(current, gateCriticals(prev.gate));
+            }
+          }
+        } catch (e) {
+          lastError = e;
+          // Step 5 hardening: a round that throws counts as a
+          // BROKEN round. When a judged candidate already exists,
+          // the loop stops safely and keeps the best draft so far
+          // (the failure is recorded on the retry step); with no
+          // candidate yet, the loop retries the extraction pass.
+          if (current && candidates.length > 0) {
+            retryError = stepErrorMessage(e);
+            break;
+          }
+        }
+        if (!current) continue;
+        // Step 2 sanitize runs on EVERY round's draft before the
+        // gate judges it (video shape is enforced by the schema;
+        // links/flags are handled here). Wrapped on its own: a
+        // sanitize failure keeps the un-sanitized draft and is
+        // recorded on the map step.
+        const sz = safeSanitize(current.draft, url);
+        if (sz.error && !sanitizeError) sanitizeError = sz.error;
+        current = { ...current, draft: sz.draft };
+        // Step 4 gate, wrapped on its own: an unexpected source
+        // shape that makes the inventory/comparison throw degrades
+        // to the fallback verdict (the draft still saves and opens,
+        // the gate status reads "lỗi khi đối chiếu") instead of
+        // collapsing the whole analysis.
+        let gate: AnalysisDiff;
+        let gateError: string | null = null;
+        try {
+          const inv = buildSourceInventory(
+            current.pageHtml,
+            url,
+            current.descriptionText,
+            current.stylesheets ?? [],
+          );
+          const dead = await deadMediaOf(current.draft);
+          const g = safeGate(current.draft, inv, dead);
+          gate = g.gate;
+          gateError = g.error;
+        } catch (e) {
+          gateError = stepErrorMessage(e);
+          gate = fallbackGate(gateError, round);
+        }
+        gate.rounds = round;
+        candidates.push({
+          draft: current.draft,
+          gate,
+          source: current.source,
+          pageTitle: current.pageTitle,
+          hadHtml: current.hadHtml,
+          fetchNote: current.fetchNote,
+          extractNote: current.extractNote,
+          mapError: current.mapError || sanitizeError,
+          gateError: gateError ?? "",
+        });
+        // A broken gate ends the loop: the fallback verdict is a
+        // warning, which never triggers another round anyway.
+        if (gateError) break;
+        if (!shouldRunAnotherRound(gate, round)) break;
+      }
+      if (candidates.length === 0 || !current) {
+        throw lastError instanceof Error
+          ? lastError
+          : new Error(
+              "Không phân tích được trang này. Kiểm tra lại link rồi thử lại sau ít phút.",
+            );
+      }
+      // Step 5 verdict: keep the highest-scoring draft; its gate
+      // result (rounds run + remaining divergences) rides on the
+      // draft so the editor opens with the list visible.
+      const bestCand = pickBestGateCandidate(candidates);
+      const draft = bestCand.draft;
+      const source = bestCand.source;
+      const pageTitle = bestCand.pageTitle;
+      draft.analysisDiff = {
+        rounds: candidates.length,
+        score: bestCand.gate.score,
+        items: bestCand.gate.items,
+      };
+      // A media gap recorded by one attempt is resolved when the
+      // merged draft ended up with that section's image after all.
+      if ((draft.mediaGaps ?? []).length > 0) {
+        draft.mediaGaps = (draft.mediaGaps ?? []).filter((id) =>
+          id === "expert"
+            ? !draft.expertImage
+            : id === "ebook"
+              ? !draft.ebookImage
+              : id === "intro"
+                ? !draft.introImage &&
+                  (draft.videoPlayers ?? []).length === 0
+                : true,
+        );
+      }
+      const critLeft = gateCriticals(bestCand.gate);
+      if (
+        critLeft.length > 0 ||
+        bestCand.gateError ||
+        isDegradedDraft(draft, bestCand.hadHtml) ||
+        (draft.mediaGaps ?? []).length > 0
+      ) {
+        draft.partial = true;
+        const base = partialNoteFor(draft, bestCand.hadHtml);
+        draft.partialNote = (
+          bestCand.gateError
+            ? `${base} Lỗi khi đối chiếu với trang gốc: ${bestCand.gateError}`
+            : critLeft.length > 0
+              ? `${base} Cổng đối chiếu trang gốc còn ${critLeft.length} lệch mức critical sau ${candidates.length} vòng tự sửa: ${critLeft.map((i) => i.message).join(" · ")}`
+              : base
+        ).slice(0, 600);
+      }
+
+      // -------------------------------------------------------------
+      // Save-early (2026-11-27): persist the winning draft BEFORE
+      // the media mirror — the longest, heaviest step of the run.
+      // The final save below UPDATES this row with the mirrored
+      // draft. If the worker dies during mirroring (platform kill /
+      // OOM), this row is what the client's recovery poll finds;
+      // without it, a run that had already produced a complete
+      // draft was lost entirely and the user only saw the
+      // platform's generic "Something went wrong" (production,
+      // 2026-11-27: a Stepprs re-analysis died with no row saved).
+      // A failed early save never kills the run either — the final
+      // save still gets its chance.
+      // -------------------------------------------------------------
+      const db = ctx.db<typeof schema>();
+      let savedId: number | null = null;
+      try {
+        const early = await db
+          .insert(schema.analyses)
+          .values({
+            url,
+            pageTitle,
+            source,
+            formJson: JSON.stringify(draft),
+          })
+          .returning({ id: schema.analyses.id });
+        savedId = early[0]?.id ?? null;
+      } catch {
+        savedId = null;
+      }
+
+      // -------------------------------------------------------------
+      // Step 1 media mirror: download the winning draft's media
+      // into the app's OWN blob storage and point the draft at the
+      // copies (no hotlinking, no dead source links). A file whose
+      // download fails keeps its original link, flagged — the gate
+      // above already treated it as critical when that link was
+      // also unreachable.
+      // -------------------------------------------------------------
+      let mirrorError = "";
+      try {
+        const targets = planMediaMirror(draft);
+        if (targets.length > 0) {
+          const results = new Map<string, string | null>();
+          const hashOf = (s: string): string => {
+            let h = 5381;
+            for (let i = 0; i < s.length; i++) {
+              h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+            }
+            return (h >>> 0).toString(36);
+          };
+          const mirrorOne = async (t: MirrorTarget) => {
+                try {
+                  const res = await transportFetch(ctx, t.url, {
+                    headers: { "User-Agent": UA },
+                    timeoutMs: 15000,
+                  });
+                  if (res.status < 200 || res.status >= 300) {
+                    results.set(t.url, null);
+                    return;
+                  }
+                  const ct = res.contentType;
+                  const buf = new Uint8Array(res.body);
+                  const maxBytes =
+                    t.kind === "video" ? 20_000_000 : 8_000_000;
+                  if (buf.byteLength === 0 || buf.byteLength > maxBytes) {
+                    results.set(t.url, null);
+                    return;
+                  }
+                  const fromCt = /image\/(png|jpe?g|webp|gif|svg\+xml)/i.exec(
+                    ct,
+                  )?.[1];
+                  const fromUrl = /\.((?:png|jpe?g|webp|gif|svg|mp4|webm|mov))(?:\?|#|$)/i.exec(
+                    t.url,
+                  )?.[1];
+                  const ext = (fromCt ?? fromUrl ?? (t.kind === "video" ? "mp4" : "jpg"))
+                    .toLowerCase()
+                    .replace("svg+xml", "svg")
+                    .replace("jpeg", "jpg");
+                  const file =
+                    (t.url.split("?")[0] ?? "").split("/").pop() ?? "file";
+                  const stem =
+                    file.replace(/\.[a-z0-9]+$/i, "").replace(/[^a-z0-9-_]+/gi, "-").slice(0, 40) ||
+                    "file";
+                  const key = `analysis-media/${hashOf(t.url)}/${stem}.${ext}`;
+                  await ctx.blobs.put(key, buf, {
+                    contentType: ct || undefined,
+                  });
+                  results.set(t.url, await ctx.blobs.getUrl(key));
+                } catch {
+                  results.set(t.url, null);
+                }
+          };
+          // Images download five at a time. Videos download ONE
+          // at a time (2026-11-27): every body crosses the
+          // transport as base64 and is decoded in memory, so five
+          // videos of up to 20MB in parallel multiply the worker's
+          // peak memory several-fold — on media-heavy pages (the
+          // Stepprs page mirrors ~69MB incl. a 13.6MB HD video)
+          // that peak is the likeliest way this step kills the
+          // worker before anything is saved.
+          const imageTargets = targets.filter((t) => t.kind === "image");
+          const videoTargets = targets.filter((t) => t.kind === "video");
+          for (let i = 0; i < imageTargets.length; i += 5) {
+            await Promise.all(
+              imageTargets.slice(i, i + 5).map((t) => mirrorOne(t)),
+            );
+          }
+          for (const t of videoTargets) {
+            await mirrorOne(t);
+          }
+          applyMediaMirror(draft, results);
+        }
+      } catch (e) {
+        // Mirroring is best-effort: on any unexpected failure the
+        // draft keeps its original links (already gate-checked) —
+        // and the failure is recorded on the mirror step, not
+        // swallowed.
+        mirrorError = stepErrorMessage(e);
+      }
+
+      // Post-mirror hotlink verdict: any media slot STILL pointing
+      // at an external URL after mirroring is a frame the clone
+      // would load from the source store — a critical the pre-
+      // mirror gate cannot see. It folds into the saved gate
+      // verdict (score drops), the affected sections join
+      // mediaGaps, and the draft ships partial with the fields
+      // named, instead of a clean 96/100 over broken frames.
+      const hotlinked = findHotlinkedMedia(draft);
+      if (hotlinked.length > 0) {
+        draft.analysisDiff = mergeHotlinkGateItems(
+          draft.analysisDiff ?? { rounds: candidates.length, score: 100, items: [] },
+          hotlinked,
+        );
+        // Compose the base note BEFORE the hotlink modules join
+        // mediaGaps: partialNoteFor phrases gaps as "image not
+        // assigned", while a hotlinked frame HAS an image — it is
+        // just not localized yet, which the appended sentence
+        // states precisely.
+        const baseNote = draft.partialNote
+          ? draft.partialNote
+          : partialNoteFor(draft, bestCand.hadHtml);
+        const gapModules = [...new Set(hotlinked.map((h) => h.module))];
+        draft.mediaGaps = [
+          ...new Set([...(draft.mediaGaps ?? []), ...gapModules]),
+        ].slice(0, 8);
+        const hotNote = `Còn ${hotlinked.length} media chưa tải được về storage của app nên vẫn giữ link gốc của trang nguồn (${[...new Set(hotlinked.map((h) => h.field))].slice(0, 6).join(", ")}) — các khung này có thể không hiển thị được; hãy phân tích lại hoặc tự gán ảnh trong trình sửa.`;
+        draft.partial = true;
+        draft.partialNote = `${baseNote} ${hotNote}`.slice(0, 600);
+      }
+
+      // Per-step health of the whole run, recorded on the draft so
+      // the result UI and the editor can show exactly which step
+      // degraded, with the verbatim message (pipeline hardening).
+      draft.stepStatuses = buildStepStatuses({
+        fetchNote: bestCand.fetchNote,
+        extractNote: bestCand.extractNote,
+        mirrorError,
+        mirrorFailed: draft.mediaProvenance.filter((p) => !p.ok).length,
+        mirrorTotal: draft.mediaProvenance.length,
+        mapError: bestCand.mapError,
+        gateError: bestCand.gateError,
+        retryError,
+      });
+
+      // Final save: UPDATE the save-early row with the mirrored
+      // draft (insert only when the early save never landed). A
+      // failure here degrades to the early row instead of
+      // collapsing a completed analysis into a generic platform
+      // error — the in-memory draft below still reaches the user,
+      // and the stored row keeps the full pre-mirror content.
+      let finalId = savedId;
+      try {
+        if (savedId != null) {
+          await db
+            .update(schema.analyses)
+            .set({
+              pageTitle,
+              source,
+              formJson: JSON.stringify(draft),
+            })
+            .where(eq(schema.analyses.id, savedId));
+        } else {
+          const inserted = await db
+            .insert(schema.analyses)
+            .values({
+              url,
+              pageTitle,
+              source,
+              formJson: JSON.stringify(draft),
+            })
+            .returning({ id: schema.analyses.id });
+          finalId = inserted[0]?.id ?? null;
+        }
+      } catch {
+        // Keep finalId as the early row (or null, handled below).
+      }
+      if (finalId == null) {
+        throw new Error("Không lưu được kết quả phân tích.");
+      }
+      ctx.invalidateQueries();
+      return { id: finalId, url, pageTitle, source, draft };
+    },
+  }),
+
+  listAnalyses: defineAction({
+    description:
+      "Lists past page analyses (newest first) so a previous clone can be reopened.",
+    request: z.object({
+      limit: z.number().int().positive().max(50).default(50),
+    }),
+    response: z.object({ analyses: z.array(analysisSummary) }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select({
+          id: schema.analyses.id,
+          url: schema.analyses.url,
+          pageTitle: schema.analyses.pageTitle,
+          source: schema.analyses.source,
+          formJson: schema.analyses.formJson,
+          createdAt: schema.analyses.createdAt,
+        })
+        .from(schema.analyses)
+        .orderBy(desc(schema.analyses.id))
+        .limit(args.limit);
+      return {
+        analyses: rows.map((r) => {
+          let partial = false;
+          try {
+            partial =
+              (JSON.parse(r.formJson) as { partial?: unknown }).partial ===
+              true;
+          } catch {
+            partial = false;
+          }
+          return {
+            id: r.id,
+            url: r.url,
+            pageTitle: r.pageTitle,
+            source: r.source,
+            partial,
+            createdAt: r.createdAt.toISOString(),
+          };
+        }),
+      };
+    },
+  }),
+
+  getAnalysis: defineAction({
+    description: "Returns one saved analysis with its full form draft.",
+    request: z.object({ id: z.number().int().positive() }),
+    response: z.object({
+      id: z.number(),
+      url: z.string(),
+      pageTitle: z.string(),
+      source: z.enum(["shopify-json", "html"]),
+      draft: formDraftSchema,
+    }),
+    privileged: [privileged.fetchHttp],
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.analyses)
+        .where(eq(schema.analyses.id, args.id))
+        .limit(1);
+      const row = rows[0];
+      if (!row) throw new Error("Không tìm thấy bản phân tích này.");
+      let draft: FormDraft;
+      try {
+        const raw = JSON.parse(row.formJson) as Record<string, unknown>;
+        // Migrate analyses saved under the old module model BEFORE
+        // the schema sees them: the lumped "main" buy box becomes
+        // the gallery + product_details pair, the removed Customer
+        // Reviews module drops out (its data fields are cleared —
+        // a review app owns that section now), and layout hints are
+        // re-keyed the same way. User content is otherwise untouched.
+        if (Array.isArray(raw.detectedSections)) {
+          raw.detectedSections = normalizeDetectedSections(
+            raw.detectedSections as string[],
+          );
+        }
+        // Sizes were a comma-joined string before the variant-picker
+        // round; split legacy values into the option list.
+        if (typeof raw.sizes === "string") {
+          raw.sizes = raw.sizes
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean);
+        }
+        if (Array.isArray(raw.layoutHints)) {
+          raw.layoutHints = (
+            raw.layoutHints as { section?: string; layout?: string; columns?: number }[]
+          )
+            .filter((h) => h.section !== "reviews_full")
+            .flatMap((h) =>
+              h.section === "main"
+                ? [
+                    // The old buy-box hint described the whole lump:
+                    // its layout (the image carousel) belongs to the
+                    // Gallery section; Product Details is a single
+                    // block column.
+                    { ...h, section: "gallery" },
+                    {
+                      ...h,
+                      section: "product_details",
+                      layout: "single",
+                      columns: 1,
+                    },
+                  ]
+                : [h],
+            );
+        }
+        raw.reviewSummary = null;
+        raw.fullReviews = [];
+        draft = formDraftSchema.parse(raw);
+      } catch {
+        throw new Error("Bản phân tích đã lưu bị hỏng, không mở lại được.");
+      }
+      // Migration: analyses saved before the expert sub-heading was
+      // captured reopen with the field empty. When the saved draft
+      // carries an expert quote but no sub-heading, re-read the line
+      // from the clone's linked source page (best effort — a failed
+      // fetch leaves the field empty, exactly as saved).
+      if (!draft.expertSubheading && draft.expertQuote.trim()) {
+        try {
+          const r = await fetchText(ctx, row.url);
+          if (r.ok) {
+            const sub = extractExpertSubheading(r.text, draft.expertQuote);
+            if (sub) draft = { ...draft, expertSubheading: sub };
+          }
+        } catch {
+          // Source unreachable: the saved draft opens as-is.
+        }
+      }
+      // Pipeline normalization for saved analyses (spec: the same
+      // sanitize + schema + comparison gate applies when a saved
+      // clone is reopened, not only on a fresh analysis): the schema
+      // parse above already stripped every legacy video-player
+      // attribute down to {src, poster} (Step 2); here the draft is
+      // re-sanitized for source links/flags, and the gate re-runs
+      // against a fresh read of the linked source page (best effort
+      // — when the source cannot be fetched, the stored verdict and
+      // the freshly computed flags still apply).
+      draft = safeSanitize(draft, row.url).draft;
+      try {
+        const r = await fetchText(ctx, row.url);
+        if (r.ok) {
+          // The gate's heading inventory needs the page's CSS too:
+          // fetch the same bounded stylesheet set the fresh
+          // analysis uses (best effort — failures leave the
+          // inventory without CSS evidence and its low-confidence
+          // records stay unflagged rather than guessed at).
+          let reopenStylesheets: HeadingStylesheetInput[] = [];
+          try {
+            const hrefs = stylesheetHrefs(r.text).slice(0, 3);
+            const fetched = await Promise.all(
+              hrefs.map(async (h) => {
+                try {
+                  const cssUrl = new URL(h, row.url).toString();
+                  const cr = await transportFetch(ctx, cssUrl, {
+                    headers: { "User-Agent": UA },
+                    timeoutMs: 2500,
+                  });
+                  if (cr.status < 200 || cr.status >= 300) return null;
+                  return {
+                    url: cssUrl,
+                    css: new TextDecoder().decode(cr.body).slice(0, 500_000),
+                  };
+                } catch {
+                  return null;
+                }
+              }),
+            );
+            reopenStylesheets = fetched.filter(
+              (s): s is HeadingStylesheetInput => s !== null,
+            );
+          } catch {
+            reopenStylesheets = [];
+          }
+          const inv = buildSourceInventory(
+            r.text,
+            row.url,
+            "",
+            reopenStylesheets,
+          );
+          // The stored draft is POST-mirror state, so the hotlink
+          // scan applies to it directly: a saved clone whose frames
+          // still point at the source CDN shows the media_not_mirrored
+          // criticals when reopened, not the stale clean verdict it
+          // was saved with. Display-only — nothing is persisted here.
+          const gate = mergeHotlinkGateItems(
+            compareDraftWithSource(draft, inv, []),
+            findHotlinkedMedia(draft),
+          );
+          gate.rounds = Math.max(1, draft.analysisDiff?.rounds ?? 1);
+          draft = { ...draft, analysisDiff: gate };
+        }
+      } catch {
+        // Source unreachable: the saved draft opens as-is.
+      }
+      return {
+        id: row.id,
+        url: row.url,
+        pageTitle: row.pageTitle,
+        source: row.source,
+        draft,
+      };
+    },
+  }),
+
+  deleteAnalysis: defineAction({
+    description: "Deletes one saved analysis from the history.",
+    request: z.object({ id: z.number().int().positive() }),
+    response: z.object({ ok: z.literal(true) }),
+    async handler(ctx, args): Promise<{ ok: true }> {
+      const db = ctx.db<typeof schema>();
+      await db
+        .delete(schema.analyses)
+        .where(eq(schema.analyses.id, args.id));
+      // Its version snapshots go with the project.
+      await db
+        .delete(schema.snapshots)
+        .where(eq(schema.snapshots.analysisId, args.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  duplicateAnalysis: defineAction({
+    description:
+      "Duplicates one saved clone project (dashboard): copies its URL, title and full form draft into a new history row.",
+    request: z.object({ id: z.number().int().positive() }),
+    response: z.object({ id: z.number() }),
+    async handler(ctx, args): Promise<{ id: number }> {
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.analyses)
+        .where(eq(schema.analyses.id, args.id))
+        .limit(1);
+      const row = rows[0];
+      if (!row) throw new Error("Không tìm thấy bản phân tích này.");
+      const inserted = await db
+        .insert(schema.analyses)
+        .values({
+          url: row.url,
+          pageTitle: `${row.pageTitle} (bản sao)`,
+          source: row.source,
+          formJson: row.formJson,
+        })
+        .returning({ id: schema.analyses.id });
+      const created = inserted[0];
+      if (!created) throw new Error("Không nhân bản được dự án này.");
+      ctx.invalidateQueries();
+      return { id: created.id };
+    },
+  }),
+
+  saveSnapshot: defineAction({
+    description:
+      "Stores one version snapshot of a project's full editor state (form + module list) — taken every time the user presses Save in the visual editor.",
+    request: z.object({
+      analysisId: z.number().int().positive(),
+      label: z.string().trim().min(1).max(120),
+      payloadJson: z.string().min(2).max(8_000_000),
+    }),
+    response: z.object({ id: z.number(), createdAt: z.string() }),
+    async handler(
+      ctx,
+      args,
+    ): Promise<{ id: number; createdAt: string }> {
+      let payload: unknown;
+      try {
+        payload = JSON.parse(args.payloadJson);
+      } catch {
+        throw new Error("Snapshot không hợp lệ (JSON hỏng) — không lưu.");
+      }
+      const p = payload as { form?: unknown; modules?: unknown };
+      if (
+        !p ||
+        typeof p !== "object" ||
+        !p.form ||
+        typeof p.form !== "object" ||
+        !Array.isArray(p.modules)
+      ) {
+        throw new Error(
+          "Snapshot thiếu dữ liệu form/module — không lưu.",
+        );
+      }
+      const db = ctx.db<typeof schema>();
+      const parent = await db
+        .select({ id: schema.analyses.id })
+        .from(schema.analyses)
+        .where(eq(schema.analyses.id, args.analysisId))
+        .limit(1);
+      if (!parent[0]) throw new Error("Không tìm thấy dự án của snapshot.");
+      const inserted = await db
+        .insert(schema.snapshots)
+        .values({
+          analysisId: args.analysisId,
+          label: args.label,
+          payloadJson: args.payloadJson,
+        })
+        .returning({
+          id: schema.snapshots.id,
+          createdAt: schema.snapshots.createdAt,
+        });
+      const created = inserted[0];
+      if (!created) throw new Error("Không lưu được snapshot.");
+      return { id: created.id, createdAt: created.createdAt.toISOString() };
+    },
+  }),
+
+  listSnapshots: defineAction({
+    description:
+      "Lists a project's version snapshots (newest first) for the Version History dropdown.",
+    request: z.object({ analysisId: z.number().int().positive() }),
+    response: z.object({
+      snapshots: z.array(
+        z.object({
+          id: z.number(),
+          label: z.string(),
+          createdAt: z.string(),
+        }),
+      ),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select({
+          id: schema.snapshots.id,
+          label: schema.snapshots.label,
+          createdAt: schema.snapshots.createdAt,
+        })
+        .from(schema.snapshots)
+        .where(eq(schema.snapshots.analysisId, args.analysisId))
+        .orderBy(desc(schema.snapshots.id))
+        .limit(100);
+      return {
+        snapshots: rows.map((r) => ({
+          id: r.id,
+          label: r.label,
+          createdAt: r.createdAt.toISOString(),
+        })),
+      };
+    },
+  }),
+
+  getSnapshot: defineAction({
+    description:
+      "Returns one version snapshot's full editor-state payload so the editor can roll back to it.",
+    request: z.object({ id: z.number().int().positive() }),
+    response: z.object({
+      id: z.number(),
+      analysisId: z.number(),
+      label: z.string(),
+      payloadJson: z.string(),
+      createdAt: z.string(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.snapshots)
+        .where(eq(schema.snapshots.id, args.id))
+        .limit(1);
+      const row = rows[0];
+      if (!row) throw new Error("Không tìm thấy snapshot này.");
+      return {
+        id: row.id,
+        analysisId: row.analysisId,
+        label: row.label,
+        payloadJson: row.payloadJson,
+        createdAt: row.createdAt.toISOString(),
+      };
+    },
+  }),
+
+  // Upload-from-device for the wizard's product gallery: the client
+  // sends ONE image file (base64), the server validates it (real
+  // image signature, the pipeline's 8MB per-image cap) and stores it
+  // in the SAME blob storage the analysis media mirror uses, under
+  // the "user-uploads/" prefix. The returned URL is the stored
+  // "./blobs/…" form, so the uploaded image is a first-class gallery
+  // image everywhere downstream — editor gallery, live preview, HTML
+  // export and the Shopify .zip (fetched back as an asset file,
+  // never an external URL) — and it persists with the draft exactly
+  // like mirrored media.
+  uploadGalleryImage: defineAction({
+    description:
+      "Stores one user-uploaded gallery image (base64) in the app's blob storage and returns its stored media URL.",
+    request: z.object({
+      fileName: z.string().trim().min(1).max(255),
+      contentType: z.string().trim().max(100),
+      // 8MB of binary is ~10.7MB of base64; the cap leaves headroom
+      // while still bounding the payload before any decoding.
+      dataBase64: z.string().min(1).max(12_000_000),
+    }),
+    response: z.object({ url: z.string() }),
+    async handler(ctx, args) {
+      const name = args.fileName;
+      const fail = (msg: string): never => {
+        throw new Error(`File “${name}”: ${msg}`);
+      };
+      const declared = args.contentType.toLowerCase();
+      const declaredOk = [
+        "image/jpeg",
+        "image/png",
+        "image/webp",
+        "image/gif",
+      ].includes(declared);
+      if (!declaredOk) {
+        fail(
+          "không phải file ảnh được hỗ trợ — chỉ nhận JPG, PNG, WebP hoặc GIF.",
+        );
+      }
+      let buf: Uint8Array;
+      try {
+        buf = base64ToBytes(args.dataBase64.replace(/\s+/g, ""));
+      } catch {
+        return fail("dữ liệu file bị hỏng, không đọc được.");
+      }
+      if (buf.byteLength === 0) return fail("file rỗng, không có dữ liệu.");
+      if (buf.byteLength > 8_000_000) {
+        return fail(
+          `nặng ${(buf.byteLength / 1_000_000).toFixed(1)}MB — vượt giới hạn 8MB cho mỗi ảnh, hãy nén hoặc chọn ảnh nhỏ hơn.`,
+        );
+      }
+      // Trust the file's own signature, not the declared type: a
+      // non-image renamed to .png must never land in the gallery.
+      const sniffed = ((): { ext: string; mime: string } | null => {
+        const b = buf;
+        if (
+          b.length >= 8 &&
+          b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 &&
+          b[4] === 0x0d && b[5] === 0x0a && b[6] === 0x1a && b[7] === 0x0a
+        )
+          return { ext: "png", mime: "image/png" };
+        if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff)
+          return { ext: "jpg", mime: "image/jpeg" };
+        if (
+          b.length >= 6 &&
+          b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x38 &&
+          (b[4] === 0x37 || b[4] === 0x39) && b[5] === 0x61
+        )
+          return { ext: "gif", mime: "image/gif" };
+        if (
+          b.length >= 12 &&
+          b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 &&
+          b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50
+        )
+          return { ext: "webp", mime: "image/webp" };
+        return null;
+      })();
+      if (!sniffed) {
+        return fail(
+          "nội dung không phải ảnh JPG, PNG, WebP hoặc GIF hợp lệ — file bị từ chối.",
+        );
+      }
+      // Content-hash key (FNV-1a over the bytes + length): uploading
+      // the same file twice lands on the same stored copy.
+      let h = 0x811c9dc5;
+      for (let i = 0; i < buf.byteLength; i++) {
+        h ^= buf[i] ?? 0;
+        h = Math.imul(h, 0x01000193);
+      }
+      const hash = `${(h >>> 0).toString(36)}-${buf.byteLength.toString(36)}`;
+      const stem =
+        name
+          .replace(/\.[a-z0-9]+$/i, "")
+          .replace(/[^a-z0-9-_]+/gi, "-")
+          .replace(/^-+|-+$/g, "")
+          .slice(0, 40) || "anh-tai-len";
+      const key = `user-uploads/${hash}/${stem}.${sniffed.ext}`;
+      await ctx.blobs.put(key, buf, { contentType: sniffed.mime });
+      return { url: await ctx.blobs.getUrl(key) };
+    },
+  }),
+} satisfies ActionsModule;

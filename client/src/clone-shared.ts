@@ -1,0 +1,3430 @@
+// Shared form model for Clone Studio Pro: the editable clone form, the 15
+// modules, the InsoleAir sample preset, and the pure helpers the UI and the
+// in-app self-checks both run against.
+
+import type { ApiResponse } from "./api";
+import type { api } from "./api";
+import { DEFAULT_ICON_WIDTH, defaultIconFor } from "./icons";
+import {
+  librarySchemaForNode,
+  schemaDefaultValues,
+  type SchemaValues,
+} from "./schema-library";
+import type {
+  BundlePreset,
+  BundleTextStyle,
+} from "./modules/bundle/schema";
+
+export type Draft = ApiResponse<typeof api, "analyzeUrl">["draft"];
+
+/** One bundle tier on the form: the three legacy fields every clone
+ *  carries, plus the Universal Bundle Cloning fields the bundle
+ *  scraper captures (all optional — see client/src/modules/bundle/
+ *  schema.ts, BundleFormShape mirrors this shape). */
+export interface BundleTierForm {
+  qty: string;
+  label: string;
+  discountPct: string;
+  subtitle?: string;
+  discountBadge?: string;
+  highlightBadge?: string;
+  price?: string;
+  compareAtPrice?: string;
+  unitSuffix?: string;
+  giftBar?: string;
+  nestedVariants?: string[];
+  selected?: boolean;
+  // Inferred-price guardrail flags from the detection pipeline:
+  // an inferred price renders "Estimated — verify" until the user
+  // confirms it. Optional: tiers saved before the wiring round
+  // carry neither and count as scraped.
+  inferredPrice?: boolean;
+  priceConfirmed?: boolean;
+}
+
+export interface MediaImage {
+  url: string;
+  alt: string;
+  included: boolean;
+  // Media-mirror provenance (pipeline Step 1): when the analyzer
+  // copied this file into the app's own storage, `url` is the app's
+  // copy, `sourceUrl` is the original source-page URL, `mirrored`
+  // is true, and `mirrorFailed` marks a copy that failed (the form
+  // then keeps the original link). Optional: hand-added images and
+  // clones saved before mirroring carry none of this.
+  sourceUrl?: string;
+  mirrored?: boolean;
+  mirrorFailed?: boolean;
+  // Where the image sat on the source page, as classified by the
+  // analyzer: "gallery" = the product's own media gallery (Shopify
+  // product JSON images, in main-slider order), "page" = any other
+  // graphic on the page (promo banners, section illustrations,
+  // reviewer avatars…). Only gallery images may feed the wizard
+  // step-2 strip, the buy-box gallery and the exported clone_gallery.
+  // Optional for backward compatibility: images saved before origin
+  // tagging (or added by hand) carry no tag and count as gallery —
+  // see isGalleryImage.
+  origin?: "gallery" | "page";
+}
+
+export interface MediaVideo {
+  url: string;
+  kind: string;
+  included: boolean;
+  // Poster image the user assigns to this video ("" = none). Shown as
+  // the <video> poster for file videos in the preview and the export.
+  poster: string;
+}
+
+// Per-module section settings, mirroring the settings groups a
+// Blocky-style editor (and Shopify's own Theme Editor) exposes for
+// every section: a "Tiêu đề" group (heading size as a desktop/mobile
+// px pair), a "Bố cục" group (media position + text alignment for
+// media+text modules) and a "Kiểu section" group (background colour +
+// vertical padding). Stored on the form keyed by module id; defaults
+// reproduce the app's previous appearance exactly, so existing clones
+// look unchanged until the user edits a setting.
+export interface ModuleStyle {
+  titlePxDesktop: number;
+  titlePxMobile: number;
+  mediaSide: "left" | "right" | "stack";
+  align: "left" | "center" | "right";
+  bg: string;
+  padTop: number;
+  padBottom: number;
+  // Title-group colours from the visual editor (Blocky's Title
+  // colour / Highlight color). Optional: unset keeps the default
+  // heading colour and no highlighted words.
+  titleColor?: string;
+  highlightColor?: string;
+  // Heading weight + line-height, carried per module so a clone can
+  // match the source theme's heading metrics (measured on the
+  // Stepprs/Dawn sample: weight 700, line-height 1.3 for its h0
+  // section headings). Optional: unset keeps the app's long-standing
+  // 800 / 1.2 rendering.
+  titleWeight?: number;
+  titleLineHeight?: number;
+  // The Heading sub-section's own spacing (the heading is a separate
+  // section standing above the module's content, with its own gap
+  // above/below). Optional: unset = no extra margin.
+  headPadTop?: number;
+  headPadBottom?: number;
+}
+
+// Heading metrics measured on the reference sample (Stepprs, a Dawn
+// theme, --font-heading-scale 1.0, 1rem = 10px): every section
+// heading uses Dawn's h0 scale — 4.25rem desktop / 3.25rem mobile —
+// at the theme's heading weight 700 and line-height 1 + 0.3 = 1.3.
+// The h0-headed modules below carry exactly that measured spec
+// (42/32px); "Customer Reviews" is a plain h2 on the sample
+// (2.4rem / 2rem → 24/20px). Modules with no sample heading of their
+// own keep the app's previous sizes.
+const H0_SPEC = { titleWeight: 700, titleLineHeight: 1.3 } as const;
+const MODULE_STYLE_DEFAULTS: Record<string, ModuleStyle> = {
+  gallery: { titlePxDesktop: 0, titlePxMobile: 0, mediaSide: "stack", align: "left", bg: "", padTop: 16, padBottom: 16 },
+  product_details: { titlePxDesktop: 42, titlePxMobile: 32, mediaSide: "stack", align: "left", bg: "", padTop: 16, padBottom: 16, ...H0_SPEC },
+  trust_marquee: { titlePxDesktop: 0, titlePxMobile: 0, mediaSide: "stack", align: "left", bg: "", padTop: 10, padBottom: 10 },
+  intro: { titlePxDesktop: 42, titlePxMobile: 32, mediaSide: "left", align: "left", bg: "", padTop: 16, padBottom: 16, ...H0_SPEC },
+  difference: { titlePxDesktop: 42, titlePxMobile: 32, mediaSide: "left", align: "left", bg: "", padTop: 16, padBottom: 16, ...H0_SPEC },
+  features: { titlePxDesktop: 42, titlePxMobile: 32, mediaSide: "stack", align: "left", bg: "", padTop: 16, padBottom: 16, ...H0_SPEC },
+  use_cases: { titlePxDesktop: 42, titlePxMobile: 32, mediaSide: "stack", align: "left", bg: "", padTop: 16, padBottom: 16, ...H0_SPEC },
+  reviews: { titlePxDesktop: 42, titlePxMobile: 32, mediaSide: "stack", align: "left", bg: "", padTop: 16, padBottom: 16, ...H0_SPEC },
+  stats: { titlePxDesktop: 38, titlePxMobile: 32, mediaSide: "stack", align: "center", bg: "", padTop: 16, padBottom: 16 },
+  sale_banner: { titlePxDesktop: 42, titlePxMobile: 32, mediaSide: "stack", align: "left", bg: "", padTop: 16, padBottom: 16, ...H0_SPEC },
+  comparison: { titlePxDesktop: 42, titlePxMobile: 32, mediaSide: "stack", align: "left", bg: "", padTop: 16, padBottom: 16, ...H0_SPEC },
+  expert: { titlePxDesktop: 42, titlePxMobile: 32, mediaSide: "stack", align: "left", bg: "", padTop: 16, padBottom: 16, ...H0_SPEC },
+  ebook: { titlePxDesktop: 42, titlePxMobile: 32, mediaSide: "left", align: "left", bg: "", padTop: 16, padBottom: 16, ...H0_SPEC },
+  guarantee: { titlePxDesktop: 26, titlePxMobile: 20, mediaSide: "stack", align: "left", bg: "", padTop: 16, padBottom: 16 },
+  faq: { titlePxDesktop: 34, titlePxMobile: 28, mediaSide: "stack", align: "left", bg: "", padTop: 16, padBottom: 16 },
+  cta: { titlePxDesktop: 42, titlePxMobile: 32, mediaSide: "stack", align: "center", bg: "", padTop: 16, padBottom: 16, ...H0_SPEC },
+  promo_banner: { titlePxDesktop: 0, titlePxMobile: 0, mediaSide: "stack", align: "left", bg: "", padTop: 16, padBottom: 16 },
+  testimonials: { titlePxDesktop: 30, titlePxMobile: 26, mediaSide: "stack", align: "center", bg: "", padTop: 16, padBottom: 16 },
+  upsell: { titlePxDesktop: 24, titlePxMobile: 20, mediaSide: "left", align: "left", bg: "", padTop: 16, padBottom: 16 },
+  countdown: { titlePxDesktop: 0, titlePxMobile: 0, mediaSide: "stack", align: "center", bg: "", padTop: 16, padBottom: 16 },
+  ugc: { titlePxDesktop: 42, titlePxMobile: 32, mediaSide: "stack", align: "left", bg: "", padTop: 16, padBottom: 16, ...H0_SPEC },
+  sticky_bar: { titlePxDesktop: 0, titlePxMobile: 0, mediaSide: "stack", align: "left", bg: "", padTop: 8, padBottom: 8 },
+  footer: { titlePxDesktop: 20, titlePxMobile: 18, mediaSide: "stack", align: "left", bg: "", padTop: 16, padBottom: 16 },
+};
+
+export function defaultModuleStyle(id: string): ModuleStyle {
+  return (
+    MODULE_STYLE_DEFAULTS[id] ?? {
+      titlePxDesktop: 34,
+      titlePxMobile: 28,
+      mediaSide: "stack",
+      align: "left",
+      bg: "",
+      padTop: 16,
+      padBottom: 16,
+    }
+  );
+}
+
+export function defaultModuleStyles(): Record<string, ModuleStyle> {
+  const out: Record<string, ModuleStyle> = {};
+  for (const m of MODULES) out[m.id] = { ...defaultModuleStyle(m.id) };
+  return out;
+}
+
+// The effective style for one module: whatever the user stored, with
+// any missing/zero field falling back to the module's default — so a
+// clone saved before per-module settings existed (or a module the
+// user never touched) renders exactly as it always did.
+export function moduleStyleFor(form: CloneForm, id: string): ModuleStyle {
+  const d = defaultModuleStyle(id);
+  const s = form.moduleStyles?.[id];
+  if (!s) return d;
+  return {
+    titlePxDesktop:
+      s.titlePxDesktop > 0 ? s.titlePxDesktop : d.titlePxDesktop,
+    titlePxMobile: s.titlePxMobile > 0 ? s.titlePxMobile : d.titlePxMobile,
+    mediaSide: s.mediaSide ?? d.mediaSide,
+    align: s.align ?? d.align,
+    bg: typeof s.bg === "string" ? s.bg : d.bg,
+    padTop: Number.isFinite(s.padTop) ? s.padTop : d.padTop,
+    padBottom: Number.isFinite(s.padBottom) ? s.padBottom : d.padBottom,
+    // Title-group colours + heading metrics MUST pass through: the
+    // editor writes them onto the stored style, and a merge that
+    // dropped them here silently discarded every colour the user
+    // picked (and erased it from storage on the next patch, which
+    // spreads this function's result).
+    titleColor: s.titleColor ?? d.titleColor,
+    highlightColor: s.highlightColor ?? d.highlightColor,
+    titleWeight: s.titleWeight ?? d.titleWeight,
+    titleLineHeight: s.titleLineHeight ?? d.titleLineHeight,
+    headPadTop: s.headPadTop ?? d.headPadTop,
+    headPadBottom: s.headPadBottom ?? d.headPadBottom,
+  };
+}
+
+// One source <video> player, SANITIZED by the analyzer (pipeline
+// Step 2): only the file URL and its poster survive — the source's
+// autoplay / muted / loop / controls attributes never enter the
+// form, and every clone player runs the app's default player
+// configuration. Kept on the form so renderers can find a video's
+// poster by file URL.
+export interface VideoPlayerAttrs {
+  src: string;
+  poster: string;
+}
+
+// Look up the source player a clone video corresponds to — by its
+// file URL first, then by poster. Undefined when the source markup
+// said nothing about this video (renderers then use the standard
+// click-to-play behaviour).
+export function playerForVideo(
+  form: CloneForm,
+  url?: string,
+  poster?: string,
+): VideoPlayerAttrs | undefined {
+  const players = form.videoPlayers ?? [];
+  // Step 2 sanitize, enforced again at lookup: even a legacy
+  // stored entry that still carries source attributes comes back
+  // as URL + poster only.
+  const strip = (p: VideoPlayerAttrs): VideoPlayerAttrs => ({
+    src: p.src,
+    poster: p.poster,
+  });
+  if (url) {
+    const bySrc = players.find((p) => p.src && p.src === url);
+    if (bySrc) return strip(bySrc);
+  }
+  if (poster) {
+    const byPoster = players.find((p) => p.poster && p.poster === poster);
+    if (byPoster) return strip(byPoster);
+  }
+  if (url) {
+    const byPoster2 = players.find((p) => p.poster && p.poster === url);
+    if (byPoster2) return strip(byPoster2);
+  }
+  return undefined;
+}
+
+// The video file behind an assigned DECORATIVE media, when there is
+// one. The analyzer represents a decorative (ambient) source video
+// by assigning its POSTER still to the frame (see assignSectionImage
+// in the analyzer): the frame's value is an image, but the media
+// itself is the video whose poster that is. Renderers resolve it
+// here — the poster matching a known player's poster, with a video
+// file behind it — and render the AMBIENT construct the user ruled
+// (2026-11-27, correcting the same day's static-poster ruling): a
+// silent autoplay loop with NO player chrome (no play button, no
+// controls, no control bar). An assigned value that is itself a
+// video file is a PLAYABLE intro (click-to-play) and an image that
+// matches no player's poster is a plain still — both return
+// undefined here and keep their existing rendering.
+//
+// "Is this a video file" is ALWAYS decided by isVideoMediaUrl,
+// never by a raw extension regex on the stored string: mirrored
+// media is stored as an opaque "./blobs/<base64>" token whose
+// visible text carries NO extension (the file name lives inside
+// the decoded blob key), so a raw /\.(mp4|…)/ test silently fails
+// on every real mirrored file. That is exactly how a real analyzer
+// draft's intro shipped as a static poster while hand-shaped
+// fixtures with extension-carrying URLs passed (2026-11-27).
+export function ambientVideoForPoster(
+  form: CloneForm,
+  assigned: string,
+): VideoPlayerAttrs | undefined {
+  const a = assigned.trim();
+  if (!a || isVideoMediaUrl(a)) return undefined;
+  const player = playerForVideo(form, undefined, a);
+  if (player && isVideoMediaUrl(player.src)) return player;
+  return undefined;
+}
+
+// --- Heading typography records (2026-11-27) -----------------------
+// One record per module heading, resolved by the analyzer from the
+// source page's own CSS (server/src/heading-css.ts): the heading's
+// sizes at Desktop 1280 / Mobile 390, weight, line-height, colour,
+// alignment, letter-spacing, text-transform, and its highlight
+// spans at exact offsets with their own colours. Renderers paint
+// each heading from ITS record; the comparison gate diffs records.
+// Mirrors the server types of the same names — keep in sync.
+export type HeadingValueSource =
+  | "inline_style"
+  | "section_style"
+  | "head_style"
+  | "stylesheet_css"
+  | "inherited_ancestor"
+  | "html_root_default"
+  | "global_accent_fallback"
+  | "unresolved";
+
+export interface HeadingResolvedValue<T> {
+  value: T;
+  source: HeadingValueSource;
+  confidence: "high" | "medium" | "low";
+  matchedSelector?: string;
+  rawExpr?: string;
+  resolvedVars?: string[];
+}
+
+export interface HeadingSpan {
+  text: string;
+  start: number;
+  end: number;
+  occurrence: number;
+  color: string;
+  gradient: string;
+  weight: number;
+  italic: boolean;
+  background: string;
+  accentFallback: boolean;
+}
+
+export interface HeadingRecord {
+  text: string;
+  tag: string;
+  offset: number;
+  fontFamily: HeadingResolvedValue<string>;
+  fontSizeDesktop: HeadingResolvedValue<number>;
+  fontSizeMobile: HeadingResolvedValue<number>;
+  fontSizeRaw: string;
+  fontWeight: HeadingResolvedValue<number>;
+  lineHeight: HeadingResolvedValue<number>;
+  color: HeadingResolvedValue<string>;
+  textAlign: HeadingResolvedValue<string>;
+  letterSpacing: HeadingResolvedValue<string>;
+  textTransform: HeadingResolvedValue<string>;
+  spans: HeadingSpan[];
+  needsReview: boolean;
+  trace: { rootFontSizePx: number; cssAvailable: boolean; notes: string[] };
+}
+
+export interface CloneForm {
+  sourceUrl: string;
+  supplierUrl: string;
+  images: MediaImage[];
+  videos: MediaVideo[];
+  brand: string;
+  // The source page's OWN buy-box labels, captured during analysis
+  // (Shopify product JSON option names for colour/size; the page's
+  // own add-to-cart / buy-now button text when the extraction read
+  // it). The cloned page renders in the SOURCE page's language —
+  // never the tool's UI language — so every app-generated label on
+  // the page resolves through pageLabels() below: the captured label
+  // when present, an English default matching typical source wording
+  // otherwise. Optional: clones saved before this capture render with
+  // the English defaults.
+  colorLabel?: string;
+  sizeLabel?: string;
+  addToCartText?: string;
+  buyNowText?: string;
+  // The buy box's own rating line and price badge, captured verbatim
+  // from the source page (e.g. "Excellent 4.8 | 88,552 Reviews",
+  // "BLACK FRIDAY"). Rendered only when the analysis captured them —
+  // never invented. Optional: older clones render without them.
+  ratingText?: string;
+  priceBadge?: string;
+  // Optional store logo (wizard step 3). When set, the page header
+  // shows the logo image; when empty, the header falls back to the
+  // brand name as text. User-supplied only — never extracted, and
+  // applyDraft preserves it across re-analyses like supplierUrl.
+  logoUrl: string;
+  // Brand & Store Settings (user-entered in the editor's Brand
+  // panel, never extracted): the store's support email — the
+  // Replace All target for source emails flagged in the copy — and
+  // an optional target checkout URL. When checkoutUrl is set, the
+  // exported buy buttons and sticky bar link to it; when empty, the
+  // Shopify OS 2.0 export wires the native {% form 'product',
+  // product %} instead. applyDraft preserves both across
+  // re-analyses (the draft schema has no such fields).
+  supportEmail?: string;
+  checkoutUrl?: string;
+  productName: string;
+  tagline: string;
+  price: string;
+  compareAtPrice: string;
+  currency: string;
+  accentHex: string;
+  colors: {
+    name: string;
+    hex: string;
+    // How this colour's round swatch renders in the buy box, mirroring
+    // the sample page's own swatch construct: "color" = a plain disc
+    // filled with the hex (Orange, Black, Grey…); "image" = the
+    // colourway's own product photo cropped into the circle, for
+    // pattern/theme colourways no single hex can represent (Freedom,
+    // Spooky, Santa…). Optional: unset derives from the name via
+    // swatchTypeForColorName, so clones saved before this field still
+    // render correctly.
+    swatch?: "color" | "image";
+  }[];
+  // The variant picker's options as a LIST (one entry per size) —
+  // the SIZE block is a variant-picker construct: the panel edits
+  // one row per option (add / remove / reorder), the canvas renders
+  // the even pill grid. Never a comma-joined string.
+  sizes: string[];
+  benefits: {
+    text: string;
+    icon: string;
+    iconImage: string;
+    iconWidth: number;
+  }[];
+  bundleTiers: BundleTierForm[];
+  // The bundle widget's own chrome (Universal Bundle Cloning —
+  // client/src/modules/bundle): header line, real CSS tokens read
+  // off the source widget, layout, and the Tier 2 fallback fragment
+  // for exotic layouts. Optional: clones saved before the bundle
+  // module round carry none and render through the module's legacy
+  // derivations.
+  bundleHeader?: string;
+  bundleAccent?: string;
+  bundleSelectedBg?: string;
+  bundleBadgeBg?: string;
+  bundleBadgeColor?: string;
+  bundleBadgeStyle?: "floating" | "inline";
+  bundleRadius?: number;
+  bundleLayout?: "stack" | "grid";
+  bundleFallbackHtml?: string;
+  // Detection-pipeline provenance (wiring round, 2026-11-27): how
+  // the bundle was detected, the confidence + gate verdict, the
+  // archetype/preset it routed to, and the Tier 3 diagnostics.
+  // Written by the analyzer (and by the editor's Paste Rendered
+  // HTML recovery); optional — clones saved before the wiring
+  // carry none and behave as the legacy path.
+  bundlePreset?: BundlePreset;
+  bundlePriceLayout?: "stacked" | "inline";
+  bundleDetectionSource?: string;
+  bundleDetectionConfidence?: number;
+  bundleGateStatus?: string;
+  bundleArchetype?: string;
+  bundleRenderTier?: number;
+  bundleTokenSource?: string;
+  bundleDiagReason?: string;
+  bundleDiagWarnings?: string[];
+  bundleBlockSignature?: string;
+  bundleAppSignature?: string;
+  bundleHasInferredPrices?: boolean;
+  // Widget-wide typography for the bundle block (font size / bold /
+  // italic / letter spacing / line height per text element),
+  // edited from the Bundle Typography inspector group. Partial —
+  // the bundle module normalizes it against its defaults, so
+  // clones saved before the Typography round carry none and render
+  // exactly as before.
+  bundleTypography?: {
+    title?: Partial<BundleTextStyle>;
+    subtitle?: Partial<BundleTextStyle>;
+    price?: Partial<BundleTextStyle>;
+    badge?: Partial<BundleTextStyle>;
+  };
+  guaranteeDays: string;
+  shippingNote: string;
+  // Feature tiles are an ICON + TEXT construct (like the buy box's
+  // trust row): a named Material icon slot, a title and a description.
+  // There is deliberately NO per-feature image — the source pages'
+  // feature grids carry no photos, and a previous build's image
+  // frames here were an invented construct the user rejected.
+  features: {
+    title: string;
+    text: string;
+    icon: string;
+    iconWidth: number;
+  }[];
+  useCases: {
+    label: string;
+    image: string;
+    focusX?: number;
+    focusY?: number;
+  }[];
+  reviews: {
+    name: string;
+    role: string;
+    text: string;
+    stars: number;
+    avatar: string;
+  }[];
+  // Per-frame images the user assigns in the form ("" = not assigned;
+  // the preview/export then fall back to extracted media or frames).
+  beforeImage: string;
+  afterImage: string;
+  expertImage: string;
+  ebookImage: string;
+  introImage: string;
+  stats: { value: string; label: string }[];
+  // The stats section's own heading + closing button text, verbatim
+  // from the source page (e.g. "The Future Is Foot Pain-Free" /
+  // "CLAIM OFFER"). Optional: clones saved before the capture render
+  // the rings without them.
+  statsHeading?: string;
+  statsCta?: string;
+  expertName: string;
+  expertRole: string;
+  expertQuote: string;
+  // The expert card's sub-heading from the source page, rendered
+  // between the portrait and the quote. Optional: clones saved
+  // before the capture carry none and render nothing there.
+  expertSubheading?: string;
+  ebookTitle: string;
+  ebookText: string;
+  ctaHeadline: string;
+  ctaSubtext: string;
+  faqs: {
+    q: string;
+    a: string;
+    icon: string;
+    iconImage: string;
+    iconWidth: number;
+  }[];
+  // The comparison table's rows as parsed from the source page's own
+  // table markup (criterion verbatim + the Yes/No the page shows for
+  // the product's column and the competitor column). When present,
+  // the comparison module renders THESE rows; when empty, it falls
+  // back to rows derived from the features list. Optional: clones
+  // saved before the field existed render via the fallback.
+  comparisonRows?: { label: string; ours: boolean; theirs: boolean }[];
+  // The competitor column's header verbatim from the source table
+  // (e.g. "Others"); empty falls back to "Regular".
+  comparisonRival?: string;
+  // The comparison section's own heading verbatim from the source
+  // page (the heading above its table); empty falls back to a
+  // constructed "<brand> vs. <rival>" title.
+  comparisonTitle?: string;
+  // Product-description bullet points, split out of the buy-box
+  // benefits by the analyzer: the buy box shows only its own short
+  // lines; these render inside the buy column's "View full details"
+  // expander, where the sample keeps its description.
+  descriptionPoints?: string[];
+  // The buy column's trust row (icon + label items under the buy
+  // buttons), captured verbatim from the source page's icon-with-text
+  // blocks. Empty/unset → the standard three items render
+  // (DEFAULT_TRUST_ITEMS below).
+  trustItems?: { icon: string; label: string }[];
+  // The buy box's SIZE CHART element, captured from the source
+  // page by the analyzer (popup trigger beside the size picker +
+  // the sizing table / chart image inside its dialog). Optional:
+  // clones saved before the capture — and pages with no such
+  // element — carry none and render no block.
+  sizeChartLabel?: string;
+  sizeChartIcon?: string;
+  sizeChartTitle?: string;
+  sizeChartColumns?: string[];
+  sizeChartRows?: string[][];
+  sizeChartImage?: string;
+  // Footnote lines under the sizing table inside the source dialog
+  // (e.g. the cutting-lines note + the between-sizes advice),
+  // verbatim from the page, editable like the table cells.
+  sizeChartNotes?: string[];
+  // The eBook card's checklist lines, verbatim from the source page.
+  ebookPoints?: string[];
+  // --- Visual-editor structure state (all optional: clones saved
+  // before these fields existed render exactly as before) ---
+  // Per-module heading TEXT override (the Heading sub-section's own
+  // words); empty/unset keeps the module's derived heading.
+  moduleHeadings?: Record<string, string>;
+  // Buy-box block visibility, keyed by block id ("details:sizes",
+  // "gallery:media", "faq:row-0"…): eye-hidden blocks and deleted
+  // blocks. Both live on the form so the editor's Undo history (form
+  // snapshots) restores them, and every renderer/exporter honours
+  // them identically.
+  hiddenBlocks?: string[];
+  deletedBlocks?: string[];
+  // The Product Details column's block order (block keys: rating,
+  // title, price, benefits, colors, sizes, bundle, cta, trust).
+  // Unset = DETAILS_BLOCK_ORDER.
+  detailsOrder?: string[];
+  // "Edit code" overrides, keyed by node id (a module id,
+  // "gallery:media", "details:<block>", "<module>:heading",
+  // "faq:row-<i>"): the user's own code for that node, used by the
+  // canvas, the previews and the exports instead of the generated
+  // code until reset.
+  codeOverrides?: Record<string, string>;
+  // Global custom CSS from the editor inspector's "Custom CSS"
+  // accordion (shopify-theme-editor-ui skill, step 4): applied live
+  // in the previews and shipped in the exports (a <style> block in
+  // the template's header section and in the preview HTML's head).
+  customCss?: string;
+  // FAQ disclosure settings (Shopify's Disclosures block shape):
+  // open the first row by default, and the summary icon style.
+  faqOpenFirst?: boolean;
+  faqIconStyle?: "caret" | "plus";
+  // Gallery frame corner radius (px), from the Gallery section's
+  // Media group. Unset = the long-standing 12px.
+  galleryRadius?: number;
+  // --- Page regions beyond the original 15 modules, mirrored from
+  // the analyzer draft (all optional: clones saved before these
+  // fields existed render without the new modules). Text is the
+  // source page's own, verbatim, in the page's own language.
+  // Announcement marquee messages; empty → the marquee falls back to
+  // the derived guarantee/shipping/checkout items.
+  marqueeItems?: string[];
+  // Promo/giveaway banner image above the buy box.
+  promoImage?: string;
+  promoAlt?: string;
+  // Short testimonial carousel (heading + quote cards with dots).
+  testimonialsHeading?: string;
+  testimonials?: { name: string; text: string; avatar: string }[];
+  // In-buy-box cross-sell card.
+  upsellTitle?: string;
+  upsellText?: string;
+  upsellCta?: string;
+  upsellImage?: string;
+  // The cross-sell card's own badge pill text, verbatim from the
+  // source card — rendered as the card's badge, never as a section
+  // eyebrow or a tree label.
+  upsellBadge?: string;
+  // Source <video> players, sanitized by the analyzer to just
+  // file URL + poster (pipeline Step 2); renderers look a video's
+  // poster up here and always use the app's default player config.
+  videoPlayers?: VideoPlayerAttrs[];
+  // Countdown / urgency strip: verbatim urgency line + whether the
+  // page carries a countdown-timer app block (an app part).
+  urgencyText?: string;
+  hasCountdown?: boolean;
+  // Payment icons are Shopify-native (the theme renders them from
+  // the shop's enabled providers), so the clone NEVER models or
+  // renders a payment-icons row. The field stays in the data shape
+  // only so old saved clones still parse; it is inert — the analyzer
+  // no longer sets it and no renderer reads it.
+  paymentIcons?: boolean;
+  // Optional HSA/FSA eligibility note.
+  hsaNote?: string;
+  // UGC gallery: heading verbatim + the section's own media. On the
+  // sample this section is a VIDEO slider: `url` is the video's
+  // poster face and `video` carries the source video file itself,
+  // rendered as a real <video> (poster only as its poster attribute).
+  ugcHeading?: string;
+  ugcImages?: { url: string; alt: string; video?: string }[];
+  // The intro section's own heading + body text, verbatim from the
+  // source page (e.g. "Walk Pain-Free"); empty keeps the intro on
+  // the tagline, as clones saved before this capture do.
+  introHeading?: string;
+  introText?: string;
+  // Per-module highlighted phrase inside the module's heading,
+  // extracted from the source page's own highlight markup (the
+  // words it wraps in <strong> under title-with-highlight, or
+  // colours inline). Renderers wrap exactly this phrase in the
+  // accent. Keyed by module id.
+  headingHighlights?: Record<string, string>;
+  // Per-module heading typography records from the source page
+  // (see the HeadingRecord types above). Absent on clones saved
+  // before records existed — every consumer falls back to the
+  // legacy behaviour for those.
+  headingRecords?: Record<string, HeadingRecord>;
+  // Repeated marquee strips: the module ids an extra strip directly
+  // follows (marqueeAfter) or directly precedes (marqueeBefore) on
+  // the source page. Empty = the strip appears only at the top.
+  marqueeAfter?: string[];
+  marqueeBefore?: string[];
+  // User-renamed module labels (the settings panel's Rename action),
+  // keyed by module id; unset keeps the standard section name.
+  moduleLabels?: Record<string, string>;
+  // Full review-app section: summary (average / total / breakdown)
+  // and its individual review cards.
+  reviewSummary?: {
+    average: string;
+    total: number;
+    basedOn: string;
+    rows: { stars: number; pct: number; count: number }[];
+  } | null;
+  fullReviews?: { name: string; title: string; text: string; stars: number }[];
+  // Footer: newsletter heading verbatim + link columns.
+  footerNewsletter?: string;
+  footerColumns?: { heading: string; links: string[] }[];
+  layoutHints: LayoutHint[];
+  // Per-module section settings (Blocky-style groups: Tiêu đề / Bố
+  // cục / Kiểu section), keyed by module id. See ModuleStyle above.
+  moduleStyles: Record<string, ModuleStyle>;
+  // Values for the Base Section Library schemas (schema-library.ts):
+  // per library node id ("product_details", "gallery",
+  // "product_information"), the user's overrides over the schema's
+  // declared defaults — the template DATA the schema-driven Right
+  // Inspector edits. Optional: clones saved before the library
+  // existed render every library setting at its schema default.
+  schemaValues?: Record<
+    string,
+    Record<string, string | number | boolean>
+  >;
+  // Buy-box gallery settings: how the main image fits its frame, and
+  // whether a thumbnail strip shows under it. Thumbnails default OFF
+  // to match the sample page's format (dots + swipe only).
+  galleryFit: "cover" | "contain";
+  galleryThumbs: boolean;
+  // Buy-box benefits text size (desktop / mobile px), edited from the
+  // visual editor's Benefits block panel — Blocky's text-size sliders
+  // for that block. Optional: unset means the preview's long-standing
+  // 15px, so clones saved before this field render unchanged.
+  benefitsTextPxDesktop?: number;
+  benefitsTextPxMobile?: number;
+  // Buy-box title colour, edited from the visual editor's Title block
+  // panel (Blocky's "Title colour"). Optional: unset means the
+  // preview's default near-black, so existing clones render unchanged.
+  titleColor?: string;
+  // Poster image for the intro module when its assigned media is a
+  // video file (Blocky's Video group: poster control). Optional.
+  introPoster?: string;
+  // GIF pasted/uploaded by the USER into the intro module's media
+  // frame (the intro GIF slot): when set, the frame renders this
+  // animated image INSTEAD of any video or still. User-only —
+  // extraction never fills it and applyDraft preserves it across
+  // re-analyses, exactly like the logo.
+  introGif?: string;
+  // --- 5-step pipeline results carried from the analysis draft ---
+  // Design tokens read from the source page's CSS (Step 1).
+  designTokens?: {
+    background: string;
+    buttonColor: string;
+    accentColor: string;
+    fontFamily: string;
+    buttonRadius: number;
+  };
+  // Source brand names / emails flagged inside the copy (Step 2).
+  sourceFlags?: { field: string; term: string; kind: "brand" | "email" }[];
+  // Page blocks skipped because they map to no whitelist module
+  // (Step 3), noted for the user.
+  unmappedNotes?: string[];
+  // The comparison gate's verdict (Steps 4–5): rounds run, match
+  // score, remaining divergences with levels. The editor opens
+  // with this list visible.
+  analysisDiff?: {
+    rounds: number;
+    score: number;
+    items: { level: "critical" | "warning"; code: string; module: string; message: string }[];
+  };
+  // Per-step health of the analysis run that produced this form
+  // (pipeline hardening): one entry per step, ok=false with the
+  // verbatim error message when that step degraded. Shown in the
+  // analysis result and in the editor's gate box.
+  stepStatuses?: { step: string; ok: boolean; message: string }[];
+  // Reviews "Rating summary" lines (Blocky's Customer Reviews panel:
+  // Average text "4.80 out of 5", Summary text "Based on … reviews").
+  // User-entered only — never extracted or invented; the module shows
+  // them above the review cards only when filled.
+  reviewsAverageText?: string;
+  reviewsSummaryText?: string;
+}
+
+// Vietnamese labels for the analysis pipeline's per-step health
+// entries (draft.stepStatuses), shared by the analysis result UI
+// and the editor's gate box so both name the steps identically.
+export const STEP_STATUS_LABELS: Record<string, string> = {
+  fetch: "Bước 1 · Tải trang nguồn (HTML/JSON)",
+  extract: "Trích xuất nội dung",
+  mirror: "Bước 2 · Tải media về storage",
+  map: "Bước 3 · Lắp ráp module",
+  gate: "Bước 4 · Đối chiếu với trang gốc",
+  retry: "Bước 5 · Vòng tự sửa",
+};
+
+export function stepStatusLabel(step: string): string {
+  return STEP_STATUS_LABELS[step] ?? step;
+}
+
+// --- Stored-media URL inventory ----------------------------------
+// Mirrored media is stored as document-relative blob URLs
+// ("./blobs/<token>", the token being the base64url-encoded blob
+// key). Per AGENTS.md ("Canvas Preview & Asset Path Rules") the
+// editor canvas renders in the app document itself, so these
+// relative paths resolve raw exactly like the form preview;
+// only standalone documents built by buildEditorPreviewHtml pin
+// a <base> and absolutize them. These two pure helpers are the
+// inventory of what counts as a stored-media URL (and which of
+// them are videos).
+
+// Every distinct stored-media URL referenced anywhere in the form
+// (image fields, gallery/page image lists, video players, UGC
+// cards, avatars, per-frame fields…), sorted for a stable key.
+export function collectMediaUrls(form: unknown): string[] {
+  const found = new Set<string>();
+  const walk = (v: unknown): void => {
+    if (typeof v === "string") {
+      const s = v.trim();
+      if (/^\.\/blobs\/\S+$/.test(s) || /^blobs\/\S+$/.test(s)) found.add(s);
+      return;
+    }
+    if (Array.isArray(v)) {
+      for (const item of v) walk(item);
+      return;
+    }
+    if (v && typeof v === "object") {
+      for (const item of Object.values(v)) walk(item);
+    }
+  };
+  walk(form);
+  return [...found].sort();
+}
+
+// True when a stored-media URL points at a video file. The blob
+// token base64url-decodes to the blob key, which keeps the source
+// file name — its extension is the reliable signal; when the token
+// does not decode, fall back to an extension in the raw string.
+export function isVideoMediaUrl(url: string): boolean {
+  const token = url.replace(/^\.\/blobs\//, "").replace(/^blobs\//, "");
+  try {
+    const b64 = token.replace(/-/g, "+").replace(/_/g, "/");
+    const key = atob(b64.padEnd(Math.ceil(b64.length / 4) * 4, "="));
+    return /\.(mp4|webm|mov|m4v)$/i.test(key);
+  } catch {
+    return /\.(mp4|webm|mov|m4v)(\?|#|$)/i.test(url);
+  }
+}
+
+// --- Analyze-call recovery (client hardening, 2026-11-26) ---------
+// A full analysis regularly runs ~1 minute; the platform's
+// confirmation window for the analyzeUrl call can give up first
+// ("The app could not confirm the result…") while the server keeps
+// running and DOES save the analysis. Such an error is NOT an
+// analysis failure: the client switches to polling the history
+// until the run's row appears, and only reports a real error when
+// the whole wait window passes with no row.
+
+// Compare URLs the way the server stores them (it parses and
+// re-serializes the pasted link before saving), so a history row
+// can be matched back to the link the user just analyzed.
+export function normalizeUrlForCompare(raw: string): string {
+  let s = raw.trim();
+  if (!/^https?:\/\//i.test(s)) s = `https://${s}`;
+  try {
+    return new URL(s).toString();
+  } catch {
+    return s;
+  }
+}
+
+// True when an analyze-call error means "the platform could not
+// confirm the result in time" (or the transport timed out /
+// aborted) rather than a verdict from the server: the run may
+// still be going, so the caller must poll, not report an error.
+// The SDK's two generic substitutes belong here too: "Something
+// went wrong. Please try again." is what the client receives when
+// the worker died mid-run without a readable verdict (crash /
+// platform kill — production, 2026-11-27: a Stepprs re-analysis
+// surfaced exactly this and the run's outcome was genuinely
+// unknown), and "The app is busy right now…" is its 429/5xx twin.
+// A real server verdict always carries the server's own sentence,
+// so neither generic wording can be one.
+export function isUnconfirmedResultError(message: string): boolean {
+  return /could not confirm|timed?\s?out|timeout|abort|failed to fetch|network\s?error|load failed|something went wrong\. please try again|app is busy right now/i.test(
+    message,
+  );
+}
+
+export interface AnalysisSummaryLite {
+  id: number;
+  url: string;
+  createdAt: string;
+}
+
+// The history row saved by THIS run: same URL as pasted, newer
+// than the baseline captured at click time (a 60s clock-skew
+// allowance on the stored timestamp).
+export function findRecoveredAnalysis<T extends AnalysisSummaryLite>(
+  analyses: readonly T[],
+  url: string,
+  baseline: { maxId: number; startedAt: number } | null,
+): T | null {
+  const target = normalizeUrlForCompare(url);
+  return (
+    analyses.find(
+      (a) =>
+        normalizeUrlForCompare(a.url) === target &&
+        (!baseline ||
+          (a.id > baseline.maxId &&
+            Date.parse(a.createdAt) >= baseline.startedAt - 60_000)),
+    ) ?? null
+  );
+}
+
+// Poll the history until the run's row appears or the wait window
+// (maxPolls × delayMs, ~4 minutes by default) runs out. A failed
+// poll says nothing about the server run and never stops the wait.
+// `sleep`/`isCancelled` are injectable so the loop is unit-testable
+// without real timers.
+export async function pollForRecoveredAnalysis<
+  T extends AnalysisSummaryLite,
+>(opts: {
+  url: string;
+  baseline: { maxId: number; startedAt: number } | null;
+  list: () => Promise<readonly T[]>;
+  maxPolls?: number;
+  delayMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+  isCancelled?: () => boolean;
+}): Promise<{ found: T | null; polls: number }> {
+  const maxPolls = opts.maxPolls ?? 48;
+  const delayMs = opts.delayMs ?? 5000;
+  const sleep =
+    opts.sleep ??
+    ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  let polls = 0;
+  while (polls < maxPolls) {
+    if (opts.isCancelled?.()) return { found: null, polls };
+    await sleep(delayMs);
+    if (opts.isCancelled?.()) return { found: null, polls };
+    polls += 1;
+    try {
+      const rows = await opts.list();
+      const found = findRecoveredAnalysis(rows, opts.url, opts.baseline);
+      if (found) return { found, polls };
+    } catch {
+      // Keep waiting: a failed poll is not evidence about the run.
+    }
+  }
+  return { found: null, polls };
+}
+
+// The honest error shown when the wait window passes with no row:
+// it states how long the user actually waited.
+export function recoveryTimeoutMessage(waitedMs: number): string {
+  const mins = Math.max(1, Math.round(waitedMs / 60_000));
+  return `Đã chờ ${mins} phút nhưng vẫn chưa thấy bản phân tích của link này được lưu — máy chủ có thể vẫn đang xử lý, hoặc lượt chạy đã lỗi thật. Đợi thêm ít phút rồi tải lại trang: nếu phân tích đã xong, bản clone sẽ tự hiện trong mục “Các trang đã clone” bên dưới; nếu vẫn không có, hãy bấm Phân tích lại.`;
+}
+
+// The labels the cloned PAGE itself shows for the buy-box controls,
+// in the source page's own language: the label captured from the
+// source page when the analysis read one, otherwise an English
+// default matching typical source wording (Stepprs shows "COLOR"
+// and "SHOE SIZE"). The tool's own UI never uses these — they exist
+// so no tool-language string ever leaks into the rendered page.
+export function pageLabels(form: CloneForm): {
+  color: string;
+  size: string;
+  addToCart: string;
+  buyNow: string;
+} {
+  const pick = (v: string | undefined, dflt: string) =>
+    v && v.trim() ? v.trim() : dflt;
+  return {
+    color: pick(form.colorLabel, "COLOR"),
+    size: pick(form.sizeLabel, "SHOE SIZE"),
+    addToCart: pick(form.addToCartText, "Add to Cart"),
+    buyNow: pick(form.buyNowText, "Buy Now"),
+  };
+}
+
+export interface ModuleState {
+  id: string;
+  enabled: boolean;
+}
+
+// How a section was laid out on the analyzed source page, as extracted by
+// the server (carousel/slider/grid/list, column count, heading size).
+export interface LayoutHint {
+  section: string;
+  layout: string;
+  columns: number;
+  // Mobile heading size (px). From the inference pass this is a
+  // guess; when the deterministic pass measured the heading on the
+  // page itself (Dawn heading scale classes), headingPxDesktop
+  // carries the measured desktop size alongside it and the pair wins.
+  headingPx: number;
+  headingPxDesktop?: number;
+}
+
+export type ModuleId = Draft["detectedSections"][number];
+
+export const MODULES: { id: ModuleId; label: string; hint: string }[] = [
+  { id: "gallery", label: "Gallery", hint: "Slider ảnh sản phẩm (section riêng, đứng đầu khung mua)" },
+  { id: "product_details", label: "Product Details", hint: "Cột chi tiết: đánh giá, tiêu đề, giá, màu/size, combo, nút mua" },
+  { id: "trust_marquee", label: "Dải chữ chạy tin cậy", hint: "Marquee cam kết chạy ngang" },
+  { id: "promo_banner", label: "Banner khuyến mãi đầu trang", hint: "Ảnh banner ngang (giveaway) phía trên khung mua" },
+  { id: "testimonials", label: "Carousel trích dẫn ngắn", hint: "Trích dẫn khách hàng dạng carousel, 1 thẻ/lượt, có chấm" },
+  { id: "upsell", label: "Thẻ bán chéo trong khung mua", hint: "Thẻ sản phẩm liên quan: ảnh trái + chữ phải + nút" },
+  { id: "countdown", label: "Dải đếm ngược & cam kết", hint: "Đồng hồ đếm ngược (phần app) + dòng cam kết nguyên văn" },
+  { id: "intro", label: "Giới thiệu mở đầu", hint: "Tagline lớn + khung video" },
+  { id: "difference", label: "Khác biệt Before / After", hint: "Slider kéo so sánh 2 ảnh (kiểu Shopify)" },
+  { id: "features", label: "Tính năng nổi bật", hint: "Lưới các tính năng chính" },
+  { id: "use_cases", label: "Dùng cho ai", hint: "Carousel thẻ dọc 4:5, 3 thẻ trên màn hình rộng" },
+  { id: "ugc", label: "Thư viện UGC", hint: "Video carousel: thẻ lớn + lộ mép, mũi tên hai mép, poster có nút play bấm mới phát" },
+  { id: "reviews", label: "Reviews theo nghề", hint: "Thẻ đánh giá của khách" },
+  { id: "stats", label: "Số liệu nổi bật", hint: "Hàng con số ấn tượng" },
+  { id: "sale_banner", label: "Banner khuyến mãi", hint: "Combo / giảm giá theo số lượng" },
+  { id: "comparison", label: "Bảng so sánh", hint: "Sản phẩm của bạn vs loại thường" },
+  { id: "expert", label: "Chuyên gia khuyên dùng", hint: "Một cột hẹp ở giữa: tiêu đề, ảnh 1:1, trích dẫn bên dưới" },
+  { id: "ebook", label: "Tặng eBook", hint: "Quà tặng kèm khi mua" },
+  { id: "guarantee", label: "Cam kết & giao hàng", hint: "Đổi trả + vận chuyển" },
+  { id: "faq", label: "Câu hỏi thường gặp", hint: "Accordion FAQ" },
+  { id: "cta", label: "Kêu gọi mua cuối trang", hint: "Headline + nút mua chốt" },
+  { id: "sticky_bar", label: "Thanh mua dính", hint: "Thanh mua cố định ở đáy khi cuộn trang" },
+  { id: "footer", label: "Chân trang & newsletter", hint: "Ô đăng ký email + các cột link cuối trang" },
+];
+
+export function defaultModules(): ModuleState[] {
+  return MODULES.map((m) => ({ id: m.id, enabled: true }));
+}
+
+// Item constructors with the icon slot defaulted (Shopify's Icon block
+// width default is 32px). `defaultIconFor` fills the glyph from the
+// item's own words when the text is already known (sample, analysis).
+export function benefitItem(text = ""): CloneForm["benefits"][number] {
+  return {
+    text,
+    icon: defaultIconFor(text),
+    iconImage: "",
+    iconWidth: 20,
+  };
+}
+
+export function featureItem(
+  title = "",
+  text = "",
+): CloneForm["features"][number] {
+  return {
+    title,
+    text,
+    icon: defaultIconFor(`${title} ${text}`),
+    iconWidth: DEFAULT_ICON_WIDTH,
+  };
+}
+
+export function faqItem(q = "", a = ""): CloneForm["faqs"][number] {
+  return {
+    q,
+    a,
+    icon: defaultIconFor(`${q} ${a}`),
+    iconImage: "",
+    iconWidth: 24,
+  };
+}
+
+// ---------------------------------------------------------------------
+// Module → Shopify construct mapping. Governing principle for every
+// module in this app: before a module is built, the corresponding part
+// of the reference page is mapped to its proper Shopify construct
+// (section/block type + its settings + its behaviour), and the app's
+// module IS that construct — the form exposes the construct's settings
+// (image pickers for image settings, icon pickers for icon settings),
+// the preview renders the construct's behaviour, and the export stamps
+// the construct name into the generated section. Shown to the user as a
+// table in the app; `appPart` flags what stays an app/code part.
+// ---------------------------------------------------------------------
+export interface ShopifyConstruct {
+  module: string;
+  construct: string;
+  settings: string;
+  behaviour: string;
+  appPart: string;
+}
+
+export const SHOPIFY_MAP: ShopifyConstruct[] = [
+  { module: "Gallery", construct: "Product media (block of Product information)", settings: "Carousel, chấm phân trang tròn trong khung, media fit Cover/Contain, bo góc", behaviour: "Kéo/vuốt + chấm để chuyển ảnh; chọn màu ở Product Details nhảy gallery tới ảnh của màu đó", appPart: "—" },
+  { module: "Product Details", construct: "Details (block group of Product information)", settings: "Rating, tiêu đề, khối giá, lợi ích, variant picker (swatch + lưới pill size), combo, nút mua, hàng icon tin cậy, block mô tả dạng chữ thường", behaviour: "Chọn màu/size cập nhật gallery + trạng thái chọn; giá luôn là giá sản phẩm", appPart: "Ô chọn combo trong khung mua clone theo Universal Bundle Cloning — xem hàng “Bundle / combo” bên dưới" },
+  { module: "Dải chữ chạy tin cậy", construct: "Announcement bar / Marquee (section)", settings: "Các mục chữ lặp lại", behaviour: "Tự cuộn ngang liên tục", appPart: "—" },
+  { module: "Giới thiệu mở đầu", construct: "Media with text (section)", settings: "Khối media (video/ảnh) + rich text, từ khoá tô màu nhấn", behaviour: "Phát video nhúng / hiện ảnh đã gán", appPart: "—" },
+  { module: "Khác biệt Before / After", construct: "Comparison slider (custom section)", settings: "Ảnh Before, ảnh After, tiêu đề, đoạn text", behaviour: "Thanh trượt range 0–100 kéo để lộ dần ảnh After", appPart: "Dawn/Horizon không có block gốc — app tự sinh code tương đương" },
+  { module: "Tính năng nổi bật", construct: "Multicolumn (section)", settings: "Mỗi cột: icon hoặc ảnh, tiêu đề, text", behaviour: "Lưới cột (tối đa 4 cột trên desktop)", appPart: "—" },
+  { module: "Dùng cho ai", construct: "Slideshow (section)", settings: "Mỗi slide: ảnh dọc 4:5 + chú thích", behaviour: "Carousel 3 thẻ trên desktop, vuốt/bấm trên mobile", appPart: "—" },
+  { module: "Reviews theo nghề", construct: "Testimonials — slideshow of quote blocks", settings: "Avatar, trích dẫn, tên, nghề, số sao", behaviour: "Lưới/carousel thẻ review", appPart: "—" },
+  { module: "Số liệu nổi bật", construct: "Multicolumn — number + label blocks", settings: "Mỗi khối: con số + nhãn", behaviour: "Hàng ngang các khối số liệu", appPart: "—" },
+  { module: "Bundle / combo (trong khung mua)", construct: "Custom Liquid block (Universal Bundle Cloning — client/src/modules/bundle)", settings: "Header, màu nhấn + token CSS thật của widget gốc; từng gói: title, subtitle, discount badge, highlight badge, price, compare-at, unit suffix, gift bar, variant lồng trong gói", behaviour: "Clone giao diện thật của widget gốc (badge nổi nowrap, bấm đổi gói đổi viền/radio/nền thật); chọn gói chỉ đổi trạng thái hiển thị — logic giá & checkout nối sau trên Shopify", appPart: "Xuất Shopify thành 1 block custom-liquid độc lập, CSS khóa 100% dưới #bundle-{{ block.id }}; sau này hoặc thay bằng App Block của app bundle thật, hoặc gắn logic giỏ hàng vào chính block này" },
+  { module: "Banner khuyến mãi", construct: "App slot — BUNDLE APP SLOT in the exported template", settings: "Thẻ combo ví dụ tĩnh để giữ bố cục", behaviour: "Khối tĩnh, không có logic chọn gói hay tính giá", appPart: "APP — app bundle thay thế toàn bộ khối này khi lên Shopify" },
+  { module: "Bảng so sánh", construct: "Table (inside a custom section)", settings: "Hàng tiêu chí, cột của bạn tô nổi bật, dấu ✓/✗", behaviour: "Bảng tĩnh dễ quét mắt", appPart: "—" },
+  { module: "Chuyên gia khuyên dùng", construct: "Image with text — centered single-column variant", settings: "Tiêu đề, ảnh 1:1, trích dẫn, tên, chức danh", behaviour: "Một cột hẹp tối đa ~600px ở giữa trang", appPart: "—" },
+  { module: "Tặng eBook", construct: "Image with text (section)", settings: "Ảnh bìa, tiêu đề, danh sách gạch đầu dòng, nút", behaviour: "Hai cột: bìa + nội dung", appPart: "Gửi eBook tự động sau mua là app/email flow" },
+  { module: "Cam kết & giao hàng", construct: "Icons with text (blocks)", settings: "Mỗi khối: icon + tiêu đề + text", behaviour: "Hàng thẻ cam kết", appPart: "—" },
+  { module: "Câu hỏi thường gặp", construct: "Collapsible tabs / disclosure rows", settings: "Mỗi hàng: icon, câu hỏi, câu trả lời", behaviour: "Bấm để mở/đóng từng hàng (accordion)", appPart: "—" },
+  { module: "Kêu gọi mua cuối trang", construct: "Banner (section)", settings: "Tiêu đề, text, nút mua", behaviour: "Khối chốt trang căn giữa", appPart: "Ô đăng ký email (newsletter) thuộc footer của theme, không nằm trong template sản phẩm" },
+  { module: "Dải đếm ngược & cam kết", construct: "Custom liquid / app block (timer) + urgency text", settings: "Dòng cam kết nguyên văn của trang (ví dụ NOT SOLD ON AMAZON/EBAY)", behaviour: "Dải tối hiện dòng cam kết; đồng hồ đếm ngược là block của app timer", appPart: "APP — đồng hồ đếm ngược do app timer (GoodTimer…) đảm nhiệm, bản clone chỉ giữ vị trí + dòng chữ" },
+  { module: "Thư viện UGC", construct: "Video carousel (section)", settings: "Tiêu đề nguyên văn (kèm đoạn highlight) + các video của khách (poster + nút play)", behaviour: "1 thẻ lớn gần trọn bề ngang, thẻ kề lộ mép hai bên, mũi tên ‹ › ở hai mép, chấm dưới thẻ; kéo/vuốt chuyển thẻ; bấm nút play mới phát video ngay trong thẻ, không tự chạy", appPart: "—" },
+  { module: "Reviews đầy đủ", construct: "Review app block (Judge.me / Loox…)", settings: "—", behaviour: "KHÔNG clone: mục Customer Reviews thuộc app review của Shopify, bản clone bỏ hẳn section này", appPart: "APP — toàn bộ mục review do app reviews đảm nhiệm trên store thật" },
+  { module: "Banner khuyến mãi đầu trang", construct: "Image banner (section)", settings: "Ảnh banner ngang + alt", behaviour: "Ảnh tĩnh toàn bề ngang phía trên khung mua", appPart: "—" },
+  { module: "Carousel trích dẫn ngắn", construct: "Slideshow of quote blocks (section)", settings: "Tiêu đề + từng trích dẫn: avatar, nội dung, tên", behaviour: "Carousel 1 thẻ/lượt, có chấm, tự chuyển", appPart: "Nhiều trang nạp phần này bằng app reviews — khi HTML không có, module không xuất hiện" },
+  { module: "Thẻ bán chéo trong khung mua", construct: "Featured product card (block)", settings: "Ảnh, tiêu đề, mô tả, chữ nút + link sản phẩm liên quan", behaviour: "Thẻ ngang bấm được trong cột mua", appPart: "—" },
+  { module: "Thanh mua dính", construct: "Sticky add-to-cart bar (theme/app component)", settings: "Ảnh nhỏ + tên + giá + nút mua", behaviour: "Cố định ở đáy màn hình khi cuộn qua khung mua", appPart: "Trên store thật thường là tính năng theme/app — bản clone xuất markup sticky tương đương" },
+  { module: "Chân trang & newsletter", construct: "Email signup + footer link columns (theme sections)", settings: "Tiêu đề newsletter + các cột link", behaviour: "Khối cuối trang: ô email + cột link", appPart: "Gửi email thật do theme/Shopify xử lý khi gắn lên store" },
+];
+
+// Migrate a module list saved under an older module model to the
+// current one: the lumped "main" buy box expands into the adjacent
+// gallery + product_details pair, and the removed Customer Reviews
+// module (reviews_full — a Shopify review app owns that section now)
+// drops out. Positions and enabled flags are otherwise preserved.
+export function migrateModules(modules: ModuleState[]): ModuleState[] {
+  const out: ModuleState[] = [];
+  for (const m of modules) {
+    if (m.id === "reviews_full") continue;
+    if (m.id === "main") {
+      if (!out.some((x) => x.id === "gallery"))
+        out.push({ id: "gallery", enabled: m.enabled });
+      if (!out.some((x) => x.id === "product_details"))
+        out.push({ id: "product_details", enabled: m.enabled });
+      continue;
+    }
+    if (!out.some((x) => x.id === m.id)) out.push(m);
+  }
+  return out;
+}
+
+// Reorder + enable the module list to mirror the sections detected on the
+// analyzed page: detected modules come first, in page order, enabled; the
+// rest keep their default order and stay available but off.
+export function modulesFromDetected(detected: string[]): ModuleState[] {
+  const seen = new Set<string>();
+  const out: ModuleState[] = [];
+  for (const id of migrateModules(
+    detected.map((id) => ({ id, enabled: true })),
+  )) {
+    if (MODULES.some((m) => m.id === id.id) && !seen.has(id.id)) {
+      seen.add(id.id);
+      out.push({ id: id.id, enabled: true });
+    }
+  }
+  for (const m of MODULES) {
+    if (!seen.has(m.id)) out.push({ id: m.id, enabled: false });
+  }
+  return out;
+}
+
+// Canonical name→hex table — mirrors the server's COLOR_HEX in
+// server/src/actions.ts EXACTLY (same names, same hexes). Both
+// extraction paths and this fallback resolve a known color name to the
+// table hex, so the same color can never come back with two different
+// hexes on two runs.
+// ---------------------------------------------------------------------
+// Editor structure model (Shopify Theme Editor shape): the left tree
+// is built from these pure helpers so the editor UI and the test
+// suite walk the SAME structure. Every module expands into a Heading
+// sub-section + a Content sub-section; the buy box follows item 1's
+// split instead (Gallery section, then the Product Details section
+// whose child blocks nest in groups, like Shopify's Details > Header
+// subgroup and Buy buttons group).
+// ---------------------------------------------------------------------
+
+// The standard buy-column trust row, as the reference pages render
+// it (icon above label). A clone whose analysis captured the page's
+// own row (form.trustItems) renders that instead.
+export const DEFAULT_TRUST_ITEMS: { icon: string; label: string }[] = [
+  { icon: "local_shipping", label: "Tracked & Shipped Fast" },
+  { icon: "sentiment_very_satisfied", label: "Try Risk-Free for 90 Days" },
+  { icon: "support_agent", label: "24/7 Customer Support" },
+];
+
+export function trustItemsFor(
+  form: CloneForm,
+): { icon: string; label: string }[] {
+  const items = (form.trustItems ?? []).filter((t) => t.label.trim());
+  return items.length > 0 ? items : DEFAULT_TRUST_ITEMS;
+}
+
+// The Benefits block's items: the form's benefit bullets MINUS any
+// whose text is one of the trust row's labels. Some source pages
+// (and older analyses) carry the trust lines inside the benefits
+// list; those lines belong to the trust row at the buy column's tail
+// and must never render twice in the same buy box.
+export function buyBoxBenefits(
+  form: CloneForm,
+): CloneForm["benefits"] {
+  const trustLabels = new Set(
+    trustItemsFor(form).map((t) => t.label.trim().toLowerCase()),
+  );
+  return form.benefits.filter(
+    (b) => !trustLabels.has(b.text.trim().toLowerCase()),
+  );
+}
+
+// The clone's size-chart element, normalised for the renderers:
+// null when the source page has no such element (or the user
+// cleared it) — every surface then renders no Size Chart block.
+// The label defaults to the construct's standard wording when the
+// page's trigger carried only an icon.
+export function sizeChartFor(form: CloneForm): {
+  label: string;
+  icon: string;
+  title: string;
+  columns: string[];
+  rows: string[][];
+  image: string;
+  notes: string[];
+} | null {
+  const label = (form.sizeChartLabel ?? "").trim();
+  const rows = (form.sizeChartRows ?? []).filter((r) => r.some((c) => c.trim()));
+  const image = (form.sizeChartImage ?? "").trim();
+  if (!label && rows.length === 0 && !image) return null;
+  return {
+    label: label || "SIZE CHART",
+    icon: (form.sizeChartIcon ?? "").trim() || "straighten",
+    title: (form.sizeChartTitle ?? "").trim(),
+    columns: (form.sizeChartColumns ?? []).map((c) => c.trim()),
+    rows,
+    image,
+    notes: (form.sizeChartNotes ?? []).map((n) => n.trim()).filter(Boolean),
+  };
+}
+
+// The Product Details column's blocks, in the sample's own order.
+// `key` is the stable block key used in selection ids
+// ("details:<key>"), visibility lists and the details order.
+export const DETAILS_BLOCK_ORDER = [
+  "rating",
+  "title",
+  "text",
+  "price",
+  "benefits",
+  "colors",
+  "sizes",
+  "sizechart",
+  "bundle",
+  "cta",
+  "trust",
+] as const;
+export type DetailsBlockKey = (typeof DETAILS_BLOCK_ORDER)[number];
+
+export const DETAILS_BLOCK_LABEL_EN: Record<string, string> = {
+  rating: "Rating",
+  title: "Title",
+  text: "Text",
+  price: "Price",
+  benefits: "Benefits",
+  colors: "COLOR",
+  sizes: "SHOE SIZE",
+  sizechart: "Size Chart",
+  bundle: "Bundle",
+  cta: "Buy Buttons",
+  trust: "Trust Row",
+  description: "Description",
+};
+
+// Is this block present in the clone's data at all? (An absent block
+// — e.g. no sizes on the page — gets no tree row and renders
+// nothing.) Tier blocks and FAQ rows are addressed separately.
+export function detailsBlockPresent(form: CloneForm, key: string): boolean {
+  switch (key) {
+    case "rating":
+      return !!(form.ratingText ?? "").trim();
+    case "title":
+      return true;
+    case "text":
+      // The short description is its OWN standard Text block
+      // (blocks/text.liquid), split out of the title block —
+      // present only when the clone actually carries one.
+      return !!(form.tagline ?? "").trim();
+    case "price":
+      return true;
+    case "benefits":
+      return form.benefits.some((b) => b.text.trim());
+    case "colors":
+      return form.colors.some((c) => c.name.trim());
+    case "sizes":
+      return form.sizes.some((s) => s.trim());
+    case "sizechart":
+      return sizeChartFor(form) !== null;
+    case "bundle":
+      // Tier 1 tiers, or a Tier 2 fallback fragment with no
+      // readable tiers (Universal Bundle Cloning).
+      return (
+        form.bundleTiers.some((t) => t.label.trim()) ||
+        (form.bundleFallbackHtml ?? "").trim().length > 0
+      );
+    case "cta":
+      return true;
+    case "trust":
+      return true;
+    // NO "description" case: the description-bullet block was
+    // removed from the block model entirely (user ruling
+    // 2026-11-26, at the analysis/assembly level) — the raw
+    // bullets stay in the form's data but no block exists for
+    // them, so detailsBlockPresent("description") is always
+    // false and nothing can render or re-add the block.
+    default:
+      return false;
+  }
+}
+
+// The details blocks in their effective order (the user's reorder
+// wins; unknown keys drop, missing keys append in default order).
+export function detailsBlockOrder(form: CloneForm): string[] {
+  const stored = (form.detailsOrder ?? []).filter((k) =>
+    (DETAILS_BLOCK_ORDER as readonly string[]).includes(k),
+  );
+  const out = [...stored];
+  for (const k of DETAILS_BLOCK_ORDER) if (!out.includes(k)) out.push(k);
+  return out;
+}
+
+// ---------------------------------------------------------------------
+// Text blocks (Workstream A): the resolved settings + CSS effect of
+// the standard text-block frame (schema-library.ts). ONE resolver
+// feeds every surface — the editor canvas, the generated preview
+// HTML, the standalone export and the OS 2.0 export — so clicking
+// "Center" in the Right Inspector changes all of them at once.
+// ---------------------------------------------------------------------
+
+/** Editor node ids bound to the shared text-block frame. */
+export const TEXT_BLOCK_NODES = ["details:title", "details:text", "details:price"] as const;
+
+/** Clone-level defaults over the schema defaults: a cloned buy-box
+ *  title/price spans its column, so Width starts at Fill — which is
+ *  also what makes the schema's Alignment row visible (its own
+ *  visible_if requires a non-Fit width), exactly as on the source
+ *  pages these clones come from. The Text block keeps the schema's
+ *  Fit default unless the analyzer measured otherwise. */
+const TEXT_BLOCK_CLONE_DEFAULTS: Record<string, SchemaValues> = {
+  "details:title": { width: "100%" },
+  "details:price": { width: "100%" },
+};
+
+/** The node's effective text-block values: schema defaults, then
+ *  clone defaults, then the user's stored overrides. */
+export function textBlockValues(
+  form: CloneForm,
+  nodeId: string,
+): SchemaValues {
+  const schema = librarySchemaForNode(nodeId);
+  if (!schema) return { ...(form.schemaValues?.[nodeId] ?? {}) };
+  return {
+    ...schemaDefaultValues(schema),
+    ...(TEXT_BLOCK_CLONE_DEFAULTS[nodeId] ?? {}),
+    ...(form.schemaValues?.[nodeId] ?? {}),
+  };
+}
+
+// ---------------------------------------------------------------------
+// Library values — ONE resolver for every schema-bound node (global
+// inspector cleanup, 2026-11-27). The Right Inspector, the canvas,
+// the generated previews and both exporters all read a node's
+// effective {% schema %} values through here, so a control can
+// never show one value while a renderer uses another. Layering:
+// schema defaults → clone defaults → legacy-field bridges (only
+// for keys the user has not set through the schema panel) → the
+// user's stored schemaValues overrides.
+// ---------------------------------------------------------------------
+
+/** Clone-level defaults for the Media Slider (gallery) node: the
+ *  clone's gallery construct IS a carousel (the schema's own info
+ *  line: "Carousel is always used on mobile"), and its pagination
+ *  starts as dots on both viewports — the user's standing gallery
+ *  standard — until the user changes the schema settings, which
+ *  from this round on are the single source of truth. */
+const GALLERY_CLONE_DEFAULTS: SchemaValues = {
+  media_presentation: "carousel",
+  slideshow_controls_style: "dots",
+  slideshow_mobile_controls_style: "dots",
+};
+
+/** The gallery's effective Media Slider values. The legacy form
+ *  fields (galleryFit / galleryThumbs / galleryRadius) survive only
+ *  as a bridge for clones saved before the schema panel existed:
+ *  they seed media_fit / media_radius / the pagination styles when
+ *  the user has never set those schema ids; any schema-panel edit
+ *  wins outright and the legacy fields stop mattering. */
+export function galleryValues(form: CloneForm): SchemaValues {
+  const schema = librarySchemaForNode("gallery");
+  const stored = form.schemaValues?.["gallery"] ?? {};
+  const bridged: SchemaValues = {};
+  if (stored.media_fit === undefined) {
+    bridged.media_fit = form.galleryFit === "contain" ? "contain" : "cover";
+  }
+  if (stored.media_radius === undefined) {
+    bridged.media_radius =
+      typeof form.galleryRadius === "number" ? form.galleryRadius : 12;
+  }
+  if (form.galleryThumbs === true) {
+    if (stored.slideshow_controls_style === undefined) {
+      bridged.slideshow_controls_style = "thumbnails";
+    }
+    if (stored.slideshow_mobile_controls_style === undefined) {
+      bridged.slideshow_mobile_controls_style = "thumbnails";
+    }
+  }
+  return {
+    ...(schema ? schemaDefaultValues(schema) : {}),
+    ...GALLERY_CLONE_DEFAULTS,
+    ...bridged,
+    ...stored,
+  };
+}
+
+/** The effective {% schema %} values of ANY library-bound node —
+ *  the single resolver the inspector and every renderer share.
+ *  Cross-scope visible_if (the gallery's extend_media reads the
+ *  product-information section's content_width) resolves against
+ *  the section's values, exactly like the editor's panel does. */
+export function libraryValuesFor(
+  form: CloneForm,
+  nodeId: string,
+): SchemaValues {
+  if (
+    nodeId === "details:title" ||
+    nodeId === "details:text" ||
+    nodeId === "details:price"
+  ) {
+    return textBlockValues(form, nodeId);
+  }
+  if (nodeId === "gallery") return galleryValues(form);
+  const schema = librarySchemaForNode(nodeId);
+  if (!schema) return { ...(form.schemaValues?.[nodeId] ?? {}) };
+  const section = librarySchemaForNode("product_information");
+  const base =
+    nodeId !== "product_information" && section
+      ? {
+          ...schemaDefaultValues(section),
+          ...(form.schemaValues?.["product_information"] ?? {}),
+        }
+      : {};
+  return {
+    ...base,
+    ...schemaDefaultValues(schema),
+    ...(form.schemaValues?.[nodeId] ?? {}),
+  };
+}
+
+export interface TextBlockCss {
+  textAlign: "left" | "center" | "right";
+  /** Schema Text color; "" = inherit the renderer's own colour. */
+  color: string;
+  /** Background colour when the Background toggle is on ("" = none). */
+  backgroundColor: string;
+  cornerRadius: number;
+  paddingTop: number;
+  paddingBottom: number;
+  paddingLeft: number;
+  paddingRight: number;
+  /** CSS max-width for the Max width setting ("" = no constraint). */
+  maxWidth: string;
+  /** Fill the column (Width = 100%) vs shrink to content (Fit). */
+  fill: boolean;
+  /** Font size in px implied by the Typography preset; 0 = the
+   *  renderer keeps its own size scale (preset "rte"/Default, or a
+   *  Custom preset whose size is the theme default). */
+  presetFontPx: number;
+  uppercase: boolean;
+  /** Custom-preset Font (a CSS var() family from the schema's font
+   *  options); "" = the renderer's own family. */
+  fontFamily: string;
+  /** Custom-preset Line height as a CSS multiplier; "" = default. */
+  lineHeight: string;
+  /** Custom-preset Letter spacing; "" = default. */
+  letterSpacing: string;
+  /** Custom-preset Wrap (text-wrap value); "" = default. */
+  textWrap: string;
+}
+
+/** Typography preset → px scale (the v3 theme's heading scale at
+ *  1rem = 16px: h1 40 / h2 34 / h3 28 / h4 24 / h5 20 / h6 17,
+ *  paragraph 16). */
+const PRESET_FONT_PX: Record<string, number> = {
+  paragraph: 16,
+  h1: 40,
+  h2: 34,
+  h3: 28,
+  h4: 24,
+  h5: 20,
+  h6: 17,
+};
+
+export function textBlockCss(values: SchemaValues): TextBlockCss {
+  const num = (v: unknown, d = 0) =>
+    typeof v === "number" && Number.isFinite(v) ? v : d;
+  const str = (v: unknown) => (typeof v === "string" ? v : "");
+  const preset = str(values.type_preset) || "rte";
+  let presetFontPx = PRESET_FONT_PX[preset] ?? 0;
+  if (preset === "custom") {
+    const fs = str(values.font_size);
+    const rem = /^(\d+(?:\.\d+)?)rem$/.exec(fs);
+    presetFontPx = rem ? Math.round(Number(rem[1]) * 16) : 0;
+  }
+  const align = str(values.alignment);
+  return {
+    textAlign: align === "center" || align === "right" ? align : "left",
+    color: str(values.text_color).trim(),
+    backgroundColor:
+      values.background === true ? str(values.background_color).trim() : "",
+    cornerRadius: values.background === true ? num(values.corner_radius) : 0,
+    paddingTop: num(values["padding-block-start"]),
+    paddingBottom: num(values["padding-block-end"]),
+    paddingLeft: num(values["padding-inline-start"]),
+    paddingRight: num(values["padding-inline-end"]),
+    maxWidth:
+      values.max_width === "narrow"
+        ? "420px"
+        : values.max_width === "normal"
+          ? "640px"
+          : "",
+    fill: str(values.width) === "100%",
+    presetFontPx,
+    uppercase: preset === "custom" && str(values.case) === "uppercase",
+    fontFamily: preset === "custom" ? str(values.font).trim() : "",
+    lineHeight:
+      preset === "custom"
+        ? str(values.line_height) === "tight"
+          ? "1.1"
+          : str(values.line_height) === "loose"
+            ? "1.6"
+            : ""
+        : "",
+    letterSpacing:
+      preset === "custom"
+        ? str(values.letter_spacing) === "tight"
+          ? "-0.02em"
+          : str(values.letter_spacing) === "loose"
+            ? "0.04em"
+            : ""
+        : "",
+    textWrap:
+      preset === "custom" &&
+      (str(values.wrap) === "pretty" || str(values.wrap) === "balance")
+        ? str(values.wrap)
+        : "",
+  };
+}
+
+/** Convenience: the resolved CSS effect of one text block node. */
+export function textBlockCssFor(form: CloneForm, nodeId: string): TextBlockCss {
+  return textBlockCss(textBlockValues(form, nodeId));
+}
+
+// A block is out of the page when it is eye-hidden OR deleted; both
+// lists live on the form so Undo restores either operation.
+export function blockHidden(form: CloneForm, blockId: string): boolean {
+  return (
+    (form.hiddenBlocks ?? []).includes(blockId) ||
+    (form.deletedBlocks ?? []).includes(blockId)
+  );
+}
+
+export function blockDeleted(form: CloneForm, blockId: string): boolean {
+  return (form.deletedBlocks ?? []).includes(blockId);
+}
+
+// The heading text a module renders when the user has not overridden
+// it ("" = the module carries no visible heading of its own, or its
+// heading is dynamic copy edited elsewhere — the tagline, the UGC
+// heading…). Used by the Heading sub-section's panel + code export.
+export function defaultHeadingFor(form: CloneForm, id: string): string {
+  // The analyzer's heading record carries the source section's own
+  // heading verbatim; for the modules whose fallback below is an
+  // invented default (not a captured field), the record wins over
+  // the invention — that invention ("See Why Experts Recommend
+  // Us") is exactly what users saw instead of the source's words.
+  const rec = form.headingRecords?.[id];
+  if (
+    rec?.text.trim() &&
+    ["difference", "expert", "use_cases", "ebook", "faq"].includes(id)
+  ) {
+    return rec.text.trim();
+  }
+  switch (id) {
+    case "faq":
+      return "Frequently Asked Questions";
+    case "use_cases":
+      return "Built for All Purposes";
+    case "difference":
+      return `The ${form.brand || "Our"} Difference`;
+    case "comparison":
+      return (
+        form.comparisonTitle?.trim() ||
+        `${form.brand || "Ours"} vs. ${form.comparisonRival?.trim() || "Regular"}`
+      );
+    case "expert":
+      return "See Why Experts Recommend Us";
+    case "ebook":
+      return "Free eBook Offer";
+    case "stats":
+      return form.statsHeading?.trim() ?? "";
+    case "intro":
+      return form.tagline;
+    case "ugc":
+      return form.ugcHeading?.trim() ?? "";
+    case "testimonials":
+      return form.testimonialsHeading?.trim() ?? "";
+    case "cta":
+      return form.ctaHeadline;
+    case "sale_banner":
+      return "Bundle & Save";
+    case "footer":
+      return form.footerNewsletter?.trim() ?? "";
+    default:
+      return "";
+  }
+}
+
+export function headingTextFor(form: CloneForm, id: string): string {
+  const o = form.moduleHeadings?.[id]?.trim();
+  return o ? o : defaultHeadingFor(form, id);
+}
+
+// One node of the editor's left tree. `id` is the selection id the
+// editor uses everywhere ("features", "features:heading",
+// "details:sizes", "faq:row-2"…). `blockId` is set on nodes that
+// carry per-block visibility ("details:sizes", "gallery:media",
+// "faq:row-2").
+export interface EditorTreeNode {
+  id: string;
+  label: string;
+  kind: "module" | "heading" | "content" | "group" | "block" | "missing";
+  moduleId: string;
+  blockId?: string;
+  children?: EditorTreeNode[];
+}
+
+const MODULE_LABEL_EN_TREE: Record<string, string> = {
+  gallery: "Gallery",
+  product_details: "Product Details",
+  trust_marquee: "Trust Marquee",
+  promo_banner: "Promo Banner",
+  testimonials: "Testimonials",
+  upsell: "Cross-Sell Card",
+  countdown: "Countdown & Urgency",
+  intro: "Intro",
+  difference: "Before / After",
+  features: "Key Features",
+  use_cases: "Use Cases",
+  ugc: "UGC Gallery",
+  reviews: "Reviews by Profession",
+  stats: "Key Stats",
+  sale_banner: "Sale Banner",
+  comparison: "Comparison Table",
+  expert: "Expert Recommendation",
+  ebook: "Free eBook",
+  guarantee: "Guarantee & Shipping",
+  faq: "FAQ",
+  cta: "Final CTA",
+  sticky_bar: "Sticky Buy Bar",
+  footer: "Footer & Newsletter",
+};
+
+export function moduleLabelEnTree(id: string): string {
+  return MODULE_LABEL_EN_TREE[id] ?? id;
+}
+
+// The cross-sell module's tree label comes from the card's own
+// content (it is a cross-sell card, not a bundle module): a kids
+// card reads "Kids Cross-Sell"; anything else stays generic.
+export function upsellTreeLabel(form: CloneForm): string {
+  const t = `${form.upsellTitle ?? ""} ${form.upsellText ?? ""}`;
+  if (/kid|child/i.test(t)) return "Kids Cross-Sell";
+  return "Cross-Sell Card";
+}
+
+// Build the editor's left tree from the form + module list. Pure:
+// the editor renders exactly this, and the suite pins its shape.
+export function buildEditorTree(
+  form: CloneForm,
+  modules: ModuleState[],
+): EditorTreeNode[] {
+  const nodes: EditorTreeNode[] = [];
+  const present = new Set(modules.map((m) => m.id));
+  for (const mod of modules) {
+    const id = mod.id;
+    if (id === "gallery") {
+      nodes.push({
+        id: "gallery",
+        label: "Gallery",
+        kind: "module",
+        moduleId: "gallery",
+        children: [
+          {
+            id: "gallery:heading",
+            label: "Heading",
+            kind: "heading",
+            moduleId: "gallery",
+            blockId: "gallery:heading",
+          },
+          {
+            id: "gallery",
+            label: "Content",
+            kind: "content",
+            moduleId: "gallery",
+            blockId: "gallery:content",
+            children: [
+              {
+                id: "gallery:media",
+                label: "Media Slider",
+                kind: "block",
+                moduleId: "gallery",
+                blockId: "gallery:media",
+              },
+            ],
+          },
+        ],
+      });
+      continue;
+    }
+    if (id === "product_details") {
+      const block = (key: string): EditorTreeNode => ({
+        id: `details:${key}`,
+        label: DETAILS_BLOCK_LABEL_EN[key] ?? key,
+        kind: "block",
+        moduleId: "product_details",
+        blockId: `details:${key}`,
+      });
+      const order = detailsBlockOrder(form).filter((k) =>
+        detailsBlockPresent(form, k),
+      );
+      const inOrder = (keys: string[]) =>
+        order.filter((k) => keys.includes(k)).map(block);
+      const tiers: EditorTreeNode[] = form.bundleTiers
+        .map((t, i) => ({ t, i }))
+        .filter(({ t }) => t.label.trim())
+        .map(({ t, i }) => ({
+          id: `details:tier-${i}`,
+          label: `Tier: ${t.label}`,
+          kind: "block" as const,
+          moduleId: "product_details",
+          blockId: `details:tier-${i}`,
+        }));
+      const detailsChildren: EditorTreeNode[] = [
+        {
+          id: "details:group-header",
+          label: "Header",
+          kind: "group",
+          moduleId: "product_details",
+          blockId: "details:group-header",
+          children: inOrder(["rating", "title", "text", "price"]),
+        },
+        ...inOrder(["benefits", "colors", "sizes", "sizechart"]),
+      ];
+      if (order.includes("bundle")) {
+        detailsChildren.push({
+          id: "details:bundle",
+          label: "Bundle",
+          kind: "group",
+          moduleId: "product_details",
+          blockId: "details:bundle",
+          children: tiers,
+        });
+      }
+      detailsChildren.push(...inOrder(["cta", "trust"]));
+      nodes.push({
+        id: "product_details",
+        label: "Product Details",
+        kind: "module",
+        moduleId: "product_details",
+        children: [
+          {
+            id: "product_details:heading",
+            label: "Heading",
+            kind: "heading",
+            moduleId: "product_details",
+            blockId: "product_details:heading",
+          },
+          {
+            id: "product_details",
+            label: "Content",
+            kind: "content",
+            moduleId: "product_details",
+            blockId: "product_details:content",
+            children: [
+              {
+                id: "details:group",
+                label: "Details",
+                kind: "group",
+                moduleId: "product_details",
+                blockId: "details:group",
+                children: detailsChildren,
+              },
+              // NO Description node here — and none anywhere:
+              // the description-bullet block was removed from
+              // the block model entirely (user ruling
+              // 2026-11-26); the raw bullets stay in the form's
+              // data (descriptionPoints) but render as no block
+              // on any surface.
+            ],
+          },
+        ],
+      });
+      continue;
+    }
+    const contentChildren: EditorTreeNode[] = [];
+    if (id === "faq") {
+      form.faqs.forEach((f, i) => {
+        if (!f.q.trim()) return;
+        contentChildren.push({
+          id: `faq:row-${i}`,
+          label: f.q,
+          kind: "block",
+          moduleId: "faq",
+          blockId: `faq:row-${i}`,
+        });
+      });
+    }
+    nodes.push({
+      id,
+      label: id === "upsell" ? upsellTreeLabel(form) : moduleLabelEnTree(id),
+      kind: "module",
+      moduleId: id,
+      children: [
+        {
+          id: `${id}:heading`,
+          label: "Heading",
+          kind: "heading",
+          moduleId: id,
+          blockId: `${id}:heading`,
+        },
+        {
+          id,
+          label: "Content",
+          kind: "content",
+          moduleId: id,
+          blockId: `${id}:content`,
+          ...(contentChildren.length > 0
+            ? { children: contentChildren }
+            : {}),
+        },
+      ],
+    });
+  }
+  for (const m of MODULES) {
+    if (!present.has(m.id)) {
+      nodes.push({
+        id: m.id,
+        label: moduleLabelEnTree(m.id),
+        kind: "missing",
+        moduleId: m.id,
+      });
+    }
+  }
+  // User renames (panel "…" → Rename) win over the built-in labels
+  // for modules and for any child block — the tree, the panel header
+  // and the canvas label all read the same name. Content/Heading
+  // sub-rows share their module's id and keep their own names.
+  const renames = form.moduleLabels ?? {};
+  const applyRenames = (ns: EditorTreeNode[]) => {
+    for (const n of ns) {
+      if (
+        n.kind === "module" ||
+        n.kind === "missing" ||
+        n.id.includes(":")
+      ) {
+        const o = renames[n.id];
+        if (o) n.label = o;
+      }
+      if (n.children) applyRenames(n.children);
+    }
+  };
+  applyRenames(nodes);
+  return nodes;
+}
+
+// The ancestor path to the tree node with the given id (the node
+// itself last), or null when the id is not in the tree. The editor
+// uses it for canvas → tree sync: when a block picked on the canvas
+// sits inside a collapsed module/group, the editor expands exactly
+// this path and scrolls the row into view. Content sub-rows share
+// their module's id; the outermost match wins, which resolves a
+// bare module id to the module row itself.
+export function treePathToNode(
+  nodes: EditorTreeNode[],
+  id: string,
+): EditorTreeNode[] | null {
+  for (const n of nodes) {
+    if (n.id === id) return [n];
+    if (n.children) {
+      const sub = treePathToNode(n.children, id);
+      if (sub) return [n, ...sub];
+    }
+  }
+  return null;
+}
+
+export const COLOR_HEX: Record<string, string> = {
+  orange: "#F97316",
+  black: "#1C1C1E",
+  grey: "#9AA0A3",
+  gray: "#9AA0A3",
+  white: "#FFFFFF",
+  blue: "#2563EB",
+  navy: "#1E3A5F",
+  red: "#DC2626",
+  green: "#16A34A",
+  pink: "#EC4899",
+  brown: "#92400E",
+  beige: "#D6C7A8",
+  purple: "#7C3AED",
+  yellow: "#FACC15",
+  freedom: "#1E3A5F",
+  spooky: "#7C3AED",
+  santa: "#DC2626",
+};
+
+export function normalizeHex(value: string, fallback = "#CCCCCC"): string {
+  const v = value.trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(v)) return v.toUpperCase();
+  if (/^[0-9a-fA-F]{6}$/.test(v)) return `#${v.toUpperCase()}`;
+  if (/^#[0-9a-fA-F]{3}$/.test(v)) {
+    const [r = "C", g = "C", b = "C"] = v.slice(1).split("");
+    return `#${r}${r}${g}${g}${b}${b}`.toUpperCase();
+  }
+  return fallback;
+}
+
+export function hexForColorName(name: string): string {
+  return COLOR_HEX[name.trim().toLowerCase()] ?? "#CCCCCC";
+}
+
+// Words that name a PLAIN colour (possibly as part of a shade name like
+// "Midnight Blue" or "Hot Pink"). A colourway whose name contains one
+// of these renders as a solid hex disc, exactly like the sample pages'
+// own COLOR selectors; a name with NO plain-colour word (Freedom,
+// Spooky, Santa, "Stars & Stripes", Camo, Floral…) is a pattern/theme
+// colourway and renders as a circular IMAGE swatch from its matched
+// product photo. Mirrored by the server's swatchTypeForColorName in
+// server/src/actions.ts — keep the two lists in sync.
+export const PLAIN_COLOR_WORDS = new Set([
+  "orange", "black", "grey", "gray", "white", "blue", "navy", "red",
+  "green", "pink", "brown", "beige", "purple", "yellow", "teal",
+  "turquoise", "gold", "golden", "silver", "cream", "ivory", "khaki",
+  "olive", "maroon", "burgundy", "coral", "lavender", "mint", "peach",
+  "tan", "charcoal", "violet", "indigo", "magenta", "cyan", "bronze",
+  "copper", "rose", "aqua", "emerald", "ruby", "sapphire", "denim",
+  "sand", "nude", "taupe", "mauve", "lilac", "dark", "light", "neon",
+  "pastel", "multi", "multicolor", "colorful", "colourful", "clear",
+  "transparent", "natural",
+]);
+
+export function swatchTypeForColorName(name: string): "color" | "image" {
+  const words = name
+    .toLowerCase()
+    .split(/[^a-z]+/)
+    .filter(Boolean);
+  if (words.length === 0) return "color";
+  return words.some((w) => PLAIN_COLOR_WORDS.has(w)) ? "color" : "image";
+}
+
+// The effective swatch rendering for one colour: the stored choice
+// (set by the analyzer, or by the user's override in the editors)
+// wins; colours saved before the field existed derive from the name.
+export function colorSwatchType(c: {
+  name: string;
+  swatch?: "color" | "image";
+}): "color" | "image" {
+  return c.swatch ?? swatchTypeForColorName(c.name);
+}
+
+export function slugify(text: string): string {
+  return text
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+export function templateFileName(form: CloneForm): string {
+  const brand = slugify(form.brand) || "brand";
+  const product = slugify(form.productName) || "product";
+  return `product.${brand}-${product}.json`;
+}
+
+// Default layout hints mirroring a typical Shopify product page (and the
+// Stepprs sample): gallery as carousel, Before/After as comparison slider,
+// features as a 4-column grid, use cases 3 tiles, reviews 3 cards.
+export function defaultLayoutHints(): LayoutHint[] {
+  return [
+    { section: "gallery", layout: "carousel", columns: 1, headingPx: 0 },
+    { section: "product_details", layout: "single", columns: 1, headingPx: 32 },
+    { section: "trust_marquee", layout: "list", columns: 1, headingPx: 0 },
+    { section: "intro", layout: "single", columns: 1, headingPx: 32 },
+    { section: "difference", layout: "slider", columns: 1, headingPx: 32 },
+    { section: "features", layout: "grid", columns: 4, headingPx: 32 },
+    { section: "use_cases", layout: "carousel", columns: 3, headingPx: 32 },
+    { section: "reviews", layout: "carousel", columns: 1, headingPx: 32 },
+    { section: "stats", layout: "list", columns: 3, headingPx: 32 },
+    { section: "sale_banner", layout: "single", columns: 1, headingPx: 32 },
+    { section: "comparison", layout: "list", columns: 3, headingPx: 32 },
+    { section: "expert", layout: "single", columns: 1, headingPx: 32 },
+    { section: "ebook", layout: "grid", columns: 2, headingPx: 32 },
+    { section: "guarantee", layout: "grid", columns: 2, headingPx: 20 },
+    { section: "faq", layout: "list", columns: 1, headingPx: 28 },
+    { section: "cta", layout: "single", columns: 1, headingPx: 32 },
+    { section: "promo_banner", layout: "single", columns: 1, headingPx: 0 },
+    { section: "testimonials", layout: "carousel", columns: 1, headingPx: 28 },
+    { section: "upsell", layout: "single", columns: 1, headingPx: 20 },
+    { section: "countdown", layout: "list", columns: 1, headingPx: 0 },
+    { section: "ugc", layout: "carousel", columns: 4, headingPx: 32 },
+    { section: "sticky_bar", layout: "single", columns: 1, headingPx: 0 },
+    { section: "footer", layout: "grid", columns: 3, headingPx: 20 },
+  ];
+}
+
+export function hintFor(
+  form: CloneForm,
+  section: string,
+): LayoutHint | undefined {
+  return form.layoutHints.find((h) => h.section === section);
+}
+
+const LAYOUT_LABEL_VI: Record<string, string> = {
+  carousel: "carousel trượt ảnh",
+  slider: "slider kéo so sánh",
+  grid: "lưới",
+  list: "danh sách",
+  single: "khối đơn",
+  unknown: "chưa rõ",
+};
+
+// One-line Vietnamese summary of the extracted layout, e.g.
+// "Gallery: carousel trượt ảnh · Before/After: slider kéo so sánh ·
+// Tính năng: lưới 4 cột (tiêu đề ~28px)".
+export function layoutSummaryVi(
+  hints: LayoutHint[],
+  labelFor: (section: string) => string,
+): string {
+  return hints
+    .filter((h) => h.layout && h.layout !== "unknown")
+    .map((h) => {
+      const layout = LAYOUT_LABEL_VI[h.layout] ?? h.layout;
+      const cols =
+        h.layout === "grid" && h.columns > 1 ? ` ${h.columns} cột` : "";
+      const px = h.headingPx > 0 ? `, tiêu đề ~${h.headingPx}px` : "";
+      return `${labelFor(h.section)}: ${layout}${cols}${px}`;
+    })
+    .join(" · ");
+}
+
+// Heading size (px) for a section: the analyzed page's own size when one
+// was extracted, otherwise the app's scale (32 for the buy box, 28 for
+// section headings) — clamped to the 24–36px band product pages use.
+export function headingPxFor(form: CloneForm, section: string): number {
+  const px = hintFor(form, section)?.headingPx ?? 0;
+  if (px >= 20 && px <= 44) return px;
+  return section === "product_details" ? 32 : 28;
+}
+
+// The page's own named before/after pair, when its extracted page
+// images carry the pair in their file names: a "left" file and a
+// "right" file sharing the same suffix (Left_1.jpg / Right_1.jpg), or
+// a "before" / "after" pair likewise. Returns null when no such pair
+// exists — never guesses two unrelated page graphics.
+export function namedBeforeAfterPair(
+  form: CloneForm,
+): { before: MediaImage; after: MediaImage } | null {
+  const base = (url: string) =>
+    ((url.split("?")[0] ?? "").split("/").pop() ?? "").toLowerCase();
+  const pages = pageImages(form);
+  const findPair = (first: string, second: string) => {
+    for (const f of pages) {
+      const fb = base(f.url);
+      if (!fb.startsWith(first)) continue;
+      const suffix = fb.slice(first.length);
+      const s = pages.find(
+        (x) => x.url !== f.url && base(x.url) === `${second}${suffix}`,
+      );
+      if (s) return { before: f, after: s };
+    }
+    return null;
+  };
+  return findPair("left", "right") ?? findPair("before", "after");
+}
+
+// The two images the Before/After comparison slider compares. Images
+// the user explicitly assigned to the Before/After frames win: both
+// assigned (and distinct) → that pair; one assigned → it pairs with the
+// first extracted image that differs from it. With nothing assigned,
+// the automatic default applies: the first two DISTINCT included
+// extracted images. When no distinct pair exists at all, returns null —
+// the slider then renders two distinct placeholder frames and never
+// duplicates a single photo onto both sides.
+export function beforeAfterImages(
+  form: CloneForm,
+): { before: MediaImage; after: MediaImage } | null {
+  const asImg = (url: string, alt: string): MediaImage => ({
+    url,
+    alt,
+    included: true,
+  });
+  const b = form.beforeImage.trim();
+  const a = form.afterImage.trim();
+  if (b && a && b !== a) {
+    return { before: asImg(b, "Before"), after: asImg(a, "After") };
+  }
+  // The automatic pair comes from the product gallery only — a page
+  // graphic (banner, avatar…) is never picked as a Before/After side.
+  const imgs = galleryImages(form);
+  if (b || a) {
+    const chosen = b || a;
+    const partner = imgs.find((im) => im.url.trim() !== chosen);
+    if (!partner) return null;
+    return b
+      ? { before: asImg(b, "Before"), after: partner }
+      : { before: partner, after: asImg(a, "After") };
+  }
+  // A page whose own comparison slider names its pair (Left_1 /
+  // Right_1, Before… / After… file names) keeps THAT pair — it is the
+  // page's real before/after media, and it beats the gallery fallback
+  // below (whose first images can be sale promos, not a comparison).
+  const named = namedBeforeAfterPair(form);
+  if (named) return named;
+  const first = imgs[0];
+  if (!first) return null;
+  const second = imgs.find((im) => im.url.trim() !== first.url.trim());
+  if (!second) return null;
+  return { before: first, after: second };
+}
+
+// Use-case lists saved before per-item images existed are plain
+// strings; anything without an image field migrates to an empty image.
+export function normalizeUseCases(
+  list: readonly (string | {
+    label?: string;
+    image?: string;
+    focusX?: number;
+    focusY?: number;
+  })[],
+): { label: string; image: string; focusX?: number; focusY?: number }[] {
+  return list.map((u) =>
+    typeof u === "string"
+      ? { label: u, image: "" }
+      : {
+          label: u.label ?? "",
+          image: u.image ?? "",
+          focusX: u.focusX,
+          focusY: u.focusY,
+        },
+  );
+}
+
+// CSS object-position for an item's focal point, or undefined when
+// the user never set one (the renderer's centred default then rules).
+export function focusPosition(item: {
+  focusX?: number;
+  focusY?: number;
+}): string | undefined {
+  if (item.focusX == null && item.focusY == null) return undefined;
+  const clamp = (n: number) => Math.min(100, Math.max(0, Math.round(n)));
+  return `${clamp(item.focusX ?? 50)}% ${clamp(item.focusY ?? 50)}%`;
+}
+
+export function blankForm(): CloneForm {
+  return {
+    sourceUrl: "",
+    supplierUrl: "",
+    images: [],
+    videos: [],
+    brand: "",
+    logoUrl: "",
+    productName: "",
+    tagline: "",
+    price: "",
+    compareAtPrice: "",
+    currency: "USD",
+    accentHex: "#E4571D",
+    colors: [{ name: "", hex: "#CCCCCC" }],
+    sizes: [],
+    benefits: [benefitItem()],
+    bundleTiers: [{ qty: "1", label: "", discountPct: "0" }],
+    guaranteeDays: "30",
+    shippingNote: "",
+    features: [featureItem()],
+    useCases: [{ label: "", image: "" }],
+    reviews: [{ name: "", role: "", text: "", stars: 5, avatar: "" }],
+    beforeImage: "",
+    afterImage: "",
+    expertImage: "",
+    ebookImage: "",
+    introImage: "",
+    introGif: "",
+    stats: [{ value: "", label: "" }],
+    expertName: "",
+    expertRole: "",
+    expertQuote: "",
+    expertSubheading: "",
+    ebookTitle: "",
+    ebookText: "",
+    ctaHeadline: "",
+    ctaSubtext: "",
+    faqs: [faqItem()],
+    comparisonRows: [],
+    comparisonRival: "",
+    comparisonTitle: "",
+    descriptionPoints: [],
+    marqueeItems: [],
+    promoImage: "",
+    promoAlt: "",
+    testimonialsHeading: "",
+    testimonials: [],
+    upsellTitle: "",
+    upsellText: "",
+    upsellCta: "",
+    upsellImage: "",
+    urgencyText: "",
+    hasCountdown: false,
+    paymentIcons: false,
+    hsaNote: "",
+    ugcHeading: "",
+    ugcImages: [],
+    introHeading: "",
+    introText: "",
+    headingHighlights: {},
+    headingRecords: {},
+    marqueeAfter: [],
+    marqueeBefore: [],
+    reviewSummary: null,
+    fullReviews: [],
+    footerNewsletter: "",
+    footerColumns: [],
+    layoutHints: defaultLayoutHints(),
+    moduleStyles: defaultModuleStyles(),
+    galleryFit: "cover",
+    galleryThumbs: false,
+  };
+}
+
+// The user's own InsoleAir sample (their real product facts from setting up
+// Clone Studio), used as the try-it-now preset and the self-check fixture.
+export function insoleAirSample(): CloneForm {
+  return {
+    sourceUrl: "https://stepprs.com/products/massage",
+    supplierUrl: "",
+    images: [],
+    videos: [],
+    brand: "InsoleAir",
+    logoUrl: "",
+    productName: "Massage Insoles",
+    tagline: "Massage insoles for all-day comfort and pain-free walking.",
+    price: "29",
+    compareAtPrice: "58",
+    currency: "USD",
+    accentHex: "#E4571D",
+    colors: [
+      { name: "Orange", hex: "#F97316" },
+      { name: "Black", hex: "#1C1C1E" },
+      { name: "Grey", hex: "#9AA0A3" },
+    ],
+    sizes: [
+      "M 5 / W 6 | UK 4 | EU 35-36",
+      "M 7 / W 8 | UK 6 | EU 39-40",
+      "M 9 / W 10 | UK 8 | EU 43-44",
+      "M 11 / W 12 | UK 10 | EU 47-48",
+    ],
+    benefits: [
+      benefitItem("Acupressure massage nodes stimulate circulation with every step"),
+      benefitItem("Deep arch support redistributes pressure evenly"),
+      benefitItem("Shock-absorbing base cushions impact on hard floors"),
+      benefitItem("Breathable, moisture-wicking top layer keeps feet cool all day"),
+    ],
+    bundleTiers: [
+      { qty: "1", label: "Buy 1 pair", discountPct: "0" },
+      { qty: "2", label: "Buy 2 pairs — most popular", discountPct: "15" },
+      { qty: "3", label: "Buy 3 pairs — best value", discountPct: "25" },
+    ],
+    guaranteeDays: "30",
+    shippingNote: "Free worldwide shipping on orders over $50.",
+    features: [
+      featureItem("Acupressure massage nodes", "Stimulate circulation with every step, reducing fatigue and tension naturally."),
+      featureItem("Deep arch support", "Redistributes pressure evenly, relieving strain on heels and the ball of your foot."),
+      featureItem("Shock-absorbing base", "Cushions impact on hard floors, pavement, and long shifts."),
+      featureItem("Trim-to-fit design", "Works in trainers, work boots, dress shoes, and everything in between."),
+    ],
+    useCases: [
+      { label: "Nurses & healthcare workers", image: "" },
+      { label: "Teachers on their feet all day", image: "" },
+      { label: "Retail & hospitality staff", image: "" },
+      { label: "Construction workers", image: "" },
+      { label: "Runners & gym-goers", image: "" },
+      { label: "Plantar fasciitis & flat feet", image: "" },
+    ],
+    reviews: [
+      { name: "Sarah M.", role: "Hospital Nurse", text: "Twelve-hour shifts used to leave my feet throbbing. By the third day with these, the ache was barely there.", stars: 5, avatar: "" },
+      { name: "James T.", role: "Construction Worker", text: "I stand on concrete all day. These made a bigger difference than boots twice the price.", stars: 5, avatar: "" },
+      { name: "Emily R.", role: "Teacher", text: "Trimmed them to fit my shoes in a minute. My plantar fasciitis pain has calmed right down.", stars: 5, avatar: "" },
+    ],
+    beforeImage: "",
+    afterImage: "",
+    expertImage: "",
+    ebookImage: "",
+    introImage: "",
+    stats: [
+      { value: "50,000+", label: "Happy customers" },
+      { value: "4.8/5", label: "Average rating" },
+      { value: "30 days", label: "Money-back guarantee" },
+    ],
+    expertName: "Dr. A. Nguyen",
+    expertRole: "Podiatrist",
+    expertQuote:
+      "Consistent arch support and pressure redistribution are exactly what I recommend to patients who are on their feet all day.",
+    ebookTitle: "Foot Health Mastery: Your Guide to Happy Feet",
+    ebookText: "Free eBook with every order — stretches, routines and footwear tips for pain-free feet.",
+    ctaHeadline: "Help Your Feet Today!",
+    ctaSubtext: "Join 50,000+ customers walking pain-free. 30-day money-back guarantee.",
+    faqs: [
+      faqItem("Will they fit my shoes?", "Yes — the trim-to-fit design works in trainers, work boots and dress shoes. Cut along the guide lines to your size."),
+      faqItem("How long do they last?", "With daily use, most customers replace them after 6–12 months depending on activity level."),
+      faqItem("What if they don't help?", "Every order is covered by our 30-day money-back guarantee — full refund, no questions asked."),
+      faqItem("How fast is shipping?", "Orders ship within 24 hours; delivery typically takes 5–10 business days worldwide."),
+    ],
+    layoutHints: defaultLayoutHints(),
+    moduleStyles: defaultModuleStyles(),
+    galleryFit: "cover",
+    galleryThumbs: false,
+  };
+}
+
+// Merge an extracted draft into the current form. Non-empty extracted values
+// win; fields the page said nothing about keep what the user already had, so
+// a partial page never wipes their bundle tiers or guarantee by accident.
+export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneForm {
+  const keep = <T,>(next: T, current: T, isEmpty: (v: T) => boolean): T =>
+    isEmpty(next) ? current : next;
+  const emptyStr = (s: string) => s.trim() === "";
+  const emptyArr = <T,>(a: T[]) => a.length === 0;
+  return {
+    ...form,
+    sourceUrl: url,
+    images: keep(
+      draft.images.map((im) => ({
+        url: im.url,
+        alt: im.alt,
+        included: true,
+        // Origin tag from the analyzer (gallery vs page graphic);
+        // drafts saved before tagging default to gallery.
+        origin: im.origin ?? ("gallery" as const),
+        // Mirror provenance (pipeline Step 1): the app's own copy
+        // is the url; the source link + flags ride along.
+        sourceUrl: im.sourceUrl ?? "",
+        mirrored: im.mirrored ?? false,
+        mirrorFailed: im.mirrorFailed ?? false,
+      })),
+      form.images,
+      emptyArr,
+    ),
+    videos: keep(
+      draft.videos.map((v) => ({
+        url: v.url,
+        kind: v.kind,
+        included: true,
+        // A poster the user already assigned to this same video URL
+        // survives a re-analysis, like the per-frame image picks;
+        // otherwise the poster the SOURCE player declares for this
+        // video (matched in the extracted player list) fills in.
+        poster:
+          form.videos.find((x) => x.url === v.url)?.poster ||
+          (draft.videoPlayers ?? []).find((p) => p.src === v.url)?.poster ||
+          "",
+      })),
+      form.videos,
+      emptyArr,
+    ),
+    videoPlayers: keep(
+      draft.videoPlayers ?? [],
+      form.videoPlayers ?? [],
+      emptyArr,
+    ),
+    // Pipeline results (Steps 1–5): the fresh analysis's tokens,
+    // flags, notes and gate verdict replace the form's — they are
+    // properties of THIS analysis, not user edits. The design
+    // tokens apply up front: the source page's accent colour seeds
+    // the clone's palette (the wizard's palette step starts from
+    // it), exactly as the spec's Step 1 prescribes.
+    designTokens: draft.designTokens ?? form.designTokens,
+    // Text-block mapping (Workstream A): the analyzer read the
+    // source title element's own alignment / colour / padding
+    // (draft.titleStyle); seed them as the Product title block's
+    // standard-schema values. Values the user already set on this
+    // form win over the seed — a re-analysis never overwrites an
+    // edit. The block's Width is pinned to Fill when an alignment
+    // was measured, so the Alignment row is in effect (the schema's
+    // own visible_if) from the first open.
+    schemaValues: (() => {
+      const ts = draft.titleStyle ?? {};
+      const seed: Record<string, string | number | boolean> = {};
+      if (ts.alignment) {
+        seed.alignment = ts.alignment;
+        seed.width = "100%";
+      }
+      if (ts.color) seed.text_color = ts.color;
+      if (ts.paddingTop !== undefined) seed["padding-block-start"] = ts.paddingTop;
+      if (ts.paddingBottom !== undefined) seed["padding-block-end"] = ts.paddingBottom;
+      if (ts.paddingLeft !== undefined) seed["padding-inline-start"] = ts.paddingLeft;
+      if (ts.paddingRight !== undefined) seed["padding-inline-end"] = ts.paddingRight;
+      if (Object.keys(seed).length === 0) return form.schemaValues;
+      return {
+        ...(form.schemaValues ?? {}),
+        "details:title": {
+          ...seed,
+          ...(form.schemaValues?.["details:title"] ?? {}),
+        },
+      };
+    })(),
+    sourceFlags: draft.sourceFlags ?? [],
+    unmappedNotes: draft.unmappedNotes ?? [],
+    analysisDiff: draft.analysisDiff ?? form.analysisDiff,
+    stepStatuses: draft.stepStatuses ?? [],
+    accentHex: /^#[0-9a-f]{6}$/i.test(draft.designTokens?.accentColor ?? "")
+      ? (draft.designTokens?.accentColor as string)
+      : form.accentHex,
+    brand: keep(draft.brand, form.brand, emptyStr),
+    // The source page's own buy-box labels (its language, verbatim):
+    // a fresh extraction's labels win; when it captured none, the
+    // labels already on the form survive.
+    colorLabel: keep(draft.colorLabel ?? "", form.colorLabel ?? "", emptyStr),
+    sizeLabel: keep(draft.sizeLabel ?? "", form.sizeLabel ?? "", emptyStr),
+    addToCartText: keep(
+      draft.addToCartText ?? "",
+      form.addToCartText ?? "",
+      emptyStr,
+    ),
+    buyNowText: keep(draft.buyNowText ?? "", form.buyNowText ?? "", emptyStr),
+    ratingText: keep(draft.ratingText ?? "", form.ratingText ?? "", emptyStr),
+    priceBadge: keep(draft.priceBadge ?? "", form.priceBadge ?? "", emptyStr),
+    productName: keep(draft.productName, form.productName, emptyStr),
+    tagline: keep(draft.tagline, form.tagline, emptyStr),
+    price: keep(draft.price, form.price, emptyStr),
+    compareAtPrice: keep(draft.compareAtPrice, form.compareAtPrice, emptyStr),
+    currency: keep(draft.currency, form.currency, emptyStr),
+    colors: keep(
+      draft.colors.map((c) => ({
+        name: c.name,
+        hex: normalizeHex(c.hex, hexForColorName(c.name)),
+        // Drafts saved before swatch typing lack the field at runtime;
+        // derive from the name so their swatches render correctly too.
+        swatch: c.swatch ?? swatchTypeForColorName(c.name),
+      })),
+      form.colors,
+      emptyArr,
+    ),
+    sizes: keep(
+      // Drafts saved before the variant-picker round carry sizes as
+      // one comma-joined string; split those into the option list.
+      (Array.isArray(draft.sizes)
+        ? draft.sizes
+        : String(draft.sizes ?? "").split(",")
+      )
+        .map((x) => String(x).trim())
+        .filter(Boolean),
+      form.sizes,
+      emptyArr,
+    ),
+    benefits: keep(
+      draft.benefits.map((text) => {
+        const prev = form.benefits.find((x) => x.text === text);
+        return {
+          text,
+          icon: prev?.icon ?? defaultIconFor(text),
+          iconImage: prev?.iconImage ?? "",
+          iconWidth: prev?.iconWidth ?? 20,
+        };
+      }),
+      form.benefits,
+      emptyArr,
+    ),
+    bundleTiers: keep(
+      draft.bundleTiers.map((t) => ({
+        qty: String(t.qty),
+        label: t.label,
+        discountPct: String(t.discountPct),
+        subtitle: t.subtitle ?? "",
+        discountBadge: t.discountBadge ?? "",
+        highlightBadge: t.highlightBadge ?? "",
+        price: t.price ?? "",
+        compareAtPrice: t.compareAtPrice ?? "",
+        unitSuffix: t.unitSuffix ?? "",
+        giftBar: t.giftBar ?? "",
+        nestedVariants: t.nestedVariants ?? [],
+        selected: t.selected ?? false,
+        inferredPrice: t.inferredPrice ?? false,
+        priceConfirmed: t.priceConfirmed ?? false,
+      })),
+      form.bundleTiers,
+      emptyArr,
+    ),
+    bundleHeader: keep(
+      draft.bundleHeader ?? "",
+      form.bundleHeader ?? "",
+      emptyStr,
+    ),
+    bundleAccent: keep(
+      draft.bundleAccent ?? "",
+      form.bundleAccent ?? "",
+      emptyStr,
+    ),
+    bundleSelectedBg: keep(
+      draft.bundleSelectedBg ?? "",
+      form.bundleSelectedBg ?? "",
+      emptyStr,
+    ),
+    bundleBadgeBg: keep(
+      draft.bundleBadgeBg ?? "",
+      form.bundleBadgeBg ?? "",
+      emptyStr,
+    ),
+    bundleBadgeColor: keep(
+      draft.bundleBadgeColor ?? "",
+      form.bundleBadgeColor ?? "",
+      emptyStr,
+    ),
+    bundleBadgeStyle: draft.bundleBadgeStyle ?? form.bundleBadgeStyle,
+    bundleRadius:
+      (draft.bundleRadius ?? 0) > 0
+        ? draft.bundleRadius
+        : form.bundleRadius,
+    bundleLayout: draft.bundleLayout ?? form.bundleLayout,
+    bundleFallbackHtml: keep(
+      draft.bundleFallbackHtml ?? "",
+      form.bundleFallbackHtml ?? "",
+      emptyStr,
+    ),
+    // Bundle detection provenance: like the gate verdict above,
+    // these are properties of THIS analysis, so the fresh values
+    // replace the form's outright (drafts saved before the wiring
+    // parse with the no-detection defaults and reset them cleanly).
+    bundlePreset: draft.bundlePreset
+      ? (draft.bundlePreset as BundlePreset)
+      : form.bundlePreset,
+    bundlePriceLayout: draft.bundlePriceLayout ?? form.bundlePriceLayout,
+    bundleDetectionSource:
+      draft.bundleDetectionSource ?? form.bundleDetectionSource,
+    bundleDetectionConfidence:
+      draft.bundleDetectionConfidence ?? form.bundleDetectionConfidence,
+    bundleGateStatus: draft.bundleGateStatus ?? form.bundleGateStatus,
+    bundleArchetype: draft.bundleArchetype ?? form.bundleArchetype,
+    bundleRenderTier: draft.bundleRenderTier ?? form.bundleRenderTier,
+    bundleTokenSource: draft.bundleTokenSource ?? form.bundleTokenSource,
+    bundleDiagReason: draft.bundleDiagReason ?? form.bundleDiagReason,
+    bundleDiagWarnings: draft.bundleDiagWarnings ?? form.bundleDiagWarnings,
+    bundleBlockSignature:
+      draft.bundleBlockSignature ?? form.bundleBlockSignature,
+    bundleAppSignature: draft.bundleAppSignature ?? form.bundleAppSignature,
+    bundleHasInferredPrices:
+      draft.bundleHasInferredPrices ?? form.bundleHasInferredPrices,
+    // Typography is a user styling choice, not an analysis fact:
+    // the form's own values win; a draft only fills them when the
+    // form carries none.
+    bundleTypography: form.bundleTypography ?? draft.bundleTypography,
+    guaranteeDays:
+      draft.guaranteeDays > 0 ? String(draft.guaranteeDays) : form.guaranteeDays,
+    shippingNote: keep(draft.shippingNote, form.shippingNote, emptyStr),
+    // Per-frame image picks: items inherit the pick of the existing
+    // item they correspond to (same feature title / same review
+    // name+text / same use-case label). Draft-level frame images
+    // (expert, eBook, intro) follow the fill rule below — extraction
+    // fills an empty frame, a user's own pick is never overwritten;
+    // the Before/After frames take the pair the analyzer read from
+    // the page's own comparison slider when unassigned.
+    features: keep(
+      draft.features.map((f) => {
+        const prev = form.features.find(
+          (x) => x.title.trim().toLowerCase() === f.title.trim().toLowerCase(),
+        );
+        return {
+          title: f.title,
+          text: f.text,
+          icon: prev?.icon ?? defaultIconFor(`${f.title} ${f.text}`),
+          iconWidth: prev?.iconWidth ?? DEFAULT_ICON_WIDTH,
+        };
+      }),
+      form.features,
+      emptyArr,
+    ),
+    useCases: keep(
+      normalizeUseCases(draft.useCases).map((u) => {
+        const prev = form.useCases.find(
+          (x) => x.label.trim().toLowerCase() === u.label.trim().toLowerCase(),
+        );
+        return {
+          label: u.label,
+          image: prev?.image ?? "",
+          focusX: prev?.focusX,
+          focusY: prev?.focusY,
+        };
+      }),
+      form.useCases,
+      emptyArr,
+    ),
+    reviews: keep(
+      draft.reviews.map((r) => ({
+        name: r.name,
+        role: r.role,
+        text: r.text,
+        stars: r.stars,
+        // The draft's own avatar wins (fresh analyses carry the
+        // reviewer's photo); the current form's matching entry is
+        // only a fallback for older drafts that had none.
+        avatar:
+          r.avatar ||
+          form.reviews.find((x) => x.name === r.name && x.text === r.text)
+            ?.avatar ||
+          "",
+      })),
+      form.reviews,
+      emptyArr,
+    ),
+    // The user's own Before/After picks win; unassigned frames take
+    // the pair the analyzer read from the page's own comparison
+    // slider (draft.beforeImage/afterImage), so a fresh clone opens
+    // with the sample's real pair instead of two gallery promos.
+    beforeImage: form.beforeImage.trim()
+      ? form.beforeImage
+      : (draft.beforeImage ?? ""),
+    afterImage: form.afterImage.trim()
+      ? form.afterImage
+      : (draft.afterImage ?? ""),
+    // Frame images the analyzer read from the source page fill a
+    // frame ONLY while it is still unassigned: a pick the user made
+    // themselves is never overwritten by a re-analysis.
+    expertImage: form.expertImage.trim()
+      ? form.expertImage
+      : (draft.expertImage ?? ""),
+    ebookImage: form.ebookImage.trim()
+      ? form.ebookImage
+      : (draft.ebookImage ?? ""),
+    introImage: form.introImage.trim()
+      ? form.introImage
+      : (draft.introImage ?? ""),
+    stats: keep(draft.stats, form.stats, emptyArr),
+    expertName: keep(draft.expertName, form.expertName, emptyStr),
+    expertRole: keep(draft.expertRole, form.expertRole, emptyStr),
+    expertQuote: keep(draft.expertQuote, form.expertQuote, emptyStr),
+    expertSubheading: keep(
+      draft.expertSubheading ?? "",
+      form.expertSubheading ?? "",
+      emptyStr,
+    ),
+    ebookTitle: keep(draft.ebookTitle, form.ebookTitle, emptyStr),
+    ebookText: keep(draft.ebookText, form.ebookText, emptyStr),
+    ctaHeadline: keep(draft.ctaHeadline, form.ctaHeadline, emptyStr),
+    ctaSubtext: keep(draft.ctaSubtext, form.ctaSubtext, emptyStr),
+    faqs: keep(
+      draft.faqs.map((f) => {
+        const prev = form.faqs.find((x) => x.q === f.q);
+        return {
+          q: f.q,
+          a: f.a,
+          icon: prev?.icon ?? defaultIconFor(`${f.q} ${f.a}`),
+          iconImage: prev?.iconImage ?? "",
+          iconWidth: prev?.iconWidth ?? 24,
+        };
+      }),
+      form.faqs,
+      emptyArr,
+    ),
+    // Comparison rows come from the analyzer's deterministic parse
+    // of the page's own table; a fresh parse wins, an empty one keeps
+    // the rows already on the form (same rule as every other field).
+    comparisonRows: keep(
+      (draft.comparisonRows ?? []).map((r) => ({
+        label: r.label,
+        ours: r.ours,
+        theirs: r.theirs,
+      })),
+      form.comparisonRows ?? [],
+      emptyArr,
+    ),
+    comparisonRival: keep(
+      draft.comparisonRival ?? "",
+      form.comparisonRival ?? "",
+      emptyStr,
+    ),
+    comparisonTitle: keep(
+      draft.comparisonTitle ?? "",
+      form.comparisonTitle ?? "",
+      emptyStr,
+    ),
+    descriptionPoints: keep(
+      draft.descriptionPoints ?? [],
+      form.descriptionPoints ?? [],
+      emptyArr,
+    ),
+    trustItems: keep(
+      (draft.trustItems ?? []).map((t) => ({ icon: t.icon, label: t.label })),
+      form.trustItems ?? [],
+      emptyArr,
+    ),
+    // Size chart: the analyzer's deterministic read wins when it
+    // found the element; an empty read keeps the form's current
+    // chart (same keep rule as the trust row above).
+    sizeChartLabel: keep(
+      draft.sizeChartLabel ?? "",
+      form.sizeChartLabel ?? "",
+      emptyStr,
+    ),
+    sizeChartIcon: keep(
+      draft.sizeChartIcon ?? "",
+      form.sizeChartIcon ?? "",
+      emptyStr,
+    ),
+    sizeChartTitle: keep(
+      draft.sizeChartTitle ?? "",
+      form.sizeChartTitle ?? "",
+      emptyStr,
+    ),
+    sizeChartColumns: keep(
+      draft.sizeChartColumns ?? [],
+      form.sizeChartColumns ?? [],
+      emptyArr,
+    ),
+    sizeChartRows: keep(
+      (draft.sizeChartRows ?? []).map((r) => [...r]),
+      form.sizeChartRows ?? [],
+      emptyArr,
+    ),
+    sizeChartImage: keep(
+      draft.sizeChartImage ?? "",
+      form.sizeChartImage ?? "",
+      emptyStr,
+    ),
+    sizeChartNotes: keep(
+      (draft.sizeChartNotes ?? []).map((n) => n),
+      form.sizeChartNotes ?? [],
+      emptyArr,
+    ),
+    ebookPoints: keep(
+      draft.ebookPoints ?? [],
+      form.ebookPoints ?? [],
+      emptyArr,
+    ),
+    statsHeading: keep(
+      draft.statsHeading ?? "",
+      form.statsHeading ?? "",
+      emptyStr,
+    ),
+    statsCta: keep(draft.statsCta ?? "", form.statsCta ?? "", emptyStr),
+    // Page regions beyond the original 15 modules: same keep rule —
+    // a fresh extraction's captured region wins; an empty one keeps
+    // what the form already carries.
+    marqueeItems: keep(
+      draft.marqueeItems ?? [],
+      form.marqueeItems ?? [],
+      emptyArr,
+    ),
+    promoImage: keep(draft.promoImage ?? "", form.promoImage ?? "", emptyStr),
+    promoAlt: keep(draft.promoAlt ?? "", form.promoAlt ?? "", emptyStr),
+    testimonialsHeading: keep(
+      draft.testimonialsHeading ?? "",
+      form.testimonialsHeading ?? "",
+      emptyStr,
+    ),
+    testimonials: keep(
+      (draft.testimonials ?? []).map((t) => ({
+        name: t.name,
+        text: t.text,
+        avatar: t.avatar ?? "",
+      })),
+      form.testimonials ?? [],
+      emptyArr,
+    ),
+    upsellTitle: keep(draft.upsellTitle ?? "", form.upsellTitle ?? "", emptyStr),
+    upsellText: keep(draft.upsellText ?? "", form.upsellText ?? "", emptyStr),
+    upsellCta: keep(draft.upsellCta ?? "", form.upsellCta ?? "", emptyStr),
+    upsellImage: keep(draft.upsellImage ?? "", form.upsellImage ?? "", emptyStr),
+    upsellBadge: keep(draft.upsellBadge ?? "", form.upsellBadge ?? "", emptyStr),
+    urgencyText: keep(draft.urgencyText ?? "", form.urgencyText ?? "", emptyStr),
+    hasCountdown: draft.hasCountdown ?? form.hasCountdown ?? false,
+    paymentIcons: draft.paymentIcons ?? form.paymentIcons ?? false,
+    hsaNote: keep(draft.hsaNote ?? "", form.hsaNote ?? "", emptyStr),
+    ugcHeading: keep(draft.ugcHeading ?? "", form.ugcHeading ?? "", emptyStr),
+    introHeading: keep(
+      draft.introHeading ?? "",
+      form.introHeading ?? "",
+      emptyStr,
+    ),
+    introText: keep(draft.introText ?? "", form.introText ?? "", emptyStr),
+    headingHighlights: keep(
+      draft.headingHighlights ?? {},
+      form.headingHighlights ?? {},
+      (v: Record<string, string>) => Object.keys(v).length === 0,
+    ),
+    headingRecords: keep(
+      draft.headingRecords ?? {},
+      form.headingRecords ?? {},
+      (v: Record<string, HeadingRecord>) => Object.keys(v).length === 0,
+    ),
+    marqueeAfter: keep(
+      draft.marqueeAfter ?? [],
+      form.marqueeAfter ?? [],
+      emptyArr,
+    ),
+    marqueeBefore: keep(
+      draft.marqueeBefore ?? [],
+      form.marqueeBefore ?? [],
+      emptyArr,
+    ),
+    ugcImages: keep(
+      (draft.ugcImages ?? []).map((im) => ({
+        url: im.url,
+        alt: im.alt,
+        video: im.video,
+      })),
+      form.ugcImages ?? [],
+      emptyArr,
+    ),
+    // The Customer Reviews module is removed (a Shopify review app
+    // owns that section): its data is cleared on every load so no
+    // clone can carry or render it.
+    reviewSummary: null,
+    fullReviews: [],
+    footerNewsletter: keep(
+      draft.footerNewsletter ?? "",
+      form.footerNewsletter ?? "",
+      emptyStr,
+    ),
+    footerColumns: keep(
+      (draft.footerColumns ?? []).map((c) => ({
+        heading: c.heading,
+        links: [...c.links],
+      })),
+      form.footerColumns ?? [],
+      emptyArr,
+    ),
+    layoutHints: keep(
+      (draft.layoutHints ?? [])
+        .filter((h) => (h.section as string) !== "reviews_full")
+        .flatMap((h) => {
+          // Hints saved under the old lumped buy box split in two:
+          // the hint's layout (the image carousel) belongs to the
+          // Gallery section; Product Details is a single block column.
+          const base = {
+            layout: h.layout,
+            columns: h.columns,
+            headingPx: h.headingPx,
+            headingPxDesktop: h.headingPxDesktop,
+          };
+          return (h.section as string) === "main"
+            ? [
+                {
+                  ...base,
+                  section: "gallery" as Draft["layoutHints"][number]["section"],
+                },
+                {
+                  ...base,
+                  section:
+                    "product_details" as Draft["layoutHints"][number]["section"],
+                  layout: "single" as typeof h.layout,
+                  columns: 1,
+                },
+              ]
+            : [{ ...base, section: h.section }];
+        }),
+      form.layoutHints,
+      emptyArr,
+    ),
+    // Per-module settings are the user's own styling choices and are
+    // never reset by an analysis — except the heading sizes, which the
+    // analysis itself measured on the source page: when the draft
+    // carries a heading size for a module, it becomes that module's
+    // title size (mobile = measured px, desktop = the app's +6 wide
+    // scale), exactly as the preview rendered it before these settings
+    // existed. Background/padding/media-side/alignment the user picked
+    // always survive.
+    moduleStyles: (() => {
+      const out: Record<string, ModuleStyle> = {
+        ...defaultModuleStyles(),
+        ...(form.moduleStyles ?? {}),
+      };
+      // Styles saved under the old lumped "main" buy box belong to
+      // the Product Details section now.
+      if (out["main"] && !form.moduleStyles?.["product_details"]) {
+        out["product_details"] = out["main"];
+      }
+      delete out["main"];
+      delete out["reviews_full"];
+      for (const h of draft.layoutHints ?? []) {
+        if ((h.section as string) === "reviews_full") continue;
+        const section = (h.section as string) === "main" ? "product_details" : h.section;
+        const cur = out[section] ?? defaultModuleStyle(section);
+        // A MEASURED pair (the deterministic pass read the heading's
+        // own scale class on the page) wins outright over both the
+        // defaults and the inference guess.
+        if (
+          h.headingPxDesktop !== undefined &&
+          h.headingPxDesktop >= 20 &&
+          h.headingPxDesktop <= 64 &&
+          h.headingPx >= 12 &&
+          h.headingPx <= 64
+        ) {
+          out[section] = {
+            ...cur,
+            titlePxMobile: h.headingPx,
+            titlePxDesktop: h.headingPxDesktop,
+          };
+        } else if (h.headingPx >= 20 && h.headingPx <= 44) {
+          out[section] = {
+            ...cur,
+            titlePxMobile: h.headingPx,
+            titlePxDesktop: Math.min(44, Math.max(32, h.headingPx + 6)),
+          };
+        }
+      }
+      // Heading typography records (2026-11-27): the analyzer's
+      // per-heading CSS measurements seed the same module style the
+      // editor edits — sizes (already mirrored into the hints by
+      // the analyzer; applied here too so a record wins even when
+      // its hint was capped), weight, line-height and text colour.
+      // Only values the resolver actually READ from the page's CSS
+      // seed (a UA/default fallback never overwrites the module
+      // defaults); once seeded, the values are ordinary module
+      // style — the user's later edits in the Heading panel win.
+      for (const [id, rec] of Object.entries(draft.headingRecords ?? {})) {
+        const cur = out[id] ?? defaultModuleStyle(id);
+        const next = { ...cur };
+        const real = (v: HeadingResolvedValue<number>) =>
+          v.source !== "html_root_default" && v.source !== "unresolved";
+        if (
+          real(rec.fontSizeDesktop) &&
+          real(rec.fontSizeMobile) &&
+          rec.fontSizeDesktop.value >= 12 &&
+          rec.fontSizeDesktop.value <= 80 &&
+          rec.fontSizeMobile.value >= 12 &&
+          rec.fontSizeMobile.value <= 80
+        ) {
+          next.titlePxDesktop = Math.floor(rec.fontSizeDesktop.value);
+          next.titlePxMobile = Math.floor(rec.fontSizeMobile.value);
+        }
+        if (real(rec.fontWeight) && rec.fontWeight.value > 0) {
+          next.titleWeight = rec.fontWeight.value;
+        }
+        if (real(rec.lineHeight) && rec.lineHeight.value > 0) {
+          next.titleLineHeight = rec.lineHeight.value;
+        }
+        if (
+          rec.color.source !== "html_root_default" &&
+          rec.color.source !== "unresolved" &&
+          rec.color.value
+        ) {
+          next.titleColor = rec.color.value;
+        }
+        if (
+          rec.textAlign.source !== "html_root_default" &&
+          rec.textAlign.source !== "unresolved" &&
+          (rec.textAlign.value === "left" ||
+            rec.textAlign.value === "center" ||
+            rec.textAlign.value === "right")
+        ) {
+          next.align = rec.textAlign.value;
+        }
+        out[id] = next;
+      }
+      return out;
+    })(),
+  };
+}
+
+// Media helpers shared by the form UI, the live preview, the exporters and
+// the self-checks: only media the user left switched on travels downstream.
+export function includedImages(form: CloneForm): MediaImage[] {
+  return form.images.filter((im) => im.included && im.url.trim());
+}
+
+// An image belongs to the product gallery unless the analyzer tagged
+// it as a page graphic. Untagged images (saved analyses from before
+// origin tagging, hand-added images) count as gallery — the previous
+// behaviour — so old clones keep working unchanged.
+export function isGalleryImage(im: MediaImage): boolean {
+  return im.origin !== "page";
+}
+
+// The product's own gallery images, switched on, in gallery order —
+// the ONLY images the wizard step-2 strip, the buy-box preview
+// gallery and the exported clone_gallery may show.
+export function galleryImages(form: CloneForm): MediaImage[] {
+  return includedImages(form).filter(isGalleryImage);
+}
+
+// Every image the analyzer classified as a page graphic (banners,
+// section illustrations, avatars…) — kept in the clone's media data
+// and offered by the per-frame pickers, never in the product gallery.
+export function pageImages(form: CloneForm): MediaImage[] {
+  return form.images.filter((im) => im.origin === "page");
+}
+
+// Extra filename tokens a colour's product photos may use on the source
+// page (Shopify image files are usually named after the variant colour,
+// sometimes with a seasonal synonym — Santa photos are filed as
+// "christmas").
+const COLOR_IMAGE_TOKENS: Record<string, string[]> = {
+  santa: ["santa", "christmas", "xmas"],
+  grey: ["grey", "gray"],
+  gray: ["gray", "grey"],
+  spooky: ["spooky", "halloween"],
+  freedom: ["freedom", "america"],
+};
+
+// Index (into galleryImages) of the first gallery image whose URL or
+// alt text names this colour — used by the preview so clicking a colour
+// swatch jumps the gallery to that colour's photo, like the real
+// product page. Returns -1 when no image matches (the preview then
+// keeps the current gallery image and only moves the selected state).
+export function imageIndexForColor(form: CloneForm, colorName: string): number {
+  const name = colorName.trim().toLowerCase();
+  if (!name) return -1;
+  const tokens = [name, ...(COLOR_IMAGE_TOKENS[name] ?? [])];
+  return galleryImages(form).findIndex((im) => {
+    const hay = `${im.url} ${im.alt}`.toLowerCase();
+    return tokens.some((t) => hay.includes(t));
+  });
+}
+
+export function includedVideos(form: CloneForm): MediaVideo[] {
+  return form.videos.filter((v) => v.included && v.url.trim());
+}
+
+// The image a use-case card shows: the user's own per-frame pick
+// first; otherwise the extracted PAGE image whose file name names
+// the use case (the source page's own card photos are named after
+// their cards — Adventure_Hiking.webp for "Adventure",
+// Long_shifts_Warehouse_worker.webp for "Long Shifts"…), matched by
+// label tokens the same way colour swatches match gallery photos.
+//
+// The file name is read from the image's SOURCE url when it has
+// one: after media mirroring (pipeline Step 1) `url` is an opaque
+// app-storage blob path whose name matches nothing, while
+// `sourceUrl` keeps the source page's own file name. (Matching
+// `url` alone shipped a carousel of empty frames on mirrored
+// clones — every slide missed.) Candidates are SCORED by how many
+// label words their file name contains and the best score wins,
+// so "Saving Lives" picks Saving_lives_Nurse (2 words) over
+// Healthy_lifestyles (only "lives", inside "lifestyles").
+// No name match → no image, never a guessed photo.
+export function useCaseImage(
+  form: CloneForm,
+  u: { label: string; image: string },
+): MediaImage | undefined {
+  if (u.image.trim()) {
+    return { url: u.image.trim(), alt: u.label, included: true };
+  }
+  const words = u.label
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 3);
+  if (words.length === 0) return undefined;
+  const fileNameOf = (url: string) =>
+    (url.split("/").pop() ?? "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, " ");
+  // A label word matches when it — or its singular form — appears
+  // in the file name (the page's cards are plural, its files often
+  // singular: "Athletes" → Athlete_runner, "Nurses" →
+  // Saving_lives_Nurse).
+  const wordHit = (name: string, w: string) =>
+    name.includes(w) || (w.endsWith("s") && name.includes(w.slice(0, -1)));
+  const bestIn = (pool: MediaImage[]): MediaImage | undefined => {
+    let best: MediaImage | undefined;
+    let bestScore = 0;
+    for (const im of pool) {
+      const names = [im.sourceUrl, im.url]
+        .filter((x): x is string => !!x && x.trim().length > 0)
+        .map(fileNameOf);
+      const score = Math.max(
+        0,
+        ...names.map(
+          (name) => words.filter((w) => wordHit(name, w)).length,
+        ),
+      );
+      if (score > bestScore) {
+        best = im;
+        bestScore = score;
+      }
+    }
+    return best;
+  };
+  // Page images are the primary pool — they are the section
+  // graphics by classification. The fallback is the WHOLE media
+  // pool: the gallery/page split is an extraction-path artefact
+  // (an HTML-path analysis once classified every use-case photo
+  // as "gallery"), and a slide whose photo exists in the pool
+  // must not render empty over a classification detail. A page
+  // winner still beats a pool-wide one, so a real page photo is
+  // never displaced by a same-score gallery file.
+  return bestIn(pageImages(form)) ?? bestIn(form.images);
+}
+
+export function detectVideoKind(url: string): string {
+  if (/youtube\.com|youtu\.be/i.test(url)) return "youtube";
+  if (/vimeo\.com/i.test(url)) return "vimeo";
+  if (/\.(mp4|webm|mov)(\?|#|$)/i.test(url)) return "file";
+  return "embed";
+}
+
+// Canonical embed URL for YouTube/Vimeo links (watch pages don't play in an
+// iframe; embed endpoints do). Other kinds pass through unchanged. Embeds
+// carry the page-video playback contract of the cloned page: autoplay,
+// muted, looping, NO player controls and no timeline — the source pages'
+// product videos play silently in place, they are not players the visitor
+// operates. (YouTube loops a single video only with playlist=<id>.)
+export function videoEmbedUrl(url: string, kind: string): string {
+  if (kind === "youtube") {
+    const m = url.match(
+      /(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([\w-]{6,})/,
+    );
+    return m?.[1]
+      ? `https://www.youtube.com/embed/${m[1]}?autoplay=1&mute=1&loop=1&playlist=${m[1]}&controls=0&playsinline=1&rel=0`
+      : url;
+  }
+  if (kind === "vimeo") {
+    const m = url.match(/vimeo\.com\/(?:video\/)?(\d+)/);
+    return m?.[1]
+      ? `https://player.vimeo.com/video/${m[1]}?autoplay=1&muted=1&loop=1&controls=0&playsinline=1`
+      : url;
+  }
+  return url;
+}
+
+// Pure list helpers — the form UI and the self-checks call the same code.
+export function addItem<T>(list: T[], item: T): T[] {
+  return [...list, item];
+}
+
+export function removeAt<T>(list: T[], index: number): T[] {
+  return list.filter((_, i) => i !== index);
+}
+
+export function moveItem<T>(list: T[], index: number, dir: -1 | 1): T[] {
+  const target = index + dir;
+  if (target < 0 || target >= list.length) return list;
+  const next = [...list];
+  const [item] = next.splice(index, 1);
+  if (item === undefined) return list;
+  next.splice(target, 0, item);
+  return next;
+}
+
+// Split a heading into [before, highlighted, after] around the
+// phrase the source page highlighted (form.headingHighlights). The
+// match is case-insensitive but the returned segments keep the
+// heading's own characters. Null when the phrase is absent or would
+// swallow the whole heading.
+export function splitHeadingHighlight(
+  text: string,
+  phrase: string | undefined,
+): [string, string, string] | null {
+  const p = (phrase ?? "").trim();
+  if (!p || p.length >= text.trim().length) return null;
+  const i = text.toLowerCase().indexOf(p.toLowerCase());
+  if (i < 0) return null;
+  return [
+    text.slice(0, i),
+    text.slice(i, i + p.length),
+    text.slice(i + p.length),
+  ];
+}
+
+// The effective highlighted phrase for a module's heading: the
+// segment the analyzer extracted from the source page wins; the
+// editor's manual "highlight" text (moduleHeadings-style override
+// stored alongside) is the fallback. Returns "" when neither exists.
+export function headingHighlightFor(form: CloneForm, id: string): string {
+  return form.headingHighlights?.[id]?.trim() ?? "";
+}
+
+/** The analyzer's typography record for one module's heading. */
+export function headingRecordFor(
+  form: CloneForm,
+  id: string,
+): HeadingRecord | undefined {
+  return form.headingRecords?.[id];
+}
+
+export interface HeadingSegment {
+  text: string;
+  span: HeadingSpan | null;
+}
+
+const collapseWs = (s: string) => s.replace(/\s+/g, " ").trim();
+
+// Re-anchor a record's spans onto the text the module renders NOW.
+// Stored offsets are the analyzer's output and the gate's contract
+// only — the user may have edited the heading since, so span
+// positions are re-derived from the span's matched text +
+// occurrence (whitespace-flexible), never trusted blindly. Spans
+// whose text no longer exists are dropped; the returned segments
+// cover the whole display string exactly.
+export function headingSegmentsFor(
+  form: CloneForm,
+  id: string,
+  displayText: string,
+): HeadingSegment[] {
+  const rec = headingRecordFor(form, id);
+  if (!rec || rec.spans.length === 0 || !displayText) {
+    return [{ text: displayText, span: null }];
+  }
+  // Whitespace-collapsed view of the display text + an index map
+  // back into the original string.
+  let norm = "";
+  const normToOrig: number[] = [];
+  let pendingSpaceOrig = -1;
+  for (let i = 0; i < displayText.length; i++) {
+    const ch = displayText[i] ?? "";
+    if (/\s/.test(ch)) {
+      if (norm.length > 0 && !norm.endsWith(" ") && pendingSpaceOrig < 0) {
+        pendingSpaceOrig = i;
+      }
+      continue;
+    }
+    if (pendingSpaceOrig >= 0) {
+      norm += " ";
+      normToOrig.push(pendingSpaceOrig);
+      pendingSpaceOrig = -1;
+    }
+    norm += ch;
+    normToOrig.push(i);
+  }
+  const claimed: { start: number; end: number; span: HeadingSpan }[] = [];
+  for (const span of rec.spans) {
+    const needle = collapseWs(span.text);
+    if (!needle) continue;
+    // All occurrences of the needle, in order.
+    const hits: number[] = [];
+    let from = 0;
+    for (;;) {
+      const at = norm.indexOf(needle, from);
+      if (at < 0) break;
+      hits.push(at);
+      from = at + 1;
+    }
+    if (hits.length === 0) continue;
+    // The span's own occurrence when still unclaimed, else the
+    // next unclaimed occurrence of the same text.
+    let chosen = -1;
+    for (let k = span.occurrence; k < hits.length; k++) {
+      const at = hits[k] ?? -1;
+      if (at < 0) continue;
+      const end = at + needle.length;
+      if (!claimed.some((c) => at < c.end && end > c.start)) {
+        chosen = at;
+        break;
+      }
+    }
+    if (chosen < 0) continue;
+    const origStart = normToOrig[chosen] ?? 0;
+    const origEnd =
+      (normToOrig[chosen + needle.length - 1] ?? origStart) + 1;
+    claimed.push({ start: origStart, end: origEnd, span });
+  }
+  if (claimed.length === 0) return [{ text: displayText, span: null }];
+  claimed.sort((a, b) => a.start - b.start);
+  const out: HeadingSegment[] = [];
+  let cursor = 0;
+  for (const c of claimed) {
+    if (c.start > cursor) {
+      out.push({ text: displayText.slice(cursor, c.start), span: null });
+    }
+    out.push({ text: displayText.slice(c.start, c.end), span: c.span });
+    cursor = c.end;
+  }
+  if (cursor < displayText.length) {
+    out.push({ text: displayText.slice(cursor), span: null });
+  }
+  return out.filter((s) => s.text.length > 0);
+}
+
+/** The record's typography as CSS values for surfaces that paint a
+ *  heading directly (the parts ModuleStyle does not model: the
+ *  fluid size expression, letter-spacing, text-transform, font
+ *  family, alignment). Sizes/weight/line-height/colour ride on the
+ *  module style, which applyDraft seeds from the same record. */
+export function recordTypographyCss(
+  rec: HeadingRecord | undefined,
+): {
+  fontSizeRaw?: string;
+  letterSpacing?: string;
+  textTransform?: string;
+  fontFamily?: string;
+  textAlign?: string;
+} {
+  if (!rec) return {};
+  const real = (s: HeadingValueSource) =>
+    s !== "html_root_default" && s !== "unresolved";
+  return {
+    fontSizeRaw: rec.fontSizeRaw || undefined,
+    letterSpacing: rec.letterSpacing.value || undefined,
+    textTransform:
+      rec.textTransform.value && rec.textTransform.value !== "none"
+        ? rec.textTransform.value
+        : undefined,
+    fontFamily: rec.fontFamily.value || undefined,
+    textAlign:
+      real(rec.textAlign.source) && rec.textAlign.value
+        ? rec.textAlign.value
+        : undefined,
+  };
+}
+
+export interface RectLike {
+  top: number;
+  left: number;
+  bottom: number;
+  right: number;
+  width: number;
+  height: number;
+}
+
+// Where the editor's floating selection toolbar goes, so it never
+// covers the selected unit's own content: ABOVE the unit when the
+// visible canvas has room there, BELOW the unit when the unit sits
+// near the visible top (the toolbar "dodges" downward instead of
+// clamping onto the content), and docked to the visible top only
+// when neither fits. Coordinates are relative to the canvas wrapper
+// (the toolbar's positioning parent). Pure — the test suite pins
+// the geometry.
+export function toolbarPlacement(
+  el: RectLike,
+  wrap: RectLike,
+  view: RectLike,
+  barHeight = 38,
+  barWidth = 264,
+): { top: number; left: number; place: "above" | "below" | "dock" } {
+  const left = Math.max(
+    2,
+    Math.min(el.left - wrap.left, Math.max(2, wrap.width - barWidth - 2)),
+  );
+  if (el.top - view.top >= barHeight + 10) {
+    return { top: el.top - wrap.top - barHeight - 6, left, place: "above" };
+  }
+  if (view.bottom - el.bottom >= barHeight + 10) {
+    return { top: el.bottom - wrap.top + 8, left, place: "below" };
+  }
+  return { top: Math.max(2, view.top - wrap.top + 8), left: 8, place: "dock" };
+}
+
+export function countFilledFields(form: CloneForm): number {
+  let n = 0;
+  const s = (v: string) => {
+    if (v.trim()) n += 1;
+  };
+  s(form.brand);
+  s(form.supplierUrl);
+  s(form.productName);
+  s(form.tagline);
+  s(form.price);
+  s(form.compareAtPrice);
+  n += form.sizes.filter((x) => x.trim()).length > 0 ? 1 : 0;
+  s(form.shippingNote);
+  s(form.expertName);
+  s(form.ebookTitle);
+  s(form.ctaHeadline);
+  n += form.colors.filter((c) => c.name.trim()).length;
+  n += form.benefits.filter((b) => b.text.trim()).length;
+  n += form.features.filter((f) => f.title.trim()).length;
+  n += form.useCases.filter((u) => u.label.trim()).length;
+  n += form.reviews.filter((r) => r.text.trim()).length;
+  n += form.stats.filter((x) => x.value.trim()).length;
+  n += form.faqs.filter((f) => f.q.trim()).length;
+  n += form.images.filter((im) => im.url.trim()).length;
+  n += form.videos.filter((v) => v.url.trim()).length;
+  return n;
+}
+
+// --- Global Brand & Checkout Replacer --------------------------------
+// Replace All (Brand & Store Settings panel): every source brand
+// name / email the analysis flagged (form.sourceFlags) is swapped
+// for the user's own brand / support email across the clone's copy
+// — description, FAQ, reviews, headings and every other text field.
+// The walk is deliberately conservative: it never touches URLs,
+// data URIs, hex colours, media references or hand-written code
+// overrides, so a replacement can never break a link or an image.
+// Flags whose replacement value is empty (no new brand / no support
+// email entered) stay flagged and are reported back as unresolved.
+const REPLACE_SKIP_KEYS = new Set([
+  "url",
+  "sourceUrl",
+  "poster",
+  "logoUrl",
+  "supplierUrl",
+  "checkoutUrl",
+  "supportEmail",
+  "brand",
+  "hex",
+  "accentHex",
+  "currency",
+  "codeOverrides",
+  "sourceFlags",
+  "introGif",
+  "image",
+  "cover",
+]);
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+export interface BrandReplacementResult {
+  form: CloneForm;
+  // Total occurrences replaced across all fields.
+  replaced: number;
+  // Flags that could not be resolved (empty replacement target).
+  unresolved: { field: string; term: string; kind: "brand" | "email" }[];
+}
+
+export function applyBrandReplacement(form: CloneForm): BrandReplacementResult {
+  const flags = form.sourceFlags ?? [];
+  const brandTo = form.brand.trim();
+  const emailTo = (form.supportEmail ?? "").trim();
+  const jobs: { term: string; to: string; kind: "brand" | "email" }[] = [];
+  const unresolved: BrandReplacementResult["unresolved"] = [];
+  const seen = new Set<string>();
+  for (const f of flags) {
+    const key = `${f.kind}:${f.term}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const to = f.kind === "brand" ? brandTo : emailTo;
+    if (!f.term.trim() || !to || to === f.term) {
+      if (f.term.trim() && to !== f.term) unresolved.push(f);
+      continue;
+    }
+    jobs.push({ term: f.term, to, kind: f.kind });
+  }
+  if (jobs.length === 0) {
+    return { form, replaced: 0, unresolved };
+  }
+  // Longest term first so a full email/brand phrase wins over a
+  // shorter overlapping term.
+  jobs.sort((a, b) => b.term.length - a.term.length);
+  const patterns = jobs.map((j) => ({
+    re: new RegExp(escapeRegExp(j.term), "gi"),
+    to: j.to,
+  }));
+  let replaced = 0;
+  const walk = (value: unknown, key: string): unknown => {
+    if (typeof value === "string") {
+      if (REPLACE_SKIP_KEYS.has(key)) return value;
+      if (/^(https?:)?\/\//i.test(value) || value.startsWith("data:"))
+        return value;
+      let out = value;
+      for (const p of patterns) {
+        out = out.replace(p.re, () => {
+          replaced += 1;
+          return p.to;
+        });
+      }
+      return out;
+    }
+    if (Array.isArray(value)) return value.map((v) => walk(v, key));
+    if (value && typeof value === "object") {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+        out[k] = REPLACE_SKIP_KEYS.has(k) && k === "codeOverrides"
+          ? v
+          : walk(v, k);
+      }
+      return out;
+    }
+    return value;
+  };
+  const next = walk(form, "") as CloneForm;
+  // Resolved flags are cleared; only the unresolved ones stay.
+  next.sourceFlags = unresolved;
+  return { form: next, replaced, unresolved };
+}

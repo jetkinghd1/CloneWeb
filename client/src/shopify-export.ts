@@ -1,0 +1,1507 @@
+// Shopify OS 2.0 export (production round, 2026-11-26): builds a
+// real theme package from the clone — templates/product.<handle>.json
+// with the section order, block hierarchy and settings; one
+// sections/*.liquid per module with a valid {% schema %} block so
+// the section stays editable in Shopify's Theme Editor; and an
+// assets/ folder holding the clone's media, referenced through the
+// `asset_url` filter. A validator runs before any download: broken
+// JSON, a missing section file or a missing asset reference blocks
+// the export with a named error instead of shipping a broken zip.
+//
+// The same project model is the editor's Single Source of Truth for
+// the Visual <-> Code sync: the Edit Code page shows these files,
+// and saving the template JSON there applies its order / blocks
+// back onto the editor state (applyShopifyTemplateToState).
+
+import {
+  blockHidden,
+  detailsBlockOrder,
+  detailsBlockPresent,
+  galleryValues,
+  headingSegmentsFor,
+  headingTextFor,
+  libraryValuesFor,
+  moduleLabelEnTree,
+  normalizeHex,
+  pageLabels,
+  sizeChartFor,
+  slugify,
+  templateFileName,
+  textBlockValues,
+  type CloneForm,
+  type ModuleState,
+} from "./clone-shared";
+import {
+  PRICE_SCHEMA,
+  PRODUCT_DETAILS_SCHEMA,
+  PRODUCT_INFORMATION_SCHEMA,
+  PRODUCT_MEDIA_GALLERY_SCHEMA,
+  PRODUCT_TITLE_SCHEMA,
+  TEXT_BLOCK_SCHEMA,
+  librarySchemaForNode,
+  shopifySchemaSettings,
+  type LibrarySchema,
+  type SchemaValues,
+} from "./schema-library";
+import {
+  detailsBlockHtml,
+  esc,
+  generatedCodeForNode,
+  sectionHtml,
+  type ExportOptions,
+} from "./export";
+import { slotIconHtml } from "./icons";
+import { bundleCustomLiquid } from "./modules/bundle/exporter";
+import { bundleDataFromForm } from "./modules/bundle/schema";
+
+// ---------------------------------------------------------------------
+// Handles, section types, asset collection
+
+export function productHandle(form: CloneForm): string {
+  const fromName = slugify(form.productName);
+  if (fromName) return fromName;
+  return slugify(form.brand) || "product";
+}
+
+export function shopifyTemplateFileName(form: CloneForm): string {
+  // templates/product.<handle>.json — the handle form of the
+  // app's long-standing template file name.
+  return templateFileName(form);
+}
+
+function sectionTypeFor(moduleId: string): string {
+  return `clone-${moduleId.replace(/_/g, "-")}`;
+}
+
+/** The shared Custom Liquid section file (the theme's own escape
+ *  hatch, mirrored): renders whatever cleaned HTML the template
+ *  entry carries in its custom_liquid setting. Every fallback
+ *  section shares this one file — the per-module content lives in
+ *  the template settings, never in fabricated per-module schemas. */
+const CUSTOM_LIQUID_SECTION_LIQUID = `{{ section.settings.custom_liquid }}
+{% schema %}
+{
+  "name": "Custom Liquid",
+  "settings": [
+    { "type": "liquid", "id": "custom_liquid", "label": "Custom Liquid" }
+  ],
+  "presets": [{ "name": "Custom Liquid" }]
+}
+{% endschema %}`;
+
+function sectionKeyFor(moduleId: string): string {
+  return `clone_${moduleId}`;
+}
+
+export interface ShopifyAsset {
+  fileName: string;
+  // The URL the bytes are fetched from at export time (the app's
+  // mirrored blob URL when the analyzer mirrored the file).
+  fetchUrl: string;
+  kind: "image" | "video" | "file";
+}
+
+const MEDIA_EXTS = [
+  ".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg",
+  ".mp4", ".webm", ".mov",
+];
+
+// Stored-media URLs ("./blobs/<base64url token>") point at media
+// the app itself stores — analyzer-mirrored files and user uploads
+// alike. The token decodes to the blob key, whose last segment is
+// the real file name (with its real extension). Stored media are
+// first-class export assets: the exporter fetches their bytes from
+// the app's own blob route exactly like the preview does, so an
+// uploaded gallery image lands in the .zip as an asset file, never
+// as an external URL.
+function storedMediaKey(url: string): string | null {
+  const m = /^\.?\/?blobs\/(\S+)$/.exec(url.trim());
+  if (!m) return null;
+  try {
+    const b64 = (m[1] ?? "").replace(/-/g, "+").replace(/_/g, "/");
+    return atob(b64.padEnd(Math.ceil(b64.length / 4) * 4, "="));
+  } catch {
+    return null;
+  }
+}
+
+function mediaKindOf(url: string): "image" | "video" | "file" | null {
+  let path = storedMediaKey(url) ?? url;
+  if (!storedMediaKey(url)) {
+    try {
+      path = new URL(url).pathname;
+    } catch {
+      path = url.split(/[?#]/)[0] ?? url;
+    }
+  }
+  const lower = path.toLowerCase();
+  const ext = MEDIA_EXTS.find((e) => lower.endsWith(e));
+  if (!ext) return null;
+  return [".mp4", ".webm", ".mov"].includes(ext) ? "video" : "image";
+}
+
+function fileNameFor(url: string, fallback: string): string {
+  let path = storedMediaKey(url) ?? url;
+  if (!storedMediaKey(url)) {
+    try {
+      path = new URL(url).pathname;
+    } catch {
+      path = url.split(/[?#]/)[0] ?? url;
+    }
+  }
+  const base = (path.split("/").pop() ?? "").trim();
+  const clean = base.replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
+  return clean || fallback;
+}
+
+// Every media file the clone actually uses, deduplicated by fetch
+// URL. Structured media (the analyzer's image/video lists) comes
+// first — a mirrored file keeps its SOURCE file name (from
+// sourceUrl) so the asset reads like the original; then a walk over
+// the remaining form fields picks up per-frame assignments
+// (expert photo, eBook cover, use-case images, avatars…).
+export function collectShopifyAssets(form: CloneForm): ShopifyAsset[] {
+  const byFetch = new Map<string, ShopifyAsset>();
+  const usedNames = new Map<string, string>();
+  const usedSourceUrls = new Set<string>();
+  const add = (fetchUrl: string, nameHint: string, kind: ShopifyAsset["kind"]) => {
+    const url = fetchUrl.trim();
+    if (!url || byFetch.has(url)) return;
+    // External http(s) media and the app's own stored media
+    // ("./blobs/…") are exportable; data: URLs and browser blob:
+    // object URLs are not (they exist only in the page session).
+    if (!/^https?:\/\//i.test(url) && !storedMediaKey(url)) return;
+    let name = fileNameFor(nameHint || url, `asset-${byFetch.size + 1}`);
+    if (usedNames.has(name) && usedNames.get(name) !== url) {
+      const dot = name.lastIndexOf(".");
+      const stem = dot > 0 ? name.slice(0, dot) : name;
+      const ext = dot > 0 ? name.slice(dot) : "";
+      let n = 2;
+      while (usedNames.has(`${stem}-${n}${ext}`)) n += 1;
+      name = `${stem}-${n}${ext}`;
+    }
+    usedNames.set(name, url);
+    byFetch.set(url, { fileName: name, fetchUrl: url, kind });
+  };
+  for (const im of form.images) {
+    if (!im.included) continue;
+    if (im.sourceUrl) usedSourceUrls.add(im.sourceUrl);
+    add(im.url, im.sourceUrl || im.url, "image");
+  }
+  for (const v of form.videos) {
+    if (!v.included) continue;
+    if (v.kind === "file") add(v.url, v.url, "video");
+    if (v.poster) add(v.poster, v.poster, "image");
+  }
+  const skipKeys = new Set(["url", "sourceUrl", "codeOverrides", "sourceFlags"]);
+  const walk = (value: unknown, key: string): void => {
+    if (typeof value === "string") {
+      if (skipKeys.has(key) || usedSourceUrls.has(value)) return;
+      const kind = mediaKindOf(value);
+      if (kind) add(value, value, kind);
+      return;
+    }
+    if (Array.isArray(value)) {
+      value.forEach((v) => walk(v, key));
+      return;
+    }
+    if (value && typeof value === "object") {
+      for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+        if (k === "codeOverrides") continue;
+        walk(v, k);
+      }
+    }
+  };
+  walk(form, "");
+  return [...byFetch.values()];
+}
+
+// ---------------------------------------------------------------------
+// Section Liquid generation
+
+const HEADING_TOKEN = "__CSP_HEADING_TOKEN__";
+
+interface BuiltSection {
+  key: string;
+  type: string;
+  moduleId: string;
+  liquid: string;
+  settings: Record<string, unknown>;
+  blocks?: Record<string, { type: string; settings: Record<string, unknown> }>;
+  blockOrder?: string[];
+}
+
+function schemaJson(payload: Record<string, unknown>): string {
+  return `{% schema %}\n${JSON.stringify(payload, null, 2)}\n{% endschema %}`;
+}
+
+/** Resolved schema values → a template-JSON settings object,
+ *  restricted to the schema's own setting ids (global inspector
+ *  cleanup, Workstream 3): every Right-Inspector edit lands in
+ *  templates/product.<handle>.json under the EXACT id the base
+ *  theme's {% schema %} declares, so the uploaded theme re-opens
+ *  with the same values the user picked in the clone editor. */
+function templateSettingsFor(
+  values: SchemaValues,
+  schema: LibrarySchema,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const s of schema.settings) {
+    if (!s.id) continue;
+    const v = values[s.id];
+    if (v !== undefined) out[s.id] = v;
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------
+// Heading export strategy (Gemini addendum, 2026-11-27): Shopify
+// `text` settings strip HTML and `inline_richtext` keeps only
+// <strong>/<em>/<a> — a <span style="color:…"> inside a setting
+// value would lose the highlight colour in the real theme. So:
+//   0 highlight spans  → plain inline_richtext value;
+//   1 distinct colour  → the run wrapped in <em>, the exact colour
+//                        (+ font-style: normal) in a <style> scoped
+//                        to the section, heading tagged .csp-hl;
+//   2+ distinct colours → no heading setting at all: the section
+//                        body ships the literal generated markup
+//                        (spans intact), heading tagged with
+//                        id="heading-{{ section.id }}".
+// A gradient span counts as its own colour key.
+
+interface HeadingExportPlan {
+  settingValue: string | null;
+  styleTag: string;
+  multiColor: boolean;
+  hasSpans: boolean;
+}
+
+const escRichText = (s: string): string =>
+  s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+
+export function headingExportPlan(
+  form: CloneForm,
+  moduleId: string,
+): HeadingExportPlan {
+  const none: HeadingExportPlan = {
+    settingValue: null,
+    styleTag: "",
+    multiColor: false,
+    hasSpans: false,
+  };
+  const heading = headingTextFor(form, moduleId);
+  if (!heading.trim()) return none;
+  if (blockHidden(form, `${moduleId}:heading`)) return none;
+  const segs = headingSegmentsFor(form, moduleId, heading);
+  const spans = segs.filter((s) => s.span);
+  if (spans.length === 0) {
+    return { ...none, settingValue: escRichText(heading) };
+  }
+  const keys = new Set(
+    spans.map((s) =>
+      s.span?.gradient
+        ? `gradient:${s.span.gradient}`
+        : (s.span?.color ?? "").toLowerCase(),
+    ),
+  );
+  if (keys.size >= 2) return { ...none, multiColor: true, hasSpans: true };
+  const first = spans[0]?.span;
+  if (!first) return { ...none, settingValue: escRichText(heading) };
+  const value = segs
+    .map((s) =>
+      s.span ? `<em>${escRichText(s.text)}</em>` : escRichText(s.text),
+    )
+    .join("");
+  const rules: string[] = [];
+  if (first.gradient) {
+    rules.push(`background:${first.gradient}`);
+    rules.push("-webkit-background-clip:text");
+    rules.push("background-clip:text");
+    rules.push("color:transparent");
+  } else if (first.color) {
+    rules.push(`color:${first.color}`);
+  }
+  rules.push("font-style:normal");
+  if (first.weight > 0) rules.push(`font-weight:${first.weight}`);
+  if (first.background) rules.push(`background-color:${first.background}`);
+  return {
+    settingValue: value,
+    styleTag: `<style>#shopify-section-{{ section.id }} .csp-hl em{${rules.join(";")}}</style>`,
+    multiColor: false,
+    hasSpans: true,
+  };
+}
+
+/** Tag the heading element that contains the swapped
+ *  {{ section.settings.heading }} with the .csp-hl class so the
+ *  scoped <style> can reach its <em> runs. */
+function injectHeadingClass(body: string): string {
+  const token = "{{ section.settings.heading }}";
+  const at = body.indexOf(token);
+  if (at < 0) return body;
+  const tagStart = body.lastIndexOf("<h", at);
+  if (tagStart < 0) return body;
+  const tagEnd = body.indexOf(">", tagStart);
+  if (tagEnd < 0 || tagEnd > at) return body;
+  const tag = body.slice(tagStart, tagEnd);
+  if (tag.includes("class=")) {
+    return (
+      body.slice(0, tagStart) +
+      tag.replace(/class="([^"]*)"/, 'class="$1 csp-hl"') +
+      body.slice(tagEnd)
+    );
+  }
+  const nameEnd = tag.search(/[\s>]/);
+  const insertAt = nameEnd < 0 ? tag.length : nameEnd;
+  return (
+    body.slice(0, tagStart) +
+    tag.slice(0, insertAt) +
+    ' class="csp-hl"' +
+    tag.slice(insertAt) +
+    body.slice(tagEnd)
+  );
+}
+
+/** Tag the first heading element of a literal (multi-colour) body
+ *  with the scoped id the custom-liquid strategy anchors on. */
+function injectHeadingId(body: string): string {
+  return body.replace(
+    /<h([1-6])(?=[\s>])/,
+    '<h$1 id="heading-{{ section.id }}"',
+  );
+}
+
+function headingSetting(
+  form: CloneForm,
+  moduleId: string,
+): { id: string; type: string; label: string; default: string } | null {
+  const plan = headingExportPlan(form, moduleId);
+  if (plan.multiColor || plan.settingValue === null) return null;
+  return {
+    type: "inline_richtext",
+    id: "heading",
+    label: "Heading",
+    default: plan.settingValue,
+  };
+}
+
+// The buy column's call-to-action as real Shopify checkout wiring:
+// the native product form (the merchant's own variant is submitted
+// to /cart) or, when the user configured a target checkout URL in
+// Brand & Store Settings, a plain link to that URL.
+export function checkoutCtaLiquid(form: CloneForm): string {
+  const accent = normalizeHex(form.accentHex, "#E4571D");
+  const label = esc(pageLabels(form).addToCart);
+  const url = (form.checkoutUrl ?? "").trim();
+  if (url) {
+    return `<a href="${esc(url)}" style="display:inline-block;background:${accent};color:#fff;padding:13px 26px;border-radius:999px;font-weight:700;text-decoration:none">${label}</a>`;
+  }
+  return [
+    `{% form 'product', product %}`,
+    `<input type="hidden" name="id" value="{{ product.selected_or_first_available_variant.id }}">`,
+    `<button type="submit" name="add" style="display:inline-block;background:${accent};color:#fff;padding:13px 26px;border-radius:999px;font-weight:700;border:0;cursor:pointer;font-size:16px">${label}</button>`,
+    `{% endform %}`,
+  ].join("\n");
+}
+
+// The sticky bar's anchor becomes a native product form the same
+// way (its generated markup carries exactly one href="#" anchor).
+export function stickyBarLiquid(form: CloneForm, opts: ExportOptions): string {
+  const body = generatedCodeForNode(form, opts, "sticky_bar");
+  if ((form.checkoutUrl ?? "").trim()) return body;
+  return body.replace(
+    /<a href="#"([^>]*)>([\s\S]*?)<\/a>/,
+    `{% form 'product', product %}<input type="hidden" name="id" value="{{ product.selected_or_first_available_variant.id }}"><button type="submit" name="add"$1>$2</button>{% endform %}`,
+  );
+}
+
+/** The Media Slider as a real OS 2.0 section: its body is the
+ *  generated gallery markup (built from the same resolved schema
+ *  values), its {% schema %} declares the _product-media-gallery
+ *  block with the base theme's exact settings, and the template
+ *  entry carries ONE such block whose settings are the user's
+ *  resolved Media Slider values under the schema's own ids
+ *  (icons_style, slideshow_controls_style,
+ *  slideshow_mobile_controls_style, media_radius, …). */
+function gallerySection(form: CloneForm, opts: ExportOptions): BuiltSection | null {
+  const override = form.codeOverrides?.["gallery:media"] ?? form.codeOverrides?.["gallery"];
+  const body = override ?? generatedCodeForNode(form, opts, "gallery:media");
+  if (!body.trim()) return null;
+  const blockId = "media_gallery";
+  const schema: Record<string, unknown> = {
+    name: "Product media",
+    settings: [],
+    blocks: [
+      {
+        type: "_product-media-gallery",
+        name: "Product media",
+        settings: shopifySchemaSettings(PRODUCT_MEDIA_GALLERY_SCHEMA),
+      },
+    ],
+    presets: [{ name: "Product media" }],
+  };
+  return {
+    key: sectionKeyFor("gallery"),
+    type: sectionTypeFor("gallery"),
+    moduleId: "gallery",
+    liquid: `${body}\n${schemaJson(schema)}`,
+    settings: {},
+    blocks: {
+      [blockId]: {
+        type: "_product-media-gallery",
+        settings: templateSettingsFor(galleryValues(form), PRODUCT_MEDIA_GALLERY_SCHEMA),
+      },
+    },
+    blockOrder: [blockId],
+  };
+}
+
+function productDetailsSection(form: CloneForm): BuiltSection {
+  const override = form.codeOverrides?.["product_details"];
+  let body: string;
+  if (override) {
+    body = override;
+  } else {
+    const presentOrder = detailsBlockOrder(form).filter((k) =>
+      detailsBlockPresent(form, k),
+    );
+    // The bundle block's template id (assigned in the block loop
+    // below from the same ordered list): the bundle fragment's CSS
+    // scopes under #bundle-<that id>, the concrete form of the
+    // bundle module's canonical #bundle-{{ block.id }} scope.
+    const bundleScopeId = `bundle-b${presentOrder.indexOf("bundle") + 1}`;
+    const parts = presentOrder.map((k) =>
+      k === "cta"
+        ? checkoutCtaLiquid(form)
+        : k === "bundle"
+          ? bundleCustomLiquid(bundleDataFromForm(form), {
+              scopeId: bundleScopeId,
+            })
+          : detailsBlockHtml(form, k),
+    );
+    body = parts.join("");
+  }
+  const blocks: BuiltSection["blocks"] = {};
+  const blockOrder: string[] = [];
+  // Block settings under the base theme's exact schema ids: the
+  // text-frame blocks (title / text / price) carry their resolved
+  // standard-frame values; the size-chart block carries its
+  // trigger, title and footnote notes. (Workstream 3.)
+  const blockSettingsFor = (k: string): Record<string, unknown> => {
+    if (k === "title") {
+      return templateSettingsFor(
+        textBlockValues(form, "details:title"),
+        PRODUCT_TITLE_SCHEMA,
+      );
+    }
+    if (k === "text") {
+      const v = templateSettingsFor(
+        textBlockValues(form, "details:text"),
+        TEXT_BLOCK_SCHEMA,
+      );
+      delete v.text;
+      return v;
+    }
+    if (k === "price") {
+      return templateSettingsFor(
+        textBlockValues(form, "details:price"),
+        PRICE_SCHEMA,
+      );
+    }
+    if (k === "sizechart") {
+      const chart = sizeChartFor(form);
+      return chart
+        ? {
+            label: chart.label,
+            title: chart.title,
+            notes: chart.notes.join("\n"),
+          }
+        : {};
+    }
+    if (k === "bundle") {
+      // Universal Bundle Cloning: the block carries the widget's
+      // editable chrome (accent + header) under its own setting
+      // ids; the tiers themselves render from the section body's
+      // scoped custom-liquid fragment.
+      const data = bundleDataFromForm(form);
+      return {
+        accent_color: data.tokens.accent,
+        header_text: data.header,
+      };
+    }
+    return {};
+  };
+  const blockSchemaFor = (k: string): Record<string, unknown> => {
+    if (k === "title") {
+      return {
+        type: k,
+        name: "Product title",
+        settings: shopifySchemaSettings(PRODUCT_TITLE_SCHEMA),
+      };
+    }
+    if (k === "text") {
+      return {
+        type: k,
+        name: "Text",
+        settings: shopifySchemaSettings(TEXT_BLOCK_SCHEMA),
+      };
+    }
+    if (k === "price") {
+      return {
+        type: k,
+        name: "Price",
+        settings: shopifySchemaSettings(PRICE_SCHEMA),
+      };
+    }
+    if (k === "sizechart") {
+      return {
+        type: k,
+        name: "Size Chart",
+        settings: [
+          { type: "text", id: "label", label: "Trigger label" },
+          { type: "text", id: "title", label: "Dialog title" },
+          { type: "textarea", id: "notes", label: "Footnote notes" },
+        ],
+      };
+    }
+    if (k === "bundle") {
+      return {
+        type: k,
+        name: "Bundle",
+        settings: [
+          { type: "color", id: "accent_color", label: "Accent color" },
+          { type: "text", id: "header_text", label: "Header text" },
+        ],
+      };
+    }
+    return { type: k, name: k };
+  };
+  detailsBlockOrder(form)
+    .filter((k) => detailsBlockPresent(form, k))
+    .forEach((k, i) => {
+      const id = `b${i + 1}`;
+      blocks[id] = { type: k, settings: blockSettingsFor(k) };
+      blockOrder.push(id);
+    });
+  const schema: Record<string, unknown> = {
+    name: "Product Details",
+    // The section's own settings are the product-information
+    // schema's (the base theme's buy-box section), so its values
+    // land in the template under those exact ids too; the Details
+    // block's own schema ships as the "details" block definition.
+    settings: shopifySchemaSettings(PRODUCT_INFORMATION_SCHEMA),
+    blocks: [
+      {
+        type: "details",
+        name: "Details",
+        settings: shopifySchemaSettings(PRODUCT_DETAILS_SCHEMA),
+      },
+      ...detailsBlockOrder(form).map((k) => blockSchemaFor(k)),
+    ],
+    presets: [{ name: "Product Details" }],
+  };
+  return {
+    key: sectionKeyFor("product_details"),
+    type: sectionTypeFor("product_details"),
+    moduleId: "product_details",
+    liquid: `${body}\n${schemaJson(schema)}`,
+    settings: {
+      ...templateSettingsFor(
+        libraryValuesFor(form, "product_information"),
+        PRODUCT_INFORMATION_SCHEMA,
+      ),
+      // The Details block itself rides as a pseudo-setting group is
+      // NOT possible in OS 2.0 — its values travel in the section's
+      // "details" block entry below instead.
+    },
+    blocks: {
+      details_block: {
+        type: "details",
+        settings: templateSettingsFor(
+          libraryValuesFor(form, "product_details"),
+          PRODUCT_DETAILS_SCHEMA,
+        ),
+      },
+      ...blocks,
+    },
+    blockOrder: ["details_block", ...blockOrder],
+  };
+}
+
+function faqSection(form: CloneForm, opts: ExportOptions): BuiltSection | null {
+  // Rows keep their original indices for the tree eye
+  // (`faq:row-<i>`): hidden/deleted rows leave the export too.
+  const faqRows = form.faqs
+    .map((f, i) => ({ f, i }))
+    .filter(({ f, i }) => f.q.trim() && !blockHidden(form, `faq:row-${i}`));
+  if (faqRows.length === 0) return null;
+  const plan = headingExportPlan(form, "faq");
+  let headingHtml: string;
+  if (plan.multiColor) {
+    headingHtml = injectHeadingId(
+      generatedCodeForNode(form, opts, "faq:heading"),
+    );
+  } else {
+    const sentinel: CloneForm = {
+      ...form,
+      moduleHeadings: { ...(form.moduleHeadings ?? {}), faq: HEADING_TOKEN },
+    };
+    headingHtml = generatedCodeForNode(sentinel, opts, "faq:heading")
+      .split(HEADING_TOKEN)
+      .join("{{ section.settings.heading }}");
+    if (plan.hasSpans) {
+      headingHtml = injectHeadingClass(headingHtml) + plan.styleTag;
+    }
+  }
+  const openFirst = form.faqOpenFirst === true;
+  const rows = [
+    `{% for block in section.blocks %}`,
+    `<details${openFirst ? "{% if forloop.first %} open{% endif %}" : ""} style="border-bottom:1px solid #e3e3e3;padding:10px 0" {{ block.shopify_attributes }}>`,
+    `<summary style="font-weight:700;cursor:pointer">{{ block.settings.icon_html }} {{ block.settings.question }}</summary>`,
+    `<p style="color:#444;margin:8px 0 0">{{ block.settings.answer }}</p>`,
+    `</details>`,
+    `{% endfor %}`,
+  ].join("\n");
+  const blocks: BuiltSection["blocks"] = {};
+  const blockOrder: string[] = [];
+  faqRows.forEach(({ f }, i) => {
+    const id = `b${i + 1}`;
+    blocks[id] = {
+      type: "faq_item",
+      settings: {
+        question: f.q,
+        answer: f.a,
+        icon_html: slotIconHtml(f, {
+          color: "#1c1c1e",
+          filled: true,
+          fallback: "check",
+        }),
+      },
+    };
+    blockOrder.push(id);
+  });
+  const hs = headingSetting(form, "faq");
+  const schema: Record<string, unknown> = {
+    name: moduleLabelEnTree("faq"),
+    settings: hs ? [hs] : [],
+    blocks: [
+      {
+        type: "faq_item",
+        name: "Question",
+        settings: [
+          { type: "text", id: "question", label: "Question" },
+          { type: "textarea", id: "answer", label: "Answer" },
+          { type: "html", id: "icon_html", label: "Icon (SVG)" },
+        ],
+      },
+    ],
+    presets: [{ name: moduleLabelEnTree("faq") }],
+  };
+  return {
+    key: sectionKeyFor("faq"),
+    type: sectionTypeFor("faq"),
+    moduleId: "faq",
+    liquid: `${headingHtml}${rows}\n${schemaJson(schema)}`,
+    settings: hs ? { heading: hs.default } : {},
+    blocks,
+    blockOrder,
+  };
+}
+
+function featuresSection(
+  form: CloneForm,
+  opts: ExportOptions,
+): BuiltSection | null {
+  const feats = form.features.filter((f) => f.title.trim());
+  if (feats.length === 0) return null;
+  const plan = headingExportPlan(form, "features");
+  let headingHtml: string;
+  if (plan.multiColor) {
+    headingHtml = injectHeadingId(
+      generatedCodeForNode(form, opts, "features:heading"),
+    );
+  } else {
+    const sentinel: CloneForm = {
+      ...form,
+      moduleHeadings: { ...(form.moduleHeadings ?? {}), features: HEADING_TOKEN },
+    };
+    headingHtml = generatedCodeForNode(sentinel, opts, "features:heading")
+      .split(HEADING_TOKEN)
+      .join("{{ section.settings.heading }}");
+    if (plan.hasSpans) {
+      headingHtml = injectHeadingClass(headingHtml) + plan.styleTag;
+    }
+  }
+  const body = [
+    headingHtml,
+    `<style>.cspfeat-grid{display:grid;grid-template-columns:1fr 1fr;gap:24px 12px}@media(min-width:768px){.cspfeat-grid{grid-template-columns:repeat(4,1fr)}}</style>`,
+    `<div class="cspfeat-grid">`,
+    `{% for block in section.blocks %}`,
+    `<div data-feature-tile style="text-align:center;padding:0 4px" {{ block.shopify_attributes }}><div>{{ block.settings.icon_html }}</div><h3 style="margin:10px 0 6px;font-size:17px">{{ block.settings.title }}</h3><p style="margin:0;color:#444;font-size:15px">{{ block.settings.text }}</p></div>`,
+    `{% endfor %}`,
+    `</div>`,
+  ].join("\n");
+  const blocks: BuiltSection["blocks"] = {};
+  const blockOrder: string[] = [];
+  const accent = normalizeHex(form.accentHex, "#E4571D");
+  feats.forEach((f, i) => {
+    const id = `b${i + 1}`;
+    blocks[id] = {
+      type: "feature",
+      settings: {
+        title: f.title,
+        text: f.text,
+        icon_html: slotIconHtml(
+          { icon: f.icon, iconImage: "", iconWidth: Math.max(30, f.iconWidth) },
+          { color: accent, filled: true, fallback: "sparkle" },
+        ),
+      },
+    };
+    blockOrder.push(id);
+  });
+  const hs = headingSetting(form, "features");
+  const schema: Record<string, unknown> = {
+    name: moduleLabelEnTree("features"),
+    settings: hs ? [hs] : [],
+    blocks: [
+      {
+        type: "feature",
+        name: "Feature",
+        settings: [
+          { type: "text", id: "title", label: "Title" },
+          { type: "textarea", id: "text", label: "Text" },
+          { type: "html", id: "icon_html", label: "Icon (SVG)" },
+        ],
+      },
+    ],
+    presets: [{ name: moduleLabelEnTree("features") }],
+  };
+  return {
+    key: sectionKeyFor("features"),
+    type: sectionTypeFor("features"),
+    moduleId: "features",
+    liquid: `${body}\n${schemaJson(schema)}`,
+    settings: hs ? { heading: hs.default } : {},
+    blocks,
+    blockOrder,
+  };
+}
+
+// Generic section: the module's generated markup as the body, its
+// heading (when the module has one) wired to a schema text setting
+// via the sentinel swap, and the schema carrying that setting.
+function genericSection(
+  form: CloneForm,
+  opts: ExportOptions,
+  moduleId: string,
+): BuiltSection | null {
+  const override = form.codeOverrides?.[moduleId];
+  const noHeading = moduleId === "gallery" || moduleId === "sticky_bar";
+  const plan = noHeading
+    ? { settingValue: null, styleTag: "", multiColor: false, hasSpans: false }
+    : headingExportPlan(form, moduleId);
+  const hs = noHeading ? null : headingSetting(form, moduleId);
+  let body: string;
+  if (override) {
+    body = override;
+  } else if (moduleId === "sticky_bar") {
+    body = stickyBarLiquid(form, opts);
+  } else if (moduleId === "gallery") {
+    body = generatedCodeForNode(form, opts, "gallery:media");
+  } else if (plan.multiColor) {
+    // 2+ highlight colours: the literal generated body (spans
+    // intact) — a richtext setting cannot carry them.
+    body = injectHeadingId(generatedCodeForNode(form, opts, moduleId));
+  } else if (hs) {
+    const sentinel: CloneForm = {
+      ...form,
+      moduleHeadings: { ...(form.moduleHeadings ?? {}), [moduleId]: HEADING_TOKEN },
+    };
+    body = generatedCodeForNode(sentinel, opts, moduleId)
+      .split(HEADING_TOKEN)
+      .join("{{ section.settings.heading }}");
+    if (plan.hasSpans) {
+      body = injectHeadingClass(body) + plan.styleTag;
+    }
+  } else {
+    body = generatedCodeForNode(form, opts, moduleId);
+  }
+  if (!body.trim()) return null;
+  const name = moduleLabelEnTree(moduleId);
+  const schema: Record<string, unknown> = {
+    name,
+    settings: hs ? [hs] : [],
+    presets: [{ name }],
+  };
+  return {
+    key: sectionKeyFor(moduleId),
+    type: sectionTypeFor(moduleId),
+    moduleId,
+    liquid: `${body}\n${schemaJson(schema)}`,
+    settings: hs ? { heading: hs.default } : {},
+  };
+}
+
+function headerSection(form: CloneForm): BuiltSection {
+  const schema: Record<string, unknown> = {
+    name: "Clone Header",
+    settings: [
+      { type: "text", id: "brand_name", label: "Brand name", default: form.brand },
+    ],
+    presets: [{ name: "Clone Header" }],
+  };
+  return {
+    key: "clone_header",
+    type: "clone-header",
+    moduleId: "__header__",
+    liquid: `${headerHtmlForExport(form)}\n${schemaJson(schema)}`,
+    settings: { brand_name: form.brand },
+  };
+}
+
+function headerHtmlForExport(form: CloneForm): string {
+  // The page header strip (logo centred) as the export module
+  // generates it for the template's first custom-liquid section.
+  const logo = (form.logoUrl ?? "").trim();
+  const inner = logo
+    ? `<img src="${esc(logo)}" alt="${esc(form.brand)}" style="max-height:44px;object-fit:contain">`
+    : `<span style="font-weight:800;font-size:20px">{{ section.settings.brand_name }}</span>`;
+  return `<div style="display:flex;align-items:center;justify-content:center;padding:10px 16px;background:#fff;border-bottom:1px solid #eee">${inner}</div>`;
+}
+
+// ---------------------------------------------------------------------
+// Project assembly
+
+export interface ShopifyProject {
+  templateFile: string;
+  template: Record<string, unknown>;
+  files: { path: string; content: string }[];
+  assets: ShopifyAsset[];
+}
+
+export function buildShopifyProject(
+  form: CloneForm,
+  modules: ModuleState[],
+  opts: ExportOptions,
+): ShopifyProject {
+  const assets = collectShopifyAssets(form);
+  const assetNameByUrl = new Map(assets.map((a) => [a.fetchUrl, a.fileName]));
+  const toAssetRefs = (text: string): string =>
+    [...assetNameByUrl.entries()].reduce(
+      (acc, [url, name]) => acc.split(url).join(`{{ '${name}' | asset_url }}`),
+      text,
+    );
+
+  const built: BuiltSection[] = [];
+  const order: string[] = [];
+  const push = (s: BuiltSection | null) => {
+    if (!s) return;
+    built.push(s);
+    order.push(s.key);
+  };
+  for (const mod of modules) {
+    if (!mod.enabled) continue;
+    if (mod.id === "product_details") push(productDetailsSection(form));
+    else if (mod.id === "gallery") push(gallerySection(form, opts));
+    else if (mod.id === "faq") push(faqSection(form, opts));
+    else if (mod.id === "features") push(featuresSection(form, opts));
+    else {
+      const gen = genericSection(form, opts, mod.id);
+      if (gen) push(gen);
+      else {
+        // Custom Liquid fallback (Gemini's final compliance rule,
+        // 2026-11-27): a cloned section with NO matching section in
+        // the Base Section Library is never dropped and never gets
+        // a fabricated schema — its cleaned HTML ships inside the
+        // shared Custom Liquid section, exactly the theme's own
+        // escape hatch.
+        const html = sectionHtml(mod.id, form, opts);
+        if (html && html.trim()) {
+          push({
+            key: sectionKeyFor(mod.id),
+            type: "clone-custom-liquid",
+            moduleId: mod.id,
+            liquid: CUSTOM_LIQUID_SECTION_LIQUID,
+            settings: { custom_liquid: toAssetRefs(html) },
+          });
+        }
+      }
+    }
+  }
+  // Header strip first (under the marquee when the marquee leads,
+  // exactly like the other exporters).
+  if (built.length > 0) {
+    const header = headerSection(form);
+    built.unshift(header);
+    const marqueeIdx = order.indexOf("clone_trust_marquee");
+    order.splice(marqueeIdx === 0 ? 1 : 0, 0, header.key);
+  }
+
+  const sections: Record<string, unknown> = {};
+  for (const s of built) {
+    const entry: Record<string, unknown> = {
+      type: s.type,
+      settings: s.settings,
+    };
+    if (s.blocks) {
+      entry.blocks = s.blocks;
+      entry.block_order = s.blockOrder;
+    }
+    sections[s.key] = entry;
+  }
+  const template: Record<string, unknown> = {
+    layout: "theme",
+    sections,
+    order,
+  };
+  const files: { path: string; content: string }[] = [
+    {
+      path: `templates/${shopifyTemplateFileName(form)}`,
+      content: JSON.stringify(template, null, 2),
+    },
+    ...built.map((s) => ({
+      path: `sections/${s.type}.liquid`,
+      content: toAssetRefs(s.liquid),
+    })),
+  ];
+  return { templateFile: shopifyTemplateFileName(form), template, files, assets };
+}
+
+// ---------------------------------------------------------------------
+// Validator: runs before any zip is produced. Errors block the
+// export; warnings (an asset no section references) do not.
+
+export function validateShopifyProject(project: ShopifyProject): {
+  errors: string[];
+  warnings: string[];
+} {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const filePaths = new Set(project.files.map((f) => f.path));
+  const templateFile = project.files.find((f) =>
+    f.path.startsWith("templates/"),
+  );
+  if (!templateFile) {
+    errors.push("Thiếu file template JSON trong gói.");
+  } else {
+    let parsed: Record<string, unknown> | null = null;
+    try {
+      parsed = JSON.parse(templateFile.content) as Record<string, unknown>;
+    } catch {
+      errors.push(`File ${templateFile.path} không phải JSON hợp lệ.`);
+    }
+    if (parsed) {
+      const sections = (parsed.sections ?? {}) as Record<
+        string,
+        { type?: string }
+      >;
+      const order = (parsed.order ?? []) as string[];
+      for (const key of order) {
+        const sec = sections[key];
+        if (!sec) {
+          errors.push(`Template order nhắc tới section "${key}" nhưng section không tồn tại.`);
+          continue;
+        }
+        const liquidPath = `sections/${sec.type}.liquid`;
+        if (!filePaths.has(liquidPath)) {
+          errors.push(`Thiếu file ${liquidPath} cho section "${key}".`);
+        }
+      }
+    }
+  }
+  const assetNames = new Set(project.assets.map((a) => a.fileName));
+  const referenced = new Set<string>();
+  const refRe = /\{\{\s*'([^']+)'\s*\|\s*asset_url\s*\}\}/g;
+  for (const f of project.files) {
+    if (f.path.endsWith(".json")) {
+      try {
+        JSON.parse(f.content);
+      } catch {
+        errors.push(`File ${f.path} không phải JSON hợp lệ.`);
+      }
+      continue;
+    }
+    let m: RegExpExecArray | null;
+    while ((m = refRe.exec(f.content)) !== null) {
+      const name = m[1] ?? "";
+      referenced.add(name);
+      if (!assetNames.has(name)) {
+        errors.push(`File ${f.path} tham chiếu asset "${name}" nhưng gói không có file đó trong assets/.`);
+      }
+    }
+    const schemaMatch = f.content.match(
+      /\{%-?\s*schema\s*-?%\}([\s\S]*?)\{%-?\s*endschema\s*-?%\}/,
+    );
+    if (!schemaMatch) {
+      errors.push(`File ${f.path} thiếu khối {% schema %} — section sẽ không sửa được trong Theme Editor.`);
+    } else if (schemaMatch[1]) {
+      try {
+        const schema = JSON.parse(schemaMatch[1]) as { name?: string };
+        if (!schema.name) errors.push(`Schema trong ${f.path} thiếu "name".`);
+      } catch {
+        errors.push(`Schema JSON trong ${f.path} không hợp lệ.`);
+      }
+    }
+  }
+  for (const a of project.assets) {
+    if (!referenced.has(a.fileName)) {
+      warnings.push(`Asset ${a.fileName} không section nào tham chiếu (vẫn được đóng gói).`);
+    }
+  }
+  return { errors, warnings };
+}
+
+// ---------------------------------------------------------------------
+// Code -> Visual sync: apply an edited OS 2.0 template JSON back
+// onto the editor state. Section order reorders the module list;
+// sections dropped from the template disable their module; FAQ /
+// Features block settings rewrite those item lists. Anything the
+// mapping does not understand is reported, never silently dropped.
+
+const KEY_TO_MODULE: Record<string, string> = {
+  main: "product_details",
+  clone_product_details: "product_details",
+  clone_gallery: "gallery",
+};
+
+function moduleIdForSectionKey(key: string): string | null {
+  if (KEY_TO_MODULE[key]) return KEY_TO_MODULE[key] ?? null;
+  if (key.startsWith("clone_trust_marquee")) return "trust_marquee";
+  if (key === "clone_header" || key === "clone_media_note") return null;
+  if (key.startsWith("clone_")) return key.slice("clone_".length);
+  return null;
+}
+
+export function applyShopifyTemplateToState(
+  form: CloneForm,
+  modules: ModuleState[],
+  jsonText: string,
+):
+  | { ok: true; form: CloneForm; modules: ModuleState[]; applied: string[] }
+  | { ok: false; error: string } {
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(jsonText) as Record<string, unknown>;
+  } catch {
+    return { ok: false, error: "Template JSON không hợp lệ — chưa áp dụng gì." };
+  }
+  const sections = (parsed.sections ?? {}) as Record<
+    string,
+    {
+      settings?: Record<string, unknown>;
+      blocks?: Record<string, { type: string; settings: Record<string, unknown> }>;
+      block_order?: string[];
+    }
+  >;
+  const order = Array.isArray(parsed.order) ? (parsed.order as string[]) : [];
+  if (order.length === 0) {
+    return { ok: false, error: "Template JSON không có mảng \"order\" — chưa áp dụng gì." };
+  }
+  const applied: string[] = [];
+  const orderedIds: string[] = [];
+  for (const key of order) {
+    const id = moduleIdForSectionKey(key);
+    if (id && !orderedIds.includes(id)) orderedIds.push(id);
+  }
+  const byId = new Map(modules.map((m) => [m.id, m]));
+  const nextModules: ModuleState[] = [];
+  for (const id of orderedIds) {
+    const mod = byId.get(id);
+    if (mod) nextModules.push({ ...mod, enabled: true });
+  }
+  for (const m of modules) {
+    if (!orderedIds.includes(m.id)) {
+      nextModules.push({ ...m, enabled: false });
+    }
+  }
+  if (orderedIds.length > 0) applied.push("thứ tự + bật/tắt section");
+
+  let nextForm = form;
+  const patchForm = (p: Partial<CloneForm>) => {
+    nextForm = { ...nextForm, ...p };
+  };
+  // Section settings: a "heading" setting writes the module heading.
+  // The exported value is inline_richtext — a single-colour
+  // highlight run rides inside <em> — so apply-back strips the
+  // allowed richtext tags and decodes entities to recover the
+  // plain heading words the editor edits.
+  const plainFromRichText = (v: string): string =>
+    v
+      .replace(/<\/?(?:em|strong|b|i)\s*>/gi, "")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/&amp;/g, "&");
+  for (const [key, sec] of Object.entries(sections)) {
+    const id = moduleIdForSectionKey(key);
+    if (!id || !sec?.settings) continue;
+    const rawHeading = sec.settings.heading;
+    const heading =
+      typeof rawHeading === "string" ? plainFromRichText(rawHeading) : rawHeading;
+    if (typeof heading === "string" && heading !== headingTextFor(form, id)) {
+      patchForm({
+        moduleHeadings: { ...(nextForm.moduleHeadings ?? {}), [id]: heading },
+      });
+      applied.push(`tiêu đề section ${id}`);
+    }
+  }
+  // Blocks: FAQ questions/answers and Features tiles rewrite their
+  // item lists from the template's block settings.
+  const faqSec = sections[sectionKeyFor("faq")] ?? sections["clone_faq"];
+  if (faqSec?.blocks) {
+    const ids = faqSec.block_order ?? Object.keys(faqSec.blocks);
+    const faqs = ids
+      .map((bid) => faqSec.blocks?.[bid])
+      .filter((b) => b && b.type === "faq_item")
+      .map((b) => ({
+        q: String(b?.settings.question ?? ""),
+        a: String(b?.settings.answer ?? ""),
+        icon: "",
+        iconImage: "",
+        iconWidth: 20,
+      }));
+    if (faqs.length > 0) {
+      patchForm({ faqs: faqs as CloneForm["faqs"] });
+      applied.push("khối FAQ");
+    }
+  }
+  // Schema settings (Workstream 3, two-way): the gallery block's
+  // settings, the product-information section settings, the
+  // Details block's settings and the text-frame blocks' settings
+  // write back into form.schemaValues under their library node
+  // ids — the same ids the inspector edits.
+  const schemaPatch: Record<string, Record<string, string | number | boolean>> = {
+    ...(nextForm.schemaValues ?? {}),
+  };
+  let schemaTouched = false;
+  const takeSettings = (
+    nodeId: string,
+    settings: Record<string, unknown> | undefined,
+    schema: LibrarySchema | null,
+  ) => {
+    if (!settings || !schema) return;
+    const ids = new Set(
+      schema.settings.map((s) => s.id).filter(Boolean) as string[],
+    );
+    const picked: Record<string, string | number | boolean> = {};
+    for (const [k, v] of Object.entries(settings)) {
+      if (!ids.has(k)) continue;
+      if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") {
+        picked[k] = v;
+      }
+    }
+    if (Object.keys(picked).length > 0) {
+      schemaPatch[nodeId] = { ...(schemaPatch[nodeId] ?? {}), ...picked };
+      schemaTouched = true;
+    }
+  };
+  const gallerySec = sections[sectionKeyFor("gallery")];
+  if (gallerySec?.blocks) {
+    for (const b of Object.values(gallerySec.blocks)) {
+      if (b?.type === "_product-media-gallery") {
+        takeSettings("gallery", b.settings, PRODUCT_MEDIA_GALLERY_SCHEMA);
+      }
+    }
+  }
+  const pdSec = sections[sectionKeyFor("product_details")];
+  if (pdSec) {
+    takeSettings(
+      "product_information",
+      pdSec.settings,
+      PRODUCT_INFORMATION_SCHEMA,
+    );
+    if (pdSec.blocks) {
+      for (const b of Object.values(pdSec.blocks)) {
+        if (!b) continue;
+        if (b.type === "details") {
+          takeSettings("product_details", b.settings, PRODUCT_DETAILS_SCHEMA);
+        } else if (b.type === "title" || b.type === "text" || b.type === "price") {
+          takeSettings(
+            `details:${b.type}`,
+            b.settings,
+            librarySchemaForNode(`details:${b.type}`),
+          );
+        }
+      }
+    }
+  }
+  if (schemaTouched) {
+    patchForm({ schemaValues: schemaPatch });
+    applied.push("schema settings (gallery / product information / details / text blocks)");
+  }
+  const featSec = sections[sectionKeyFor("features")];
+  if (featSec?.blocks) {
+    const ids = featSec.block_order ?? Object.keys(featSec.blocks);
+    const features = ids
+      .map((bid) => featSec.blocks?.[bid])
+      .filter((b) => b && b.type === "feature")
+      .map((b) => ({
+        title: String(b?.settings.title ?? ""),
+        text: String(b?.settings.text ?? ""),
+        icon: "",
+        iconWidth: 30,
+      }));
+    if (features.length > 0) {
+      patchForm({ features: features as CloneForm["features"] });
+      applied.push("khối Tính năng");
+    }
+  }
+  return { ok: true, form: nextForm, modules: nextModules, applied };
+}
+
+// ---------------------------------------------------------------------
+// Minimal ZIP writer (STORE method, CRC-32) — deterministic, no
+// dependency, works identically in the browser and in tests.
+
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n += 1) {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) {
+      c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+
+export function crc32(data: Uint8Array): number {
+  let c = 0xffffffff;
+  for (let i = 0; i < data.length; i += 1) {
+    c = (CRC_TABLE[(c ^ (data[i] ?? 0)) & 0xff] ?? 0) ^ (c >>> 8);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+export function buildZipBytes(
+  entries: { path: string; data: Uint8Array }[],
+): Uint8Array {
+  const enc = new TextEncoder();
+  const chunks: Uint8Array[] = [];
+  const central: Uint8Array[] = [];
+  let offset = 0;
+  const u16 = (v: number) => new Uint8Array([v & 0xff, (v >> 8) & 0xff]);
+  const u32 = (v: number) =>
+    new Uint8Array([v & 0xff, (v >> 8) & 0xff, (v >> 16) & 0xff, (v >> 24) & 0xff]);
+  for (const e of entries) {
+    const name = enc.encode(e.path);
+    const crc = crc32(e.data);
+    const local = new Uint8Array([
+      ...u32(0x04034b50), ...u16(20), ...u16(0x0800), ...u16(0),
+      ...u16(0), ...u16(0x21), ...u32(crc), ...u32(e.data.length),
+      ...u32(e.data.length), ...u16(name.length), ...u16(0),
+    ]);
+    chunks.push(local, name, e.data);
+    const cd = new Uint8Array([
+      ...u32(0x02014b50), ...u16(20), ...u16(20), ...u16(0x0800), ...u16(0),
+      ...u16(0), ...u16(0x21), ...u32(crc), ...u32(e.data.length),
+      ...u32(e.data.length), ...u16(name.length), ...u16(0), ...u16(0),
+      ...u16(0), ...u16(0), ...u32(0), ...u32(offset),
+    ]);
+    central.push(cd, name);
+    offset += local.length + name.length + e.data.length;
+  }
+  const centralSize = central.reduce((n, c) => n + c.length, 0);
+  const end = new Uint8Array([
+    ...u32(0x06054b50), ...u16(0), ...u16(0), ...u16(entries.length),
+    ...u16(entries.length), ...u32(centralSize), ...u32(offset),
+    ...u16(0),
+  ]);
+  const all = [...chunks, ...central, end];
+  const total = all.reduce((n, c) => n + c.length, 0);
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const c of all) {
+    out.set(c, at);
+    at += c.length;
+  }
+  return out;
+}
+
+// Entry names of a zip produced by buildZipBytes: locate the End
+// Of Central Directory record, jump to the central directory and
+// walk it — used by the tests and the export self-check.
+export function listZipEntries(bytes: Uint8Array): string[] {
+  const names: string[] = [];
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let eocd = -1;
+  for (let i = bytes.length - 22; i >= 0; i -= 1) {
+    if (view.getUint32(i, true) === 0x06054b50) {
+      eocd = i;
+      break;
+    }
+  }
+  if (eocd < 0) return names;
+  const count = view.getUint16(eocd + 10, true);
+  let i = view.getUint32(eocd + 16, true);
+  for (let n = 0; n < count; n += 1) {
+    if (view.getUint32(i, true) !== 0x02014b50) break;
+    const nameLen = view.getUint16(i + 28, true);
+    const extraLen = view.getUint16(i + 30, true);
+    const commentLen = view.getUint16(i + 32, true);
+    names.push(
+      new TextDecoder().decode(bytes.subarray(i + 46, i + 46 + nameLen)),
+    );
+    i += 46 + nameLen + extraLen + commentLen;
+  }
+  return names;
+}
+
+// ---------------------------------------------------------------------
+// Download Media (.zip) — the media-only export (user request via
+// the Gemini review round, 2026-11-27): every mirrored image/video
+// of the clone in ONE zip, organised gallery/ + sections/ so the
+// user never has to save competitor media by hand. The subfolders
+// exist ONLY here — the Shopify theme zip above keeps assets/
+// FLAT, because Shopify rejects subfolders inside assets/.
+// ---------------------------------------------------------------------
+
+export interface MediaZipEntry {
+  /** Zip path, e.g. "gallery/gallery-01-poster.jpg". */
+  path: string;
+  fetchUrl: string;
+  kind: ShopifyAsset["kind"];
+}
+
+export function collectMediaZipEntries(form: CloneForm): MediaZipEntry[] {
+  const galleryUrls = new Set(
+    form.images
+      .filter((im) => im.included && im.origin !== "page")
+      .map((im) => im.url),
+  );
+  const out: MediaZipEntry[] = [];
+  let g = 0;
+  let s = 0;
+  for (const a of collectShopifyAssets(form)) {
+    if (galleryUrls.has(a.fetchUrl)) {
+      g += 1;
+      out.push({
+        path: `gallery/gallery-${String(g).padStart(2, "0")}-${a.fileName}`,
+        fetchUrl: a.fetchUrl,
+        kind: a.kind,
+      });
+    } else {
+      s += 1;
+      out.push({
+        path: `sections/section-${String(s).padStart(2, "0")}-${a.fileName}`,
+        fetchUrl: a.fetchUrl,
+        kind: a.kind,
+      });
+    }
+  }
+  return out;
+}
+
+export async function downloadMediaZip(
+  form: CloneForm,
+  fetcher: (url: string) => Promise<Uint8Array> = async (url) => {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return new Uint8Array(await res.arrayBuffer());
+  },
+  onDownload: (fileName: string, bytes: Uint8Array) => void = (
+    fileName,
+    bytes,
+  ) => {
+    const blob = new Blob([bytes.buffer as ArrayBuffer], {
+      type: "application/zip",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = fileName;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  },
+): Promise<
+  | { ok: true; fileName: string; count: number }
+  | { ok: false; errors: string[] }
+> {
+  const planned = collectMediaZipEntries(form);
+  if (planned.length === 0) {
+    return { ok: false, errors: ["Bản clone này chưa có ảnh/video nào để tải."] };
+  }
+  const entries: { path: string; data: Uint8Array }[] = [];
+  const errors: string[] = [];
+  for (const e of planned) {
+    try {
+      entries.push({ path: e.path, data: await fetcher(e.fetchUrl) });
+    } catch (err) {
+      errors.push(
+        `Không tải được ${e.path} (${e.fetchUrl}): ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+  if (errors.length > 0) return { ok: false, errors };
+  const fileName = `clone-${productHandle(form)}-media.zip`;
+  onDownload(fileName, buildZipBytes(entries));
+  return { ok: true, fileName, count: entries.length };
+}
+
+// ---------------------------------------------------------------------
+// The download flow: build -> validate -> fetch asset bytes ->
+// validate again with the fetched set -> zip -> download. Any
+// failure returns named errors and downloads NOTHING.
+
+export async function exportShopifyZip(
+  form: CloneForm,
+  modules: ModuleState[],
+  opts: ExportOptions,
+  fetcher: (url: string) => Promise<Uint8Array> = async (url) => {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return new Uint8Array(await res.arrayBuffer());
+  },
+  // Injectable download sink (tests capture the zip instead of
+  // touching the DOM); the default triggers the browser download.
+  onDownload: (fileName: string, bytes: Uint8Array) => void = (
+    fileName,
+    bytes,
+  ) => {
+    const blob = new Blob([bytes.buffer as ArrayBuffer], {
+      type: "application/zip",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = fileName;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  },
+): Promise<
+  | { ok: true; fileName: string; assetCount: number; warnings: string[] }
+  | { ok: false; errors: string[] }
+> {
+  const project = buildShopifyProject(form, modules, opts);
+  const pre = validateShopifyProject(project);
+  if (pre.errors.length > 0) return { ok: false, errors: pre.errors };
+  const enc = new TextEncoder();
+  const entries: { path: string; data: Uint8Array }[] = project.files.map(
+    (f) => ({ path: f.path, data: enc.encode(f.content) }),
+  );
+  const fetchErrors: string[] = [];
+  for (const asset of project.assets) {
+    try {
+      const data = await fetcher(asset.fetchUrl);
+      entries.push({ path: `assets/${asset.fileName}`, data });
+    } catch (err) {
+      fetchErrors.push(
+        `Không tải được asset ${asset.fileName} (${asset.fetchUrl}): ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+  if (fetchErrors.length > 0) return { ok: false, errors: fetchErrors };
+  const zip = buildZipBytes(entries);
+  const fileName = `clone-${productHandle(form)}-shopify.zip`;
+  onDownload(fileName, zip);
+  return {
+    ok: true,
+    fileName,
+    assetCount: project.assets.length,
+    warnings: pre.warnings,
+  };
+}

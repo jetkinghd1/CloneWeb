@@ -1,0 +1,208 @@
+@import "tailwindcss";
+@import "tailwindcss-safe-area";
+
+@theme {
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 28px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+  --text-3xl: 30px;
+  --text-3xl--line-height: 36px;
+  --text-4xl: 36px;
+  --text-4xl--line-height: 40px;
+  --text-5xl: 48px;
+  --text-5xl--line-height: 52px;
+}
+
+/* Clone Studio Pro commits to the dark workshop look of the reference UI
+   (the user's own screenshot of Clone Studio) in both color schemes. */
+:root {
+  color-scheme: dark;
+  --bg: #0b0e13;
+  --surface: #12161d;
+  --surface-alt: #171c26;
+  --text: #f4f6f8;
+  --dim: #9aa7b4;
+  --border: #232a35;
+  --accent: #e4571d;
+  --accent-strong: #f97316;
+  --success: #34d399;
+  --danger: #f87171;
+  --radius: 12px;
+  --space-surface: var(--surface);
+  --space-surface-alt: var(--surface-alt);
+  --space-muted: var(--dim);
+  --space-border: var(--border);
+  --space-accent: var(--accent);
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+.font-display {
+  font-family: "Archivo", "Helvetica Neue", system-ui, -apple-system, sans-serif;
+  letter-spacing: -0.01em;
+}
+
+/* Phone tap targets: at least 32px tall. */
+@layer base {
+  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
+    min-height: 2rem;
+  }
+}
+
+/* One visible focus treatment everywhere (keyboard users can always
+   see where they are), and smooth anchor scrolling for the section
+   index — both disabled under reduced-motion preferences. */
+:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}
+
+input[type="color"] {
+  padding: 2px;
+  cursor: pointer;
+}
+
+@keyframes csp-marquee-scroll {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+
+.csp-marquee-track {
+  animation: csp-marquee-scroll 24s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .csp-marquee-track {
+    animation: none;
+  }
+}
+
+/* Visual editor canvas ("Sửa trực quan"): modules and buy-box / FAQ
+   sub-blocks are click targets. Hover shows a dashed guide outline;
+   the selected unit gets a strong outline (the .csp-unit-selected
+   wrapper rendered by Preview) and the selected sub-block gets the
+   same outline treatment. Scoped under .csp-editor-canvas so the
+   plain previews never show any of this. Selection colour and width
+   follow the shopify-theme-editor-ui skill verbatim (user decision,
+   2026-11-26): 2px solid #2563eb. */
+.csp-editor-canvas [data-editor-unit],
+.csp-editor-canvas [data-editor-block] {
+  cursor: pointer;
+}
+.csp-editor-canvas [data-editor-block] {
+  position: relative;
+}
+.csp-editor-canvas [data-editor-unit]:hover,
+.csp-editor-canvas [data-editor-block]:hover {
+  outline: 1px dashed rgba(37, 99, 235, 0.75);
+  outline-offset: -1px;
+}
+.csp-editor-canvas .csp-unit-selected,
+.csp-editor-canvas [data-editor-block].csp-block-selected {
+  outline: 2px solid #2563eb;
+  outline-offset: -2px;
+}
+/* No label chip is painted over the selected block anymore: an
+   editor-only label must never sit on top of the page's own
+   content (it leaked into the buy box, e.g. a blue "Size" chip
+   over the SHOE SIZE label). The selected block's name lives in
+   the floating toolbar and the settings panel instead. */
+
+/* Right Inspector typography (shopify-theme-editor-ui skill,
+   step 4, as amended by the user 2026-11-27 15:22): panel text is
+   15px across the whole inspector subtree — labels, controls,
+   buttons and menus — after the user found the previous 13px too
+   small. Group headers stay 13px semibold; helper text 12px. */
+.csp-panel {
+  font-size: 15px;
+}
+.csp-panel button,
+.csp-panel input,
+.csp-panel select,
+.csp-panel textarea {
+  font-size: 15px;
+}
+
+/* Settings-panel range sliders (Shopify measurements, 2026-11-26
+   re-survey): a ~4px track whose filled part is black (the fill
+   itself is painted by the component as a background gradient)
+   and a round black thumb ~17px. Scoped to the panel subtree. */
+.csp-panel input[type="range"].csp-range {
+  -webkit-appearance: none;
+  appearance: none;
+  /* min-height: 0 is load-bearing: the global tap-target rule
+     (@layer base, min-height: 2rem on inputs) otherwise floors
+     this box at 32px and the component's track gradient paints a
+     thick 32px pill instead of the 4px track (measured live in
+     the Việc 2 probe round, 2026-11-27). */
+  min-height: 0;
+  height: 4px;
+  border-radius: 999px;
+  outline-offset: 4px;
+  cursor: pointer;
+}
+.csp-panel input[type="range"].csp-range::-webkit-slider-runnable-track {
+  background: transparent;
+  height: 4px;
+}
+.csp-panel input[type="range"].csp-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 17px;
+  height: 17px;
+  margin-top: -6.5px;
+  border-radius: 50%;
+  background: #202223;
+  border: none;
+}
+.csp-panel input[type="range"].csp-range::-moz-range-track {
+  background: transparent;
+  height: 4px;
+}
+.csp-panel input[type="range"].csp-range::-moz-range-thumb {
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: #202223;
+  border: none;
+}
+
+/* Editor shell thin scrollbars (outer shell round, 2026-11-27):
+   the three editor panes (sidebar tree, canvas, Right Inspector)
+   scroll independently inside the locked full-viewport shell;
+   their scrollbars stay ~8px and neutral grey like Shopify's
+   theme editor instead of the chunky OS default. */
+.csp-thin-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #c9ccd1 transparent;
+}
+.csp-thin-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.csp-thin-scroll::-webkit-scrollbar-thumb {
+  background: #c9ccd1;
+  border-radius: 999px;
+}
+.csp-thin-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}

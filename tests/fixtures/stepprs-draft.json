@@ -1,0 +1,693 @@
+{
+  "brand": "Stepprs",
+  "productName": "Massage Insoles",
+  "tagline": "Soothing Comfort & Pain Relief for Every Step",
+  "price": "22",
+  "compareAtPrice": "44",
+  "currency": "USD",
+  "colors": [
+    {
+      "name": "Orange",
+      "hex": "",
+      "swatch": "color"
+    },
+    {
+      "name": "Black",
+      "hex": "",
+      "swatch": "color"
+    },
+    {
+      "name": "Grey",
+      "hex": "",
+      "swatch": "color"
+    },
+    {
+      "name": "Freedom",
+      "hex": "",
+      "swatch": "image"
+    },
+    {
+      "name": "Spooky",
+      "hex": "",
+      "swatch": "image"
+    },
+    {
+      "name": "Santa",
+      "hex": "",
+      "swatch": "image"
+    }
+  ],
+  "sizes": [
+    "M 5 / W 6 | UK 4 | EU 35-36",
+    "M 6 / W 7 | UK 5 | EU 37-38",
+    "M 7 / W 8 | UK 6 | EU 39-40",
+    "M 8 / W 9 | UK 7 | EU 41-42",
+    "M 9 / W 10 | UK 8 | EU 43-44",
+    "M 10 / W 11 | UK 9 | EU 45-46",
+    "M 11 / W 12 | UK 10 | EU 47-48",
+    "M 12 / W 13 | UK 11 | EU 49-50",
+    "M 13 / W 14 | UK 12 | EU 51-52",
+    "M 14 / W 15 | UK 13 | EU 53-54",
+    "M 15 / W 16 | UK 14 | EU 55-56"
+  ],
+  "colorLabel": "COLOR",
+  "sizeLabel": "SHOE SIZE",
+  "addToCartText": "Add to Cart",
+  "buyNowText": "",
+  "ratingText": "Excellent 4.8 | 88,552 Reviews",
+  "priceBadge": "BLACK FRIDAY",
+  "benefits": [
+    "Instant Relief",
+    "Clinically Tested",
+    "Podiatrist Recommended"
+  ],
+  "descriptionPoints": [
+    "Acupressure massage nodes stimulate circulation with every step, reducing fatigue and tension naturally",
+    "Deep arch support redistributes pressure evenly, relieving strain on heels and the ball of your foot",
+    "Shock-absorbing base cushions impact on hard floors, pavement, and long shifts",
+    "Breathable, moisture-wicking top layer keeps feet cool and odour-free all day",
+    "Trim-to-fit design works in trainers, work boots, dress shoes, and everything in between"
+  ],
+  "bundleTiers": [
+    {
+      "qty": 1,
+      "label": "1 Pair",
+      "discountPct": 50
+    },
+    {
+      "qty": 2,
+      "label": "2 Pairs",
+      "discountPct": 60
+    },
+    {
+      "qty": 3,
+      "label": "3 Pairs",
+      "discountPct": 70
+    },
+    {
+      "qty": 5,
+      "label": "5 Pairs",
+      "discountPct": 75
+    }
+  ],
+  "guaranteeDays": 90,
+  "shippingNote": "",
+  "features": [
+    {
+      "title": "Improve Posture",
+      "text": ""
+    },
+    {
+      "title": "Boost Performance",
+      "text": ""
+    },
+    {
+      "title": "Size Adjustable",
+      "text": ""
+    },
+    {
+      "title": "Easily Washable",
+      "text": ""
+    }
+  ],
+  "useCases": [
+    "Adventure",
+    "Athletes",
+    "Long Shifts",
+    "Lifestyle",
+    "Social",
+    "On Site",
+    "Nurses"
+  ],
+  "reviews": [
+    {
+      "name": "Gino",
+      "role": "Construction Worker",
+      "text": "I spend my days on concrete floors in steel toe boots. Stepprs have excellent shock absorption and support, reducing the impact on my feet and joints. I'm amazed at how much they've helped. I've told everyone at work about them.",
+      "stars": 5,
+      "avatar": "https://stepprs.com/cdn/shop/files/Gino_Compressed.jpg?v=1738520221&width=1420"
+    },
+    {
+      "name": "Lynda",
+      "role": "Hospital Nurse",
+      "text": "As a nurse, I'm on my feet all day. The moment I slipped them in, I could feel the difference. The arch support is great, providing much needed relief. The cushioning is perfect for absorbing the constant impact on my feet.",
+      "stars": 5,
+      "avatar": "https://stepprs.com/cdn/shop/files/SALES_PAGE_VAR5.jpg?v=1761915042&width=1420"
+    },
+    {
+      "name": "Erik",
+      "role": "Hospitality Worker",
+      "text": "Wow theses insoles exceeded my expectations. Having worn these for two days on a 12 hour shift, honestly what an amazing find these were. They're super comfy, support you all day long and in fact I've ordered another two pairs!",
+      "stars": 5,
+      "avatar": "https://stepprs.com/cdn/shop/files/SALES_PAGE_VAR7.jpg?v=1761915102&width=1420"
+    },
+    {
+      "name": "Ned",
+      "role": "Active Runner",
+      "text": "I'm a dedicated runner, I've tried many insoles. I've noticed improved performance and recovery time since adding them to my running routine. Highly recommend for any runner looking to increase performance and protect their feet.",
+      "stars": 5,
+      "avatar": "https://stepprs.com/cdn/shop/files/SALES_PAGE_VAR15.jpg?v=1761915318&width=1420"
+    },
+    {
+      "name": "Shanice",
+      "role": "Dog Owner",
+      "text": "They've made a huge difference in my daily dog walks. I used to get sore feet and tired legs after a long walk, but now I can keep up with my furry friend without any discomfort. Stepprs provide great support, cushioning, and improve my posture.",
+      "stars": 5,
+      "avatar": "https://stepprs.com/cdn/shop/files/Shanice_Compressed.jpg?v=1738271528&width=1420"
+    }
+  ],
+  "stats": [
+    {
+      "value": "95%",
+      "label": "Reduced Foot Pain: Arch support & cushioning significantly help foot pain."
+    },
+    {
+      "value": "94%",
+      "label": "Improved Comfort: Comfort with every step, minimizing fatigue & discomfort."
+    },
+    {
+      "value": "90%",
+      "label": "Reduce Injury Risk: Cushioning & support helps reduce the risk of foot injuries."
+    }
+  ],
+  "trustItems": [
+    {
+      "icon": "local_shipping",
+      "label": "Tracked & Shipped Fast"
+    },
+    {
+      "icon": "sentiment_very_satisfied",
+      "label": "Try Risk-Free for 90 Days"
+    },
+    {
+      "icon": "support_agent",
+      "label": "24/7 Customer Support"
+    }
+  ],
+  "ebookPoints": [
+    "Comprehensive Foot Knowledge",
+    "Insole Benefits Demystified",
+    "Harnessing Foot Healing",
+    "Daily Care Guidelines",
+    "Holistic Foot Wellness"
+  ],
+  "statsHeading": "The Future Is Foot Pain-Free",
+  "statsCta": "CLAIM OFFER",
+  "expertName": "Dr. Thomas Schneider",
+  "expertRole": "Podiatrist",
+  "expertQuote": "As a podiatrist with years of experience treating patients with foot conditions like flat feet and plantar fasciitis, I recommend Stepprs insoles. The unique design provides targeted relief to the arches, helping to distribute pressure evenly and reduce strain on the plantar fascia.",
+  "expertSubheading": "Targeted Relief",
+  "ebookTitle": "Foot Health Mastery: Your Guide to Happy Feet",
+  "ebookText": "Discover the secrets with our exclusive eBook, absolutely free with every order!",
+  "ctaHeadline": "Help Your Feet Today!",
+  "ctaSubtext": "",
+  "faqs": [
+    {
+      "q": "Will Stepprs Fit my Shoes?",
+      "a": "Yes, they're made to fit your regular shoe size perfectly. No need to size up or buy bigger shoes."
+    },
+    {
+      "q": "Help my Foot Condition?",
+      "a": ""
+    },
+    {
+      "q": "How Long do Stepprs Last?",
+      "a": ""
+    },
+    {
+      "q": "Discount Different Sizes",
+      "a": ""
+    },
+    {
+      "q": "Shipping & Delivery",
+      "a": ""
+    },
+    {
+      "q": "Return & Refund Policy",
+      "a": ""
+    }
+  ],
+  "comparisonRows": [
+    {
+      "label": "Cushioning",
+      "ours": true,
+      "theirs": false
+    },
+    {
+      "label": "Breathable",
+      "ours": true,
+      "theirs": false
+    },
+    {
+      "label": "Instant Relief",
+      "ours": true,
+      "theirs": false
+    },
+    {
+      "label": "Arch Support",
+      "ours": true,
+      "theirs": false
+    },
+    {
+      "label": "Shock Absorption",
+      "ours": true,
+      "theirs": false
+    },
+    {
+      "label": "Bad-Odor Removal",
+      "ours": true,
+      "theirs": false
+    },
+    {
+      "label": "Costs $$$",
+      "ours": false,
+      "theirs": true
+    }
+  ],
+  "comparisonRival": "Others",
+  "comparisonTitle": "What Makes Stepprs So Special?",
+  "marqueeItems": [
+    "🔥 SAVE UP TO 75%",
+    "💸 EARLY BLACK FRIDAY SALE",
+    "💥 OUR BIGGEST SALE EVER",
+    "⌛ OFFER ENDS SOON",
+    "🎁 FREE E-BOOK"
+  ],
+  "introHeading": "Walk Pain-Free",
+  "introText": "Meet Stepprs insoles - the ultimate comfort for your feet. Rediscover the joy of standing, walking, and living without foot pain.",
+  "headingHighlights": {
+    "ugc": "Loving Their Stepprs",
+    "stats": "Foot Pain-Free",
+    "comparison": "Special",
+    "cta": "Today",
+    "ebook": "Free",
+    "difference": "Difference",
+    "expert": "Experts Recommend",
+    "use_cases": "All Purposes",
+    "intro": "Pain-Free"
+  },
+  "marqueeAfter": [
+    "intro",
+    "use_cases",
+    "stats"
+  ],
+  "marqueeBefore": [
+    "cta"
+  ],
+  "promoImage": "https://cdn.shopify.com/s/files/1/0804/7935/5213/files/1500x300-black-friday-v1-revision.webp?v=1793480287&width=1500",
+  "promoAlt": "$25,000 Cash Giveaway. Every $1 spent is 1 entry.",
+  "testimonialsHeading": "",
+  "testimonials": [
+    {
+      "name": "James",
+      "text": "I've struggled with plantar fasciitis for years, but Stepprs have been a game-changer. The arch support is amazing and the pain is finally gone!",
+      "avatar": ""
+    },
+    {
+      "name": "Sophia",
+      "text": "I stand on my feet all day at work and these insoles have been a lifesaver. My feet don't ache anymore at the end of the day.",
+      "avatar": ""
+    },
+    {
+      "name": "Ethan",
+      "text": "I've tried countless insoles but none compare to Stepprs. They've made a noticeable difference in my comfort and overall well-being.",
+      "avatar": ""
+    }
+  ],
+  "upsellTitle": "Got Kids on Their Feet Too?",
+  "upsellText": "Mix adult and kids pairs to unlock bundle prices.",
+  "upsellCta": "Shop Kids →",
+  "upsellImage": "https://cdn.shopify.com/s/files/1/0804/7935/5213/files/Stepprs-Kids-Massage-Insoles-Kid-Running.webp?v=1779307397&width=500",
+  "upsellBadge": "Bundle Stacks",
+  "urgencyText": "NOT SOLD ON AMAZON/EBAY",
+  "hasCountdown": true,
+  "stickyBar": true,
+  "paymentIcons": false,
+  "hsaNote": "",
+  "ugcHeading": "Look At How Others Are Loving Their Stepprs",
+  "ugcImages": [
+    {
+      "url": "https://stepprs.com/cdn/shop/files/preview_images/ad1a5013b6de44bab4614605265ff47e.thumbnail.0000000000.jpg?v=1775852348",
+      "alt": "",
+      "video": "https://stepprs.com/cdn/shop/videos/c/vp/ad1a5013b6de44bab4614605265ff47e/ad1a5013b6de44bab4614605265ff47e.SD-480p-0.9Mbps-81118476.mp4?v=0"
+    },
+    {
+      "url": "https://stepprs.com/cdn/shop/files/preview_images/7a16555c41324ee39d422e58ff931f1b.thumbnail.0000000000.jpg?v=1775852346",
+      "alt": "",
+      "video": "https://stepprs.com/cdn/shop/videos/c/vp/7a16555c41324ee39d422e58ff931f1b/7a16555c41324ee39d422e58ff931f1b.SD-480p-0.9Mbps-81118472.mp4?v=0"
+    },
+    {
+      "url": "https://stepprs.com/cdn/shop/files/preview_images/1bab787bbaaa48b79bfa4d0f0b92dba3.thumbnail.0000000000.jpg?v=1775852346",
+      "alt": "",
+      "video": "https://stepprs.com/cdn/shop/videos/c/vp/1bab787bbaaa48b79bfa4d0f0b92dba3/1bab787bbaaa48b79bfa4d0f0b92dba3.SD-480p-0.9Mbps-81118475.mp4?v=0"
+    },
+    {
+      "url": "https://stepprs.com/cdn/shop/files/preview_images/6c7a48908c8041e1b327a7e6bf6874d8.thumbnail.0000000000.jpg?v=1775852356",
+      "alt": "",
+      "video": "https://stepprs.com/cdn/shop/videos/c/vp/6c7a48908c8041e1b327a7e6bf6874d8/6c7a48908c8041e1b327a7e6bf6874d8.SD-480p-0.9Mbps-81118473.mp4?v=0"
+    }
+  ],
+  "reviewSummary": null,
+  "fullReviews": [],
+  "footerNewsletter": "Subscribe to our emails",
+  "footerColumns": [
+    {
+      "heading": "Products",
+      "links": [
+        "Insoles",
+        "Kids Insoles",
+        "Bundles",
+        "Gift Cards"
+      ]
+    },
+    {
+      "heading": "Help & Info",
+      "links": [
+        "FAQ",
+        "Track Order",
+        "Shipping Policy",
+        "90-Day Guarantee & Refunds",
+        "Contact Us"
+      ]
+    }
+  ],
+  "beforeImage": "https://stepprs.com/cdn/shop/files/Left_1.jpg?v=1750955295&width=1000",
+  "afterImage": "https://stepprs.com/cdn/shop/files/Right_1.jpg?v=1750955294&width=1000",
+  "expertImage": "https://stepprs.com/cdn/shop/files/Stepprs_Doctor.webp?v=1771608843&width=1420",
+  "ebookImage": "https://stepprs.com/cdn/shop/files/Stepprs_eBook_-_Foot_Health_Mastery_Your_Guide_to_Happy_Feet.jpg?v=1715114962&width=1500",
+  "introImage": "https://stepprs.com/cdn/shop/files/preview_images/fa08e56c368a4a1f834c8ddb89314112.thumbnail.0000000000.jpg?v=1742750368",
+  "videoPlayers": [
+    {
+      "src": "https://stepprs.com/cdn/shop/videos/c/vp/fa08e56c368a4a1f834c8ddb89314112/fa08e56c368a4a1f834c8ddb89314112.HD-720p-3.0Mbps-44682181.mp4?v=0",
+      "poster": "https://stepprs.com/cdn/shop/files/preview_images/fa08e56c368a4a1f834c8ddb89314112.thumbnail.0000000000.jpg?v=1742750368"
+    },
+    {
+      "src": "https://stepprs.com/cdn/shop/videos/c/vp/ad1a5013b6de44bab4614605265ff47e/ad1a5013b6de44bab4614605265ff47e.SD-480p-0.9Mbps-81118476.mp4?v=0",
+      "poster": "https://stepprs.com/cdn/shop/files/preview_images/ad1a5013b6de44bab4614605265ff47e.thumbnail.0000000000.jpg?v=1775852348"
+    },
+    {
+      "src": "https://stepprs.com/cdn/shop/videos/c/vp/7a16555c41324ee39d422e58ff931f1b/7a16555c41324ee39d422e58ff931f1b.SD-480p-0.9Mbps-81118472.mp4?v=0",
+      "poster": "https://stepprs.com/cdn/shop/files/preview_images/7a16555c41324ee39d422e58ff931f1b.thumbnail.0000000000.jpg?v=1775852346"
+    },
+    {
+      "src": "https://stepprs.com/cdn/shop/videos/c/vp/1bab787bbaaa48b79bfa4d0f0b92dba3/1bab787bbaaa48b79bfa4d0f0b92dba3.SD-480p-0.9Mbps-81118475.mp4?v=0",
+      "poster": "https://stepprs.com/cdn/shop/files/preview_images/1bab787bbaaa48b79bfa4d0f0b92dba3.thumbnail.0000000000.jpg?v=1775852346"
+    },
+    {
+      "src": "https://stepprs.com/cdn/shop/videos/c/vp/6c7a48908c8041e1b327a7e6bf6874d8/6c7a48908c8041e1b327a7e6bf6874d8.SD-480p-0.9Mbps-81118473.mp4?v=0",
+      "poster": "https://stepprs.com/cdn/shop/files/preview_images/6c7a48908c8041e1b327a7e6bf6874d8.thumbnail.0000000000.jpg?v=1775852356"
+    }
+  ],
+  "mediaGaps": [],
+  "images": [
+    {
+      "url": "https://cdn.shopify.com/s/files/1/0804/7935/5213/files/stepprs-orange-insoles-black-friday-hero-image.webp?v=1793488506",
+      "alt": "Massage Insoles",
+      "origin": "gallery"
+    },
+    {
+      "url": "https://cdn.shopify.com/s/files/1/0804/7935/5213/files/stepprs-massage-insoles-orange-features.webp?v=1774891485",
+      "alt": "Massage Insoles",
+      "origin": "gallery"
+    },
+    {
+      "url": "https://cdn.shopify.com/s/files/1/0804/7935/5213/files/stepprs-massage-insoles-benefits.webp?v=1774891485",
+      "alt": "Massage Insoles",
+      "origin": "gallery"
+    },
+    {
+      "url": "https://cdn.shopify.com/s/files/1/0804/7935/5213/files/stepprs-massage-insoles-orange-clinically-tested.webp?v=1774891485",
+      "alt": "Massage Insoles",
+      "origin": "gallery"
+    },
+    {
+      "url": "https://cdn.shopify.com/s/files/1/0804/7935/5213/files/stepprs-massage-insoles-orange-comparison.webp?v=1774891485",
+      "alt": "Massage Insoles",
+      "origin": "gallery"
+    },
+    {
+      "url": "https://cdn.shopify.com/s/files/1/0804/7935/5213/files/stepprs-massage-insoles-orange-testimonials_67aab0ae-5609-4ae8-ab8b-3274f11dac52.webp?v=1789130325",
+      "alt": "Massage Insoles",
+      "origin": "gallery"
+    },
+    {
+      "url": "https://cdn.shopify.com/s/files/1/0804/7935/5213/files/stepprs-massage-insoles-orange-how-to-use.webp?v=1774891485",
+      "alt": "Massage Insoles",
+      "origin": "gallery"
+    },
+    {
+      "url": "https://cdn.shopify.com/s/files/1/0804/7935/5213/files/stepprs-black-insoles-black-friday-hero-image.webp?v=1793488505",
+      "alt": "Massage Insoles",
+      "origin": "gallery"
+    },
+    {
+      "url": "https://cdn.shopify.com/s/files/1/0804/7935/5213/files/stepprs-freedom-insoles-black-friday-hero-image.webp?v=1793488505",
+      "alt": "Massage Insoles",
+      "origin": "gallery"
+    },
+    {
+      "url": "https://cdn.shopify.com/s/files/1/0804/7935/5213/files/stepprs-spooky-insoles-black-friday-hero-image.webp?v=1793488505",
+      "alt": "Massage Insoles",
+      "origin": "gallery"
+    },
+    {
+      "url": "https://cdn.shopify.com/s/files/1/0804/7935/5213/files/stepprs-grey-insoles--early-black-friday-hero-image.webp?v=1793488505",
+      "alt": "Massage Insoles",
+      "origin": "gallery"
+    },
+    {
+      "url": "https://cdn.shopify.com/s/files/1/0804/7935/5213/files/stepprs-christmas-insoles-black-friday-hero-image_1.webp?v=1795515176",
+      "alt": "Massage Insoles",
+      "origin": "gallery"
+    },
+    {
+      "url": "https://stepprs.com/cdn/shop/files/Left_1.jpg?v=1750955295&width=832",
+      "alt": "Massage Insoles",
+      "origin": "page"
+    },
+    {
+      "url": "https://stepprs.com/cdn/shop/files/Right_1.jpg?v=1750955294&width=832",
+      "alt": "Massage Insoles",
+      "origin": "page"
+    },
+    {
+      "url": "https://stepprs.com/cdn/shop/files/Adventure_Hiking.webp?v=1771507188&width=3840",
+      "alt": "Massage Insoles",
+      "origin": "page"
+    },
+    {
+      "url": "https://stepprs.com/cdn/shop/files/Athlete_runner.webp?v=1771507188&width=3840",
+      "alt": "Massage Insoles",
+      "origin": "page"
+    },
+    {
+      "url": "https://stepprs.com/cdn/shop/files/Long_shifts_Warehouse_worker.webp?v=1771507188&width=3840",
+      "alt": "Massage Insoles",
+      "origin": "page"
+    },
+    {
+      "url": "https://stepprs.com/cdn/shop/files/Healthy_lifestyles_Dog_walking.webp?v=1771507189&width=3840",
+      "alt": "Massage Insoles",
+      "origin": "page"
+    },
+    {
+      "url": "https://stepprs.com/cdn/shop/files/Social_pickleball.webp?v=1771507188&width=3840",
+      "alt": "Massage Insoles",
+      "origin": "page"
+    },
+    {
+      "url": "https://stepprs.com/cdn/shop/files/On_Site_Construction_Worker.webp?v=1771507189&width=3840",
+      "alt": "Massage Insoles",
+      "origin": "page"
+    },
+    {
+      "url": "https://stepprs.com/cdn/shop/files/Saving_lives_Nurse.webp?v=1771507188&width=3840",
+      "alt": "Massage Insoles",
+      "origin": "page"
+    },
+    {
+      "url": "https://stepprs.com/cdn/shop/files/Gino_Compressed.jpg?v=1738520221&width=1420",
+      "alt": "Massage Insoles",
+      "origin": "page"
+    },
+    {
+      "url": "https://stepprs.com/cdn/shop/files/SALES_PAGE_VAR5.jpg?v=1761915042&width=1420",
+      "alt": "Massage Insoles",
+      "origin": "page"
+    },
+    {
+      "url": "https://stepprs.com/cdn/shop/files/SALES_PAGE_VAR7.jpg?v=1761915102&width=1420",
+      "alt": "Massage Insoles",
+      "origin": "page"
+    },
+    {
+      "url": "https://stepprs.com/cdn/shop/files/SALES_PAGE_VAR15.jpg?v=1761915318&width=1420",
+      "alt": "Massage Insoles",
+      "origin": "page"
+    },
+    {
+      "url": "https://stepprs.com/cdn/shop/files/Shanice_Compressed.jpg?v=1738271528&width=1420",
+      "alt": "Massage Insoles",
+      "origin": "page"
+    },
+    {
+      "url": "https://stepprs.com/cdn/shop/files/Stepprs_Doctor.webp?v=1771608843&width=1420",
+      "alt": "Massage Insoles",
+      "origin": "page"
+    },
+    {
+      "url": "https://stepprs.com/cdn/shop/files/Stepprs_eBook_-_Foot_Health_Mastery_Your_Guide_to_Happy_Feet.jpg?v=1715114962&width=1500",
+      "alt": "Massage Insoles",
+      "origin": "page"
+    },
+    {
+      "url": "https://review-images.judgeme.com/stepprs/1774956534__0__be_Otzq1__Stepprs_Massage_Insoles_Customer_Review_2__original.jpg?quality=80&width=160",
+      "alt": "Massage Insoles",
+      "origin": "page"
+    },
+    {
+      "url": "https://review-images.judgeme.com/stepprs/1774956534__0__lQuq0xt-__Stepprs_Massage_Insoles_Customer_Review_4__original.jpg?quality=80&width=160",
+      "alt": "Massage Insoles",
+      "origin": "page"
+    }
+  ],
+  "videos": [
+    {
+      "url": "https://stepprs.com/cdn/shop/videos/c/vp/fa08e56c368a4a1f834c8ddb89314112/fa08e56c368a4a1f834c8ddb89314112.HD-720p-3.0Mbps-44682181.mp4?v=0",
+      "kind": "file"
+    },
+    {
+      "url": "https://stepprs.com/cdn/shop/videos/c/vp/ad1a5013b6de44bab4614605265ff47e/ad1a5013b6de44bab4614605265ff47e.SD-480p-0.9Mbps-81118476.mp4?v=0",
+      "kind": "file"
+    },
+    {
+      "url": "https://stepprs.com/cdn/shop/videos/c/vp/7a16555c41324ee39d422e58ff931f1b/7a16555c41324ee39d422e58ff931f1b.SD-480p-0.9Mbps-81118472.mp4?v=0",
+      "kind": "file"
+    },
+    {
+      "url": "https://stepprs.com/cdn/shop/videos/c/vp/1bab787bbaaa48b79bfa4d0f0b92dba3/1bab787bbaaa48b79bfa4d0f0b92dba3.SD-480p-0.9Mbps-81118475.mp4?v=0",
+      "kind": "file"
+    },
+    {
+      "url": "https://stepprs.com/cdn/shop/videos/c/vp/6c7a48908c8041e1b327a7e6bf6874d8/6c7a48908c8041e1b327a7e6bf6874d8.SD-480p-0.9Mbps-81118473.mp4?v=0",
+      "kind": "file"
+    }
+  ],
+  "detectedSections": [
+    "trust_marquee",
+    "promo_banner",
+    "gallery",
+    "product_details",
+    "sticky_bar",
+    "upsell",
+    "faq",
+    "testimonials",
+    "countdown",
+    "intro",
+    "difference",
+    "features",
+    "use_cases",
+    "ugc",
+    "reviews",
+    "stats",
+    "comparison",
+    "expert",
+    "ebook",
+    "guarantee",
+    "cta",
+    "footer"
+  ],
+  "layoutHints": [],
+  "partial": false,
+  "partialNote": "",
+  "sizeChartLabel": "SIZE CHART",
+  "sizeChartIcon": "straighten",
+  "sizeChartTitle": "Shoe Sizing Chart",
+  "sizeChartColumns": [
+    "US (🇺🇸) Men's",
+    "US (🇺🇸) Women's",
+    "UK (🇬🇧)",
+    "EU (🇪🇺)",
+    "Length (cm)"
+  ],
+  "sizeChartRows": [
+    [
+      "5",
+      "6",
+      "4",
+      "35-36",
+      "23.5"
+    ],
+    [
+      "6",
+      "7",
+      "5",
+      "37-38",
+      "24.5"
+    ],
+    [
+      "7",
+      "8",
+      "6",
+      "39-40",
+      "25.5"
+    ],
+    [
+      "8",
+      "9",
+      "7",
+      "41-42",
+      "26.5"
+    ],
+    [
+      "9",
+      "10",
+      "8",
+      "43-44",
+      "27.5"
+    ],
+    [
+      "10",
+      "11",
+      "9",
+      "45-46",
+      "28.5"
+    ],
+    [
+      "11",
+      "12",
+      "10",
+      "47-48",
+      "29.5"
+    ],
+    [
+      "12",
+      "13",
+      "11",
+      "49-50",
+      "30.5"
+    ],
+    [
+      "13",
+      "14",
+      "12",
+      "51-52",
+      "31.5"
+    ],
+    [
+      "14",
+      "15",
+      "13",
+      "53-54",
+      "32.5"
+    ],
+    [
+      "15",
+      "16",
+      "14",
+      "55-56",
+      "33.5"
+    ]
+  ],
+  "sizeChartImage": ""
+}

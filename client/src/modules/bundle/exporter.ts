@@ -1,0 +1,145 @@
+// Universal Bundle Cloning — Shopify / standalone exporter
+// (spec: .agents/skills/bundle-cloning/SKILL.md).
+//
+// The bundle ships as ONE self-contained custom-liquid fragment:
+// markup + a <style> block whose every rule is scoped under the
+// bundle's own id selector, plus a small script that moves the
+// selected state between tier cards. Nothing leaks into the host
+// theme's CSS and no theme rule can leak in.
+//
+// Scope id: for a true custom-liquid block the canonical scope is
+// `#bundle-{{ block.id }}` (the default). The OS 2.0 project
+// exporter passes the concrete template block id it assigned the
+// bundle block (e.g. "bundle-b5") so the shipped CSS matches the
+// shipped markup byte-for-byte; the standalone HTML export uses
+// "bundle-clone".
+
+import {
+  bundleBoldWeight,
+  formatBundleMoney,
+  selectedTierIndex,
+  type BundleData,
+  type BundleTextStyle,
+  type BundleTypography,
+} from "./schema";
+
+/** One typography element as CSS declarations (font size, weight,
+ *  style, letter spacing, line height) — the exported fragment
+ *  carries the same BundleTypography values the canvas renders. */
+function typoCss(el: keyof BundleTypography, s: BundleTextStyle): string {
+  return (
+    `font-size:${s.fontSizePx}px;font-weight:${bundleBoldWeight(el, s)};` +
+    `font-style:${s.italic ? "italic" : "normal"};` +
+    `letter-spacing:${s.letterSpacingPx}px;line-height:${s.lineHeight}`
+  );
+}
+import { purifyBundleHtml } from "./purify";
+
+function esc(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+export interface BundleExportOptions {
+  scopeId?: string;
+}
+
+export function bundleCustomLiquid(
+  data: BundleData,
+  opts: BundleExportOptions = {},
+): string {
+  const scope = opts.scopeId ?? "bundle-{{ block.id }}";
+  const S = `#${scope}`;
+  if (data.renderTier === 2 && data.fallbackHtml) {
+    // Untrusted third-party markup: DOMPurify before it is embedded
+    // in any exported file (see ./purify.ts).
+    return `<div id="${esc(scope)}" class="csp-bundle-scope">${purifyBundleHtml(data.fallbackHtml)}</div>`;
+  }
+  if (data.tiers.length === 0) return "";
+  const { tokens } = data;
+  const typo = data.typography;
+  const accent = tokens.accent || "#111827";
+  const sel = selectedTierIndex(data.tiers);
+  const stacked = tokens.priceLayout !== "inline";
+  const css = [
+    `${S}{font-family:inherit;color:#1c1c1e}`,
+    `${S} .csp-bundle-header{display:flex;align-items:center;gap:12px;margin:0 0 10px}`,
+    `${S} .csp-bundle-header .rule{flex:1;border-top:2px solid #1c1c1e}`,
+    `${S} .csp-bundle-header .txt{font-size:15px;font-weight:800;text-transform:uppercase;letter-spacing:.02em}`,
+    `${S} .csp-bundle-tiers{display:flex;flex-direction:column;gap:8px}`,
+    `${S} .csp-bundle-tiers.has-floating{padding-top:10px;gap:10px}`,
+    `${S} .csp-bundle-tier{position:relative;display:flex;flex-direction:column;width:100%;text-align:left;font:inherit;font-size:15px;padding:0;background:#fff;border:2px solid #d5dbe1;border-radius:${tokens.radiusPx}px;cursor:pointer;box-sizing:border-box}`,
+    `${S} .csp-bundle-tier.is-selected{border-color:${accent};background:${tokens.selectedBg}}`,
+    `${S} .csp-bundle-badge{position:absolute;top:-11px;right:16px;background:${tokens.badgeBg};color:${tokens.badgeColor};${typoCss("badge", typo.badge)};text-transform:uppercase;padding:3px 10px;border-radius:999px;white-space:nowrap}`,
+    `${S} .csp-bundle-badge.inline{position:static;margin-left:8px;vertical-align:middle}`,
+    `${S} .csp-bundle-main{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;width:100%;padding:10px 14px;box-sizing:border-box}`,
+    `${S} .csp-bundle-radio{flex-shrink:0;width:18px;height:18px;border-radius:50%;border:2px solid #c9d1d9;box-sizing:border-box;display:flex;align-items:center;justify-content:center;background:#fff}`,
+    `${S} .csp-bundle-tier.is-selected .csp-bundle-radio{border-color:${accent};background:${accent}}`,
+    `${S} .csp-bundle-tier.is-selected .csp-bundle-radio::after{content:"✓";color:#fff;font-size:11px;font-weight:700;line-height:1}`,
+    `${S} .csp-bundle-title{${typoCss("title", typo.title)}}`,
+    `${S} .csp-bundle-save{display:inline-block;margin-left:8px;background:${accent};color:#fff;${typoCss("badge", typo.badge)};padding:2px 8px;border-radius:999px;vertical-align:middle;white-space:nowrap}`,
+    `${S} .csp-bundle-sub{display:block;color:#39424d;${typoCss("subtitle", typo.subtitle)}}`,
+    `${S} .csp-bundle-gift{display:block;width:100%;font-size:12.5px;font-weight:600;color:${accent};line-height:1.35;padding:6px 14px;background:${tokens.selectedBg};border-top:1px solid #e6eaee;border-radius:0 0 ${Math.max(0, tokens.radiusPx - 2)}px ${Math.max(0, tokens.radiusPx - 2)}px;box-sizing:border-box}`,
+    `${S} .csp-bundle-variants{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}`,
+    `${S} .csp-bundle-variants span{border:1px solid #d5dbe1;color:#5b6672;font-size:11.5px;font-weight:600;padding:2px 8px;border-radius:999px}`,
+    `${S} .csp-bundle-variants span:first-child{border-color:#1c1c1e;color:#1c1c1e}`,
+    `${S} .csp-bundle-price{flex-shrink:0;text-align:right}`,
+    stacked
+      ? `${S} .csp-bundle-price strong{display:block;${typoCss("price", typo.price)}}`
+      : `${S} .csp-bundle-price strong{${typoCss("price", typo.price)}}`,
+    stacked
+      ? `${S} .csp-bundle-price s{display:block;color:#8b96a3;font-size:13px;font-weight:400;line-height:1.25}`
+      : `${S} .csp-bundle-price s{margin-left:6px;color:#8b96a3;font-size:13px;font-weight:400}`,
+    `${S} .csp-bundle-unit{display:block;font-size:11px;color:#8b96a3;font-weight:400}`,
+    `${S} .csp-bundle-est{display:inline-block;margin-top:4px;background:#fef3c7;color:#92400e;font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;padding:2px 6px;border-radius:4px}`,
+  ].join("\n");
+  const anyFloating =
+    tokens.badgeStyle === "floating" &&
+    data.tiers.some((t) => t.highlightBadge);
+  const tiersHtml = data.tiers
+    .map((t, i) => {
+      const badgeHtml = t.highlightBadge
+        ? `<span class="csp-bundle-badge${tokens.badgeStyle === "inline" ? " inline" : ""}">${esc(t.highlightBadge)}</span>`
+        : "";
+      const floating = tokens.badgeStyle === "floating" ? badgeHtml : "";
+      const inline = tokens.badgeStyle === "inline" ? badgeHtml : "";
+      const priceHtml = t.price
+        ? `<span class="csp-bundle-price"><strong>${esc(formatBundleMoney(t.price, data.currency))}</strong>${
+            t.compareAtPrice && t.compareAtPrice !== t.price
+              ? `<s>${esc(formatBundleMoney(t.compareAtPrice, data.currency))}</s>`
+              : ""
+          }${t.unitSuffix ? `<span class="csp-bundle-unit">${esc(t.unitSuffix)}</span>` : ""}${
+            t.inferredPrice && !t.priceConfirmed
+              ? `<span class="csp-bundle-est">Estimated — verify</span>`
+              : ""
+          }</span>`
+        : "";
+      return `<button type="button" class="csp-bundle-tier${i === sel ? " is-selected" : ""}" data-bundle-tier aria-pressed="${i === sel}">${floating}<span class="csp-bundle-main"><span style="display:flex;align-items:center;gap:8px;min-width:0"><span class="csp-bundle-radio" aria-hidden="true"></span><span><span class="csp-bundle-title">${esc(t.title)}</span>${
+        t.discountBadge
+          ? `<span class="csp-bundle-save">${esc(t.discountBadge)}</span>`
+          : ""
+      }${inline}${
+        t.subtitle
+          ? `<span class="csp-bundle-sub">${esc(t.subtitle)}</span>`
+          : ""
+      }${
+        t.nestedVariants.length > 0
+          ? `<span class="csp-bundle-variants">${t.nestedVariants.map((v) => `<span>${esc(v)}</span>`).join("")}</span>`
+          : ""
+      }</span></span>${priceHtml}</span>${t.giftBar ? `<span class="csp-bundle-gift">${esc(t.giftBar)}</span>` : ""}</button>`;
+    })
+    .join("");
+  const headerHtml = data.header
+    ? `<div class="csp-bundle-header"><span class="rule"></span><span class="txt">${esc(data.header)}</span><span class="rule"></span></div>`
+    : "";
+  const script = `<script>(function(){var r=document.currentScript.parentElement;if(!r)return;var ts=r.querySelectorAll('[data-bundle-tier]');ts.forEach(function(b){b.addEventListener('click',function(){ts.forEach(function(x){x.classList.remove('is-selected');x.setAttribute('aria-pressed','false');});b.classList.add('is-selected');b.setAttribute('aria-pressed','true');});});})();</script>`;
+  return `<div id="${esc(scope)}" class="csp-bundle" data-csp-bundle><style>${css}</style>${headerHtml}<div class="csp-bundle-tiers${anyFloating ? " has-floating" : ""}">${tiersHtml}</div>${script}</div>`;
+}
+
+/** The standalone HTML export's bundle fragment (fixed scope id). */
+export function bundleStandaloneHtml(data: BundleData): string {
+  return bundleCustomLiquid(data, { scopeId: "bundle-clone" });
+}

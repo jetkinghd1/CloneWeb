@@ -1,0 +1,41 @@
+{
+  "name": "hatch-ts-space-clone-studio-pro",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.3.10",
+  "scripts": {
+    "typecheck": "bun x tsc --noEmit -p client/tsconfig.json && bun x tsc --noEmit -p server/tsconfig.json",
+    "test": "bun test tests/",
+    "build": "bun run build:server && bun run build:client",
+    "build:server": "cd server && bun build ./src/actions.ts --target=bun --outfile=./dist/actions.js",
+    "build:client": "bun ./client/build.mjs",
+    "verify": "bun run verify:unit && bun run verify:ui",
+    "verify:unit": "bun run typecheck && bun test tests/",
+    "verify:ui": "HATCH_SPACES_BUILD_DRIVER=1 bun ./client/build.mjs && bun scripts/verify-run.mjs",
+    "checkpoint:save": "node scripts/checkpoint.mjs save",
+    "checkpoint:list": "node scripts/checkpoint.mjs list",
+    "checkpoint:restore": "node scripts/checkpoint.mjs restore"
+  },
+  "dependencies": {
+    "@hatch/space-sdk": "file:/opt/hatch/skills/spaces/ts-runtime/dist/space-sdk.tgz",
+    "@monaco-editor/react": "4.7.0",
+    "@tanstack/react-query": "5.100.10",
+    "dompurify": "^3.5.0",
+    "drizzle-orm": "0.45.2",
+    "monaco-editor": "0.52.2",
+    "react": "19.2.5",
+    "react-dom": "19.2.5",
+    "recharts": "2.15.3",
+    "zod": "4.4.3"
+  },
+  "devDependencies": {
+    "@material-symbols/svg-400": "^0.49.0",
+    "@types/bun": "1.4.2",
+    "@types/react": "19.2.14",
+    "@types/react-dom": "19.2.3",
+    "playwright": "1.65.1",
+    "tailwindcss": "4.1.13",
+    "tailwindcss-safe-area": "1.3.0",
+    "typescript": "5.6.3"
+  }
+}

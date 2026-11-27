@@ -1,0 +1,2091 @@
+import {
+useEffect,
+useRef,
+useState,
+type ChangeEvent,
+type ReactNode,
+} from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
+import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
+import type { Actions } from "../../server/src/actions";
+import { api } from "./api";
+import {
+MODULES,
+addItem,
+applyDraft,
+blankForm,
+defaultModules,
+insoleAirSample,
+isGalleryImage,
+isUnconfirmedResultError,
+layoutSummaryVi,
+modulesFromDetected,
+normalizeHex,
+normalizeUrlForCompare,
+pollForRecoveredAnalysis,
+recoveryTimeoutMessage,
+removeAt,
+stepStatusLabel,
+type CloneForm,
+type Draft, type ModuleState
+} from "./clone-shared";
+import { type ExportOptions } from "./export";
+import { EditorView } from "./editor";
+import { ImagePicker } from "./image-picker";
+import { Preview } from "./preview";
+
+const FIELDS = actionFields<typeof Actions>();
+
+const inputCls =
+  "min-w-0 w-full rounded-lg border border-[var(--border)] bg-[var(--surface-alt)] px-3 py-2 text-[15px] text-[var(--text)] placeholder:text-[#5b6672] focus:border-[var(--accent)] focus:outline-none";
+const labelCls =
+  "mb-1 block text-sm font-semibold text-[var(--dim)]";
+
+function Field({
+  label,
+  children,
+}: {
+  label: string;
+  children: ReactNode;
+}) {
+  // No h-full here: as a direct grid item this box already stretches to
+  // the row height, and a percentage height breaks when a Field shares
+  // its parent with following siblings (the AliExpress field plus its
+  // helper paragraph): the Field then claims the parent's full height —
+  // sized including the paragraph — and shoves the paragraph out of the
+  // box, so the next field's label renders on top of its last line.
+  return (
+    <div className="flex min-w-0 flex-col">
+      <span className={labelCls}>{label}</span>
+      {children}
+    </div>
+  );
+}
+
+function TextField({
+  label,
+  value,
+  onChange,
+  placeholder,
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  placeholder?: string;
+}) {
+  return (
+    <Field label={label}>
+      <input
+        aria-label={label}
+        className={inputCls}
+        value={value}
+        placeholder={placeholder}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    </Field>
+  );
+}
+
+function AreaField({
+  label,
+  value,
+  onChange,
+  rows = 3,
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  rows?: number;
+}) {
+  return (
+    <Field label={label}>
+      <textarea
+        aria-label={label}
+        className={inputCls}
+        value={value}
+        rows={rows}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    </Field>
+  );
+}
+
+function RemoveBtn({
+  label,
+  onClick,
+}: {
+  label: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      onClick={onClick}
+      className="flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--border)] px-2.5 text-lg leading-none text-[var(--dim)] transition hover:border-[var(--danger)] hover:text-[var(--danger)]"
+    >
+      ×
+    </button>
+  );
+}
+
+function SectionCard({
+  num,
+  title,
+  children,
+}: {
+  num: string;
+  title: string;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(true);
+  return (
+    <section
+      id={`sec-${num}`}
+      aria-label={`${num} ${title}`}
+      className="scroll-mt-24 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5"
+    >
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className="flex w-full items-center gap-2 text-left"
+      >
+        <span className="font-display text-lg font-black text-[var(--accent-strong)]">
+          {num}
+        </span>
+        <span className="min-w-0 flex-1 font-display text-lg font-extrabold">
+          {title}
+        </span>
+        <span aria-hidden className="shrink-0 text-[var(--dim)]">
+          {open ? "▴" : "▾"}
+        </span>
+      </button>
+      {open && <div className="mt-4">{children}</div>}
+    </section>
+  );
+}
+
+// Confirmation step shown right after a successful analysis, modelled
+// on GetBlocky's clone flow ("Step 2 of 3 · Add a product"): instead of
+// dropping the user straight into the full editor, the app first shows
+// exactly what was pulled from the link — main image + thumbnail strip
+// with an "+ Thêm" tile, and the key fields (name, prices, currency,
+// brand, short description) — for a quick check. Every control here
+// writes into the SAME form state the full editor uses (single source
+// of truth): images added/removed here are the clone's gallery media,
+// and "Đúng rồi, tiếp tục" advances to wizard step 3
+// (brand, logo, colors) over that same state.
+function ConfirmStep({
+  form,
+  partial,
+  partialNote,
+  onPatch,
+  onBack,
+  onContinue,
+  onClose,
+  onAnalyzeAnother,
+  onUseSample,
+  onBlank,
+}: {
+  form: CloneForm;
+  partial: boolean;
+  partialNote: string;
+  onPatch: (p: Partial<CloneForm>) => void;
+  onBack: () => void;
+  onContinue: () => void;
+  onClose: () => void;
+  onAnalyzeAnother: () => void;
+  onUseSample: () => void;
+  onBlank: () => void;
+}) {
+  const [mainIdx, setMainIdx] = useState(0);
+  const [addOpen, setAddOpen] = useState(false);
+  const [addUrl, setAddUrl] = useState("");
+  // ONLY the product's own gallery images appear here — page graphics
+  // the analyzer found elsewhere on the sample page (promo banners,
+  // section illustrations, reviewer avatars…) never enter this strip;
+  // they stay in the clone's media data, out of the product gallery.
+  // Entries keep their index into form.images so removing one here
+  // removes exactly that image from the shared media list.
+  const entries = form.images
+    .map((im, i) => ({ im, i }))
+    .filter(({ im }) => isGalleryImage(im));
+  const pageCount = form.images.length - entries.length;
+  const activeIdx =
+    entries.length === 0 ? 0 : Math.min(mainIdx, entries.length - 1);
+  const main = entries[activeIdx]?.im;
+  const linkBtnCls =
+    "font-semibold text-[var(--accent-strong)] underline-offset-2 hover:underline";
+
+  function addImage() {
+    const u = addUrl.trim();
+    if (!u) return;
+    onPatch({
+      images: addItem(form.images, {
+        url: u,
+        alt: form.productName,
+        included: true,
+        origin: "gallery" as const,
+      }),
+    });
+    setAddUrl("");
+    setAddOpen(false);
+  }
+
+  // Upload-from-device (user request, 2026-11-27): the "+ Thêm" panel
+  // also takes image files straight from the user's machine. Files go
+  // one by one through the uploadGalleryImage action into the app's
+  // own blob storage (the same store mirrored analysis media uses)
+  // and are appended to the gallery in selection order. Guards mirror
+  // the pipeline's per-image cap (8MB) and the supported formats; a
+  // rejected file is named in a visible error line — never a silent
+  // skip or a broken thumbnail.
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [uploading, setUploading] = useState(false);
+  const [uploadErrors, setUploadErrors] = useState<string[]>([]);
+  const UPLOAD_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
+
+  function readFileBase64(file: File): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => {
+        const s = String(r.result ?? "");
+        const comma = s.indexOf(",");
+        resolve(comma >= 0 ? s.slice(comma + 1) : s);
+      };
+      r.onerror = () => reject(new Error("read failed"));
+      r.readAsDataURL(file);
+    });
+  }
+
+  async function handleUploadFiles(e: ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = "";
+    if (files.length === 0) return;
+    setUploading(true);
+    setUploadErrors([]);
+    const errors: string[] = [];
+    let images = form.images;
+    for (const file of files) {
+      if (!UPLOAD_TYPES.includes(file.type)) {
+        errors.push(
+          `File “${file.name}”: không phải file ảnh được hỗ trợ — chỉ nhận JPG, PNG, WebP hoặc GIF.`,
+        );
+        continue;
+      }
+      if (file.size > 8_000_000) {
+        errors.push(
+          `File “${file.name}”: nặng ${(file.size / 1_000_000).toFixed(1)}MB — vượt giới hạn 8MB cho mỗi ảnh, hãy nén hoặc chọn ảnh nhỏ hơn.`,
+        );
+        continue;
+      }
+      try {
+        const dataBase64 = await readFileBase64(file);
+        const res = await api.uploadGalleryImage({
+          fileName: file.name,
+          contentType: file.type,
+          dataBase64,
+        });
+        images = addItem(images, {
+          url: res.url,
+          alt:
+            file.name.replace(/\.[a-z0-9]+$/i, "").trim() ||
+            form.productName,
+          included: true,
+          origin: "gallery" as const,
+        });
+      } catch (err) {
+        errors.push(
+          err instanceof Error && err.message
+            ? err.message
+            : `File “${file.name}”: tải lên thất bại, hãy thử lại.`,
+        );
+      }
+    }
+    if (images !== form.images) onPatch({ images });
+    setUploadErrors(errors);
+    setUploading(false);
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/75 p-3 sm:p-6"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Bước 2 trên 3: Kiểm tra sản phẩm vừa lấy"
+      data-confirm-step
+    >
+      <div className="my-auto w-full max-w-3xl rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 shadow-2xl sm:p-6">
+        <div className="flex items-start gap-3">
+          <div className="min-w-0 flex-1">
+            <p className="text-sm text-[var(--dim)]">
+              Bước 2/3 ·{" "}
+              <span className="font-bold text-[var(--text)]">
+                Kiểm tra sản phẩm
+              </span>
+            </p>
+            <div
+              aria-hidden
+              className="mt-2 flex max-w-[180px] gap-1.5"
+            >
+              <span className="h-1.5 flex-1 rounded-full bg-[var(--accent)]" />
+              <span className="h-1.5 flex-1 rounded-full bg-[var(--accent)]" />
+              <span className="h-1.5 flex-1 rounded-full bg-[var(--border)]" />
+            </div>
+          </div>
+          <button
+            type="button"
+            aria-label="Đóng bước kiểm tra sản phẩm"
+            onClick={onClose}
+            className="flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-full border border-[var(--border)] text-xl leading-none text-[var(--dim)] transition hover:border-[var(--accent)] hover:text-[var(--text)]"
+          >
+            ×
+          </button>
+        </div>
+        <h2 className="mt-3 font-display text-2xl font-black leading-tight">
+          Kiểm tra sản phẩm vừa lấy
+        </h2>
+        <p className="mt-1 text-[var(--dim)]">
+          Vừa lấy từ link bạn dán. Nếu đúng rồi, cứ tiếp tục — mọi thứ vẫn
+          sửa tiếp được trong form ở bước sau.
+        </p>
+
+        {partial && (
+          <div
+            className="mt-3 rounded-lg border border-[#f59e0b] bg-[#241a05] p-3 text-sm"
+            role="alert"
+          >
+            <p className="font-bold text-[#fbbf24]">
+              ⚠ Phân tích chưa đầy đủ
+            </p>
+            {partialNote && (
+              <p className="mt-1 text-[var(--dim)]">{partialNote}</p>
+            )}
+            {(form.stepStatuses ?? []).some((s) => !s.ok) && (
+              <ul className="mt-1 space-y-0.5 text-[var(--dim)]">
+                {(form.stepStatuses ?? [])
+                  .filter((s) => !s.ok)
+                  .map((s) => (
+                    <li key={s.step}>
+                      ✗ {stepStatusLabel(s.step)} — {s.message}
+                    </li>
+                  ))}
+              </ul>
+            )}
+            <p className="mt-1 text-[var(--dim)]">
+              Sản phẩm bên dưới có thể còn thiếu nội dung — kiểm tra kỹ
+              trước khi tiếp tục, hoặc quay lại và bấm “Phân tích lại”.
+            </p>
+          </div>
+        )}
+
+        <div className="mt-4 grid gap-5 sm:grid-cols-[250px_minmax(0,1fr)]">
+          {/* Media: main image + thumbnail strip with "+ Thêm" tile */}
+          <div className="min-w-0">
+            <div className="relative overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface-alt)]">
+              {main ? (
+                <img
+                  data-confirm-main
+                  src={main.url}
+                  alt={main.alt || form.productName}
+                  className="block aspect-square w-full object-cover"
+                />
+              ) : (
+                <div
+                  data-plain-frame
+                  className="aspect-square w-full bg-[#232d3d]"
+                />
+              )}
+              {main && (
+                <span className="absolute bottom-2 left-2 rounded-md bg-black/70 px-2 py-0.5 text-[11px] font-bold text-white">
+                  Ảnh chính
+                </span>
+              )}
+            </div>
+            <div className="mt-2 flex gap-1.5 overflow-x-auto pb-1">
+              {entries.map(({ im, i }, pos) => (
+                <span key={i} className="relative shrink-0">
+                  <button
+                    type="button"
+                    aria-label={`Xem ảnh ${pos + 1} ở bước kiểm tra`}
+                    aria-pressed={pos === activeIdx}
+                    onClick={() => setMainIdx(pos)}
+                    className={`block rounded-md p-0 leading-none ring-2 transition ${
+                      pos === activeIdx
+                        ? "ring-[var(--accent)]"
+                        : "ring-transparent hover:ring-[#5b6672]"
+                    }`}
+                  >
+                    <img
+                      src={im.url}
+                      alt={im.alt || `Ảnh ${pos + 1}`}
+                      className="block h-14 w-14 rounded-md object-cover"
+                      loading="lazy"
+                    />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Xoá ảnh ${pos + 1} khỏi bản clone`}
+                    onClick={() =>
+                      onPatch({ images: removeAt(form.images, i) })
+                    }
+                    className="absolute -right-1.5 -top-1.5 flex h-6 w-6 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-sm font-bold leading-none text-[var(--dim)] shadow transition hover:border-[var(--danger)] hover:text-[var(--danger)]"
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+              <button
+                type="button"
+                aria-label="Thêm ảnh bằng link"
+                aria-expanded={addOpen}
+                onClick={() => setAddOpen((o) => !o)}
+                className="flex h-14 w-14 shrink-0 flex-col items-center justify-center rounded-md border border-dashed border-[var(--border)] text-[var(--dim)] transition hover:border-[var(--accent)] hover:text-[var(--accent-strong)]"
+              >
+                <span aria-hidden className="text-xl leading-none">
+                  +
+                </span>
+                <span className="text-[11px] font-bold">Thêm</span>
+              </button>
+            </div>
+            {addOpen && (
+              <div className="mt-2">
+                <div className="flex gap-2">
+                  <input
+                    aria-label="Link ảnh thêm vào bản clone"
+                    className={inputCls}
+                    value={addUrl}
+                    placeholder="Dán link ảnh (https://…) rồi bấm Thêm ảnh"
+                    onChange={(e) => setAddUrl(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") addImage();
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={addImage}
+                    className="shrink-0 rounded-lg border border-[var(--border)] px-3 font-semibold hover:border-[var(--accent)]"
+                  >
+                    Thêm ảnh
+                  </button>
+                </div>
+                <div className="mt-2">
+                  <button
+                    type="button"
+                    aria-label="Tải ảnh từ máy vào gallery sản phẩm"
+                    disabled={uploading}
+                    onClick={() => fileRef.current?.click()}
+                    className="shrink-0 rounded-lg border border-[var(--border)] px-3 font-semibold transition hover:border-[var(--accent)] hover:text-[var(--accent-strong)] disabled:opacity-60"
+                  >
+                    {uploading ? "Đang tải lên…" : "⬆ Tải ảnh từ máy"}
+                  </button>
+                  <p className="mt-1 text-xs leading-snug text-[var(--dim)]">
+                    Chọn được nhiều ảnh cùng lúc · JPG, PNG, WebP, GIF ·
+                    tối đa 8MB mỗi ảnh
+                  </p>
+                </div>
+                <input
+                  ref={fileRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif"
+                  multiple
+                  aria-label="Chọn ảnh từ máy để thêm vào gallery sản phẩm"
+                  className="hidden"
+                  onChange={handleUploadFiles}
+                />
+                {uploadErrors.length > 0 && (
+                  <ul
+                    className="mt-2 space-y-1 text-sm font-semibold text-[var(--danger)]"
+                    role="alert"
+                  >
+                    {uploadErrors.map((m, i) => (
+                      <li key={i}>{m}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+            <p className="mt-2 text-xs leading-relaxed text-[var(--dim)]">
+              Đã lấy {entries.length} ảnh gallery sản phẩm ·{" "}
+              {form.videos.length} video từ trang mẫu. Dải ảnh này CHỈ
+              gồm ảnh trong slider sản phẩm của trang mẫu, đúng thứ tự
+              của slider đó.
+              {pageCount > 0 &&
+                ` Ngoài ra còn ${pageCount} ảnh khác trên trang mẫu (banner khuyến mãi, ảnh minh hoạ các mục, ảnh người review…) — không đưa vào gallery sản phẩm; chúng vẫn được giữ trong dữ liệu bản clone để dùng cho các khung ảnh ở những phần làm lại sau.`}
+            </p>
+          </div>
+
+          {/* Key fields, editing the same form state */}
+          <div className="grid min-w-0 content-start gap-3 sm:grid-cols-2">
+            <div className="sm:col-span-2">
+              <TextField
+                label="Tên sản phẩm"
+                value={form.productName}
+                onChange={(v) => onPatch({ productName: v })}
+              />
+            </div>
+            <TextField
+              label="Giá bán"
+              value={form.price}
+              onChange={(v) => onPatch({ price: v })}
+            />
+            <TextField
+              label="Giá gốc (Compare at)"
+              value={form.compareAtPrice}
+              onChange={(v) => onPatch({ compareAtPrice: v })}
+            />
+            <Field label="Tiền tệ">
+              <select
+                aria-label="Tiền tệ ở bước kiểm tra"
+                className={inputCls}
+                value={form.currency}
+                onChange={(e) => onPatch({ currency: e.target.value })}
+              >
+                {["USD", "VND", "EUR", "GBP", "AUD", "CAD", "JPY"].map(
+                  (c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ),
+                )}
+              </select>
+            </Field>
+            <TextField
+              label="Thương hiệu"
+              value={form.brand}
+              onChange={(v) => onPatch({ brand: v })}
+            />
+            <div className="sm:col-span-2">
+              <AreaField
+                label="Mô tả ngắn (hiện dưới tên sản phẩm)"
+                value={form.tagline}
+                onChange={(v) => onPatch({ tagline: v })}
+                rows={3}
+              />
+            </div>
+          </div>
+        </div>
+
+        <p className="mt-4 text-sm text-[var(--dim)]">
+          Không phải sản phẩm này?{" "}
+          <button
+            type="button"
+            className={linkBtnCls}
+            onClick={onAnalyzeAnother}
+          >
+            Phân tích link khác
+          </button>
+          {" · "}
+          <button type="button" className={linkBtnCls} onClick={onUseSample}>
+            Dùng mẫu InsoleAir
+          </button>
+          {" · "}
+          <button type="button" className={linkBtnCls} onClick={onBlank}>
+            Nhập tay từ đầu
+          </button>
+        </p>
+
+        <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-[var(--border)] pt-4">
+          <p className="w-full min-w-0 text-sm text-[var(--dim)] sm:w-auto sm:flex-1">
+            Bạn vẫn sửa được mọi thứ ở bước chỉnh sửa sau này.
+          </p>
+          <button
+            type="button"
+            onClick={onBack}
+            className="rounded-lg border border-[var(--border)] px-4 py-2.5 font-display font-extrabold transition hover:border-[var(--accent)]"
+          >
+            ← Quay lại
+          </button>
+          <button
+            type="button"
+            aria-label="Đúng rồi, tiếp tục chỉnh sửa"
+            onClick={onContinue}
+            className="rounded-lg bg-[var(--accent)] px-5 py-2.5 font-display font-extrabold text-white transition hover:bg-[var(--accent-strong)]"
+          >
+            Đúng rồi, tiếp tục
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Curated classic palettes for wizard step 3, in the spirit of
+// Blocky's palette cards: a 4-swatch strip, a name, a one-line
+// description. Picking one maps onto the form's EXISTING accent
+// field only — buttons, price highlights, badges, the slider handle
+// and the marquee in both previews and the export all key off
+// accentHex already, so a palette re-skins everything with no new
+// theming system.
+const PALETTES: {
+  id: string;
+  name: string;
+  desc: string;
+  swatches: string[];
+  accent: string;
+}[] = [
+  {
+    id: "tu-tin",
+    name: "Tự tin",
+    desc: "Xanh dương chuyên nghiệp — tạo cảm giác tin cậy cho trang bán hàng.",
+    swatches: ["#2563EB", "#1D4ED8", "#DBEAFE", "#F8FAFC"],
+    accent: "#2563EB",
+  },
+  {
+    id: "tuoi-mat",
+    name: "Tươi mát",
+    desc: "Tông xanh lá thiên nhiên — hợp sản phẩm sức khoẻ, chăm sóc cơ thể.",
+    swatches: ["#16A34A", "#14532D", "#BBF7D0", "#F0FDF4"],
+    accent: "#16A34A",
+  },
+  {
+    id: "in-dam",
+    name: "In đậm",
+    desc: "Đỏ đen tương phản mạnh — nổi bật khuyến mãi và nút mua.",
+    swatches: ["#DC2626", "#111111", "#FDE8E8", "#FFFFFF"],
+    accent: "#DC2626",
+  },
+  {
+    id: "sang-trong",
+    name: "Sang trọng",
+    desc: "Ngọc lục bảo và vàng đồng — tông cao cấp, điềm tĩnh.",
+    swatches: ["#0F766E", "#D97706", "#CCFBF1", "#FFFBEB"],
+    accent: "#0F766E",
+  },
+  {
+    id: "nang-dong",
+    name: "Năng động",
+    desc: "Hồng đậm và cam — trẻ trung, hợp làm đẹp và thời trang.",
+    swatches: ["#BE185D", "#F59E0B", "#FCE7F3", "#FFF7ED"],
+    accent: "#BE185D",
+  },
+  {
+    id: "trung-tinh",
+    name: "Trung tính",
+    desc: "Xám than tối giản — để ảnh sản phẩm tự lên tiếng.",
+    swatches: ["#111827", "#4B5563", "#E5E7EB", "#FFFFFF"],
+    accent: "#111827",
+  },
+];
+
+// The 4-swatch strip of the palette pulled from the analyzed page:
+// the accent in force when the analysis landed plus the page's own
+// product colours, filled out with neutrals. Used when no snapshot
+// was captured at analysis time (e.g. the wizard opened by hand).
+function deriveSourceSwatches(form: CloneForm): string[] {
+  const pool = [
+    form.accentHex,
+    ...form.colors.map((c) => c.hex),
+    "#1C1C1E",
+    "#F5F2EE",
+    "#FFFFFF",
+  ]
+    .map((h) => normalizeHex(h, ""))
+    .filter((h) => h !== "");
+  const out = [...new Set(pool)].slice(0, 4);
+  while (out.length < 4) out.push("#FFFFFF");
+  return out;
+}
+
+// Wizard step 3, modelled on GetBlocky's "Thương hiệu, logo, màu
+// sắc": store name, optional logo (header falls back to the name as
+// text when there is none), and a palette-card grid whose first card
+// is the palette pulled from the source page. Everything writes
+// into the same form state the editor uses.
+function BrandStep({
+  form,
+  sourceSwatches,
+  onPatch,
+  onBack,
+  onFinish,
+}: {
+  form: CloneForm;
+  sourceSwatches: string[];
+  onPatch: (p: Partial<CloneForm>) => void;
+  onBack: () => void;
+  onFinish: () => void;
+}) {
+  const domain = (() => {
+    try {
+      return new URL(
+        /^https?:\/\//i.test(form.sourceUrl)
+          ? form.sourceUrl
+          : `https://${form.sourceUrl}`,
+      ).hostname.replace(/^www\./, "");
+    } catch {
+      return "";
+    }
+  })();
+  const srcSwatches =
+    sourceSwatches.length >= 2
+      ? sourceSwatches
+      : deriveSourceSwatches(form);
+  const srcAccent = normalizeHex(srcSwatches[0] ?? "", "#E4571D");
+  const cards = [
+    {
+      id: "source",
+      name: domain || "Trang mẫu",
+      desc: "Lấy cảm hứng từ trang mẫu bạn vừa clone.",
+      swatches: srcSwatches,
+      accent: srcAccent,
+    },
+    ...PALETTES,
+  ];
+  const [selected, setSelected] = useState<string>(() => {
+    const cur = normalizeHex(form.accentHex, "#E4571D");
+    if (cur === srcAccent) return "source";
+    return PALETTES.find((p) => p.accent === cur)?.id ?? "custom";
+  });
+  const cardCls = (active: boolean) =>
+    `min-w-0 rounded-xl border bg-[var(--surface-alt)] p-2.5 text-left transition ${
+      active
+        ? "border-[var(--accent)] ring-2 ring-[var(--accent)]"
+        : "border-[var(--border)] hover:border-[var(--accent)]"
+    }`;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/75 p-3 sm:p-6"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Bước 3 trên 3: Thương hiệu, logo, màu sắc"
+      data-brand-step
+    >
+      <div className="my-auto w-full max-w-3xl rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 shadow-2xl sm:p-6">
+        <div className="flex items-start gap-3">
+          <div className="min-w-0 flex-1">
+            <p className="text-sm text-[var(--dim)]">
+              Bước 3/3 ·{" "}
+              <span className="font-bold text-[var(--text)]">Thương hiệu</span>
+            </p>
+            <div aria-hidden className="mt-2 flex max-w-[180px] gap-1.5">
+              <span className="h-1.5 flex-1 rounded-full bg-[var(--accent)]" />
+              <span className="h-1.5 flex-1 rounded-full bg-[var(--accent)]" />
+              <span className="h-1.5 flex-1 rounded-full bg-[var(--accent)]" />
+            </div>
+          </div>
+          <button
+            type="button"
+            aria-label="Đóng bước thương hiệu"
+            onClick={onFinish}
+            className="flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-full border border-[var(--border)] text-xl leading-none text-[var(--dim)] transition hover:border-[var(--accent)] hover:text-[var(--text)]"
+          >
+            ×
+          </button>
+        </div>
+        <h2 className="mt-3 font-display text-2xl font-black leading-tight">
+          Thương hiệu, logo, màu sắc
+        </h2>
+        <p className="mt-1 text-[var(--dim)]">
+          {domain
+            ? `Màu sắc được lấy từ ${domain}. `
+            : ""}
+          Hãy tạo nên phong cách riêng của bạn.
+        </p>
+
+        <div className="mt-5">
+          <p className="font-display text-base font-extrabold">
+            <span className="mr-2 text-[var(--accent-strong)]">1</span>
+            Tên cửa hàng
+            <span className="ml-2 text-sm font-normal text-[var(--dim)]">
+              Tuỳ chọn · được sử dụng trong tiêu đề và văn bản trang của
+              bạn
+            </span>
+          </p>
+          <div className="mt-2">
+            <TextField
+              label="Tên thương hiệu / cửa hàng"
+              value={form.brand}
+              onChange={(v) => onPatch({ brand: v })}
+              placeholder="Để trống nếu không có tên thương hiệu"
+            />
+          </div>
+        </div>
+
+        <div className="mt-5 border-t border-[var(--border)] pt-4">
+          <p className="font-display text-base font-extrabold">
+            <span className="mr-2 text-[var(--accent-strong)]">2</span>
+            Logo
+            <span className="ml-2 text-sm font-normal text-[var(--dim)]">
+              Tuỳ chọn · nếu không có logo, đầu trang sẽ hiển thị tên cửa
+              hàng của bạn dạng chữ
+            </span>
+          </p>
+          <div className="mt-2">
+            <ImagePicker
+              framePrefix="LOGO"
+              label="Logo cửa hàng"
+              value={form.logoUrl}
+              images={form.images}
+              onChange={(v) => onPatch({ logoUrl: v })}
+              emptyStatus="Chưa có logo"
+            />
+          </div>
+          <p className="mt-1.5 text-sm text-[var(--dim)]">
+            {form.logoUrl.trim()
+              ? "Đầu trang của bản clone sẽ hiện logo này."
+              : `Chưa có logo — đầu trang sẽ hiện tên “${form.brand.trim() || "cửa hàng"}” dạng chữ.`}
+          </p>
+        </div>
+
+        <div className="mt-5 border-t border-[var(--border)] pt-4">
+          <p className="font-display text-base font-extrabold">
+            <span className="mr-2 text-[var(--accent-strong)]">3</span>
+            Màu sắc
+            <span className="ml-2 text-sm font-normal text-[var(--dim)]">
+              Nút bấm, vùng tô sáng, điểm nhấn trên toàn trang
+            </span>
+          </p>
+          <p className="mt-1 text-sm text-[var(--dim)]">
+            {domain
+              ? `Sử dụng màu sắc từ ${domain} hoặc chọn màu khác.`
+              : "Chọn một bảng màu có sẵn hoặc tự chỉnh màu của bạn."}
+          </p>
+          <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
+            {cards.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                data-palette-id={p.id}
+                data-palette-accent={p.accent}
+                aria-pressed={selected === p.id}
+                aria-label={`Chọn bảng màu ${p.name}`}
+                onClick={() => {
+                  setSelected(p.id);
+                  onPatch({ accentHex: p.accent });
+                }}
+                className={cardCls(selected === p.id)}
+              >
+                <span className="flex overflow-hidden rounded-md border border-[var(--border)]">
+                  {p.swatches.map((s, i) => (
+                    <span
+                      key={i}
+                      aria-hidden
+                      className="h-8 flex-1"
+                      style={{ background: s }}
+                    />
+                  ))}
+                </span>
+                <span className="mt-2 block truncate text-sm font-bold">
+                  {p.name}
+                  {selected === p.id && (
+                    <span className="text-[var(--accent-strong)]"> ✓</span>
+                  )}
+                </span>
+                <span className="mt-0.5 block text-xs leading-snug text-[var(--dim)]">
+                  {p.desc}
+                </span>
+              </button>
+            ))}
+            <button
+              type="button"
+              data-palette-id="custom"
+              aria-pressed={selected === "custom"}
+              aria-label="Chọn bảng màu tuỳ chỉnh"
+              onClick={() => setSelected("custom")}
+              className={cardCls(selected === "custom")}
+            >
+              <span
+                aria-hidden
+                className="block h-8 rounded-md border border-[var(--border)]"
+                style={{
+                  background:
+                    "linear-gradient(90deg,#f87171,#facc15,#4ade80,#38bdf8,#a78bfa)",
+                }}
+              />
+              <span className="mt-2 block text-sm font-bold">
+                Tùy chỉnh
+                {selected === "custom" && (
+                  <span className="text-[var(--accent-strong)]"> ✓</span>
+                )}
+              </span>
+              <span className="mt-0.5 block text-xs leading-snug text-[var(--dim)]">
+                Chọn bất kỳ màu nào làm màu nhấn.
+              </span>
+            </button>
+          </div>
+          {selected === "custom" && (
+            <div className="mt-3 flex items-center gap-2">
+              <input
+                type="color"
+                aria-label="Chọn màu nhấn tuỳ chỉnh"
+                className="h-10 w-14 shrink-0 rounded-lg border border-[var(--border)] bg-[var(--surface-alt)]"
+                value={normalizeHex(form.accentHex, "#E4571D")}
+                onChange={(e) => onPatch({ accentHex: e.target.value })}
+              />
+              <input
+                aria-label="Mã hex màu nhấn tuỳ chỉnh"
+                className={`${inputCls} flex-1`}
+                value={form.accentHex}
+                onChange={(e) => onPatch({ accentHex: e.target.value })}
+              />
+            </div>
+          )}
+          <p className="mt-2 text-xs leading-relaxed text-[var(--dim)]">
+            Màu đã chọn áp dụng ngay cho xem trước và file xuất: nút
+            mua, giá tô sáng, huy hiệu giảm giá, tay cầm slider
+            Before/After và dải chữ chạy đều dùng màu nhấn này.
+          </p>
+        </div>
+
+        <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-[var(--border)] pt-4">
+          <p className="w-full min-w-0 text-sm text-[var(--dim)] sm:w-auto sm:flex-1">
+            Thương hiệu và màu sắc vẫn sửa tiếp được ở mục 01 trong
+            trình chỉnh sửa.
+          </p>
+          <button
+            type="button"
+            onClick={onBack}
+            className="rounded-lg border border-[var(--border)] px-4 py-2.5 font-display font-extrabold transition hover:border-[var(--accent)]"
+          >
+            ← Quay lại
+          </button>
+          <button
+            type="button"
+            aria-label="Vào trình chỉnh sửa"
+            onClick={onFinish}
+            className="rounded-lg bg-[var(--accent)] px-5 py-2.5 font-display font-extrabold text-white transition hover:bg-[var(--accent-strong)]"
+          >
+            Vào trình chỉnh sửa
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+
+export function App() {
+  const queryClient = useQueryClient();
+  const [form, setForm] = useState<CloneForm>(() => insoleAirSample());
+  const [modules, setModules] = useState<ModuleState[]>(() => defaultModules());
+  // The saved project the current form belongs to (an analyses
+  // row): set by a fresh analysis, by the recovery poll and by
+  // reopening a clone; cleared by the sample/blank presets. The
+  // editor's Save snapshots + Version History attach to it.
+  const [currentAnalysisId, setCurrentAnalysisId] = useState<number | null>(
+    null,
+  );
+  // Dashboard search over the saved clone projects.
+  const [dashQuery, setDashQuery] = useState("");
+  // Placeholder frames in the previews stay ON — their toggles lived
+  // in the removed module panel, so the values are frozen here and
+  // preview rendering is unchanged.
+  const showImageFrames = true;
+  const showVideoFrame = true;
+  const [urlInput, setUrlInput] = useState(
+    "https://stepprs.com/products/massage",
+  );
+  const [urlError, setUrlError] = useState("");
+  const [analyzeError, setAnalyzeError] = useState("");
+  // Recovery state: a full analysis (fetch + extraction) regularly
+  // takes longer than the action transport waits for a response, so
+  // the call can come back "could not confirm the result" while the
+  // server keeps working and DOES save the finished analysis. While
+  // recovering, the client polls the history for that saved row and
+  // applies it exactly like a normal success instead of failing.
+  const [analyzeRecovering, setAnalyzeRecovering] = useState(false);
+  // Run token for the recovery poll loop: bumping it cancels any
+  // in-flight loop (a new analysis, or the page going away).
+  const recoveryRunRef = useRef(0);
+  // Snapshot taken when an analysis starts: the newest saved row id
+  // for the same URL, so recovery only accepts a row saved by THIS
+  // run (never an older clone of the same page).
+  const analyzeBaselineRef = useRef<{ maxId: number; startedAt: number } | null>(
+    null,
+  );
+  const [lastAnalysis, setLastAnalysis] = useState<{
+    pageTitle: string;
+    source: string;
+    filled: number;
+    detected: number;
+    images: number;
+    galleryImages: number;
+    pageImages: number;
+    videos: number;
+    layoutSummary: string;
+    partial: boolean;
+    partialNote: string;
+    diff: {
+      rounds: number;
+      score: number;
+      items: { level: "critical" | "warning"; code: string; module: string; message: string }[];
+    };
+    flags: { field: string; term: string; kind: "brand" | "email" }[];
+    unmapped: string[];
+    tokens: {
+      background: string;
+      buttonColor: string;
+      accentColor: string;
+      fontFamily: string;
+      buttonRadius: number;
+    };
+    mirroredCount: number;
+    mirrorFailedCount: number;
+    steps: { step: string; ok: boolean; message: string }[];
+  } | null>(null);
+  const [historyError, setHistoryError] = useState("");
+  const [showFullPreview, setShowFullPreview] = useState(false);
+  // Visual editor ("✎ Sửa trực quan"): the full-page preview as a
+  // clickable canvas with a per-module settings panel — an additional
+  // view over the same form + modules state, not a separate draft.
+  const [showEditor, setShowEditor] = useState(false);
+  // The 3-step clone wizard (Blocky-style): after a fresh analysis
+  // succeeds, step 2 (product confirmation) opens over the already
+  // filled form, then step 3 (brand, logo, colors); the primary
+  // button on step 3 lands in the full editor. 0 = wizard closed.
+  // Reopening a saved analysis or auto-loading on open does NOT open
+  // the wizard — only the explicit "Phân tích trang" action does.
+  const [wizardStep, setWizardStep] = useState<0 | 2 | 3>(0);
+  // Swatch strip of the palette pulled from the analyzed page,
+  // captured at analysis time (accent + the page's own product
+  // colours + neutrals) so later palette picks never rewrite what
+  // "the source palette" was. Empty until the first analysis; the
+  // brand step then derives it from the current form instead.
+  const [sourceSwatches, setSourceSwatches] = useState<string[]>([]);
+  const accentRef = useRef("#E4571D");
+  accentRef.current = form.accentHex;
+  const previewRef = useRef<HTMLDivElement>(null);
+  // Set once the form has been populated from anywhere (auto-load of
+  // the newest saved analysis, a fresh analysis, a history reopen, or
+  // an explicit preset/blank choice) so the on-open auto-load fires
+  // exactly once and never overrides a choice the user already made.
+  const formSeededRef = useRef(false);
+
+  const opts: ExportOptions = { showImageFrames, showVideoFrame };
+
+  const history = useQuery({
+    queryKey: ["analyses"],
+    queryFn: () => api.listAnalyses({ limit: 50 }),
+  });
+
+  // Shared summary for the analysis-result area, used both right after a
+  // fresh analysis and when reopening a saved one — so a saved partial
+  // analysis shows the same warning instead of looking complete.
+  function summarizeAnalysis(res: {
+    pageTitle: string;
+    source: string;
+    draft: Draft;
+  }) {
+    const d = res.draft;
+    const filled =
+      [d.brand, d.productName, d.tagline, d.price].filter((s) =>
+        s.trim(),
+      ).length +
+      (d.sizes.length > 0 ? 1 : 0) +
+      d.colors.length +
+      d.benefits.length +
+      d.features.length +
+      d.reviews.length +
+      d.faqs.length;
+    return {
+      pageTitle: res.pageTitle,
+      source: res.source,
+      filled,
+      detected: d.detectedSections.length,
+      images: d.images.length,
+      galleryImages: d.images.filter((im) => im.origin !== "page").length,
+      pageImages: d.images.filter((im) => im.origin === "page").length,
+      videos: d.videos.length,
+      layoutSummary: layoutSummaryVi(
+        d.layoutHints ?? [],
+        (section) => MODULES.find((m) => m.id === section)?.label ?? section,
+      ),
+      partial: d.partial === true,
+      partialNote: d.partialNote ?? "",
+      // Pipeline results (Steps 1–5) for the result panel: the
+      // gate verdict, source-trace flags, unmapped notes, design
+      // tokens and how much media now lives in the app's storage.
+      diff: d.analysisDiff ?? { rounds: 0, score: 0, items: [] },
+      flags: d.sourceFlags ?? [],
+      unmapped: d.unmappedNotes ?? [],
+      tokens: d.designTokens ?? {
+        background: "",
+        buttonColor: "",
+        accentColor: "",
+        fontFamily: "",
+        buttonRadius: 0,
+      },
+      mirroredCount: (d.mediaProvenance ?? []).filter((p) => p.ok).length,
+      mirrorFailedCount: (d.mediaProvenance ?? []).filter((p) => !p.ok)
+        .length,
+      // Per-step health of the run (pipeline hardening): which
+      // steps degraded, with their verbatim error messages.
+      steps: d.stepStatuses ?? [],
+    };
+  }
+
+  // The full "a fresh analysis just landed" application, shared by
+  // the analyze mutation's success and by the recovery poll below
+  // (which loads the server-saved row when the mutation's response
+  // was lost in transport).
+  function applyFreshAnalysis(res: {
+    id?: number;
+    url: string;
+    pageTitle: string;
+    source: string;
+    draft: Draft;
+  }) {
+    if (typeof res.id === "number") setCurrentAnalysisId(res.id);
+    formSeededRef.current = true;
+    setForm((f) => applyDraft(f, res.draft, res.url));
+    setModules(modulesFromDetected(res.draft.detectedSections));
+    setLastAnalysis(summarizeAnalysis(res));
+    setAnalyzeError("");
+    // Snapshot the source page's palette for wizard step 3: the
+    // accent currently in force plus the page's own product colour
+    // hexes, filled out with neutrals to a 4-swatch strip.
+    const srcPool = [
+      accentRef.current,
+      ...res.draft.colors.map((c) => c.hex),
+      "#1C1C1E",
+      "#F5F2EE",
+      "#FFFFFF",
+    ]
+      .map((h) => normalizeHex(h, ""))
+      .filter((h) => h !== "");
+    setSourceSwatches([...new Set(srcPool)].slice(0, 4));
+    setWizardStep(2);
+    queryClient.invalidateQueries({ queryKey: ["analyses"] });
+  }
+
+  function stopAnalyzeRecovery() {
+    recoveryRunRef.current += 1;
+  }
+
+  // Poll the analysis history for the row the still-running server
+  // analysis saves for this URL (pollForRecoveredAnalysis in
+  // clone-shared carries the loop; only a row newer than the
+  // baseline captured at click time counts). When the ~4-minute
+  // window passes with no row, the error finally shown states how
+  // long the user waited — and the recovered row, when it lands,
+  // is applied exactly like a normal success, per-step statuses
+  // included.
+  function startAnalyzeRecovery(url: string) {
+    stopAnalyzeRecovery();
+    const run = recoveryRunRef.current;
+    const startedAt = Date.now();
+    setAnalyzeRecovering(true);
+    void (async () => {
+      const { found } = await pollForRecoveredAnalysis({
+        url,
+        baseline: analyzeBaselineRef.current,
+        list: async () => (await api.listAnalyses({ limit: 10 })).analyses,
+        isCancelled: () => recoveryRunRef.current !== run,
+      });
+      if (recoveryRunRef.current !== run) return;
+      setAnalyzeRecovering(false);
+      if (found) {
+        try {
+          const full = await api.getAnalysis({ id: found.id });
+          applyFreshAnalysis(full);
+        } catch {
+          setAnalyzeError(
+            "Đã phân tích xong và kết quả đã lưu trong mục “Các trang đã clone” bên dưới — bấm vào bản phân tích mới nhất để mở lại.",
+          );
+        }
+        return;
+      }
+      setAnalyzeError(recoveryTimeoutMessage(Date.now() - startedAt));
+    })();
+  }
+
+  const analyze = useMutation({
+    mutationFn: (url: string) => api.analyzeUrl({ url }),
+    onSuccess: (res) => applyFreshAnalysis(res),
+    onError: (e, url) => {
+      const message = e instanceof Error ? e.message : "";
+      // The transport gives up on long analyses before the server
+      // does ("could not confirm the result" / confirmation
+      // timeout): the run is still going and will save its row, so
+      // recover by watching for it instead of reporting a failure
+      // that isn't one. Such an error is NEVER shown as an
+      // analysis error.
+      if (isUnconfirmedResultError(message)) {
+        setAnalyzeError("");
+        startAnalyzeRecovery(url);
+        return;
+      }
+      setAnalyzeError(
+        message || "Phân tích thất bại. Thử lại sau ít phút.",
+      );
+      setLastAnalysis(null);
+    },
+  });
+
+  const reopen = useMutation({
+    mutationFn: (id: number) => api.getAnalysis({ id }),
+    onSuccess: (res) => {
+      setCurrentAnalysisId(res.id);
+      formSeededRef.current = true;
+      setForm((f) => applyDraft(f, res.draft, res.url));
+      setModules(modulesFromDetected(res.draft.detectedSections));
+      setUrlInput(res.url);
+      setLastAnalysis(summarizeAnalysis(res));
+      setHistoryError("");
+    },
+    onError: (e) =>
+      setHistoryError(
+        e instanceof Error ? e.message : "Không mở lại được bản phân tích.",
+      ),
+  });
+
+  const remove = useMutation({
+    mutationFn: (id: number) => api.deleteAnalysis({ id }),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: ["analyses"] }),
+    onError: (e) =>
+      setHistoryError(
+        e instanceof Error ? e.message : "Không xoá được bản phân tích.",
+      ),
+  });
+
+  const duplicate = useMutation({
+    mutationFn: (id: number) => api.duplicateAnalysis({ id }),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: ["analyses"] }),
+    onError: (e) =>
+      setHistoryError(
+        e instanceof Error ? e.message : "Không nhân bản được dự án.",
+      ),
+  });
+
+  // Never leave a recovery poll running after the page goes away.
+  useEffect(() => stopAnalyzeRecovery, []);
+
+  // On open: if the user already has saved clones, load the NEWEST one
+  // into the form + preview straight away, so the first thing they see
+  // is the cloned page with its real images as gallery slides — not
+  // the blank built-in sample's empty placeholder frame. The InsoleAir
+  // sample stays available as the explicit "Nạp mẫu InsoleAir" preset
+  // button; it is only the initial form before this load lands, and
+  // only when there are no saved analyses at all does the form stay on
+  // it. Fires exactly once (formSeededRef) and never overrides a form
+  // the user has already populated or chosen themselves.
+  useEffect(() => {
+    if (formSeededRef.current) return;
+    const newest = history.data?.analyses[0];
+    if (!newest) return;
+    formSeededRef.current = true;
+    reopen.mutate(newest.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [history.data]);
+
+  function startAnalyze() {
+    if (!urlInput.trim()) {
+      setUrlError("Hãy dán link trang sản phẩm muốn clone trước.");
+      return;
+    }
+    setUrlError("");
+    setAnalyzeError("");
+    stopAnalyzeRecovery();
+    setAnalyzeRecovering(false);
+    // Baseline for the recovery poll: the newest row already saved
+    // for this URL, so only a row saved by this run counts.
+    const target = normalizeUrlForCompare(urlInput.trim());
+    const existing = history.data?.analyses ?? [];
+    analyzeBaselineRef.current = {
+      maxId: existing
+        .filter((a) => normalizeUrlForCompare(a.url) === target)
+        .reduce((m, a) => Math.max(m, a.id), 0),
+      startedAt: Date.now(),
+    };
+    analyze.mutate(urlInput.trim());
+  }
+
+
+
+  // Clone-flow progress: 1 Dán link → 2 Kiểm tra sản phẩm → 3
+  // Thương hiệu & màu sắc → full editor. Steps 2/3 are current while
+  // the wizard shows them; once a product has been pulled (or a
+  // saved clone loaded) and the wizard is done, all three read as
+  // complete (flowStep 4) and the user is in the editor.
+  const flowStep =
+    wizardStep === 2 ? 2 : wizardStep === 3 ? 3 : lastAnalysis ? 4 : 1;
+
+  // Soft warning only: a supplier link whose host doesn't look like
+  // AliExpress is probably a paste mistake, but it never blocks saving.
+  const supplierWarning = (() => {
+    const v = form.supplierUrl.trim();
+    if (!v) return "";
+    try {
+      const host = new URL(
+        /^https?:\/\//i.test(v) ? v : `https://${v}`,
+      ).hostname.toLowerCase();
+      return host.includes("aliexpress")
+        ? ""
+        : "Link này không giống link AliExpress (tên miền không chứa “aliexpress”) — kiểm tra lại trước khi import bằng DSers.";
+    } catch {
+      return "Link nguồn hàng chưa đúng định dạng URL — kiểm tra lại trước khi import bằng DSers.";
+    }
+  })();
+
+  const patch = (p: Partial<CloneForm>) => setForm((f) => ({ ...f, ...p }));
+
+
+  // Wizard exits: finishing (step 3's "Vào trình chỉnh sửa", or
+  // closing step 2) lands the user in section 01 of the filled form;
+  // "Quay lại" on step 2 / "Phân tích link khác" return focus to the
+  // link input. The form state is shared across all steps, so
+  // nothing is lost either way.
+  function finishWizard() {
+    setWizardStep(0);
+    requestAnimationFrame(() => {
+      document
+        .getElementById("sec-01")
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  }
+
+  function backToLinkInput() {
+    setWizardStep(0);
+    requestAnimationFrame(() => {
+      const el = document.getElementById("analyze-url");
+      el?.scrollIntoView({ behavior: "smooth", block: "center" });
+      el?.focus();
+    });
+  }
+
+  // Esc closes the full-page preview, like a dialog.
+  useEffect(() => {
+    if (!showFullPreview) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowFullPreview(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [showFullPreview]);
+
+  // Esc steps the wizard backwards: from step 3 back to step 2,
+  // from step 2 out into the form (the pulled product stays loaded).
+  useEffect(() => {
+    if (wizardStep === 0) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (wizardStep === 3) setWizardStep(2);
+      else finishWizard();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wizardStep]);
+
+  return (
+    <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
+      <SafeAreaTopScrim backgroundColor="var(--bg)" />
+      <main className="mx-auto max-w-[1440px] px-4 pb-16 pt-6 sm:px-6">
+        {/* Headline + analyzer */}
+        <div className="max-w-3xl">
+          <h1 className="font-display text-3xl font-black leading-tight sm:text-4xl">
+            Dán link — app tự{" "}
+            <span className="text-[var(--accent-strong)]">đọc trang</span> và
+            điền form clone bên dưới
+          </h1>
+          <p className="mt-3 text-[var(--dim)]">
+            Mỗi lần nạp một trang web, app kết nối mạng, xem trang đó rồi tự
+            điền sẵn form: tên sản phẩm, giá, màu, size, lợi ích, reviews,
+            FAQ và cả thứ tự các khối trên trang. Bạn chỉ việc sửa thương
+            hiệu của mình rồi xuất template — clone bao nhiêu trang cũng
+            không phải làm lại từ đầu.
+          </p>
+        </div>
+
+        <div className="mt-5 flex flex-wrap items-center gap-2 text-sm">
+          <ol
+            aria-label="Tiến trình clone: 1 Dán link, 2 Kiểm tra sản phẩm, 3 Thương hiệu và màu sắc"
+            className="flex flex-wrap items-center gap-2"
+          >
+            {["Dán link", "Kiểm tra sản phẩm", "Thương hiệu & màu sắc"].map(
+              (label, i) => {
+                const n = i + 1;
+                const done = n < flowStep;
+                const current = n === flowStep;
+                return (
+                  <li key={label} className="flex items-center gap-2">
+                    {i > 0 && (
+                      <span
+                        aria-hidden
+                        className="h-px w-4 bg-[var(--border)]"
+                      />
+                    )}
+                    <span
+                      aria-current={current ? "step" : undefined}
+                      className={`flex items-center gap-2 rounded-full border px-3 py-1.5 font-semibold ${
+                        current
+                          ? "border-[var(--accent)] bg-[#2a1608] text-[var(--accent-strong)]"
+                          : done
+                            ? "border-[var(--success)] text-[var(--success)]"
+                            : "border-[var(--border)] text-[var(--dim)]"
+                      }`}
+                    >
+                      <span aria-hidden>{done ? "✓" : n}</span>
+                      {label}
+                    </span>
+                  </li>
+                );
+              },
+            )}
+          </ol>
+          <span className="ml-auto flex gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                formSeededRef.current = true;
+                setCurrentAnalysisId(null);
+                setForm(insoleAirSample());
+                setModules(defaultModules());
+              }}
+              className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 font-semibold hover:border-[var(--accent)]"
+            >
+              Nạp mẫu InsoleAir
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                formSeededRef.current = true;
+                setCurrentAnalysisId(null);
+                setForm(blankForm());
+                setModules(defaultModules());
+              }}
+              className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 font-semibold hover:border-[var(--danger)]"
+            >
+              Xoá trắng form
+            </button>
+          </span>
+        </div>
+
+        {/* Analyzer bar */}
+        <section
+          aria-label="Phân tích trang từ link"
+          className="mt-5 rounded-xl border-2 border-[var(--accent)] bg-[var(--surface)] p-4 sm:p-5"
+        >
+          <label
+            htmlFor="analyze-url"
+            className="mb-2 block font-display text-lg font-extrabold"
+          >
+            Link trang mẫu muốn clone
+          </label>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <input
+              id="analyze-url"
+              {...FIELDS.analyzeUrl.url}
+              className={`${inputCls} flex-1 text-base`}
+              value={urlInput}
+              placeholder="https://shop.com/products/ten-san-pham"
+              onChange={(e) => setUrlInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") startAnalyze();
+              }}
+            />
+            <button
+              type="button"
+              onClick={startAnalyze}
+              disabled={analyze.isPending || analyzeRecovering}
+              className="rounded-lg bg-[var(--accent)] px-6 py-2.5 font-display text-base font-extrabold text-white hover:bg-[var(--accent-strong)] disabled:opacity-60"
+            >
+              {analyze.isPending
+                ? "Đang đọc trang…"
+                : analyzeRecovering
+                  ? "Đang chờ kết quả…"
+                  : "Phân tích trang → điền form"}
+            </button>
+          </div>
+          {urlError && (
+            <p className="mt-2 text-sm font-semibold text-[var(--danger)]">
+              {urlError}
+            </p>
+          )}
+          {analyze.isPending && (
+            <p className="mt-2 text-sm text-[var(--dim)]" role="status">
+              Đang kết nối tới trang, đọc nội dung và trích xuất vào form —
+              thường mất 15–40 giây…
+            </p>
+          )}
+          {analyzeRecovering && (
+            <p className="mt-2 text-sm text-[var(--dim)]" role="status">
+              Trang này nặng nên máy chủ vẫn đang trích xuất — kết quả sẽ
+              tự điền vào form ngay khi xử lý xong, bạn không cần bấm lại.
+            </p>
+          )}
+          {analyzeError && (
+            <p className="mt-2 text-sm font-semibold text-[var(--danger)]">
+              {analyzeError}
+            </p>
+          )}
+          {lastAnalysis && !analyze.isPending && !analyzeRecovering && lastAnalysis.partial && (
+            <div
+              className="mt-3 rounded-lg border border-[#f59e0b] bg-[#241a05] p-3 text-sm"
+              role="alert"
+            >
+              <p className="font-bold text-[#fbbf24]">
+                ⚠ Phân tích chưa đầy đủ — hãy bấm Phân tích lại
+              </p>
+              {lastAnalysis.partialNote && (
+                <p className="mt-1 text-[var(--dim)]">
+                  {lastAnalysis.partialNote}
+                </p>
+              )}
+              <p className="mt-1 text-[var(--dim)]">
+                Bản này chỉ nhận diện được {lastAnalysis.detected} khối trên
+                trang và đã tự điền ~{lastAnalysis.filled} trường — đừng
+                dùng nó như một bản clone hoàn chỉnh. Nội dung đã trích
+                được vẫn nằm trong form bên dưới để bạn giữ lại phần đúng.
+              </p>
+              <button
+                type="button"
+                onClick={startAnalyze}
+                disabled={analyze.isPending}
+                className="mt-2 rounded-lg bg-[#f59e0b] px-4 py-2 font-display font-extrabold text-black hover:bg-[#fbbf24] disabled:opacity-60"
+              >
+                Phân tích lại
+              </button>
+            </div>
+          )}
+          {lastAnalysis && !analyze.isPending && !analyzeRecovering && !lastAnalysis.partial && (
+            <div className="mt-3 rounded-lg border border-[var(--success)] bg-[#0e2019] p-3 text-sm">
+              <p className="font-bold text-[var(--success)]">
+                ✓ Đã đọc xong: {lastAnalysis.pageTitle}
+              </p>
+              <p className="mt-1 text-[var(--dim)]">
+                Nguồn dữ liệu:{" "}
+                {lastAnalysis.source === "shopify-json"
+                  ? "Shopify product JSON (giá, màu, size lấy trực tiếp từ store)"
+                  : "Nội dung HTML của trang"}{" "}
+                · Tự điền ~{lastAnalysis.filled} trường vào form · Nhận diện{" "}
+                {lastAnalysis.detected} khối trên trang và đã bật + sắp xếp
+                module theo đúng thứ tự đó · Lấy được{" "}
+                {lastAnalysis.galleryImages} ảnh gallery sản phẩm
+                {lastAnalysis.pageImages > 0 &&
+                  ` và ${lastAnalysis.pageImages} ảnh khác trên trang (banner, ảnh minh hoạ…)`}{" "}
+                cùng {lastAnalysis.videos} video từ trang mẫu — chỉ ảnh
+                gallery mới vào slider sản phẩm ở bước kiểm tra và trong
+                xem trước. Kiểm tra lại các ô bên dưới — nội dung trích từ
+                trang mẫu, hãy thay bằng thông tin thật của sản phẩm bạn.
+              </p>
+              {lastAnalysis.layoutSummary && (
+                <p className="mt-1 text-[var(--dim)]">
+                  <strong className="text-[var(--text)]">
+                    Bố cục nhận diện được:
+                  </strong>{" "}
+                  {lastAnalysis.layoutSummary}. Xem trước và file xuất bám
+                  theo đúng hàng/cột + cỡ chữ này.
+                </p>
+              )}
+              <p className="mt-1 text-[var(--dim)]">
+                Về code của trang mẫu: app{" "}
+                <strong className="text-[var(--text)]">
+                  không sao chép nguyên văn code theme / CSS / JS của trang
+                  mẫu
+                </strong>{" "}
+                (code đó thuộc bản quyền của cửa hàng và tác giả theme gốc).
+                Thay vào đó, app tự sinh code mới tương đương từ cấu trúc đã
+                trích xuất — slider Before/After và carousel ảnh trong xem
+                trước + file xuất là code tự chứa (HTML/CSS/JS viết riêng
+                cho app này), dán vào section custom-liquid của theme
+                Dawn/Horizon là chạy.
+              </p>
+            </div>
+          )}
+
+          {/* Pipeline verdict (Steps 1–5): gate score + remaining
+              divergences, source-trace flags, unmapped blocks,
+              design tokens and the media-mirror tally. Shown for
+              fresh analyses and reopened saved ones alike. */}
+          {lastAnalysis && !analyze.isPending && !analyzeRecovering && (
+            <div className="mt-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-sm">
+              <p className="font-bold">
+                Đối chiếu với trang gốc
+                {lastAnalysis.diff.rounds > 0
+                  ? `: khớp ${lastAnalysis.diff.score}/100 · vòng lặp tự sửa đã chạy ${lastAnalysis.diff.rounds} vòng`
+                  : " — chưa có dữ liệu đối chiếu cho bản này"}
+                {lastAnalysis.mirroredCount > 0 &&
+                  ` · ${lastAnalysis.mirroredCount} file media đã tải về storage của app`}
+                {lastAnalysis.mirrorFailedCount > 0 &&
+                  ` · ${lastAnalysis.mirrorFailedCount} file tải về lỗi (giữ link gốc)`}
+              </p>
+              {lastAnalysis.steps.length > 0 && (
+                <div className="mt-2 border-t border-[var(--border)] pt-2">
+                  <p className="font-semibold">
+                    Trạng thái từng bước phân tích
+                  </p>
+                  <ul className="mt-1 space-y-1">
+                    {lastAnalysis.steps.map((s) => (
+                      <li key={s.step} className="flex gap-2">
+                        <span
+                          aria-hidden
+                          className={
+                            s.ok
+                              ? "font-bold text-[var(--success)]"
+                              : "font-bold text-[var(--danger)]"
+                          }
+                        >
+                          {s.ok ? "✓" : "✗"}
+                        </span>
+                        <span>
+                          <span className="font-medium">
+                            {stepStatusLabel(s.step)}
+                          </span>
+                          {s.ok ? (
+                            <span className="text-[var(--dim)]"> — OK</span>
+                          ) : (
+                            <span className="text-[var(--danger)]">
+                              {" "}
+                              — Lỗi: {s.message}
+                            </span>
+                          )}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                  {lastAnalysis.steps.some((s) => !s.ok) && (
+                    <p className="mt-1 text-[var(--dim)]">
+                      Bước bị lỗi đã được hạ cấp mềm: bản clone vẫn mở
+                      được và phần còn thiếu/lỗi được ghi rõ ở trên để
+                      bạn chụp gửi lại khi cần sửa.
+                    </p>
+                  )}
+                </div>
+              )}
+              {lastAnalysis.diff.items.length === 0 &&
+                lastAnalysis.flags.length === 0 && (
+                  <p className="mt-1 text-[var(--dim)]">
+                    Không còn lệch nào sau cổng kiểm tra — bản clone
+                    khớp kiểm kê trang nguồn.
+                  </p>
+                )}
+              {lastAnalysis.diff.items.map((it, i) => (
+                <p key={i} className="mt-1">
+                  <span
+                    className={`mr-1 rounded px-1 py-px text-[11px] font-bold ${
+                      it.level === "critical"
+                        ? "bg-[#fdeceb] text-[#b42318]"
+                        : "bg-[#fef6e0] text-[#8a6d00]"
+                    }`}
+                  >
+                    {it.level === "critical" ? "CRITICAL" : "WARNING"}
+                  </span>
+                  <span className="text-[var(--dim)]">{it.message}</span>
+                </p>
+              ))}
+              {lastAnalysis.flags.map((f, i) => (
+                <p key={`flag-${i}`} className="mt-1">
+                  <span className="mr-1 rounded bg-[#eef4ff] px-1 py-px text-[11px] font-bold text-[#175cd3]">
+                    {f.kind === "email" ? "EMAIL NGUỒN" : "THƯƠNG HIỆU NGUỒN"}
+                  </span>
+                  <span className="text-[var(--dim)]">
+                    “{f.term}” còn nằm trong {f.field} — hãy sửa thành
+                    thông tin của bạn.
+                  </span>
+                </p>
+              ))}
+              {lastAnalysis.unmapped.map((n, i) => (
+                <p key={`note-${i}`} className="mt-1 text-[var(--dim)]">
+                  {n}
+                </p>
+              ))}
+              {(lastAnalysis.tokens.fontFamily ||
+                lastAnalysis.tokens.accentColor ||
+                lastAnalysis.tokens.buttonColor) && (
+                <p className="mt-1 text-[var(--dim)]">
+                  Design tokens từ trang mẫu:{" "}
+                  {[
+                    lastAnalysis.tokens.fontFamily &&
+                      `font ${lastAnalysis.tokens.fontFamily}`,
+                    lastAnalysis.tokens.accentColor &&
+                      `màu nhấn ${lastAnalysis.tokens.accentColor}`,
+                    lastAnalysis.tokens.buttonColor &&
+                      `màu nút ${lastAnalysis.tokens.buttonColor}`,
+                    lastAnalysis.tokens.background &&
+                      `nền ${lastAnalysis.tokens.background}`,
+                    lastAnalysis.tokens.buttonRadius > 0 &&
+                      `bo góc nút ${lastAnalysis.tokens.buttonRadius}px`,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                  . Màu nhấn đã áp sẵn vào palette của bản clone.
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* Project Dashboard: every saved clone project, with
+              search, reopen, duplicate and delete. */}
+          <div className="mt-4">
+            <h3 className="text-sm font-extrabold uppercase tracking-wide text-[var(--dim)]">
+              Dashboard — các dự án clone đã lưu
+            </h3>
+            <input
+              type="search"
+              value={dashQuery}
+              onChange={(e) => setDashQuery(e.target.value)}
+              aria-label="Tìm kiếm dự án clone theo tên hoặc link"
+              placeholder="Tìm dự án theo tên trang hoặc link…"
+              className="mt-2 w-full rounded-lg border border-[var(--border)] bg-[var(--surface-alt)] px-3 py-2 text-sm text-[var(--text)] placeholder:text-[#5b6672] focus:border-[var(--accent)] focus:outline-none"
+            />
+            {historyError && (
+              <p className="mt-1 text-sm font-semibold text-[var(--danger)]">
+                {historyError}
+              </p>
+            )}
+            {history.isPending ? (
+              <p className="mt-2 text-sm text-[var(--dim)]">Đang tải…</p>
+            ) : history.data && history.data.analyses.length > 0 ? (
+              <ul className="mt-2 divide-y divide-[var(--border)]">
+                {history.data.analyses
+                  .filter((a) => {
+                    const q = dashQuery.trim().toLowerCase();
+                    if (!q) return true;
+                    return (
+                      a.pageTitle.toLowerCase().includes(q) ||
+                      a.url.toLowerCase().includes(q)
+                    );
+                  })
+                  .map((a) => (
+                  <li
+                    key={a.id}
+                    className="flex flex-wrap items-center gap-2 py-2"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-semibold">
+                        {a.pageTitle}
+                        {a.partial && (
+                          <span className="ml-2 rounded-full border border-[#f59e0b] px-2 py-0.5 align-middle text-[11px] font-bold text-[#fbbf24]">
+                            Chưa đầy đủ
+                          </span>
+                        )}
+                      </p>
+                      <p className="truncate text-xs text-[var(--dim)]">
+                        {a.url} ·{" "}
+                        {new Date(a.createdAt).toLocaleString("vi-VN")} ·{" "}
+                        {a.source === "shopify-json"
+                          ? "Shopify JSON"
+                          : "HTML"}
+                        {a.partial
+                          ? " · phân tích chưa đầy đủ, nên phân tích lại"
+                          : ""}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => reopen.mutate(a.id)}
+                      disabled={reopen.isPending}
+                      className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm font-semibold hover:border-[var(--accent)]"
+                    >
+                      Mở lại vào form
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => duplicate.mutate(a.id)}
+                      disabled={duplicate.isPending}
+                      aria-label={`Nhân bản dự án ${a.pageTitle}`}
+                      className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm font-semibold hover:border-[var(--accent)]"
+                    >
+                      Nhân bản
+                    </button>
+                    <RemoveBtn
+                      label={`Xoá bản phân tích ${a.pageTitle}`}
+                      onClick={() => remove.mutate(a.id)}
+                    />
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-2 text-sm text-[var(--dim)]">
+                Chưa có trang nào được phân tích. Dán link đầu tiên ở trên —
+                mỗi trang phân tích xong sẽ lưu ở đây để mở lại khi cần
+                clone tiếp.
+              </p>
+            )}
+          </div>
+        </section>
+
+        {/* Sticky section index: jump to any part of the long form;
+            the dot shows whether that part already has content. */}
+        <nav
+          aria-label="Mục lục các phần của form"
+          className="sticky top-2 z-30 mt-6 flex flex-wrap gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface)]/95 p-2 shadow-lg backdrop-blur"
+        >
+          {(
+            [
+              ["01", "Sản phẩm", !!(form.brand.trim() || form.productName.trim())],
+            ] as [string, string, boolean | null][]
+          ).map(([num, name, filled]) => (
+            <button
+              key={num}
+              type="button"
+              onClick={() =>
+                document
+                  .getElementById(`sec-${num}`)
+                  ?.scrollIntoView({ behavior: "smooth", block: "start" })
+              }
+              className="flex min-h-10 items-center gap-1.5 rounded-lg border border-[var(--border)] px-2.5 py-1.5 text-[13px] font-semibold transition hover:border-[var(--accent)]"
+            >
+              <span
+                aria-hidden
+                className={
+                  filled === null
+                    ? "text-[var(--dim)]"
+                    : filled
+                      ? "h-2 w-2 rounded-full bg-emerald-400"
+                      : "h-2 w-2 rounded-full border border-[#5b6672]"
+                }
+              />
+              <span className="text-[var(--accent-strong)]">{num}</span>
+              {name}
+              <span className="sr-only">
+                {filled === null
+                  ? ""
+                  : filled
+                    ? "(đã có nội dung)"
+                    : "(chưa có nội dung)"}
+              </span>
+            </button>
+          ))}
+          {/* Visual-editor shortcut: the primary way modules get
+              edited now (the old per-module form sections were torn
+              down at the user's direction). Always visible, in flow
+              inside the sticky nav so it can never overlay content. */}
+          {!showEditor && (
+            <button
+              type="button"
+              onClick={() => setShowEditor(true)}
+              aria-label="Mở trình sửa trực quan"
+              className="flex min-h-10 items-center gap-1.5 rounded-lg bg-[#2563eb] px-3 py-1.5 text-[13px] font-bold text-white transition hover:bg-[#1d4ed8]"
+            >
+              ✎ Sửa trực quan
+            </button>
+          )}
+          {/* Full-page preview shortcut on narrow screens. It lives
+              INSIDE the sticky nav (normal flow) instead of as a fixed
+              floating button: a fixed bottom-right pill overlays page
+              content at some scroll positions — it covered this nav's
+              own "02" chip in the mobile capture. In flow it can never
+              sit on top of anything. */}
+          {!showFullPreview && (
+            <button
+              type="button"
+              onClick={() => setShowFullPreview(true)}
+              aria-label="Mở xem full trang"
+              className="ml-auto flex min-h-10 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-[13px] font-bold text-white transition hover:bg-[var(--accent-strong)] lg:hidden"
+            >
+              👁 Full trang
+            </button>
+          )}
+        </nav>
+
+        <div className="mt-6 grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,470px)]">
+          {/* LEFT: form + modules */}
+          <div className="min-w-0 space-y-6">
+            {/* Section 01 keeps ONLY the two blocks the user boxed in
+                their screenshot: the AliExpress/DSers supplier link and
+                the Logo control (tile + upload). Everything else that
+                used to live here (source link, brand, product name,
+                tagline, prices, currency, accent, intro media) was
+                removed as FORM UI ONLY — the data stays in state and
+                remains editable in wizard steps 2–3 and the visual
+                editor, and previews/exports render it as before. */}
+            <SectionCard num="01" title="Trang mẫu & sản phẩm">
+              <div className="space-y-4">
+                <div>
+                  <TextField
+                    label="Link AliExpress của sản phẩm (nguồn hàng DSers)"
+                    value={form.supplierUrl}
+                    onChange={(v) => patch({ supplierUrl: v })}
+                    placeholder="https://www.aliexpress.com/item/…"
+                  />
+                  <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
+                    Sản phẩm này sẽ được import vào Shopify qua DSers từ
+                    link AliExpress này trước, rồi mới gán template clone
+                    lên đúng sản phẩm đó. Link được lưu cùng form và ghi
+                    vào file xuất để mỗi bản clone truy được về đúng
+                    nguồn hàng của nó.
+                  </p>
+                  {supplierWarning && (
+                    <p className="mt-1 text-sm font-semibold text-[#fbbf24]">
+                      ⚠ {supplierWarning}
+                    </p>
+                  )}
+                </div>
+                <div>
+                  <span className={labelCls}>
+                    Logo cửa hàng (đặt ở bước 3 của wizard, sửa lại tại
+                    đây bất cứ lúc nào)
+                  </span>
+                  <ImagePicker
+                    minimal
+                    framePrefix="LOGO"
+                    label="Logo cửa hàng"
+                    value={form.logoUrl}
+                    images={form.images}
+                    onChange={(v) => patch({ logoUrl: v })}
+                    emptyStatus="Chưa có logo"
+                  />
+                  <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
+                    Có logo thì đầu trang hiện logo; để trống thì đầu
+                    trang hiện tên thương hiệu dạng chữ.
+                  </p>
+                </div>
+              </div>
+            </SectionCard>
+
+            {/* Section 02 "Màu sắc & size" was removed as FORM UI
+                ONLY (user request, 2026-11-27) — same precedent as
+                section 01 above. The color/size DATA stays in the
+                draft untouched: it still comes from page analysis,
+                stays editable in the wizard (steps 2–3) and in the
+                visual editor's Product Details variant pickers,
+                and previews/exports keep using it unchanged. */}
+
+          </div>
+
+          {/* RIGHT: export, preview, checks, guides — sticky on wide
+              screens so the preview stays reachable while the form
+              scrolls. */}
+          <div className="min-w-0 space-y-6 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto lg:pr-1">
+
+            <section
+              aria-label="Xem trước trực tiếp"
+              className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5"
+            >
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <h2 className="font-display text-lg font-extrabold">
+                  Xem trước trực tiếp
+                </h2>
+                <span className="flex items-center gap-2">
+                  <span className="hidden text-xs text-[var(--dim)] sm:inline">
+                    Cập nhật theo form
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowEditor(true)}
+                    className="rounded-lg bg-[#2563eb] px-3 py-1.5 text-sm font-bold text-white hover:bg-[#1d4ed8]"
+                  >
+                    ✎ Sửa trực quan
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowFullPreview(true)}
+                    className="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-sm font-bold text-white hover:bg-[var(--accent-strong)]"
+                  >
+                    ⛶ Xem full trang
+                  </button>
+                </span>
+              </div>
+              <p className="mb-3 text-xs leading-relaxed text-[var(--dim)]">
+                Xem trước bấm thử được như trang thật: chọn màu (ảnh chính
+                đổi theo màu, màu có ảnh riêng thì hiện ảnh ngay trong ô
+                tròn), chọn size, chuyển ảnh carousel, kéo slider
+                Before/After và lướt carousel “Dùng cho ai”. Thẻ combo
+                clone theo widget gốc: bấm đổi gói đổi trạng thái chọn
+                thật — nhưng không đổi giá sản phẩm; logic giá &amp;
+                checkout của bundle được nối sau trên Shopify.
+              </p>
+              <div ref={previewRef}>
+                <Preview form={form} modules={modules} opts={opts} />
+              </div>
+            </section>
+
+
+
+          </div>
+        </div>
+      </main>
+
+      {/* The 3-step clone wizard: step 2 confirms exactly what the
+          analysis pulled; step 3 sets brand, logo and palette. All
+          steps edit the same form state; finishing just closes the
+          wizard and lands in section 01 of the filled form. */}
+      {wizardStep === 2 && (
+        <ConfirmStep
+          form={form}
+          partial={lastAnalysis?.partial ?? false}
+          partialNote={lastAnalysis?.partialNote ?? ""}
+          onPatch={patch}
+          onBack={backToLinkInput}
+          onContinue={() => setWizardStep(3)}
+          onClose={finishWizard}
+          onAnalyzeAnother={backToLinkInput}
+          onUseSample={() => {
+            formSeededRef.current = true;
+            setCurrentAnalysisId(null);
+                setForm(insoleAirSample());
+            setModules(defaultModules());
+            finishWizard();
+          }}
+          onBlank={() => {
+            formSeededRef.current = true;
+            setCurrentAnalysisId(null);
+                setForm(blankForm());
+            setModules(defaultModules());
+            finishWizard();
+          }}
+        />
+      )}
+      {wizardStep === 3 && (
+        <BrandStep
+          form={form}
+          sourceSwatches={sourceSwatches}
+          onPatch={patch}
+          onBack={() => setWizardStep(2)}
+          onFinish={finishWizard}
+        />
+      )}
+
+      {/* Visual editor: full-page preview as a clickable canvas with
+          a settings panel per module/block, over the same draft. */}
+      {showEditor && (
+        <EditorView
+          form={form}
+          modules={modules}
+          opts={opts}
+          analysisId={currentAnalysisId}
+          onPatch={patch}
+          onModulesChange={setModules}
+          onRestore={(f, m) => {
+            setForm(f);
+            setModules(m);
+          }}
+          onClose={() => setShowEditor(false)}
+        />
+      )}
+
+      {/* Full-page preview: the whole cloned page at realistic width,
+          top to bottom, in a scrollable overlay. Same interactive
+          Preview (colours/sizes/bundles/carousel/slider all live). */}
+      {showFullPreview && (
+        <div
+          className="fixed inset-0 z-50 flex flex-col bg-black/75"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Xem trước toàn trang"
+        >
+          <div className="flex items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--surface)] px-4 py-3">
+            <p className="font-display text-base font-extrabold sm:text-lg">
+              Xem trước toàn trang — {form.productName || "bản clone"}
+            </p>
+            <button
+              type="button"
+              onClick={() => setShowFullPreview(false)}
+              aria-label="Đóng xem full trang"
+              className="shrink-0 rounded-lg bg-[var(--accent)] px-4 py-2 font-display font-extrabold text-white hover:bg-[var(--accent-strong)]"
+            >
+              ✕ Đóng
+            </button>
+          </div>
+          <div
+            className="flex-1 overflow-y-auto p-3 sm:p-6"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setShowFullPreview(false);
+            }}
+          >
+            <div className="mx-auto max-w-[1080px] shadow-2xl">
+              <Preview form={form} modules={modules} opts={opts} full />
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
