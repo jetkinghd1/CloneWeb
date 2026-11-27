@@ -27,8 +27,9 @@ import {
   gunzipSync,
   inflateSync,
 } from "node:zlib";
-import { appendFile, mkdir } from "node:fs/promises";
-import { dirname } from "node:path";
+import { appendFile, mkdir, open } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { dirname, join } from "node:path";
 
 export const privileged = definePrivilegedContracts({
   fetchHttp: {
@@ -65,7 +66,54 @@ export const privileged = definePrivilegedContracts({
     capabilities: ["filesystem.write"],
     timeoutMs: 10000,
   },
+  // Read one chunk of a stored media blob (Local Preview export
+  // channel, 2026-11-28). The browser's own fetch() of the blob
+  // route fails en masse inside the production app shell (37/42
+  // files skipped while the same files render fine as <img>),
+  // so the export fetches stored media through the server: the
+  // action decodes the "./blobs/<token>" URL to its key, and this
+  // handler reads the object file from the blob store on disk.
+  // The store's object_id is sha256(key) hex (verified against
+  // blobs/index.sqlite), so no index lookup is needed and the
+  // derived path is traversal-proof by construction (hex only).
+  readBlobChunk: {
+    request: z.object({
+      token: z.string().min(1).max(4096),
+      offset: z.number().int().min(0),
+      length: z.number().int().min(1).max(8 * 1024 * 1024),
+    }),
+    response: z.object({
+      found: z.boolean(),
+      totalSize: z.number(),
+      chunkBytes: z.number(),
+      contentType: z.string(),
+      chunkBase64: z.string(),
+    }),
+    capabilities: ["filesystem.read"],
+    timeoutMs: 30000,
+  },
 });
+
+const BLOB_CONTENT_TYPES: Record<string, string> = {
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".png": "image/png",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".svg": "image/svg+xml",
+  ".avif": "image/avif",
+  ".mp4": "video/mp4",
+  ".webm": "video/webm",
+  ".mov": "video/quicktime",
+};
+
+function blobContentTypeForKey(key: string): string {
+  const lower = key.toLowerCase();
+  for (const [ext, mime] of Object.entries(BLOB_CONTENT_TYPES)) {
+    if (lower.endsWith(ext)) return mime;
+  }
+  return "application/octet-stream";
+}
 
 // Bodies larger than this are refused outright: the analyzer's own
 // caps are 8MB per image / 20MB per video, and a product page is a
@@ -180,6 +228,59 @@ export const privilegedHandlers = definePrivilegedHandlers(privileged, {
       return { ok: true };
     } catch {
       return { ok: false };
+    }
+  },
+  async readBlobChunk(args) {
+    const empty = {
+      found: false,
+      totalSize: 0,
+      chunkBytes: 0,
+      contentType: "",
+      chunkBase64: "",
+    };
+    let key: string;
+    try {
+      key = Buffer.from(args.token, "base64url").toString("utf8");
+    } catch {
+      return empty;
+    }
+    if (!key || key.includes("\0")) return empty;
+    const objectId = createHash("sha256").update(key).digest("hex");
+    const file = join("blobs", "objects", objectId.slice(0, 2), objectId);
+    let fh;
+    try {
+      fh = await open(file, "r");
+    } catch {
+      return empty;
+    }
+    try {
+      const stat = await fh.stat();
+      const want = Math.max(
+        0,
+        Math.min(args.length, stat.size - args.offset),
+      );
+      if (want === 0) {
+        return {
+          found: true,
+          totalSize: stat.size,
+          chunkBytes: 0,
+          contentType: blobContentTypeForKey(key),
+          chunkBase64: "",
+        };
+      }
+      const buf = Buffer.alloc(want);
+      const { bytesRead } = await fh.read(buf, 0, want, args.offset);
+      return {
+        found: true,
+        totalSize: stat.size,
+        chunkBytes: bytesRead,
+        contentType: blobContentTypeForKey(key),
+        chunkBase64: buf.subarray(0, bytesRead).toString("base64"),
+      };
+    } catch {
+      return empty;
+    } finally {
+      await fh.close().catch(() => {});
     }
   },
   async fetchHttp(args) {

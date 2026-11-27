@@ -36,4 +36,30 @@ export const privileged = definePrivilegedContracts({
     capabilities: ["filesystem.write"],
     timeoutMs: 10000,
   },
+  // Read one chunk of a stored media blob (Local Preview export
+  // channel, 2026-11-28). The browser's own fetch() of the blob
+  // route fails en masse inside the production app shell (37/42
+  // files skipped while the same files render fine as <img>),
+  // so the export fetches stored media through the server: the
+  // action decodes the "./blobs/<token>" URL to its key, and this
+  // handler reads the object file from the blob store on disk.
+  // The store's object_id is sha256(key) hex (verified against
+  // blobs/index.sqlite), so no index lookup is needed and the
+  // derived path is traversal-proof by construction (hex only).
+  readBlobChunk: {
+    request: z.object({
+      token: z.string().min(1).max(4096),
+      offset: z.number().int().min(0),
+      length: z.number().int().min(1).max(8 * 1024 * 1024),
+    }),
+    response: z.object({
+      found: z.boolean(),
+      totalSize: z.number(),
+      chunkBytes: z.number(),
+      contentType: z.string(),
+      chunkBase64: z.string(),
+    }),
+    capabilities: ["filesystem.read"],
+    timeoutMs: 30000,
+  },
 });

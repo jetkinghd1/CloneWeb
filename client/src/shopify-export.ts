@@ -14,6 +14,7 @@
 // back onto the editor state (applyShopifyTemplateToState).
 
 import { bytesToBase64 } from "@hatch/space-sdk/client";
+import { api } from "./api";
 import {
   blockHidden,
   countdownModelFromForm,
@@ -1676,6 +1677,108 @@ const defaultLocalPreviewFetcher = async (url: string) => {
   return new Uint8Array(await res.arrayBuffer());
 };
 
+// ---------------------------------------------------------------------
+// Server media channel (2026-11-28): the browser's own fetch() of
+// the blob route is NOT a reliable way to read the app's stored
+// media inside the production app shell — on the user's machine
+// 37 of 42 Local Preview files failed that fetch (small avatar
+// .jpgs included) while the very same files rendered fine in the
+// editor canvas through <img>/<video>. The display channel and
+// the fetch channel are evidently not the same route in the
+// shell. So the default media fetcher asks the SERVER for the
+// bytes instead (action getLocalPreviewMediaChunk: stored blobs
+// are read from the blob store on the host; external media goes
+// through the analyzer's privileged HTTP transport), assembling
+// ≤4MB chunks by offset. Only a transport-level failure of the
+// action call itself (channel unavailable — e.g. an old server
+// build) falls back to the direct fetch; a server verdict
+// (ok=false, e.g. HTTP 404) is a real answer and is thrown so
+// skip-and-report records it faithfully.
+// ---------------------------------------------------------------------
+
+export interface LocalPreviewMediaChunk {
+  ok: boolean;
+  status: number | null;
+  contentType: string;
+  totalSize: number;
+  chunkBase64: string;
+  done: boolean;
+  reason: string;
+}
+
+export type LocalPreviewMediaChunkCaller = (
+  url: string,
+  offset: number,
+) => Promise<LocalPreviewMediaChunk>;
+
+function base64ToBytesLocal(b64: string): Uint8Array {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+
+function isMediaChunk(x: unknown): x is LocalPreviewMediaChunk {
+  if (typeof x !== "object" || x === null) return false;
+  const c = x as Record<string, unknown>;
+  return (
+    typeof c.ok === "boolean" &&
+    typeof c.chunkBase64 === "string" &&
+    typeof c.done === "boolean" &&
+    typeof c.totalSize === "number"
+  );
+}
+
+export function createServerMediaFetcher(
+  callChunk: LocalPreviewMediaChunkCaller,
+  fallback: (url: string) => Promise<Uint8Array> = defaultLocalPreviewFetcher,
+): (url: string) => Promise<Uint8Array> {
+  return async (url: string) => {
+    const parts: Uint8Array[] = [];
+    let offset = 0;
+    for (let guard = 0; guard < 128; guard++) {
+      let chunk: LocalPreviewMediaChunk;
+      try {
+        chunk = await callChunk(url, offset);
+      } catch {
+        // The action channel itself is unreachable — the direct
+        // fetch is the only remaining route; try it rather than
+        // skipping a file the old path might still read.
+        return fallback(url);
+      }
+      if (!isMediaChunk(chunk)) return fallback(url);
+      if (!chunk.ok) {
+        throw new Error(
+          chunk.status
+            ? `HTTP ${chunk.status}`
+            : chunk.reason || "Không tải được media qua kênh server.",
+        );
+      }
+      const bytes = base64ToBytesLocal(chunk.chunkBase64);
+      if (bytes.length > 0) parts.push(bytes);
+      offset += bytes.length;
+      if (chunk.done) break;
+      if (bytes.length === 0) {
+        throw new Error("Kênh server trả chunk rỗng giữa chừng.");
+      }
+    }
+    const total = parts.reduce((sum, p) => sum + p.length, 0);
+    const out = new Uint8Array(total);
+    let at = 0;
+    for (const p of parts) {
+      out.set(p, at);
+      at += p.length;
+    }
+    return out;
+  };
+}
+
+/** The production default: server channel first, direct fetch as
+ * the channel-down fallback. */
+export const defaultMediaFetcher = createServerMediaFetcher(
+  (url, offset) => api.getLocalPreviewMediaChunk({ url, offset }),
+);
+
 /** One file of the Local Preview bundle, exactly as it lands on disk. */
 export interface LocalPreviewFile {
   path: string;
@@ -1705,7 +1808,7 @@ export async function buildLocalPreviewFiles(
   modules: ModuleState[],
   opts: ExportOptions,
   meta: LocalPreviewMeta,
-  fetcher: (url: string) => Promise<Uint8Array> = defaultLocalPreviewFetcher,
+  fetcher: (url: string) => Promise<Uint8Array> = defaultMediaFetcher,
   fetchPolicy: { timeoutMs?: number; attempts?: number } = {},
 ): Promise<LocalPreviewBuildResult> {
   // The ONLY hard failure left in this builder: index.html itself
@@ -1833,7 +1936,7 @@ export async function downloadLocalPreviewZip(
   modules: ModuleState[],
   opts: ExportOptions,
   meta: LocalPreviewMeta,
-  fetcher: (url: string) => Promise<Uint8Array> = defaultLocalPreviewFetcher,
+  fetcher: (url: string) => Promise<Uint8Array> = defaultMediaFetcher,
   onDownload: (fileName: string, bytes: Uint8Array) => void = (
     fileName,
     bytes,
@@ -1975,7 +2078,7 @@ export async function buildSingleFilePreviewHtml(
   modules: ModuleState[],
   opts: ExportOptions,
   meta: LocalPreviewMeta,
-  fetcher: (url: string) => Promise<Uint8Array> = defaultLocalPreviewFetcher,
+  fetcher: (url: string) => Promise<Uint8Array> = defaultMediaFetcher,
   options: {
     budgetBytes?: number;
     fetchPolicy?: { timeoutMs?: number; attempts?: number };
@@ -2094,7 +2197,7 @@ export async function downloadSingleFilePreviewHtml(
   modules: ModuleState[],
   opts: ExportOptions,
   meta: LocalPreviewMeta,
-  fetcher: (url: string) => Promise<Uint8Array> = defaultLocalPreviewFetcher,
+  fetcher: (url: string) => Promise<Uint8Array> = defaultMediaFetcher,
   onDownload: (fileName: string, bytes: Uint8Array) => void = (
     fileName,
     bytes,

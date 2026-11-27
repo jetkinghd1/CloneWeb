@@ -17,9 +17,11 @@ import {
 import {
   buildLocalPreviewFiles,
   checkLocalPreviewBridge,
+  createServerMediaFetcher,
   downloadLocalPreviewZip,
   LOCAL_PREVIEW_CAP_BYTES,
   pushLocalPreviewToBridge,
+  type LocalPreviewMediaChunk,
 } from "../client/src/shopify-export";
 
 const draftJson = await Bun.file(
@@ -341,5 +343,104 @@ describe("Local Preview — skip-and-report (2026-11-28)", () => {
     expect(built.skipped[0]!.status).toBeNull();
     // Every candidate got exactly 2 attempts (1 + 1 retry).
     expect(calls).toBe(built.skipped.length * 2);
+  });
+});
+
+describe("Local Preview — server media channel (2026-11-28)", () => {
+  // The production defect: the browser's own fetch() of the blob
+  // route failed for 37/42 files in the app shell while the same
+  // media rendered fine in the canvas. The default fetcher now
+  // assembles files from server chunks (getLocalPreviewMediaChunk).
+  const CHUNK = 4;
+  function chunkCaller(store: Map<string, Uint8Array>, dead?: string) {
+    return async (
+      url: string,
+      offset: number,
+    ): Promise<LocalPreviewMediaChunk> => {
+      if (dead && url.includes(dead)) {
+        return {
+          ok: false,
+          status: 404,
+          contentType: "",
+          totalSize: 0,
+          chunkBase64: "",
+          done: true,
+          reason: "HTTP 404",
+        };
+      }
+      const body = store.get(url) ?? new Uint8Array(10).fill(5);
+      const slice = body.subarray(offset, offset + CHUNK);
+      return {
+        ok: true,
+        status: 200,
+        contentType: "application/octet-stream",
+        totalSize: body.length,
+        chunkBase64: Buffer.from(slice).toString("base64"),
+        done: offset + slice.length >= body.length,
+        reason: "",
+      };
+    };
+  }
+
+  test("assembles a file from multiple offset chunks, byte-exact", async () => {
+    const body = new Uint8Array(11).map((_, i) => i * 7);
+    const fetcher = createServerMediaFetcher(
+      chunkCaller(new Map([["./blobs/TOKEN", body]])),
+      async () => {
+        throw new Error("fallback must not run");
+      },
+    );
+    const out = await fetcher("./blobs/TOKEN");
+    expect([...out]).toEqual([...body]);
+  });
+
+  test("a server verdict (ok=false) throws with its HTTP status — no fallback", async () => {
+    let fallbackCalls = 0;
+    const fetcher = createServerMediaFetcher(
+      chunkCaller(new Map(), "dead-file"),
+      async () => {
+        fallbackCalls++;
+        return new Uint8Array(1);
+      },
+    );
+    await expect(fetcher("https://cdn.example/dead-file.webp")).rejects.toThrow(
+      "HTTP 404",
+    );
+    expect(fallbackCalls).toBe(0);
+  });
+
+  test("a dead action channel falls back to the direct fetch", async () => {
+    const fetcher = createServerMediaFetcher(
+      async () => {
+        throw new Error("action unavailable");
+      },
+      async () => new Uint8Array(3).fill(9),
+    );
+    expect([...(await fetcher("./blobs/TOKEN"))]).toEqual([9, 9, 9]);
+    // A malformed chunk response is also a channel failure.
+    const fetcher2 = createServerMediaFetcher(
+      async () => ({ nope: true }) as unknown as LocalPreviewMediaChunk,
+      async () => new Uint8Array(2).fill(4),
+    );
+    expect([...(await fetcher2("./blobs/TOKEN"))]).toEqual([4, 4]);
+  });
+
+  test("the builder bundles the full media set through the channel; only the genuinely dead file skips", async () => {
+    const fetcher = createServerMediaFetcher(
+      chunkCaller(new Map(), "Social_pickleball"),
+    );
+    const built = await buildLocalPreviewFiles(
+      form,
+      modules,
+      opts,
+      { sourceUrl: "https://stepprs.com/products/massage" },
+      fetcher,
+    );
+    if (!built.ok) throw new Error(built.errors.join("; "));
+    expect(built.fileCount).toBeGreaterThan(10);
+    for (const s of built.skipped) {
+      expect(s.originalUrl).toContain("Social_pickleball");
+      expect(s.status).toBe(404);
+    }
   });
 });

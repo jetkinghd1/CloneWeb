@@ -1086,6 +1086,15 @@ function base64ToBytes(b64: string): Uint8Array {
   return bytes;
 }
 
+function bytesToBase64(bytes: Uint8Array): string {
+  let bin = "";
+  const CHUNK = 0x8000;
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
+  }
+  return btoa(bin);
+}
+
 async function transportFetch(
   ctx: Ctx,
   url: string,
@@ -9735,6 +9744,104 @@ export const Actions = {
         gateReport: draft.analysisDiff ?? null,
         exportedAt: new Date().toISOString(),
       };
+    },
+  }),
+
+  getLocalPreviewMediaChunk: defineAction({
+    description:
+      "Returns one chunk (≤4MB) of a media file for the Local Preview exporters, through the server instead of the browser's own fetch of the blob route — inside the production app shell that fetch fails for most stored files (37/42 skipped on 2026-11-28) while the same files render fine as <img>/<video>. Stored './blobs/<token>' media is read from the app's blob store on the host (privileged readBlobChunk); external http(s) media goes through the analyzer's own privileged HTTP transport. The client assembles chunks by offset until done=true.",
+    request: z.object({
+      url: z.string().min(1).max(8192),
+      offset: z.number().int().min(0).default(0),
+    }),
+    response: z.object({
+      ok: z.boolean(),
+      status: z.number().nullable(),
+      contentType: z.string(),
+      totalSize: z.number(),
+      chunkBase64: z.string(),
+      done: z.boolean(),
+      reason: z.string(),
+    }),
+    privileged: [privileged.fetchHttp, privileged.readBlobChunk],
+    async handler(ctx, args) {
+      const CHUNK = 4 * 1024 * 1024;
+      const fail = (
+        status: number | null,
+        reason: string,
+      ): {
+        ok: boolean;
+        status: number | null;
+        contentType: string;
+        totalSize: number;
+        chunkBase64: string;
+        done: boolean;
+        reason: string;
+      } => ({
+        ok: false,
+        status,
+        contentType: "",
+        totalSize: 0,
+        chunkBase64: "",
+        done: true,
+        reason,
+      });
+      const stored = /^\.?\/?blobs\/(\S+)$/.exec(args.url.trim());
+      if (stored) {
+        let r;
+        try {
+          r = await ctx.executePrivileged(privileged.readBlobChunk, {
+            token: stored[1] ?? "",
+            offset: args.offset,
+            length: CHUNK,
+          });
+        } catch (err) {
+          return fail(
+            null,
+            `Kênh đọc media của server không chạy được: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+        if (!r.found) {
+          return fail(404, "Không tìm thấy file này trong kho media của app.");
+        }
+        return {
+          ok: true,
+          status: 200,
+          contentType: r.contentType,
+          totalSize: r.totalSize,
+          chunkBase64: r.chunkBase64,
+          done: args.offset + r.chunkBytes >= r.totalSize,
+          reason: "",
+        };
+      }
+      if (/^https?:\/\//i.test(args.url)) {
+        let r;
+        try {
+          r = await transportFetch(ctx, args.url, { timeoutMs: 30000 });
+        } catch (err) {
+          return fail(
+            null,
+            err instanceof Error ? err.message : String(err),
+          );
+        }
+        if (r.status < 200 || r.status >= 300) {
+          return fail(r.status, `HTTP ${r.status}`);
+        }
+        const slice = r.body.subarray(
+          args.offset,
+          args.offset + CHUNK,
+        );
+        return {
+          ok: true,
+          status: r.status,
+          contentType: r.contentType,
+          totalSize: r.body.length,
+          chunkBase64: bytesToBase64(slice),
+          done: args.offset + slice.length >= r.body.length,
+          reason: "",
+        };
+      }
+      return fail(null, "URL media không được hỗ trợ.");
     },
   }),
 
