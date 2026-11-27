@@ -4555,6 +4555,12 @@ function basicDraft(facts: ShopifyFacts): FormDraft {
 // instead of silently saving whichever draft happened to come back.
 const MAX_ANALYZE_ATTEMPTS = 3;
 
+// Time budget for the self-repair rounds (Step 5): rounds beyond the
+// first only start while the run is still inside this budget, so a
+// slow page cannot burn the whole UI wait window (~4 minutes) in
+// repair rounds and die before the mirror + save ever happen.
+const ANALYZE_REPAIR_BUDGET_MS = 150_000;
+
 function isDegradedDraft(draft: FormDraft, hadHtml: boolean): boolean {
   if (draft.detectedSections.length <= 1) return true;
   if (hadHtml && draft.reviews.length === 0 && draft.faqs.length === 0)
@@ -7422,6 +7428,7 @@ export const Actions = {
         .trim()
         .min(1, "Hãy dán link trang muốn clone")
         .max(2048),
+      runId: z.string().trim().min(1).max(64).optional(),
     }),
     response: z.object({
       id: z.number(),
@@ -7450,6 +7457,73 @@ export const Actions = {
       }
       const url = parsed.toString();
 
+      // --- Analysis job lifecycle (runId) -------------------------
+      // The job row is created NOW, before any extraction work: a
+      // run that dies or stalls in the extract/inference phase used
+      // to leave zero trace on the server, so the client could only
+      // wait out its full timeout over whatever stale draft was
+      // already on screen. Every job write is best-effort — a job
+      // failure must never kill the analysis itself.
+      const analyzeStartedAt = Date.now();
+      const runId = args.runId?.trim() ? args.runId.trim() : null;
+      let currentStage = "init";
+      const updateAnalysisJob = async (patch: {
+        status?: "running" | "completed" | "completed_with_warnings" | "failed";
+        stage?: string;
+        errorMessage?: string;
+        analysisId?: number | null;
+      }) => {
+        if (!runId) return;
+        try {
+          const set: {
+            updatedAt: Date;
+            status?: "running" | "completed" | "completed_with_warnings" | "failed";
+            stage?: string;
+            errorMessage?: string;
+            analysisId?: number | null;
+          } = { updatedAt: new Date() };
+          if (patch.status !== undefined) set.status = patch.status;
+          if (patch.stage !== undefined) set.stage = patch.stage;
+          if (patch.errorMessage !== undefined)
+            set.errorMessage = patch.errorMessage;
+          if (patch.analysisId !== undefined)
+            set.analysisId = patch.analysisId;
+          const jobDb = ctx.db<typeof schema>();
+          await jobDb
+            .update(schema.analysisJobs)
+            .set(set)
+            .where(eq(schema.analysisJobs.runId, runId));
+        } catch {
+          // Best-effort: job bookkeeping never fails the analysis.
+        }
+      };
+      const setStage = async (stage: string) => {
+        currentStage = stage;
+        await updateAnalysisJob({ stage });
+      };
+      if (runId) {
+        try {
+          const jobDb = ctx.db<typeof schema>();
+          await jobDb.insert(schema.analysisJobs).values({
+            runId,
+            url,
+            status: "running",
+            stage: "init",
+            errorMessage: "",
+            analysisId: null,
+          });
+        } catch {
+          // Best-effort: job bookkeeping never fails the analysis.
+        }
+      }
+
+      const runAnalyzePipeline = async (): Promise<{
+        id: number;
+        url: string;
+        pageTitle: string;
+        source: "shopify-json" | "html";
+        draft: FormDraft;
+      }> => {
       // One full fetch + extraction pass, kept as a closure so the
       // handler can re-run the WHOLE pass (fresh fetch + fresh
       // inference call) when a pass comes back degraded — reusing the
@@ -8734,7 +8808,18 @@ export const Actions = {
         gateError: string;
         coverageCandidates: UnknownComponentCandidate[];
       }[] = [];
+      await setStage("extract");
       for (let round = 1; round <= MAX_ANALYZE_ATTEMPTS; round++) {
+        if (
+          round > 1 &&
+          Date.now() - analyzeStartedAt > ANALYZE_REPAIR_BUDGET_MS
+        ) {
+          if (!retryError) {
+            retryError = `Đã dừng vòng tự sửa ở vòng ${round} vì vượt ngân sách thời gian ${Math.round(ANALYZE_REPAIR_BUDGET_MS / 1000)} giây cho các vòng tự sửa — dùng bản nháp tốt nhất đã có.`;
+          }
+          break;
+        }
+        if (round > 1) await setStage(`repair_round_${round}`);
         try {
           if (!current) {
             current = await extractOnce();
@@ -8902,6 +8987,7 @@ export const Actions = {
       // above already treated it as critical when that link was
       // also unreachable.
       // -------------------------------------------------------------
+      await setStage("mirror");
       let mirrorError = "";
       try {
         const targets = planMediaMirror(draft);
@@ -9028,6 +9114,7 @@ export const Actions = {
         retryError,
       });
 
+      await setStage("save");
       // Final save: UPDATE the save-early row with the mirrored
       // draft (insert only when the early save never landed). A
       // failure here degrades to the early row instead of
@@ -9065,6 +9152,78 @@ export const Actions = {
       }
       ctx.invalidateQueries();
       return { id: finalId, url, pageTitle, source, draft };
+      };
+      try {
+        const result = await runAnalyzePipeline();
+        await updateAnalysisJob({
+          status: result.draft.partial
+            ? "completed_with_warnings"
+            : "completed",
+          stage: "done",
+          analysisId: result.id,
+          errorMessage: "",
+        });
+        return result;
+      } catch (e) {
+        await updateAnalysisJob({
+          status: "failed",
+          stage: currentStage,
+          errorMessage: (e instanceof Error ? e.message : String(e)).slice(
+            0,
+            500,
+          ),
+        });
+        throw e;
+      }
+    },
+  }),
+
+  getAnalysisJob: defineAction({
+    description:
+      "Returns the lifecycle record of one analyzeUrl run by its runId (running / completed / completed_with_warnings / failed, with the stage it reached), or null when no such run exists.",
+    request: z.object({
+      runId: z.string().trim().min(1).max(64),
+    }),
+    response: z.object({
+      job: z
+        .object({
+          runId: z.string(),
+          url: z.string(),
+          status: z.enum([
+            "running",
+            "completed",
+            "completed_with_warnings",
+            "failed",
+          ]),
+          stage: z.string(),
+          errorMessage: z.string(),
+          analysisId: z.number().nullable(),
+          createdAt: z.string(),
+          updatedAt: z.string(),
+        })
+        .nullable(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.analysisJobs)
+        .where(eq(schema.analysisJobs.runId, args.runId))
+        .limit(1);
+      const row = rows[0];
+      if (!row) return { job: null };
+      return {
+        job: {
+          runId: row.runId,
+          url: row.url,
+          status: row.status,
+          stage: row.stage,
+          errorMessage: row.errorMessage,
+          analysisId: row.analysisId ?? null,
+          createdAt: row.createdAt.toISOString(),
+          updatedAt: row.updatedAt.toISOString(),
+        },
+      };
     },
   }),
 

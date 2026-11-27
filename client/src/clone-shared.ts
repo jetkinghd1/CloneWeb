@@ -960,6 +960,28 @@ export function findRecoveredAnalysis<T extends AnalysisSummaryLite>(
 // poll says nothing about the server run and never stops the wait.
 // `sleep`/`isCancelled` are injectable so the loop is unit-testable
 // without real timers.
+// The lifecycle record of one analyze run, as the recovery poll
+// needs it (a lite projection of the server's getAnalysisJob row).
+export interface AnalysisJobLite {
+  status: string;
+  stage: string;
+  errorMessage: string;
+  analysisId: number | null;
+}
+
+// True only when a result arriving late still belongs to the run
+// the UI is currently waiting on: both ids present and equal. A
+// superseded run's success/error (race: run A still in flight when
+// the user submits run B) must never be applied over run B.
+export function shouldApplyRunResult(
+  activeRunId: string | null,
+  resultRunId: string | null,
+): boolean {
+  return (
+    activeRunId !== null && resultRunId !== null && activeRunId === resultRunId
+  );
+}
+
 export async function pollForRecoveredAnalysis<
   T extends AnalysisSummaryLite,
 >(opts: {
@@ -970,7 +992,18 @@ export async function pollForRecoveredAnalysis<
   delayMs?: number;
   sleep?: (ms: number) => Promise<void>;
   isCancelled?: () => boolean;
-}): Promise<{ found: T | null; polls: number }> {
+  // Optional run-lifecycle fetcher: when supplied, each tick asks
+  // the server how THIS run ended before scanning the history — a
+  // failed job stops the wait immediately with the failing stage,
+  // and a completed job's saved analysisId counts as found even
+  // before the history list reflects it. Without it the behaviour
+  // is exactly the original history-only poll.
+  job?: () => Promise<AnalysisJobLite | null>;
+}): Promise<{
+  found: T | null;
+  polls: number;
+  jobFailed: { stage: string; errorMessage: string } | null;
+}> {
   const maxPolls = opts.maxPolls ?? 48;
   const delayMs = opts.delayMs ?? 5000;
   const sleep =
@@ -978,19 +1011,52 @@ export async function pollForRecoveredAnalysis<
     ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   let polls = 0;
   while (polls < maxPolls) {
-    if (opts.isCancelled?.()) return { found: null, polls };
+    if (opts.isCancelled?.()) return { found: null, polls, jobFailed: null };
     await sleep(delayMs);
-    if (opts.isCancelled?.()) return { found: null, polls };
+    if (opts.isCancelled?.()) return { found: null, polls, jobFailed: null };
     polls += 1;
+    if (opts.job) {
+      let job: AnalysisJobLite | null = null;
+      try {
+        job = await opts.job();
+      } catch {
+        // Skip this tick, like a failed history poll: a failed job
+        // fetch is not evidence about the run.
+        continue;
+      }
+      if (job?.status === "failed") {
+        return {
+          found: null,
+          polls,
+          jobFailed: { stage: job.stage, errorMessage: job.errorMessage },
+        };
+      }
+      if (
+        job &&
+        (job.status === "completed" ||
+          job.status === "completed_with_warnings") &&
+        job.analysisId != null
+      ) {
+        return {
+          found: {
+            id: job.analysisId,
+            url: opts.url,
+            createdAt: new Date().toISOString(),
+          } as T,
+          polls,
+          jobFailed: null,
+        };
+      }
+    }
     try {
       const rows = await opts.list();
       const found = findRecoveredAnalysis(rows, opts.url, opts.baseline);
-      if (found) return { found, polls };
+      if (found) return { found, polls, jobFailed: null };
     } catch {
       // Keep waiting: a failed poll is not evidence about the run.
     }
   }
-  return { found: null, polls };
+  return { found: null, polls, jobFailed: null };
 }
 
 // The honest error shown when the wait window passes with no row:

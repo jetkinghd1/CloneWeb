@@ -25,6 +25,7 @@ normalizeHex,
 normalizeUrlForCompare,
 pollForRecoveredAnalysis,
 recoveryTimeoutMessage,
+shouldApplyRunResult,
 removeAt,
 stepStatusLabel,
 type CloneForm,
@@ -957,6 +958,21 @@ function BrandStep({
 }
 
 
+// One id per analyze run: the server records the run's lifecycle
+// under it (analysis_jobs) and late results are applied only while
+// their run is still the active one (shouldApplyRunResult).
+let analyzeRunCounter = 0;
+function createAnalyzeRunId(): string {
+  if (
+    typeof crypto !== "undefined" &&
+    typeof crypto.randomUUID === "function"
+  ) {
+    return crypto.randomUUID();
+  }
+  analyzeRunCounter += 1;
+  return `run-${Date.now()}-${analyzeRunCounter}`;
+}
+
 export function App() {
   const queryClient = useQueryClient();
   const [form, setForm] = useState<CloneForm>(() => insoleAirSample());
@@ -990,6 +1006,10 @@ export function App() {
   // Run token for the recovery poll loop: bumping it cancels any
   // in-flight loop (a new analysis, or the page going away).
   const recoveryRunRef = useRef(0);
+  // The runId of the analyze run the UI is currently waiting on:
+  // a late success/error from a superseded run is dropped, never
+  // applied over the newer run's state.
+  const activeRunIdRef = useRef<string | null>(null);
   // Snapshot taken when an analysis starts: the newest saved row id
   // for the same URL, so recovery only accepts a row saved by THIS
   // run (never an older clone of the same page).
@@ -1163,20 +1183,38 @@ export function App() {
   // long the user waited — and the recovered row, when it lands,
   // is applied exactly like a normal success, per-step statuses
   // included.
-  function startAnalyzeRecovery(url: string) {
+  function startAnalyzeRecovery(url: string, runId?: string | null) {
     stopAnalyzeRecovery();
     const run = recoveryRunRef.current;
     const startedAt = Date.now();
     setAnalyzeRecovering(true);
     void (async () => {
-      const { found } = await pollForRecoveredAnalysis({
+      const { found, jobFailed } = await pollForRecoveredAnalysis({
         url,
         baseline: analyzeBaselineRef.current,
         list: async () => (await api.listAnalyses({ limit: 10 })).analyses,
         isCancelled: () => recoveryRunRef.current !== run,
+        ...(runId
+          ? {
+              job: async () =>
+                (await api.getAnalysisJob({ runId })).job,
+            }
+          : {}),
       });
       if (recoveryRunRef.current !== run) return;
       setAnalyzeRecovering(false);
+      if (jobFailed) {
+        // The server recorded this run as failed, with the stage
+        // it died in: show exactly that, and never resurrect the
+        // previous run's draft (lastAnalysis was cleared at
+        // submit, so nothing stale can render under this error).
+        setAnalyzeError(
+          jobFailed.errorMessage
+            ? `Phân tích thất bại ở khâu ${jobFailed.stage}: ${jobFailed.errorMessage}`
+            : `Phân tích thất bại ở khâu ${jobFailed.stage}. Máy chủ không ghi rõ nguyên nhân lỗi — hãy bấm Phân tích lại.`,
+        );
+        return;
+      }
       if (found) {
         try {
           const full = await api.getAnalysis({ id: found.id });
@@ -1193,9 +1231,14 @@ export function App() {
   }
 
   const analyze = useMutation({
-    mutationFn: (url: string) => api.analyzeUrl({ url }),
-    onSuccess: (res) => applyFreshAnalysis(res),
-    onError: (e, url) => {
+    mutationFn: (v: { url: string; runId: string }) =>
+      api.analyzeUrl({ url: v.url, runId: v.runId }),
+    onSuccess: (res, v) => {
+      if (!shouldApplyRunResult(activeRunIdRef.current, v.runId)) return;
+      applyFreshAnalysis(res);
+    },
+    onError: (e, v) => {
+      if (!shouldApplyRunResult(activeRunIdRef.current, v.runId)) return;
       const message = e instanceof Error ? e.message : "";
       // The transport gives up on long analyses before the server
       // does ("could not confirm the result" / confirmation
@@ -1205,7 +1248,7 @@ export function App() {
       // analysis error.
       if (isUnconfirmedResultError(message)) {
         setAnalyzeError("");
-        startAnalyzeRecovery(url);
+        startAnalyzeRecovery(v.url, v.runId);
         return;
       }
       setAnalyzeError(
@@ -1280,8 +1323,14 @@ export function App() {
     }
     setUrlError("");
     setAnalyzeError("");
+    const runId = createAnalyzeRunId();
+    activeRunIdRef.current = runId;
     stopAnalyzeRecovery();
     setAnalyzeRecovering(false);
+    // Reset the result panel at submit: the previous run's draft
+    // (partial warning box, gate score) must never render under a
+    // new link while this run is still in flight or after it fails.
+    setLastAnalysis(null);
     // Baseline for the recovery poll: the newest row already saved
     // for this URL, so only a row saved by this run counts.
     const target = normalizeUrlForCompare(urlInput.trim());
@@ -1292,7 +1341,7 @@ export function App() {
         .reduce((m, a) => Math.max(m, a.id), 0),
       startedAt: Date.now(),
     };
-    analyze.mutate(urlInput.trim());
+    analyze.mutate({ url: urlInput.trim(), runId });
   }
 
 

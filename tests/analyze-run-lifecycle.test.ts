@@ -1,0 +1,216 @@
+// Analyze run lifecycle tests (2026-11-27): a fresh analysis run
+// that dies mid-pipeline used to leave NO server trace, and the
+// client kept rendering the PREVIOUS run's draft (partial box +
+// gate score) under the new link. The fix: the server records an
+// analysis_jobs row keyed by a client-supplied runId the moment
+// the run starts and updates it per stage; the client clears
+// lastAnalysis at submit, polls the job during recovery (a failed
+// job stops the wait immediately with its stage), and drops late
+// results from superseded runs via shouldApplyRunResult.
+
+import { describe, expect, test } from "bun:test";
+import { getTableConfig } from "drizzle-orm/sqlite-core";
+import { analysisJobs } from "../server/src/schema";
+import {
+  pollForRecoveredAnalysis,
+  shouldApplyRunResult,
+  type AnalysisJobLite,
+} from "../client/src/clone-shared";
+
+const URL = "https://stepprs.com/products/massage";
+const actionsSrc = await Bun.file("server/src/actions.ts").text();
+const appSrc = await Bun.file("client/src/App.tsx").text();
+const schemaSrc = await Bun.file("server/src/schema.ts").text();
+
+describe("T1 — server: the job record exists before the pipeline runs", () => {
+  test("analysis_jobs table carries the run lifecycle columns", () => {
+    expect(schemaSrc).toContain('sqliteTable(\n  "analysis_jobs"');
+    const cfg = getTableConfig(analysisJobs);
+    expect(cfg.name).toBe("analysis_jobs");
+    const cols = cfg.columns.map((c) => c.name);
+    expect(cols).toContain("run_id");
+    expect(cols).toContain("url");
+    expect(cols).toContain("status");
+    expect(cols).toContain("stage");
+    expect(cols).toContain("error_message");
+    expect(cols).toContain("analysis_id");
+    expect(cols).toContain("created_at");
+    expect(cols).toContain("updated_at");
+    // run_id is unique: one row per run, updated in place.
+    expect(cfg.indexes.length + cfg.uniqueConstraints.length).toBeGreaterThan(0);
+  });
+
+  test("analyzeUrl accepts runId and inserts the job BEFORE the repair loop", () => {
+    expect(actionsSrc).toContain(
+      "runId: z.string().trim().min(1).max(64).optional()",
+    );
+    const handlerAt = actionsSrc.indexOf("analyzeUrl: defineAction");
+    const jobInsertAt = actionsSrc.indexOf(
+      ".insert(schema.analysisJobs)",
+      handlerAt,
+    );
+    const loopAt = actionsSrc.indexOf(
+      "for (let round = 1; round <= MAX_ANALYZE_ATTEMPTS; round++)",
+      handlerAt,
+    );
+    const extractAt = actionsSrc.indexOf("const extractOnce", handlerAt);
+    expect(handlerAt).toBeGreaterThan(-1);
+    expect(jobInsertAt).toBeGreaterThan(handlerAt);
+    // The job row lands before extraction AND before the loop —
+    // a run dying in either phase still leaves its record.
+    expect(jobInsertAt).toBeLessThan(extractAt);
+    expect(jobInsertAt).toBeLessThan(loopAt);
+    // Stage tracking + terminal states are wired.
+    expect(actionsSrc).toContain('await setStage("extract")');
+    expect(actionsSrc).toContain("await setStage(`repair_round_${round}`)");
+    expect(actionsSrc).toContain('await setStage("mirror")');
+    expect(actionsSrc).toContain('await setStage("save")');
+    expect(actionsSrc).toContain('"completed_with_warnings"');
+    expect(actionsSrc).toContain('status: "failed"');
+    // Repair rounds carry a time budget below the UI wait window.
+    expect(actionsSrc).toContain("ANALYZE_REPAIR_BUDGET_MS = 150_000");
+    expect(actionsSrc).toContain("ANALYZE_REPAIR_BUDGET_MS");
+  });
+
+  test("getAnalysisJob exists in Actions and reads by runId", () => {
+    expect(actionsSrc).toContain("getAnalysisJob: defineAction");
+    const at = actionsSrc.indexOf("getAnalysisJob: defineAction");
+    const slice = actionsSrc.slice(at, at + 2500);
+    expect(slice).toContain("eq(schema.analysisJobs.runId, args.runId)");
+    expect(slice).toContain("analysisId: row.analysisId ?? null");
+  });
+});
+
+describe("T2 — client: a completed job resolves the recovery poll", () => {
+  test("job completed + analysisId → found with that id, no history needed", async () => {
+    const job: AnalysisJobLite = {
+      status: "completed",
+      stage: "done",
+      errorMessage: "",
+      analysisId: 42,
+    };
+    const { found, polls, jobFailed } = await pollForRecoveredAnalysis({
+      url: URL,
+      baseline: { maxId: 10, startedAt: Date.now() },
+      sleep: async () => {},
+      list: async () => [],
+      job: async () => job,
+    });
+    expect(found?.id).toBe(42);
+    expect(found?.url).toBe(URL);
+    expect(polls).toBe(1);
+    expect(jobFailed).toBeNull();
+  });
+
+  test("job completed_with_warnings also resolves with its analysisId", async () => {
+    const { found } = await pollForRecoveredAnalysis({
+      url: URL,
+      baseline: null,
+      sleep: async () => {},
+      list: async () => [],
+      job: async () => ({
+        status: "completed_with_warnings",
+        stage: "done",
+        errorMessage: "",
+        analysisId: 7,
+      }),
+    });
+    expect(found?.id).toBe(7);
+  });
+
+  test("startAnalyze resets the previous draft at submit", () => {
+    const at = appSrc.indexOf("function startAnalyze()");
+    expect(at).toBeGreaterThan(-1);
+    const body = appSrc.slice(at, at + 1600);
+    expect(body).toContain("setLastAnalysis(null)");
+    expect(body).toContain("createAnalyzeRunId()");
+    expect(body).toContain("activeRunIdRef.current = runId");
+    expect(body).toContain("analyze.mutate({ url: urlInput.trim(), runId })");
+  });
+});
+
+describe("T3 — client: a failed job stops the poll early with its stage", () => {
+  test("job failed → jobFailed carries stage + errorMessage after one poll", async () => {
+    let listCalls = 0;
+    const { found, polls, jobFailed } = await pollForRecoveredAnalysis({
+      url: URL,
+      baseline: { maxId: 0, startedAt: Date.now() },
+      maxPolls: 48,
+      sleep: async () => {},
+      list: async () => {
+        listCalls += 1;
+        return [];
+      },
+      job: async () => ({
+        status: "failed",
+        stage: "extract",
+        errorMessage: "inference exploded",
+        analysisId: null,
+      }),
+    });
+    expect(found).toBeNull();
+    expect(polls).toBe(1);
+    expect(listCalls).toBe(0);
+    expect(jobFailed).toEqual({
+      stage: "extract",
+      errorMessage: "inference exploded",
+    });
+  });
+
+  test("a throwing job fetcher skips the tick and the history poll still finds the row", async () => {
+    const startedAt = Date.now();
+    let jobCalls = 0;
+    const { found, jobFailed } = await pollForRecoveredAnalysis({
+      url: URL,
+      baseline: { maxId: 0, startedAt },
+      sleep: async () => {},
+      job: async () => {
+        jobCalls += 1;
+        if (jobCalls < 2) throw new Error("job read failed");
+        return {
+          status: "running",
+          stage: "extract",
+          errorMessage: "",
+          analysisId: null,
+        };
+      },
+      list: async () => [
+        {
+          id: 5,
+          url: URL,
+          createdAt: new Date(startedAt + 30_000).toISOString(),
+        },
+      ],
+    });
+    expect(found?.id).toBe(5);
+    expect(jobFailed).toBeNull();
+  });
+
+  test("App surfaces jobFailed as the red error, naming the failing stage", () => {
+    expect(appSrc).toContain("jobFailed");
+    expect(appSrc).toContain("Phân tích thất bại ở khâu ${jobFailed.stage}");
+    expect(appSrc).toContain("(await api.getAnalysisJob({ runId })).job");
+    expect(appSrc).toContain("startAnalyzeRecovery(v.url, v.runId)");
+  });
+});
+
+describe("T4 — shouldApplyRunResult: only the active run applies", () => {
+  test("matching ids apply; mismatched or missing ids never do", () => {
+    expect(shouldApplyRunResult("a", "a")).toBe(true);
+    expect(shouldApplyRunResult("a", "b")).toBe(false);
+    expect(shouldApplyRunResult(null, "a")).toBe(false);
+    expect(shouldApplyRunResult("a", null)).toBe(false);
+    expect(shouldApplyRunResult(null, null)).toBe(false);
+  });
+
+  test("App guards both analyze callbacks with it", () => {
+    expect(appSrc).toContain(
+      "if (!shouldApplyRunResult(activeRunIdRef.current, v.runId)) return;",
+    );
+    expect(
+      appSrc.split(
+        "shouldApplyRunResult(activeRunIdRef.current, v.runId)",
+      ).length - 1,
+    ).toBeGreaterThanOrEqual(2);
+  });
+});
