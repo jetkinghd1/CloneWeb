@@ -6126,8 +6126,16 @@ export function compareDraftWithSource(
   if (
     inv.countdownSentinelPositive &&
     (draft.countdownRenderTier ?? 0) <= 0 &&
-    !draft.hasCountdown &&
-    !detected.has("countdown")
+    // Two unaccounted forms: (a) nothing anywhere records a
+    // countdown (the original silent drop), and (b) the CURRENT
+    // pipeline's detector actively ran and returned null —
+    // applyCountdownModelToDraft stamps detectionSource "none" —
+    // while only the legacy urgency regex claims a timer exists:
+    // that renders as the empty app-slot stub, which is exactly
+    // the draft-65 failure (Stepprs SBF bar scored 0 pre-fix).
+    // Legacy/composed drafts carry "" here and stay untouched.
+    (draft.countdownDetectionSource === "none" ||
+      (!draft.hasCountdown && !detected.has("countdown")))
   ) {
     push(
       "critical",

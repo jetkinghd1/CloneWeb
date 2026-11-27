@@ -115,7 +115,10 @@ function Frame({ label, ratio = "4/3" }: { label: string; ratio?: string }) {
 // visitor interacts constantly, so the loop starts at first touch).
 function startAmbientVideo(el: HTMLVideoElement): void {
   el.muted = true;
-  const flagged = el as HTMLVideoElement & { __cspUnlock?: boolean };
+  const flagged = el as HTMLVideoElement & {
+    __cspUnlock?: boolean;
+    __cspReloaded?: boolean;
+  };
   function armUnlock() {
     if (flagged.__cspUnlock) return;
     flagged.__cspUnlock = true;
@@ -132,6 +135,35 @@ function startAmbientVideo(el: HTMLVideoElement): void {
     }
   }
   attempt();
+  // Self-healing retries (2026-11-28, draft-65 round): a single
+  // play() at mount is not enough in the production shell — the
+  // blob route can deliver a multi-MB mp4 slowly, and an early
+  // play() rejected with AbortError (or a first load that errors)
+  // used to leave the frame on its poster until a lucky
+  // interaction. Retry as the media becomes ready, on a short
+  // timer ladder while still paused, and reload the source ONCE
+  // on error before falling back to the interaction unlock.
+  const retry = () => {
+    if (el.isConnected && el.paused) attempt();
+  };
+  el.addEventListener("loadeddata", retry);
+  el.addEventListener("canplay", retry);
+  for (const ms of [400, 1200, 2500]) {
+    window.setTimeout(retry, ms);
+  }
+  el.addEventListener("error", () => {
+    if (flagged.__cspReloaded) {
+      armUnlock();
+      return;
+    }
+    flagged.__cspReloaded = true;
+    const src = el.currentSrc || el.getAttribute("src") || "";
+    if (src) {
+      el.src = src;
+      el.load();
+      attempt();
+    }
+  });
   if (typeof IntersectionObserver !== "undefined") {
     const io = new IntersectionObserver(
       (entries) => {

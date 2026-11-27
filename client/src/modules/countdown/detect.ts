@@ -307,7 +307,15 @@ export function scoreCountdownCandidate(
   const frag = cand.fragment;
 
   const cluster = cand.units.length >= 2 && isDescending(cand.units);
-  const urgency = URGENCY_RE.test(text);
+  // Urgency copy = the container's visible text PLUS its
+  // accessible names: a hand-coded timer bar routinely carries
+  // its deadline copy in the timer element's aria-label
+  // ("Sale ends in" on the Stepprs SBF bar) — that IS the copy a
+  // screen-reader user hears, so it scores like visible text.
+  const ariaCopy = [...frag.matchAll(/\baria-label\s*=\s*"([^"]{1,80})"/gi)]
+    .map((m) => m[1] ?? "")
+    .join(" ");
+  const urgency = URGENCY_RE.test(`${text} ${ariaCopy}`);
   const semantic =
     /<time\b[^>]*\bdatetime\s*=/i.test(frag) ||
     /role\s*=\s*"timer"/i.test(frag) ||
@@ -406,7 +414,33 @@ function headingOf(cand: CountdownCandidate): string | undefined {
   // Fall back to a bare urgency phrase in the fragment's text
   // (a heading rendered as plain styled text, e.g. a <p>).
   const phrase = /\b[A-Z][A-Z\s&'!-]{3,60}\b/.exec(cand.text);
-  return phrase && URGENCY_RE.test(phrase[0]) ? phrase[0].trim() : undefined;
+  if (phrase && URGENCY_RE.test(phrase[0])) return phrase[0].trim();
+  // Last fallback: the nearest heading-like strong/h* BEFORE the
+  // slots. A sale bar's heading need not carry urgency vocabulary
+  // ("BLACK FRIDAY SALE" on the Stepprs SBF bar matches no
+  // urgency pattern) — but a short, letter-bearing strong sitting
+  // immediately before the slot cluster inside the timer's own
+  // container is the bar's heading, not page prose. The slot
+  // offset inside the ±2500 fragment is min(index, 2500) by the
+  // finders' construction.
+  const slotOffset = Math.min(cand.index, 2500);
+  const re2 =
+    /<(?:h[1-6]|strong|b)\b[^>]*>([\s\S]*?)<\/(?:h[1-6]|strong|b)>/gi;
+  let nearest: string | undefined;
+  while ((m = re2.exec(cand.fragment)) !== null) {
+    if (m.index >= slotOffset) break;
+    const t = countdownTextOf(m[1] ?? "");
+    if (
+      t &&
+      t.length >= 3 &&
+      t.length <= 80 &&
+      /[A-Za-z]/.test(t) &&
+      !/[$€£¥₫%]/.test(t)
+    ) {
+      nearest = t;
+    }
+  }
+  return nearest;
 }
 
 // ---------------------------------------------------------------------
@@ -506,18 +540,22 @@ export function countdownSentinel(html: string): CountdownSentinelResult {
   if (footprint.appSignature) {
     evidence.push(`known countdown app signature: ${footprint.appSignature}`);
   }
+  // Collect BOTH evidence classes: a colon sequence elsewhere on
+  // the page must not hide a labelled slot cluster (the Stepprs
+  // SBF bar carries Hrs/Min/Sec slots while an unrelated colon
+  // sequence elsewhere won the else-branch and the gate sentinel
+  // — which discounts bare colon sequences — went blind).
   const colon = findColonCandidate(html);
   if (colon) {
     evidence.push(
       `descending colon sequence: ${colon.units.map((u) => u.initial_static_value).join(" : ")}`,
     );
-  } else {
-    const sibling = findSiblingCandidate(html);
-    if (sibling) {
-      evidence.push(
-        `descending unit slots: ${sibling.units.map((u) => `${u.initial_static_value} ${u.label}`).join(", ")}`,
-      );
-    }
+  }
+  const sibling = findSiblingCandidate(html);
+  if (sibling) {
+    evidence.push(
+      `descending unit slots: ${sibling.units.map((u) => `${u.initial_static_value} ${u.label}`).join(", ")}`,
+    );
   }
   return { positive: evidence.length > 0, evidence };
 }

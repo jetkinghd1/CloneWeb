@@ -50,15 +50,41 @@ export function decodeCountdownEntities(s: string): string {
     );
 }
 
-/** Visible text of an HTML fragment: script/style bodies dropped,
- *  tags stripped, entities decoded, whitespace collapsed. */
+/** Visible text of an HTML fragment: script/style/template
+ *  bodies dropped, tags stripped, entities decoded, whitespace
+ *  collapsed. Candidate fragments are ±2500-char WINDOWS cut from
+ *  the page, so a window can START or END in the middle of a
+ *  script/style body (the Stepprs sale bar sits right after
+ *  Shopify's analytics bootstrap script): a dangling partial body
+ *  at either edge is dropped too — through the first unmatched
+ *  close tag at the head, and from an unmatched open tag at the
+ *  tail — otherwise script code floods the "visible text" and
+ *  trips the stat-counter disqualifier on a real timer. */
 export function countdownTextOf(fragment: string): string {
-  return decodeCountdownEntities(
-    fragment
-      .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
-      .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
-      .replace(/<[^>]*>/g, " "),
-  )
+  let s = fragment
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+    .replace(/<template\b[^>]*>[\s\S]*?<\/template>/gi, " ");
+  // Head: an unmatched close tag means the window opened inside
+  // that element's body — drop everything through it.
+  for (const tag of ["script", "style", "template"]) {
+    const closeIdx = s.search(new RegExp(`</${tag}>`, "i"));
+    const openIdx = s.search(new RegExp(`<${tag}\\b`, "i"));
+    if (closeIdx >= 0 && (openIdx < 0 || closeIdx < openIdx)) {
+      s = s.slice(closeIdx + tag.length + 3);
+    }
+  }
+  // Tail: an unmatched open tag means the window ends inside
+  // that element's body — drop from it onward.
+  for (const tag of ["script", "style", "template"]) {
+    const opens = [...s.matchAll(new RegExp(`<${tag}\\b`, "gi"))].length;
+    const closes = [...s.matchAll(new RegExp(`</${tag}>`, "gi"))].length;
+    if (opens > closes) {
+      const lastOpen = s.toLowerCase().lastIndexOf(`<${tag}`);
+      if (lastOpen >= 0) s = s.slice(0, lastOpen);
+    }
+  }
+  return decodeCountdownEntities(s.replace(/<[^>]*>/g, " "))
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -416,10 +442,31 @@ function containerIdsOf(containerHtml: string): string[] {
   return ids;
 }
 
+/** Every data-* attribute NAME appearing in the container
+ *  fragment (data-sbf-h, data-end-date, …): a script that queries
+ *  one of the container's own hooks is bound to this timer just
+ *  as surely as one that names its id — hand-coded bars (the
+ *  Stepprs SBF bar) bind exclusively through data-* selectors
+ *  and carry no countdown/timer word in the script at all. */
+function containerDataHooksOf(containerHtml: string): string[] {
+  const hooks = new Set<string>();
+  // Attribute names with OR without a value — hand-coded bars
+  // use bare presence hooks (`<span data-sbf-h>`), which an
+  // =-anchored pattern silently misses.
+  const re = /\b(data-[a-z][a-z0-9-]*)(?=[\s=>/])/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(containerHtml)) !== null) {
+    if (m[1]) hooks.add(m[1].toLowerCase());
+  }
+  return [...hooks];
+}
+
 function boundScripts(html: string, containerHtml: string): string[] {
   const ids = containerIdsOf(containerHtml);
+  const hooks = containerDataHooksOf(containerHtml);
   return inlineScriptBodies(html).filter((body) => {
     if (ids.some((id) => body.includes(id))) return true;
+    if (hooks.some((h) => body.includes(h))) return true;
     return (
       /countdow?n|countdown|timer/i.test(body) &&
       /setInterval|Date\.now|localStorage|new Date|setHours/.test(body)
@@ -456,11 +503,35 @@ function endFromBoundScripts(
   for (const script of scripts) {
     // Daily reset first among script patterns: setHours(23,59,59)
     // is unambiguous and a `new Date()` beside it is just "today".
+    // setHours(24, …) and the next-midnight constructor
+    // `new Date(y, m, d + 1, 0, 0, 0)` (the Stepprs SBF bar's
+    // "each sale runs until midnight that day") are the same
+    // daily reset with a 00:00 cutoff.
     const dailyM = /set(?:UTC)?Hours\(\s*(\d{1,2})\s*,\s*(\d{1,2})/.exec(script);
     if (dailyM) {
+      const hh = Number(dailyM[1] ?? "23");
       return {
         mode: "daily_reset",
-        daily_cutoff_hhmm: `${(dailyM[1] ?? "23").padStart(2, "0")}:${(dailyM[2] ?? "59").padStart(2, "0")}`,
+        daily_cutoff_hhmm:
+          hh >= 24
+            ? "00:00"
+            : `${String(hh).padStart(2, "0")}:${(dailyM[2] ?? "59").padStart(2, "0")}`,
+        expiry_action: "restart",
+        source: "inline_script_ast",
+        confidence: "medium",
+      };
+    }
+    if (
+      // The constructor's own argument list nests parens
+      // (now.getFullYear(), now.getDate() + 1, …), so the span
+      // between `new Date(` and the day+1 term is a bounded
+      // any-char window, not a [^)]* run.
+      /new Date\([\s\S]{0,140}?\.getDate\(\)\s*\+\s*1/.test(script) ||
+      /new Date\([\s\S]{0,140}?\+\s*86400000/.test(script)
+    ) {
+      return {
+        mode: "daily_reset",
+        daily_cutoff_hhmm: "00:00",
         expiry_action: "restart",
         source: "inline_script_ast",
         confidence: "medium",

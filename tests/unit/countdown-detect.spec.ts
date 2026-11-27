@@ -200,6 +200,88 @@ describe("Vairo app block (FeetyFirst shape)", () => {
   });
 });
 
+// The live Stepprs sale bar as of 2026-11-28 (draft 65's fresh
+// analysis): a hand-coded "SBF" announcement bar — the timer the
+// old Shrine/app-block routes no longer describe. Static digits
+// are 00 (JS computes the real remaining time), the deadline
+// copy lives in the timer's aria-label, the script binds ONLY
+// through bare data-* presence hooks and computes next local
+// midnight via `new Date(y, m, d + 1, 0, 0, 0)`, and the bar sits
+// right after a long analytics bootstrap <script> whose body the
+// ±2500-char candidate window cuts through. Pre-fix this scored
+// 0 (script code flooded the candidate text → stat_counter −70;
+// no urgency match; script unbound; daily pattern unmatched)
+// and detectCountdown returned null while the legacy urgency
+// regex still claimed a countdown — the clone rendered the
+// empty app-slot stub.
+const SBF_LIKE = `<body>
+<script>window.ShopifyAnalytics = { page: function () { var eventsListenerScript = document.createElement('script'); eventsListenerScript.src = "//cdn.example/shop_events_listener.js"; document.body.appendChild(eventsListenerScript); } };
+// filler so the candidate window opens inside this script body ${"x".repeat(2400)}
+</script>
+<style>/* Countdown */ .sbf-timer { display: flex; } .sbf-chip { background: rgba(255,255,255,0.13); color: #fff; border-radius: 6px; }</style>
+<section><div class="sbf-bar" data-sbf-bar>
+  <div class="sbf-inner">
+    <div class="sbf-text"><strong class="sbf-head" data-sbf-head>BLACK FRIDAY SALE</strong>
+    <span class="sbf-sub"><span class="sbf-dot"></span><span data-sbf-offer>UP TO 75% OFF</span></span></div>
+    <div class="sbf-timer" role="timer" aria-label="Sale ends in">
+      <div class="sbf-unit"><span class="sbf-chip" data-sbf-h>00</span><span class="sbf-label">Hrs</span></div>
+      <span class="sbf-sep">:</span>
+      <div class="sbf-unit"><span class="sbf-chip" data-sbf-m>00</span><span class="sbf-label">Min</span></div>
+      <span class="sbf-sep">:</span>
+      <div class="sbf-unit"><span class="sbf-chip" data-sbf-s>00</span><span class="sbf-label">Sec</span></div>
+    </div>
+  </div>
+</div></section>
+<script>(function () {
+  var bar = document.querySelector('[data-sbf-bar]');
+  var h = bar.querySelector('[data-sbf-h]');
+  var m = bar.querySelector('[data-sbf-m]');
+  var s = bar.querySelector('[data-sbf-s]');
+  function tick() {
+    var now = new Date();
+    var end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0, 0);
+    var sec = Math.max(0, Math.floor((end - now) / 1000));
+    h.textContent = String(Math.floor(sec / 3600));
+    m.textContent = String(Math.floor(sec / 60) % 60);
+    s.textContent = String(sec % 60);
+  }
+  tick();
+  setInterval(tick, 1000);
+})();</script>
+</body>`;
+
+describe("Pass A — SBF hand-coded daily sale bar (live Stepprs shape, 2026-11-28)", () => {
+  test("Tier 1 with the source's real daily-reset-to-midnight behavior", () => {
+    const model = detectCountdown(SBF_LIKE, { fetchState: "ok" });
+    expect(model).not.toBeNull();
+    expect(model?.diagnostics.tier).toBe("tier1_preset");
+    expect(model?.diagnostics.detection_source).toBe("dom_scoring");
+    expect(model?.diagnostics.confidence).toBeGreaterThanOrEqual(70);
+    expect(model?.heading_text).toBe("BLACK FRIDAY SALE");
+    expect(model?.units.map((u) => u.unit)).toEqual([
+      "hours",
+      "minutes",
+      "seconds",
+    ]);
+    expect(model?.units.map((u) => u.label)).toEqual(["Hrs", "Min", "Sec"]);
+    expect(model?.end_behavior.mode).toBe("daily_reset");
+    expect(model?.end_behavior.daily_cutoff_hhmm).toBe("00:00");
+    expect(model?.end_behavior.source).toBe("inline_script_ast");
+    // The bare synthetic page carries no resolvable colour
+    // tokens (neutral fallback) → flag_uncertain is the honest
+    // verdict here; on the real page the same detection resolves
+    // inline_css tokens and the gate passes outright.
+    expect(model?.diagnostics.gate_status).toBe("flag_uncertain");
+  });
+
+  test("the gate sentinel sees the labelled slots even beside an unrelated colon sequence", () => {
+    const html = `<div><span>18</span> : <span>14</span> : <span>24</span></div>${SBF_LIKE}`;
+    const s = countdownSentinel(html);
+    expect(s.positive).toBe(true);
+    expect(s.evidence.join(" ")).toContain("descending unit slots");
+  });
+});
+
 describe("Countdown Sentinel — recall-first, independent", () => {
   test("positive on a bare descending H/M/S sequence", () => {
     const html = `<div><span>05</span> : <span>12</span> : <span>30</span></div>`;
