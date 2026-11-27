@@ -52,6 +52,7 @@ import {
   type HeadingRecord,
   type HeadingStylesheetInput,
 } from "./heading-css";
+import { createFetchOnce } from "./fetch-once";
 
 export type { HeadingRecord } from "./heading-css";
 
@@ -7526,10 +7527,24 @@ export const Actions = {
         source: "shopify-json" | "html";
         draft: FormDraft;
       }> => {
+      // The source page's HTML is fetched exactly ONCE per run and
+      // the settled outcome (success OR failure) is reused by every
+      // pass below — the first extraction, the repair rounds'
+      // targeted re-reads and the inference re-extractions. A page
+      // behind bot protection that aborts one fetch (production,
+      // 2026-11-28: Stepprs/Cloudflare, run died at repair_round_3
+      // with "Không tải được HTML của trang: aborted") aborts them
+      // all, so re-fetching per round only burned the repair budget
+      // on identical failures. The Shopify structured endpoints are
+      // deliberately NOT routed through this memoizer: their
+      // per-request challenge retry is a real recovery path and
+      // stays fresh on every pass.
+      const fetchPageText = createFetchOnce((u: string) => fetchText(ctx, u));
       // One full fetch + extraction pass, kept as a closure so the
-      // handler can re-run the WHOLE pass (fresh fetch + fresh
-      // inference call) when a pass comes back degraded — reusing the
-      // same fetched text would not fix flaky sparse results.
+      // handler can re-run the WHOLE pass (fresh Shopify endpoints +
+      // fresh inference call) when a pass comes back degraded — the
+      // page HTML bytes above are the one thing reused between
+      // passes, because re-fetching them fixes nothing.
       const extractOnce = async (): Promise<{
         source: "shopify-json" | "html";
         pageTitle: string;
@@ -7631,7 +7646,7 @@ export const Actions = {
       // is "blocked — needs review", never "no bundle".
       let pageStatus = 0;
       try {
-        const r = await fetchText(ctx, url);
+        const r = await fetchPageText(url);
         pageStatus = r.status;
         if (r.ok) {
           pageHtml = r.text;
@@ -8621,7 +8636,14 @@ export const Actions = {
           crit.some((i) => i.code === "missing_main_media");
         if (needDet) {
           try {
-            const r = await fetchText(ctx, url);
+            // Reuse this run's already-fetched page HTML; only a
+            // pass that never got HTML goes through the run's
+            // fetch-once page fetch (which replays the first
+            // attempt's settled outcome instead of re-hitting the
+            // page). A failed re-read leaves the draft as-is.
+            const r = pageHtml
+              ? { ok: true, status: 200, text: pageHtml }
+              : await fetchPageText(url);
             if (r.ok) {
               pageHtml = r.text;
               const foundRegions = new Set<string>();
