@@ -126,3 +126,23 @@ The recurring failure class behind "harness green, production wrong": the harnes
 3. **Media-binding assertion:** if a source slide/avatar/gallery container carries a real image but the rendered frame is empty, that is CRITICAL (`usecase_image_missing`, `testimonial_avatar_missing`, `gallery_image_missing` family) — a data record naming an image is not proof of a bound frame. Conversely, source data is never DELETED on a probe verdict: the product gallery is never shrunk by liveness checks; fetch failures surface as flags (`mirrorFailed`, mediaGaps, partial), not deletions.
 4. **Zero silent icon substitution:** icons derive from the source's own glyph/markup; an unmapped glyph is preserved as the original Unicode character (`glyph:<char>` sentinel) or explicitly flagged — never silently replaced by a different icon.
 5. **Full-surface assertions:** a fix that touches rendered output is asserted on EVERY surface the user sees — wizard Step 2, editor canvas, HTML preview, offline HTML, .zip export — not on the canvas alone. A draft applied from a DIFFERENT page never inherits the current form's state (cross-page isolation in `applyDraft`); preservation semantics apply only to re-analysis of the same page.
+
+## 8. Side-Chat Fixer — Bounded Repair Loop (adopted 2026-11-27, user-approved after Gemini consultation)
+
+One designated side chat is the project's **Side-Chat Fixer**: it takes bug-fix work handed off from the main chat (the Feature Builder) and runs a bounded repair loop on this shared codebase. There is exactly ONE fixer chat — do not run three permanent support chats. An additional **read-only Auditor** chat may be pulled in only at release/milestone checkpoints: it never edits files, never runs git commit / `checkpoint:save`, and only returns a pass/fail defect list.
+
+Terminology (binding): the **Agentic loop** (plan → edit → run checks → read errors → iterate) is the mechanism, not the process contract. The **Verification loop** is the exit standard — `npm run verify` green at 100%, locked regressions included. The contract is the **Bounded Repair Loop** below. An unbounded "Ralph loop" (retry forever until green) is PROHIBITED: it invites gaming the gate (loosening assertions, unrelated hacks) instead of fixing the root cause.
+
+### The 5 Hard Rules
+
+1. **Single-Writer Lock:** only ONE chat (main or fixer) writes code, runs git operations, or runs `npm run verify` at a time, on this one shared working tree. While the fixer holds the lock, the main chat is frozen; zone/file splitting does NOT make parallel writing safe (shared `.git/index`, dev server and verify runs collide). True parallelism requires separate git worktrees, never one tree.
+2. **Bookend Checkpoints:** the main chat runs `checkpoint:save` immediately before a handoff; the fixer runs `checkpoint:save` as soon as `npm run verify` passes 100%. Every report names its checkpoint tags exactly.
+3. **Bounded Repair Loop — hard ceiling of 3 rounds:** if a scoped bug is not fixed in 3 rounds, STOP and escalate. Also stop and escalate immediately when: the identical error repeats across 2 consecutive rounds (wrong root-cause diagnosis); the fix would need a Do-Not-Touch file or a shared schema/architecture change; or verify shows a regression in another module.
+4. **100% Green Gate:** never report PASS unless `npm run verify` passes in full, including locked regression baselines. A partial green is an ESCALATED report, not a PASS.
+5. **Selective AGENTS.md Recording:** write a new rule into this file only when an error repeats (2nd occurrence or later) or is a serious architectural trap; format it as Symptom → Root Cause → Mandatory Rule. One-off errors and typos get no rule — rule bloat dilutes agent attention.
+
+### Handoff format (mandatory)
+
+- Main → Fixer: `[HANDOFF TO SIDE-CHAT FIXER]` — Baseline checkpoint: `<tag>` — Error: `<2–3 lines>` — Repro: `<exact failing command/test>` — Allowed scope: `<files/dirs>` — Do-Not-Touch: `<files>` — Pass criteria: `npm run verify` 100% green.
+- Fixer → Main: `[FIX REPORT TO MAIN CHAT]` — Status: `PASS (Round X/3)` | `ESCALATED (<reason>)` — New checkpoint: `<tag>` — Root cause & fix: `<2–4 lines>` — Changed files: `<exact git diff --stat>` — Verify output: `<pass/fail counts>` — AGENTS.md rule proposal: `None` | `<1–2 line rule>`.
+- After receiving a fix report, the main chat MUST re-read `git diff --stat` and the changed files before continuing — it must never act on stale context about what the fixer changed.
