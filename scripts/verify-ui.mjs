@@ -1357,9 +1357,9 @@ try {
       dl.suggestedFilename(),
     );
     await page
-      .getByText(/Cầu nối Local Preview chưa chạy/)
+      .getByText(/Không gọi được Cầu nối Local Preview từ app/)
       .waitFor({ state: "visible", timeout: 20000 });
-    check("fallback shows the bridge-not-running notice", true);
+    check("fallback shows the bridge-unreachable notice", true);
     await page.screenshot({ path: join(OUT, "21-bridge-fallback.png") });
   } catch (e) {
     check("local preview bridge 1-click flow", false, String(e));

@@ -1348,7 +1348,7 @@ function BlockArt({ art }: { art: string }) {
 // grey rows with their reasons ARE the honesty contract.
 const UNVERIFIED_REASON_VI: Record<string, string> = {
   bridge_offline:
-    "Cầu nối chưa chạy trên máy bạn — bật Mo-Cau-Noi-Local-Preview.bat rồi chạy lại",
+    "Không gọi được cầu nối từ app — hoặc cầu nối chưa chạy, hoặc trình duyệt đã chặn lời gọi từ trang web xuống máy bạn. Phân biệt: mở http://127.0.0.1:4173/health ở tab mới — hiện {\"ok\":true} nghĩa là cầu nối đang chạy (lỗi do trình duyệt chặn, báo lại cho Muse); không mở được thì bật Mo-Cau-Noi-Local-Preview.bat rồi chạy lại",
   telemetry_timeout:
     "Cầu nối có chạy nhưng đầu dò không gửi kết quả về kịp (tab kiểm chứng có thể đã bị đóng)",
   no_source_runtime_snapshot:
@@ -2628,7 +2628,7 @@ export function EditorView({
       const healthy = await checkLocalPreviewBridge();
       if (!healthy) {
         await exportLocalPreview(
-          "⚠ Cầu nối Local Preview chưa chạy trên máy bạn (không thấy http://127.0.0.1:4173) — đã tải bản .zip thay thế. Muốn mở 1 click: chạy file Mo-Cau-Noi-Local-Preview.bat trong thư mục tools/local-preview-bridge của app, rồi bấm lại nút này.",
+          "⚠ Không gọi được Cầu nối Local Preview từ app (cầu nối chưa chạy, hoặc trình duyệt chặn lời gọi xuống http://127.0.0.1:4173) — đã tải bản .zip thay thế. Muốn mở 1 click: chạy file Mo-Cau-Noi-Local-Preview.bat trong thư mục tools/local-preview-bridge của app, rồi bấm lại nút này.",
         );
         return;
       }
@@ -7307,7 +7307,7 @@ export function EditorView({
                 {new Date(verifyReport.generatedAt).toLocaleString("vi-VN")}
                 {verifyReport.bridgeOnline
                   ? " · đo thật trong Chrome của bạn"
-                  : " · cầu nối chưa chạy — chưa đo được"}
+                  : " · chưa gọi được cầu nối — chưa đo được"}
               </span>
             )}
             <button

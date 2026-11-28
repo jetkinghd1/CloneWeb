@@ -68,22 +68,50 @@ $MimeTypes = @{
     '.m4v'  = 'video/mp4'
 }
 
-function Add-CorsHeaders($Response) {
+function Add-CorsHeaders($Response, $Request) {
     # Trang editor chay o origin cong khai (muse.ai) va goi xuong
-    # bridge loopback nay — quy tac Private Network Access cua
-    # Chrome bat buoc header Access-Control-Allow-Private-Network
-    # o preflight. Listener chi bind 127.0.0.1 nen origin "*" la an
-    # toan trong truong hop nay: khong may nao khac cham toi duoc.
-    $Response.Headers.Add('Access-Control-Allow-Origin', '*')
+    # bridge loopback nay. Chrome chan loi goi cong khai -> loopback
+    # (CORS + Private Network Access) neu preflight thieu bat ky
+    # header nao duoi day, nen cau noi PHAI:
+    #   - phan hoi dung Origin cua nguoi goi (echo) thay vi "*"
+    #     co dinh — mot so duong di cua Chrome xuong mang local
+    #     khong chap nhan "*" cho preflight nay;
+    #   - echo lai Access-Control-Request-Headers ma client xin
+    #     (client gui header nao thi cho phep dung header do,
+    #     khong chi Content-Type co dinh);
+    #   - tra Access-Control-Allow-Private-Network: true khi
+    #     preflight xin phep (Access-Control-Request-Private-Network).
+    # Listener chi bind 127.0.0.1 nen echo Origin van an toan:
+    # khong may nao khac cham toi duoc cong nay.
+    $origin = $null
+    $reqHeaders = $null
+    $wantsPrivateNetwork = $false
+    if ($null -ne $Request) {
+        $origin = $Request.Headers['Origin']
+        $reqHeaders = $Request.Headers['Access-Control-Request-Headers']
+        $wantsPrivateNetwork = ($Request.Headers['Access-Control-Request-Private-Network'] -eq 'true')
+    }
+    if ($origin) {
+        $Response.Headers.Add('Access-Control-Allow-Origin', $origin)
+        $Response.Headers.Add('Vary', 'Origin, Access-Control-Request-Headers, Access-Control-Request-Private-Network')
+    } else {
+        $Response.Headers.Add('Access-Control-Allow-Origin', '*')
+    }
     $Response.Headers.Add('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
-    $Response.Headers.Add('Access-Control-Allow-Headers', 'Content-Type')
-    $Response.Headers.Add('Access-Control-Allow-Private-Network', 'true')
+    if ($reqHeaders) {
+        $Response.Headers.Add('Access-Control-Allow-Headers', $reqHeaders)
+    } else {
+        $Response.Headers.Add('Access-Control-Allow-Headers', 'Content-Type')
+    }
+    if ($wantsPrivateNetwork) {
+        $Response.Headers.Add('Access-Control-Allow-Private-Network', 'true')
+    }
 }
 
-function Send-Bytes($Response, [int]$Status, [string]$ContentType, [byte[]]$Bytes) {
+function Send-Bytes($Response, $Request, [int]$Status, [string]$ContentType, [byte[]]$Bytes) {
     $Response.StatusCode = $Status
     if ($ContentType) { $Response.ContentType = $ContentType }
-    Add-CorsHeaders $Response
+    Add-CorsHeaders $Response $Request
     $Response.ContentLength64 = $Bytes.Length
     if ($Bytes.Length -gt 0) {
         $Response.OutputStream.Write($Bytes, 0, $Bytes.Length)
@@ -91,9 +119,9 @@ function Send-Bytes($Response, [int]$Status, [string]$ContentType, [byte[]]$Byte
     $Response.OutputStream.Close()
 }
 
-function Send-Json($Response, [int]$Status, [string]$Json) {
+function Send-Json($Response, $Request, [int]$Status, [string]$Json) {
     $bytes = [Text.Encoding]::UTF8.GetBytes($Json)
-    Send-Bytes $Response $Status 'application/json; charset=utf-8' $bytes
+    Send-Bytes $Response $Request $Status 'application/json; charset=utf-8' $bytes
 }
 
 function Read-BodyText($Request) {
@@ -129,24 +157,24 @@ function Write-FilePackage($Payload, [string]$DestRoot) {
 }
 
 # Phuc vu mot file tinh tu thu muc goc cho truoc, kem chan traversal.
-function Send-StaticFile($Response, [string]$ServeRoot, [string]$RelPath) {
+function Send-StaticFile($Response, $Request, [string]$ServeRoot, [string]$RelPath) {
     $rel = $RelPath
     if ($rel -eq '') { $rel = 'index.html' }
     $rootFull   = [IO.Path]::GetFullPath($ServeRoot)
     $targetFull = [IO.Path]::GetFullPath((Join-Path $ServeRoot $rel))
     if (-not $targetFull.StartsWith($rootFull, [StringComparison]::OrdinalIgnoreCase)) {
-        Send-Json $Response 403 '{"ok":false,"error":"forbidden"}'
+        Send-Json $Response $Request 403 '{"ok":false,"error":"forbidden"}'
         return
     }
     if (-not (Test-Path $targetFull -PathType Leaf)) {
-        Send-Json $Response 404 '{"ok":false,"error":"not_found"}'
+        Send-Json $Response $Request 404 '{"ok":false,"error":"not_found"}'
         return
     }
     $ext  = [IO.Path]::GetExtension($targetFull).ToLowerInvariant()
     $mime = $MimeTypes[$ext]
     if (-not $mime) { $mime = 'application/octet-stream' }
     $bytes = [IO.File]::ReadAllBytes($targetFull)
-    Send-Bytes $Response 200 $mime $bytes
+    Send-Bytes $Response $Request 200 $mime $bytes
 }
 
 # Doc query string (?a=1&b=2) thanh hashtable — tu parse de khong
@@ -191,25 +219,29 @@ while ($listener.IsListening) {
         $path   = $req.Url.AbsolutePath
 
         if ($method -eq 'OPTIONS') {
+            # Preflight cua trinh duyet (CORS + Private Network
+            # Access): tra 204 ngay, kem du header theo dung yeu
+            # cau cua request (xem Add-CorsHeaders).
             $res.StatusCode = 204
-            Add-CorsHeaders $res
+            Add-CorsHeaders $res $req
+            $res.ContentLength64 = 0
             $res.OutputStream.Close()
             continue
         }
 
         if ($method -eq 'GET' -and $path -eq '/health') {
-            Send-Json $res 200 '{"ok":true,"app":"clone-studio-preview-bridge","version":2,"capabilities":["preview","verify","telemetry","manifest"]}'
+            Send-Json $res $req 200 '{"ok":true,"app":"clone-studio-preview-bridge","version":2,"capabilities":["preview","verify","telemetry","manifest"]}'
             continue
         }
 
         if ($method -eq 'POST' -and ($path -eq '/preview' -or $path -eq '/verify')) {
             if ($req.ContentLength64 -gt $MaxPostBytes) {
-                Send-Json $res 413 '{"ok":false,"error":"payload_too_large"}'
+                Send-Json $res $req 413 '{"ok":false,"error":"payload_too_large"}'
                 continue
             }
             $bodyText = Read-BodyText $req
             if ([Text.Encoding]::UTF8.GetByteCount($bodyText) -gt $MaxPostBytes) {
-                Send-Json $res 413 '{"ok":false,"error":"payload_too_large"}'
+                Send-Json $res $req 413 '{"ok":false,"error":"payload_too_large"}'
                 continue
             }
             $payload = $bodyText | ConvertFrom-Json
@@ -217,18 +249,18 @@ while ($listener.IsListening) {
             $dest = $Root
             if ($isVerify) { $dest = $VerifyRoot }
             if (-not (Write-FilePackage $payload $dest)) {
-                Send-Json $res 400 '{"ok":false,"error":"invalid_path"}'
+                Send-Json $res $req 400 '{"ok":false,"error":"invalid_path"}'
                 continue
             }
             if ($isVerify) {
                 $runId = [string]$payload.runId
                 $openUrl = $BaseUrl + 'verify/?run=' + [Uri]::EscapeDataString($runId)
                 Write-Host "Da nhan goi kiem chung (run $runId) — dang mo tab kiem chung trong trinh duyet..."
-                Send-Json $res 200 ('{"ok":true,"url":"' + $openUrl + '"}')
+                Send-Json $res $req 200 ('{"ok":true,"url":"' + $openUrl + '"}')
                 Start-Process $openUrl
             } else {
                 Write-Host "Da nhan ban xem moi — dang mo tab trong trinh duyet..."
-                Send-Json $res 200 ('{"ok":true,"url":"' + $BaseUrl + '"}')
+                Send-Json $res $req 200 ('{"ok":true,"url":"' + $BaseUrl + '"}')
                 Start-Process $BaseUrl
             }
             continue
@@ -237,18 +269,18 @@ while ($listener.IsListening) {
         if ($method -eq 'POST' -and $path -eq '/telemetry') {
             $bodyText = Read-BodyText $req
             if ([Text.Encoding]::UTF8.GetByteCount($bodyText) -gt 5MB) {
-                Send-Json $res 413 '{"ok":false,"error":"payload_too_large"}'
+                Send-Json $res $req 413 '{"ok":false,"error":"payload_too_large"}'
                 continue
             }
             $payload = $bodyText | ConvertFrom-Json
             $runId = [string]$payload.runId
             if (-not $runId) {
-                Send-Json $res 400 '{"ok":false,"error":"missing_run_id"}'
+                Send-Json $res $req 400 '{"ok":false,"error":"missing_run_id"}'
                 continue
             }
             $TelemetryStore[$runId] = $payload.telemetry
             Write-Host "Da nhan telemetry kiem chung (run $runId)."
-            Send-Json $res 200 '{"ok":true}'
+            Send-Json $res $req 200 '{"ok":true}'
             continue
         }
 
@@ -256,9 +288,9 @@ while ($listener.IsListening) {
             $runId = [Uri]::UnescapeDataString($path.Substring('/telemetry/'.Length))
             if ($TelemetryStore.ContainsKey($runId)) {
                 $teleJson = $TelemetryStore[$runId] | ConvertTo-Json -Depth 32 -Compress
-                Send-Json $res 200 ('{"ok":true,"runId":"' + $runId + '","telemetry":' + $teleJson + '}')
+                Send-Json $res $req 200 ('{"ok":true,"runId":"' + $runId + '","telemetry":' + $teleJson + '}')
             } else {
-                Send-Json $res 404 '{"ok":false,"error":"pending"}'
+                Send-Json $res $req 404 '{"ok":false,"error":"pending"}'
             }
             continue
         }
@@ -266,13 +298,13 @@ while ($listener.IsListening) {
         if ($method -eq 'POST' -and $path -eq '/manifest') {
             $bodyText = Read-BodyText $req
             if ([Text.Encoding]::UTF8.GetByteCount($bodyText) -gt 5MB) {
-                Send-Json $res 413 '{"ok":false,"error":"payload_too_large"}'
+                Send-Json $res $req 413 '{"ok":false,"error":"payload_too_large"}'
                 continue
             }
             $payload = $bodyText | ConvertFrom-Json
             $mUrl = [string]$payload.url
             if (-not $mUrl -or $null -eq $payload.manifest) {
-                Send-Json $res 400 '{"ok":false,"error":"missing_url_or_manifest"}'
+                Send-Json $res $req 400 '{"ok":false,"error":"missing_url_or_manifest"}'
                 continue
             }
             $store = @{}
@@ -290,7 +322,7 @@ while ($listener.IsListening) {
             $json = $store | ConvertTo-Json -Depth 32
             [IO.File]::WriteAllBytes($ManifestFile, [Text.Encoding]::UTF8.GetBytes($json))
             Write-Host "Da nhan Source Behavior Manifest cho: $mUrl"
-            Send-Json $res 200 '{"ok":true}'
+            Send-Json $res $req 200 '{"ok":true}'
             continue
         }
 
@@ -307,9 +339,9 @@ while ($listener.IsListening) {
             }
             if ($null -ne $found) {
                 $manJson = $found | ConvertTo-Json -Depth 32 -Compress
-                Send-Json $res 200 ('{"ok":true,"manifest":' + $manJson + '}')
+                Send-Json $res $req 200 ('{"ok":true,"manifest":' + $manJson + '}')
             } else {
-                Send-Json $res 404 '{"ok":false,"error":"no_manifest"}'
+                Send-Json $res $req 404 '{"ok":false,"error":"no_manifest"}'
             }
             continue
         }
@@ -317,19 +349,19 @@ while ($listener.IsListening) {
         if ($method -eq 'GET' -and ($path -eq '/verify' -or $path -like '/verify/*')) {
             $rel = [Uri]::UnescapeDataString($path).TrimStart('/') -replace '/', '\'
             if ($rel -eq 'verify') { $rel = '' } else { $rel = $rel.Substring('verify\'.Length) }
-            Send-StaticFile $res $VerifyRoot $rel
+            Send-StaticFile $res $req $VerifyRoot $rel
             continue
         }
 
         if ($method -eq 'GET') {
             $rel = [Uri]::UnescapeDataString($path).TrimStart('/') -replace '/', '\'
-            Send-StaticFile $res $Root $rel
+            Send-StaticFile $res $req $Root $rel
             continue
         }
 
-        Send-Json $res 405 '{"ok":false,"error":"method_not_allowed"}'
+        Send-Json $res $req 405 '{"ok":false,"error":"method_not_allowed"}'
     } catch {
         Write-Host "Loi xu ly request: $($_.Exception.Message)"
-        try { Send-Json $res 500 '{"ok":false,"error":"internal"}' } catch { }
+        try { Send-Json $res $req 500 '{"ok":false,"error":"internal"}' } catch { }
     }
 }
