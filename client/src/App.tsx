@@ -33,10 +33,7 @@ type Draft, type ModuleState
 } from "./clone-shared";
 import { type ExportOptions } from "./export";
 import { EditorView } from "./editor";
-import {
-  requestAutoVerificationJob,
-  type AutoVerificationJobRef,
-} from "./bridge-transport";
+import { type AutoVerificationJobRef } from "./bridge-transport";
 import { ImagePicker } from "./image-picker";
 import { Preview } from "./preview";
 
@@ -1279,43 +1276,52 @@ export function App() {
       ),
   });
 
-  // Auto-verification jobs (2026-11-28): the Companion's service
-  // worker claims a server-queued job and either pushes it to
-  // this page (window message from the relay) or opens this app
-  // in a fresh tab — in which case the page asks the worker for
-  // the job on load. Either way the analysis opens in the editor
+  // Auto-verification jobs (2026-11-28): THIS PAGE is the claim
+  // channel. The Companion service worker's calls to /actions
+  // are rejected 403 by the platform (measured on the user's
+  // machine) — the page is the only surface whose session the
+  // actions endpoint accepts natively. While the app is open,
+  // the page polls claimVerificationJobFromPage every 30s
+  // (session-authenticated, gated server-side on an active
+  // pairing); a claimed job opens its analysis in the editor
   // and the verification panel runs the exact manual core, then
-  // settles the job server-side. The user does nothing.
+  // settles the job. No app tab open → the job waits and
+  // expires honestly; there is no other channel, by design.
   const [autoVerifyJob, setAutoVerifyJob] =
     useState<AutoVerificationJobRef | null>(null);
   const autoJobHandledRef = useRef<number | null>(null);
+  const nextClaimAfterRef = useRef(0);
   useEffect(() => {
+    let stopped = false;
     const handleJob = (job: AutoVerificationJobRef) => {
       if (!job || !Number.isInteger(job.id) || !Number.isInteger(job.analysisId)) {
         return;
       }
       if (autoJobHandledRef.current === job.id) return;
       autoJobHandledRef.current = job.id;
+      // One job at a time per page session: a run takes ~1 min;
+      // the next claim waits 3 min so the editor is never yanked
+      // mid-run. The server-side claim stays atomic regardless.
+      nextClaimAfterRef.current = Date.now() + 180_000;
       setAutoVerifyJob(job);
       reopen.mutate(job.analysisId);
     };
-    const onMsg = (event: MessageEvent) => {
-      if (event.source !== window) return;
-      const d = event.data as {
-        ns?: string;
-        kind?: string;
-        job?: AutoVerificationJobRef;
-      } | null;
-      if (!d || d.ns !== "clone-studio-bridge-relay" || d.kind !== "auto_job") {
-        return;
+    const poll = async () => {
+      if (stopped || Date.now() < nextClaimAfterRef.current) return;
+      try {
+        const r = await api.claimVerificationJobFromPage({});
+        if (!stopped && r.job) handleJob(r.job);
+      } catch {
+        // Not paired yet, or the session hiccuped — the next
+        // tick retries; nothing is claimed speculatively.
       }
-      if (d.job) handleJob(d.job);
     };
-    window.addEventListener("message", onMsg);
-    void requestAutoVerificationJob().then((job) => {
-      if (job) handleJob(job);
-    });
-    return () => window.removeEventListener("message", onMsg);
+    void poll();
+    const t = setInterval(() => void poll(), 30_000);
+    return () => {
+      stopped = true;
+      clearInterval(t);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => {

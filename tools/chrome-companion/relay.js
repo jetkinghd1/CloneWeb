@@ -30,30 +30,8 @@
     "bridge:upload_chunk": true,
     "bridge:session_commit": true,
     "bridge:ping": true,
-    "bridge:auto_job_claim": true,
-    "bridge:auto_job_settled": true,
   };
 
-  // Việc kiểm chứng tự động: service worker ĐẨY việc đã nhận
-  // xuống trang app qua kênh này (tab app đang mở thì chạy ngay
-  // trong tab đó). Trang app cũng chủ động XIN việc qua lệnh
-  // bridge:auto_job_claim khi nó vừa tải xong (trường hợp SW tự
-  // mở tab). Cả hai đường đều qua cùng một điểm trao duy nhất
-  // phía SW nên một việc không bao giờ chạy hai lần.
-  chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
-    if (!msg || msg.type !== "csp-auto-job" || !msg.job) return;
-    window.postMessage(
-      { ns: NS, kind: "auto_job", job: msg.job },
-      "*",
-    );
-    sendResponse({ ok: true });
-  });
-
-  // Port giữ nhịp trong pha upload media (mở khi session bắt
-  // đầu, đóng khi commit xong). Port KHÔNG tự giữ service
-  // worker sống (Chrome >= 110) — nó chỉ là kênh ping ~20s;
-  // nhịp giữ thức thật là các message ngắn của chính luồng
-  // upload/poll.
   var uploadPort = null;
   function openUploadPort() {
     if (uploadPort) return;

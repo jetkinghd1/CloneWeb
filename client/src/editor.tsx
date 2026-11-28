@@ -144,10 +144,7 @@ import {
   type VerificationReport,
 } from "./verification";
 import { buildVerificationFiles } from "./verification-probe";
-import {
-  notifyAutoJobSettled,
-  type AutoVerificationJobRef,
-} from "./bridge-transport";
+import { type AutoVerificationJobRef } from "./bridge-transport";
 import { api } from "./api";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
@@ -1459,11 +1456,11 @@ export function EditorView({
   // to — Save snapshots and Version History attach to it. Null for
   // a form that never came from / was never saved as an analysis.
   analysisId?: number | null;
-  // A server-queued auto-verification job handed to this page by
-  // the Companion (2026-11-28): when it matches analysisId, the
-  // verification panel runs the exact manual core fresh and
-  // settles the job (complete with the stored report, or failed
-  // with the honest reason). Null for ordinary editor opens.
+  // A server-queued auto-verification job claimed by this page
+  // (2026-11-28): when it matches analysisId, the verification
+  // panel runs the exact manual core fresh and settles the job
+  // (complete with the stored report, or failed with the honest
+  // reason). Null for ordinary editor opens.
   autoVerifyJob?: AutoVerificationJobRef | null;
   // Full-state restore for Undo/Redo: replaces the whole form +
   // module list with a history snapshot (a merge patch could not
@@ -1796,9 +1793,12 @@ export function EditorView({
   );
   const [showVerifyPanel, setShowVerifyPanel] = useState(false);
   // Pairing for server-queued auto-verification jobs (2026-11-28):
-  // the user generates the secret in the Companion popup and types
-  // it here ONCE; the server stores only its SHA-256 hash.
+  // the user picks a code and types it here ONCE; the server
+  // stores only its hash. The pairing is the arming switch for
+  // the page's job claiming — it can be rotated (Ghép cặp lại)
+  // or revoked (Huỷ ghép cặp) from this panel at any time.
   const [pairingDone, setPairingDone] = useState<boolean | null>(null);
+  const [pairingEditing, setPairingEditing] = useState(false);
   const [pairingInput, setPairingInput] = useState("");
   const [pairingNote, setPairingNote] = useState("");
   useEffect(() => {
@@ -2946,13 +2946,17 @@ export function EditorView({
       setVerifyBusy(false);
     }
   }
-  // Auto-verification job (2026-11-28): a job handed to this page
-  // by the Companion runs the SAME core fresh (never the stored
-  // report), then settles server-side — complete with the stored
-  // report's id when the run really measured, failed with the
-  // honest reason when it could not. The Companion is told the
-  // job settled so it can release it (and close a tab it opened).
+  // Auto-verification job (2026-11-28): a job this page claimed
+  // from the server queue (App polls claimVerificationJobFromPage)
+  // runs the SAME core fresh (never the stored report), then
+  // settles server-side — complete with the stored report's id
+  // when the run really measured, failed with the honest reason
+  // when it could not.
   const autoJobRef = useRef<number | null>(null);
+  const verifyBusyRef = useRef(false);
+  useEffect(() => {
+    verifyBusyRef.current = verifyBusy;
+  }, [verifyBusy]);
   const [autoJobNote, setAutoJobNote] = useState("");
   useEffect(() => {
     if (!autoVerifyJob || !analysisId) return;
@@ -2961,7 +2965,26 @@ export function EditorView({
     const jobId = autoVerifyJob.id;
     setShowVerifyPanel(true);
     setAutoJobNote("Đang chạy việc kiểm chứng tự động…");
-    void runVerification(true, (outcome) => {
+    // If a manual run is in flight, wait for it instead of
+    // letting runVerification's busy guard swallow the job:
+    // retry for up to ~60s, then settle honestly as editor_busy.
+    let tries = 0;
+    const tryRun = () => {
+      if (verifyBusyRef.current) {
+        tries += 1;
+        if (tries <= 20) {
+          setTimeout(tryRun, 3000);
+          return;
+        }
+        void api
+          .failVerificationJob({ jobId, reason: "editor_busy" })
+          .catch(() => {});
+        setAutoJobNote(
+          "Việc kiểm chứng tự động không chạy được vì editor đang bận đo lượt khác — đã báo thất bại trung thực (editor_busy).",
+        );
+        return;
+      }
+      void runVerification(true, (outcome) => {
       void (async () => {
         try {
           if (outcome.measured) {
@@ -2987,14 +3010,15 @@ export function EditorView({
           // The server state machine stays honest even if this
           // settle call is lost: the claim expires on its own.
         }
-        await notifyAutoJobSettled(jobId).catch(() => {});
         setAutoJobNote(
           outcome.measured
-            ? "Việc kiểm chứng tự động đã xong — báo cáo đã lưu về app. Tab này có thể đóng."
+            ? "Việc kiểm chứng tự động đã xong — báo cáo đã lưu về app."
             : `Việc kiểm chứng tự động không đo được (${outcome.reason ?? "unknown"}) — đã báo thất bại trung thực về app, không có báo cáo giả.`,
         );
       })();
-    });
+      });
+    };
+    tryRun();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoVerifyJob, analysisId]);
   // On open: restore the stored report when one exists; a draft
@@ -7473,8 +7497,40 @@ export function EditorView({
           )}
           <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[12px] text-[#6d7175]">
             <span className="font-semibold">Ghép cặp kiểm chứng tự động:</span>
-            {pairingDone ? (
-              <span>đã ghép cặp ✓ — máy này tự nhận việc kiểm chứng được xếp từ server</span>
+            {pairingDone && !pairingEditing ? (
+              <>
+                <span>đã ghép cặp ✓ — tab app đang mở sẽ tự nhận việc kiểm chứng được xếp từ server</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPairingEditing(true);
+                    setPairingNote("");
+                  }}
+                  className="rounded-md border border-[#d2d5d9] px-2 py-0.5 font-semibold text-[#202223] transition hover:bg-[#f1f2f3]"
+                >
+                  Ghép cặp lại
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void api
+                      .clearPairingSecret({})
+                      .then(() => {
+                        setPairingDone(false);
+                        setPairingEditing(false);
+                        setPairingNote(
+                          "Đã huỷ ghép cặp — việc kiểm chứng sẽ không được tự nhận nữa cho tới khi ghép cặp lại.",
+                        );
+                      })
+                      .catch(() =>
+                        setPairingNote("Không huỷ được ghép cặp — thử lại."),
+                      );
+                  }}
+                  className="rounded-md border border-[#d2d5d9] px-2 py-0.5 font-semibold text-[#b42318] transition hover:bg-[#fef3f2]"
+                >
+                  Huỷ ghép cặp
+                </button>
+              </>
             ) : (
               <>
                 <input
@@ -7482,7 +7538,7 @@ export function EditorView({
                   type="password"
                   value={pairingInput}
                   onChange={(e) => setPairingInput(e.target.value)}
-                  placeholder="Mã ghép cặp từ Companion"
+                  placeholder="Mã ghép cặp (tự đặt, ≥16 ký tự)"
                   aria-label="Mã ghép cặp kiểm chứng tự động"
                   className="w-52 rounded-md border border-[#d2d5d9] px-2 py-0.5 text-[12px] text-[#202223]"
                 />
@@ -7494,6 +7550,7 @@ export function EditorView({
                       .setPairingSecret({ secret: pairingInput.trim() })
                       .then(() => {
                         setPairingDone(true);
+                        setPairingEditing(false);
                         setPairingInput("");
                         setPairingNote("Đã lưu mã ghép cặp ✓");
                       })
@@ -7505,9 +7562,19 @@ export function EditorView({
                 >
                   Lưu mã
                 </button>
+                {pairingDone && (
+                  <button
+                    type="button"
+                    onClick={() => setPairingEditing(false)}
+                    className="rounded-md border border-[#d2d5d9] px-2 py-0.5 font-semibold text-[#202223] transition hover:bg-[#f1f2f3]"
+                  >
+                    Giữ mã cũ
+                  </button>
+                )}
                 <span>
-                  Tạo mã trong popup của Companion rồi gõ vào đây một
-                  lần (server chỉ giữ bản băm của mã).
+                  Tự đặt một mã bất kỳ rồi gõ vào đây một lần — mã là
+                  công tắc bật cơ chế tự nhận việc (server chỉ giữ bản
+                  băm của mã).
                 </span>
               </>
             )}

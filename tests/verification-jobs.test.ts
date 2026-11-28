@@ -116,7 +116,7 @@ describe("job actions — contract pins", () => {
     const at = actionsSrc.indexOf("claimVerificationJob: defineAction");
     const seg = actionsSrc.slice(at, at + 2600);
     const verifyAt = seg.indexOf("pairingSecretMatches");
-    const pickAt = seg.indexOf("pickClaimableJob");
+    const pickAt = seg.indexOf("claimOldestQueuedVerificationJob");
     expect(verifyAt).toBeGreaterThan(-1);
     expect(pickAt).toBeGreaterThan(verifyAt);
     expect(seg).toContain('error: "pairing_rejected"');
@@ -150,40 +150,63 @@ describe("job actions — contract pins", () => {
   });
 });
 
-describe("companion — job channel contract", () => {
-  test("manifest grants the poll + storage + app-origin reach", () => {
-    expect(manifest.permissions).toContain("alarms");
-    expect(manifest.permissions).toContain("storage");
-    expect(manifest.host_permissions).toContain("https://*.muse.ai/*");
+describe("page claim channel — contract pins (2026-11-28 redesign)", () => {
+  test("the SW no longer claims jobs (its /actions calls are 403)", () => {
+    expect(swSrc).not.toContain("claimVerificationJob");
+    expect(swSrc).not.toContain("csp-job-poll");
+    expect(relaySrc).not.toContain("auto_job");
+    expect(manifest.permissions).toEqual(["activeTab"]);
+    expect(manifest.host_permissions).toEqual([
+      "http://127.0.0.1:4173/*",
+    ]);
   });
 
-  test("the SW claims through the app actions endpoint with the stored secret", () => {
-    expect(swSrc).toContain('"claimVerificationJob"');
-    expect(swSrc).toContain("cspPairingSecret");
-    expect(swSrc).toContain("csp-job-poll");
-    expect(swSrc).toContain('periodInMinutes: 1');
-    // The hand-out is single: a second claim request gets nothing
-    // while a job is already handed out.
-    expect(swSrc).toContain("job.handedOut");
-    // Settle closes only the tab the SW itself opened.
-    expect(swSrc).toContain("pendingJob.createdTabId");
+  test("page claim is gated on an ACTIVE pairing before the atomic claim", () => {
+    const at = actionsSrc.indexOf(
+      "claimVerificationJobFromPage: defineAction",
+    );
+    const seg = actionsSrc.slice(at, at + 1500);
+    const pairingAt = seg.indexOf("schema.appPairing");
+    const claimAt = seg.indexOf("claimOldestQueuedVerificationJob");
+    expect(pairingAt).toBeGreaterThan(-1);
+    expect(claimAt).toBeGreaterThan(pairingAt);
+    expect(seg).toContain('error: "not_paired"');
   });
 
-  test("relay carries the fixed auto-job commands and the SW push", () => {
-    expect(relaySrc).toContain('"bridge:auto_job_claim": true');
-    expect(relaySrc).toContain('"bridge:auto_job_settled": true');
-    expect(relaySrc).toContain('"csp-auto-job"');
-    expect(relaySrc).toContain('kind: "auto_job"');
+  test("both claim channels share the one atomic claim core", () => {
+    expect(actionsSrc).toContain(
+      "export async function claimOldestQueuedVerificationJob",
+    );
+    const secretAt = actionsSrc.indexOf("claimVerificationJob: defineAction");
+    expect(
+      actionsSrc.slice(secretAt, secretAt + 2600),
+    ).toContain("claimOldestQueuedVerificationJob");
   });
 
-  test("the app page receives, runs and settles jobs with the manual core", () => {
-    expect(appSrc).toContain('kind !== "auto_job"');
-    expect(appSrc).toContain("requestAutoVerificationJob");
+  test("clearPairingSecret deletes the pairing row (revoke path)", () => {
+    const at = actionsSrc.indexOf("clearPairingSecret: defineAction");
+    const seg = actionsSrc.slice(at, at + 900);
+    expect(seg).toContain(".delete(schema.appPairing)");
+    expect(seg).toContain("paired: false");
+  });
+
+  test("the app page polls, runs and settles jobs with the manual core", () => {
+    expect(appSrc).toContain("claimVerificationJobFromPage");
+    expect(appSrc).toContain("30_000");
+    expect(appSrc).not.toContain("requestAutoVerificationJob");
     expect(editorSrc).toContain("completeVerificationJob");
     expect(editorSrc).toContain("failVerificationJob");
-    expect(editorSrc).toContain("notifyAutoJobSettled");
+    expect(editorSrc).not.toContain("notifyAutoJobSettled");
     // The job path must run verification FRESH — the stored-report
     // restore is skipped when a job owns the open.
     expect(editorSrc).toContain("if (autoVerifyJob) return;");
+  });
+
+  test("the panel can rotate and revoke the pairing", () => {
+    expect(editorSrc).toContain("clearPairingSecret");
+    expect(editorSrc).toContain("Ghép cặp lại");
+    expect(editorSrc).toContain("Huỷ ghép cặp");
+    // Saving a (new) code returns the panel to the paired state.
+    expect(editorSrc).toContain("setPairingEditing(false)");
   });
 });

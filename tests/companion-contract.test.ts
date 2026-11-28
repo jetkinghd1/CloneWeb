@@ -40,7 +40,7 @@ describe("companion manifest", () => {
   test("service worker registered; bridge host permission held", () => {
     expect(manifest.background?.service_worker).toBe("sw.js");
     expect(manifest.host_permissions).toContain("http://127.0.0.1:4173/*");
-    expect(manifest.version).toBe("1.2.0");
+    expect(manifest.version).toBe("1.3.0");
   });
 
   test("relay reaches the shell's app frame (all_frames + origin fallback)", () => {
@@ -67,13 +67,13 @@ describe("service worker — fixed command set, no generic proxy", () => {
     expect(swSrc).toContain("unknown_command");
   });
 
-  test("the ONLY fetches in the worker target bridge URLs it builds itself, or the paired app's actions endpoint", () => {
+  test("the ONLY fetch in the worker targets bridge URLs it builds itself", () => {
     // Code only — the header comment itself names the forbidden
     // generic fetch(url) shape while explaining its absence.
-    // (2026-11-28: the auto-verification poll adds ONE more fixed
-    // target — the actions endpoint derived from the USER's own
-    // configured app base via new URL("./actions", appBase). It
-    // is still never a payload-supplied URL.)
+    // (The 1.2.0 experiment with a second fixed target — the app
+    // actions endpoint for job claiming — was measured 403 on
+    // the user's machine and removed in 1.3.0: claiming moved to
+    // the app page. The strict bridge-only pin is back.)
     const codeOnly = swSrc
       .split("\n")
       .filter((l) => !l.trimStart().startsWith("//"))
@@ -81,11 +81,8 @@ describe("service worker — fixed command set, no generic proxy", () => {
     const fetches = codeOnly.match(/fetch\([^)]*\)/g) ?? [];
     expect(fetches.length).toBeGreaterThan(0);
     for (const f of fetches) {
-      expect(f.includes("BRIDGE + path") || f.includes("endpoint")).toBe(
-        true,
-      );
+      expect(f).toContain("BRIDGE + path");
     }
-    expect(swSrc).toContain('new URL("./actions", cfg.appBase)');
     expect(swSrc).not.toContain("bridge:fetch");
     // No handler may pass a payload-supplied string as the fetch
     // target or as a call() path: paths are fixed route literals

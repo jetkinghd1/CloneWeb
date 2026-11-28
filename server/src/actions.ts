@@ -8512,6 +8512,38 @@ export async function sweepVerificationJobs(db: any, now: Date): Promise<void> {
   }
 }
 
+/** The atomic claim itself, shared by both claim channels (the
+ *  pairing-secret channel and the app-page session channel):
+ *  sweep expiry, pick the oldest live queued job, take it with a
+ *  state-guarded update — a racing claim updates zero rows and
+ *  gets null, never a double run. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function claimOldestQueuedVerificationJob(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  db: any,
+  now: Date,
+): Promise<{ id: number; analysisId: number } | null> {
+  await sweepVerificationJobs(db, now);
+  const rows = (await db
+    .select()
+    .from(schema.verificationJobs)
+    .orderBy(asc(schema.verificationJobs.id))) as VerificationJobRow[];
+  const pick = pickClaimableJob(rows, now);
+  if (!pick) return null;
+  const claimed = await db
+    .update(schema.verificationJobs)
+    .set({ state: "claimed", claimedAt: now, updatedAt: now })
+    .where(
+      and(
+        eq(schema.verificationJobs.id, pick.id),
+        eq(schema.verificationJobs.state, "queued"),
+      ),
+    )
+    .returning({ id: schema.verificationJobs.id });
+  if (!claimed[0]) return null;
+  return { id: pick.id, analysisId: pick.analysisId };
+}
+
 const analysisSummary = z.object({
   id: z.number(),
   url: z.string(),
@@ -11299,29 +11331,31 @@ export const Actions = {
       if (!stored || !pairingSecretMatches(args.pairingSecret, stored)) {
         return { job: null, error: "pairing_rejected" };
       }
-      const now = new Date();
-      await sweepVerificationJobs(db, now);
-      const rows = (await db
-        .select()
-        .from(schema.verificationJobs)
-        .orderBy(asc(schema.verificationJobs.id))) as VerificationJobRow[];
-      const pick = pickClaimableJob(rows, now);
-      if (!pick) return { job: null, error: null };
-      // Atomic claim: the state guard in the WHERE is the lock —
-      // a racing claim updates zero rows and falls through to
-      // "no job", never a double run.
-      const claimed = await db
-        .update(schema.verificationJobs)
-        .set({ state: "claimed", claimedAt: now, updatedAt: now })
-        .where(
-          and(
-            eq(schema.verificationJobs.id, pick.id),
-            eq(schema.verificationJobs.state, "queued"),
-          ),
-        )
-        .returning({ id: schema.verificationJobs.id });
-      if (!claimed[0]) return { job: null, error: null };
-      return { job: { id: pick.id, analysisId: pick.analysisId }, error: null };
+      const job = await claimOldestQueuedVerificationJob(db, new Date());
+      return { job, error: null };
+    },
+  }),
+
+  claimVerificationJobFromPage: defineAction({
+    description:
+      "Claims the oldest queued auto-verification job for the app page itself. The page is the one surface with a platform-valid session (the Companion service worker's calls to /actions are rejected 403 — measured on the user's machine, 2026-11-28), so claiming moved here: session-authenticated, and gated on an ACTIVE pairing — no pairing in effect, no claim. Same atomic claim core as the secret channel.",
+    request: z.object({}),
+    response: z.object({
+      job: z
+        .object({ id: z.number(), analysisId: z.number() })
+        .nullable(),
+      error: z.string().nullable(),
+    }),
+    async handler(ctx) {
+      const db = ctx.db<typeof schema>();
+      const pairing = await db
+        .select({ id: schema.appPairing.id })
+        .from(schema.appPairing)
+        .where(eq(schema.appPairing.id, 1))
+        .limit(1);
+      if (!pairing[0]) return { job: null, error: "not_paired" };
+      const job = await claimOldestQueuedVerificationJob(db, new Date());
+      return { job, error: null };
     },
   }),
 
@@ -11462,6 +11496,20 @@ export const Actions = {
           .values({ id: 1, secretHash: hash, updatedAt: now });
       }
       return { paired: true };
+    },
+  }),
+
+  clearPairingSecret: defineAction({
+    description:
+      "Removes the auto-verification pairing (deletes the stored hash). The panel returns to its code-entry state and page claiming stops until a new pairing is set — rotating or revoking the pairing is always possible from the UI.",
+    request: z.object({}),
+    response: z.object({ paired: z.boolean() }),
+    async handler(ctx) {
+      const db = ctx.db<typeof schema>();
+      await db
+        .delete(schema.appPairing)
+        .where(eq(schema.appPairing.id, 1));
+      return { paired: false };
     },
   }),
 
