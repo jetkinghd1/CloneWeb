@@ -597,7 +597,7 @@ try {
       (await canvas.locator('[data-heading="faq"]').count()) === 1,
     );
     // FAQ Content eye: rows leave, heading stays.
-    const faqContentRow = page.locator('[data-rail-node="faq"]:not([data-rail-row])');
+    const faqContentRow = page.locator('[data-rail-node="faq:content"]');
     check("FAQ Content row exists in the tree", (await faqContentRow.count()) === 1);
     const faqRowsBefore = await canvas
       .locator('[data-editor-block^="faq:row-"]')
