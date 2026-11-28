@@ -257,6 +257,56 @@ describe("computeVerificationReport — clone-side checks", () => {
     expect(c.state).toBe("VERIFIED_FAIL");
     expect(c.needsCodeFix).toBe(true);
   });
+
+  // 2026-11-28, clusters 2+3 (drafts 75/76 on the user's machine):
+  // the probe's mid-run failure left every later section at its
+  // "absent" defaults and the panel presented them as missing
+  // elements + a code-fix countdown FAIL. A section whose
+  // measurement threw is probe_error — never absent, never FAIL.
+  test("a section step error → UNVERIFIED probe_error, never absent/FAIL", () => {
+    const t = goodTelemetry();
+    t.videos = [];
+    t.gallery.present = false;
+    t.priceSamples = [];
+    t.countdown = {
+      present: false,
+      slotOnly: false,
+      textAt0: null,
+      textAt1200: null,
+      ticking: false,
+    };
+    t.stepErrors = {
+      videos: "boom in videos",
+      gallery: "boom in gallery",
+      prices: "boom in prices",
+      countdown: "boom in countdown",
+    };
+    const r = compute({ telemetry: t });
+    for (const id of ["videos", "gallery", "prices", "countdown"]) {
+      const c = r.checks.find((x) => x.id === id)!;
+      expect(c.state).toBe("UNVERIFIED");
+      expect(c.reason).toBe("probe_error");
+      expect(c.needsCodeFix).toBeFalsy();
+    }
+    // Untouched sections keep their honest verdicts.
+    expect(r.checks.find((c) => c.id === "images")!.state).toBe(
+      "VERIFIED_PASS",
+    );
+  });
+
+  test("countdown present + ticking wins over a legacy slot elsewhere", () => {
+    const t = goodTelemetry();
+    t.countdown = {
+      present: true,
+      slotOnly: true,
+      textAt0: "07:59:41",
+      textAt1200: "07:59:40",
+      ticking: true,
+    };
+    const r = compute({ telemetry: t });
+    const cd = r.checks.find((c) => c.id === "countdown")!;
+    expect(cd.state).toBe("VERIFIED_PASS");
+  });
 });
 
 describe("computeVerificationReport — parity", () => {
@@ -493,6 +543,21 @@ describe("probe injection", () => {
     for (const s of scripts) {
       expect(() => new Function(s)).not.toThrow();
     }
+  });
+
+  test("the probe carries the 2026-11-28 measurement fixes", () => {
+    const out = injectVerificationProbe(html, "verify-abc", "http://127.0.0.1:4173");
+    // Per-section step isolation + error recording.
+    expect(out).toContain("stepErrors");
+    // Countdown text excludes <style>/<script> bodies (TreeWalker).
+    expect(out).toContain("createTreeWalker");
+    // Gallery: thumbnails are a valid pagination control, the
+    // active control is read from the clone's "on" class, and the
+    // sliding track's transform is part of the change signal.
+    expect(out).toContain("data-gallery-thumb");
+    expect(out).toContain('classList.contains("on")');
+    expect(out).toContain("data-gallery-track");
+    expect(out).toContain("track.style.transform");
   });
 
   test("buildVerificationFiles only rewrites index.html", () => {

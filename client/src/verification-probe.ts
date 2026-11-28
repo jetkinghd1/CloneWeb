@@ -46,11 +46,33 @@ function verificationProbeMain(): void {
     }
     return parts.join(">");
   }
-  function text(el: any): string {
-    return String((el && el.textContent) || "")
-      .trim()
-      .replace(/\s+/g, " ")
-      .slice(0, 80);
+  // Visible text only: textContent also returns <style>/<script>
+  // bodies, and the countdown fragment carries a big <style>
+  // block — the recorded "timer text" was CSS, so ticking could
+  // never be detected (draft-76 package, 2026-11-28). Walk text
+  // nodes and skip STYLE/SCRIPT/NOSCRIPT subtrees. NodeFilter
+  // constants as literals: SHOW_TEXT=4, ACCEPT=1, REJECT=2.
+  function visibleText(root: any): string {
+    let out = "";
+    try {
+      const walker = doc.createTreeWalker(root, 4, {
+        acceptNode: function (node: any) {
+          const p = node.parentElement;
+          const tag = p ? String(p.tagName || "") : "";
+          if (tag === "STYLE" || tag === "SCRIPT" || tag === "NOSCRIPT") {
+            return 2;
+          }
+          return 1;
+        },
+      });
+      let n: any;
+      while ((n = walker.nextNode())) {
+        out += String(n.textContent || "") + " ";
+      }
+    } catch (e) {
+      out = String((root && root.textContent) || "");
+    }
+    return out.trim().replace(/\s+/g, " ").slice(0, 80);
   }
   function findCountdown(): any {
     const re = /^\s*(\d{1,2}:)?\d{2}:\d{2}\s*$/;
@@ -120,7 +142,31 @@ function verificationProbeMain(): void {
     failedRequests: collected.failed,
     priceSamples: [],
     marqueePresent: false,
+    // Per-section measurement failures (2026-11-28): a step that
+    // throws records its error here instead of silently leaving
+    // its section at the "absent" defaults — a probe failure must
+    // never masquerade as a missing element or a code-fix FAIL.
+    stepErrors: {},
   };
+
+  function step(name: string, fn: () => any): any {
+    let r: any;
+    try {
+      r = fn();
+    } catch (e: any) {
+      telemetry.stepErrors[name] = String((e && e.message) || e).slice(0, 200);
+      return null;
+    }
+    if (r && typeof r.then === "function") {
+      return r.catch(function (e: any) {
+        telemetry.stepErrors[name] = String((e && e.message) || e).slice(
+          0,
+          200,
+        );
+      });
+    }
+    return r;
+  }
 
   function run(): any {
     // Force lazy images to load before judging them (carousel
@@ -147,87 +193,96 @@ function verificationProbeMain(): void {
         return sleep(250);
       })
       .then(function () {
-        // images
-        const allImgs = Array.prototype.slice.call(doc.images || []);
-        telemetry.images.total = allImgs.length;
-        telemetry.images.broken = allImgs
-          .filter(function (img: any) {
-            return !img.complete || img.naturalWidth === 0;
-          })
-          .map(function (img: any) {
-            const alternates: string[] = [];
-            const ds = img.getAttribute("data-src");
-            if (ds) alternates.push(ds);
-            const ss = img.getAttribute("srcset");
-            if (ss) {
-              const first = ss.split(",")[0].trim().split(/\s+/)[0];
-              if (first) alternates.push(first);
-            }
-            return {
-              src: String(img.getAttribute("src") || "").slice(0, 300),
-              alt: String(img.getAttribute("alt") || "").slice(0, 80),
-              selector: cssPath(img),
-              alternates: alternates,
-            };
-          });
-        // videos t0
-        const vids = Array.prototype.slice.call(
-          doc.querySelectorAll("video"),
-        );
-        vids.forEach(function (v: any, i: number) {
-          v.setAttribute("data-cspv-video", String(i));
-          telemetry.videos.push({
-            index: i,
-            src: String(v.getAttribute("src") || v.currentSrc || "").slice(
-              0,
-              300,
-            ),
-            muted: !!v.muted,
-            playsInline: !!v.playsInline,
-            autoplay: v.hasAttribute("autoplay"),
-            paused: !!v.paused,
-            readyState: v.readyState || 0,
-            t0: Number((v.currentTime || 0).toFixed(2)),
-            t1: 0,
-            isPlaying: false,
+        // Each section measures inside its own step() guard: a
+        // failure in one section records stepErrors and leaves the
+        // other sections' measurements intact.
+        step("images", function () {
+          const allImgs = Array.prototype.slice.call(doc.images || []);
+          telemetry.images.total = allImgs.length;
+          telemetry.images.broken = allImgs
+            .filter(function (img: any) {
+              return !img.complete || img.naturalWidth === 0;
+            })
+            .map(function (img: any) {
+              const alternates: string[] = [];
+              const ds = img.getAttribute("data-src");
+              if (ds) alternates.push(ds);
+              const ss = img.getAttribute("srcset");
+              if (ss) {
+                const first = ss.split(",")[0].trim().split(/\s+/)[0];
+                if (first) alternates.push(first);
+              }
+              return {
+                src: String(img.getAttribute("src") || "").slice(0, 300),
+                alt: String(img.getAttribute("alt") || "").slice(0, 80),
+                selector: cssPath(img),
+                alternates: alternates,
+              };
+            });
+        });
+        step("videos", function () {
+          const vids = Array.prototype.slice.call(
+            doc.querySelectorAll("video"),
+          );
+          vids.forEach(function (v: any, i: number) {
+            v.setAttribute("data-cspv-video", String(i));
+            telemetry.videos.push({
+              index: i,
+              src: String(v.getAttribute("src") || v.currentSrc || "").slice(
+                0,
+                300,
+              ),
+              muted: !!v.muted,
+              playsInline: !!v.playsInline,
+              autoplay: v.hasAttribute("autoplay"),
+              paused: !!v.paused,
+              readyState: v.readyState || 0,
+              t0: Number((v.currentTime || 0).toFixed(2)),
+              t1: 0,
+              isPlaying: false,
+            });
           });
         });
-        // countdown t0
-        const cd = findCountdown();
-        if (cd) {
-          cd.setAttribute("data-cspv-countdown", "1");
-          telemetry.countdown.present = true;
-          telemetry.countdown.textAt0 = text(cd);
-        }
-        telemetry.countdown.slotOnly = !!doc.querySelector(
-          "[data-countdown-slot]",
-        );
-        // prices (rendered strings, source-format evidence)
-        const bodyText = String(
-          (doc.body && doc.body.innerText) || "",
-        );
-        const priceRe =
-          /[₫$€£¥₹₽₩]\s?\d[\d.,]*|\d[\d.,]*\s?[₫$€£¥₹₽₩]/g;
-        const seen: Record<string, boolean> = {};
-        const samples: string[] = [];
-        const matches = bodyText.match(priceRe) || [];
-        for (const m of matches) {
-          const v = m.trim();
-          if (v && !seen[v]) {
-            seen[v] = true;
-            samples.push(v);
+        step("countdown", function () {
+          const cd = findCountdown();
+          if (cd) {
+            cd.setAttribute("data-cspv-countdown", "1");
+            telemetry.countdown.present = true;
+            telemetry.countdown.textAt0 = visibleText(cd);
           }
-          if (samples.length >= 8) break;
-        }
-        telemetry.priceSamples = samples;
-        telemetry.marqueePresent = !!doc.querySelector(
-          ".csp-marquee-track, [data-marquee], [class*='marquee' i]",
-        );
+          telemetry.countdown.slotOnly = !!doc.querySelector(
+            "[data-countdown-slot]",
+          );
+        });
+        step("prices", function () {
+          // prices (rendered strings, source-format evidence)
+          const bodyText = String(
+            (doc.body && doc.body.innerText) || "",
+          );
+          const priceRe =
+            /[₫$€£¥₹₽₩]\s?\d[\d.,]*|\d[\d.,]*\s?[₫$€£¥₹₽₩]/g;
+          const seen: Record<string, boolean> = {};
+          const samples: string[] = [];
+          const matches = bodyText.match(priceRe) || [];
+          for (const m of matches) {
+            const v = m.trim();
+            if (v && !seen[v]) {
+              seen[v] = true;
+              samples.push(v);
+            }
+            if (samples.length >= 8) break;
+          }
+          telemetry.priceSamples = samples;
+          telemetry.marqueePresent = !!doc.querySelector(
+            ".csp-marquee-track, [data-marquee], [class*='marquee' i]",
+          );
+        });
         return sleep(1300);
       })
       .then(function () {
         // videos t1
-        telemetry.videos = telemetry.videos.map(function (rec: any) {
+        step("videos", function () {
+          telemetry.videos = telemetry.videos.map(function (rec: any) {
           const v = doc.querySelector(
             'video[data-cspv-video="' + rec.index + '"]',
           );
@@ -242,47 +297,81 @@ function verificationProbeMain(): void {
             readyState: v.readyState || 0,
             isPlaying: !v.paused && (v.readyState || 0) >= 2 && (advanced || wrapped),
           };
+          });
         });
         // countdown t1
-        const cd = doc.querySelector('[data-cspv-countdown="1"]');
-        if (cd) {
-          telemetry.countdown.textAt1200 = text(cd);
-          telemetry.countdown.ticking =
-            telemetry.countdown.textAt0 !== null &&
-            telemetry.countdown.textAt1200 !== null &&
-            telemetry.countdown.textAt0 !== telemetry.countdown.textAt1200;
-        }
-        // gallery interaction
-        const dots = Array.prototype.slice.call(
-          doc.querySelectorAll("[data-gallery-dot]"),
-        );
-        if (dots.length > 0) {
+        step("countdown", function () {
+          const cd = doc.querySelector('[data-cspv-countdown="1"]');
+          if (cd) {
+            telemetry.countdown.textAt1200 = visibleText(cd);
+            telemetry.countdown.ticking =
+              telemetry.countdown.textAt0 !== null &&
+              telemetry.countdown.textAt1200 !== null &&
+              telemetry.countdown.textAt0 !== telemetry.countdown.textAt1200;
+          }
+        });
+        // Gallery interaction. The clone's gallery marks the
+        // active pagination control with the "on" CLASS (CSS
+        // paints it) and moves a sliding TRACK by transform —
+        // the previous probe read the controls' inline
+        // style.background (always empty) and the first slide
+        // <img>'s src (never changes in a track slider), so it
+        // could never see a working gallery change. Measure what
+        // the gallery itself changes: the active control and the
+        // track transform. Pagination may be dots or thumbnails.
+        return step("gallery", function () {
+          const dots = Array.prototype.slice.call(
+            doc.querySelectorAll("[data-gallery-dot]"),
+          );
+          const thumbs = Array.prototype.slice.call(
+            doc.querySelectorAll("[data-gallery-thumb]"),
+          );
+          const controls = dots.length > 0 ? dots : thumbs;
+          if (controls.length === 0) return null;
           telemetry.gallery.present = true;
-          telemetry.gallery.slideCount = dots.length;
-          let root = dots[0];
+          telemetry.gallery.slideCount = controls.length;
+          let root = controls[0];
           for (let up = 0; up < 6 && root; up++) {
             root = root.parentElement;
-            if (root && root.querySelector && root.querySelector("img")) break;
+            if (
+              root &&
+              root.querySelector &&
+              (root.querySelector("[data-gallery-track]") ||
+                root.querySelector("img"))
+            ) {
+              break;
+            }
           }
+          const track =
+            root && root.querySelector
+              ? root.querySelector("[data-gallery-track]")
+              : null;
           const mainImg =
             root && root.querySelector ? root.querySelector("img") : null;
           const activeIdx = function (): number {
-            for (let i = 0; i < dots.length; i++) {
-              const bg = String(
-                (dots[i].style && dots[i].style.background) || "",
-              );
-              if (bg && bg.indexOf("255, 255, 255") === -1) return i;
+            for (let i = 0; i < controls.length; i++) {
+              if (controls[i].classList && controls[i].classList.contains("on")) {
+                return i;
+              }
+              if (controls[i].getAttribute("aria-current") === "true") {
+                return i;
+              }
             }
             return -1;
+          };
+          const transformOf = function (): string {
+            return track ? String(track.style.transform || "") : "";
           };
           telemetry.gallery.activeBefore = activeIdx();
           telemetry.gallery.mediaBefore = mainImg
             ? String(mainImg.currentSrc || mainImg.getAttribute("src") || "")
             : "";
+          const transformBefore = transformOf();
           const before = telemetry.gallery.activeBefore;
           const target =
-            dots[(before >= 0 ? before + 1 : 1) % dots.length] || dots[0];
-          if (target && dots.length > 1) target.click();
+            controls[(before >= 0 ? before + 1 : 1) % controls.length] ||
+            controls[0];
+          if (target && controls.length > 1) target.click();
           return sleep(450).then(function () {
             telemetry.gallery.activeAfter = activeIdx();
             telemetry.gallery.mediaAfter = mainImg
@@ -290,32 +379,36 @@ function verificationProbeMain(): void {
               : "";
             telemetry.gallery.clickChangesMedia =
               telemetry.gallery.mediaAfter !== telemetry.gallery.mediaBefore ||
-              telemetry.gallery.activeAfter !== telemetry.gallery.activeBefore;
+              telemetry.gallery.activeAfter !== telemetry.gallery.activeBefore ||
+              transformOf() !== transformBefore;
           });
-        }
-        return null;
+        });
       })
       .then(function () {
         // accordion interaction (native <details> in the clone)
-        const items = Array.prototype.slice.call(doc.querySelectorAll("details"));
-        telemetry.accordion.itemCount = items.length;
-        if (items.length > 0) {
-          const first = items[0];
-          const summary = first.querySelector("summary");
-          if (summary) {
-            telemetry.accordion.present = true;
-            telemetry.accordion.openBefore = !!first.open;
-            summary.click();
-            return sleep(250).then(function () {
-              telemetry.accordion.openAfter = !!first.open;
-              telemetry.accordion.clickChangesState =
-                telemetry.accordion.openAfter !== telemetry.accordion.openBefore;
-              // restore the reader's page to its initial state
-              if (telemetry.accordion.clickChangesState) summary.click();
-            });
+        return step("accordion", function () {
+          const items = Array.prototype.slice.call(
+            doc.querySelectorAll("details"),
+          );
+          telemetry.accordion.itemCount = items.length;
+          if (items.length > 0) {
+            const first = items[0];
+            const summary = first.querySelector("summary");
+            if (summary) {
+              telemetry.accordion.present = true;
+              telemetry.accordion.openBefore = !!first.open;
+              summary.click();
+              return sleep(250).then(function () {
+                telemetry.accordion.openAfter = !!first.open;
+                telemetry.accordion.clickChangesState =
+                  telemetry.accordion.openAfter !== telemetry.accordion.openBefore;
+                // restore the reader's page to its initial state
+                if (telemetry.accordion.clickChangesState) summary.click();
+              });
+            }
           }
-        }
-        return null;
+          return null;
+        });
       })
       .then(function () {
         telemetry.consoleErrors = collected.errors.slice(0, 20);

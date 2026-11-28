@@ -99,6 +99,10 @@ export interface CloneProbeTelemetry {
   priceSamples: string[];
   marqueePresent: boolean;
   probeError?: string;
+  /** Per-section measurement failures from the probe (2026-11-28):
+   *  when a section's measurement threw, its check is UNVERIFIED
+   *  probe_error — never "not present", never a FAIL. */
+  stepErrors?: Record<string, string>;
 }
 
 // ---------------------------------------------------------------------
@@ -152,7 +156,8 @@ export type UnverifiedReason =
   | "csp_blocked_no_companion"
   | "bridge_not_running"
   | "bridge_upload_failed"
-  | "bridge_transport_interrupted";
+  | "bridge_transport_interrupted"
+  | "probe_error";
 
 /** Transport failure code → panel reason code (same fact, the
  *  panel's vocabulary). */
@@ -389,9 +394,24 @@ export function computeVerificationReport(input: {
   const checks: VerificationCheck[] = [];
   const push = (c: VerificationCheck) => checks.push(c);
   const def = (id: string) => CLONE_CHECK_DEFS.find((d) => d.id === id)!;
+  // A section whose probe measurement threw is UNVERIFIED with
+  // reason probe_error — its "absent" defaults are not evidence
+  // about the clone (2026-11-28, clusters 2+3: a mid-run probe
+  // failure presented as four missing elements + a code-fix FAIL).
+  const stepErr = (section: string): string | null =>
+    t.stepErrors?.[section] ?? null;
+  const pushProbeError = (id: string, section: string) =>
+    push({
+      ...def(id),
+      state: "UNVERIFIED",
+      reason: "probe_error",
+      evidence: `Đầu dò lỗi khi đo mục này: ${stepErr(section)}`,
+    });
 
   // --- images -------------------------------------------------------
-  if (t.images.total === 0) {
+  if (stepErr("images")) {
+    pushProbeError("images", "images");
+  } else if (t.images.total === 0) {
     push({ ...def("images"), state: "UNVERIFIED", reason: "probe_target_not_present" });
   } else if (t.images.broken.length > 0) {
     const first = t.images.broken[0]!;
@@ -407,7 +427,9 @@ export function computeVerificationReport(input: {
   }
 
   // --- videos -------------------------------------------------------
-  if (t.videos.length === 0) {
+  if (stepErr("videos")) {
+    pushProbeError("videos", "videos");
+  } else if (t.videos.length === 0) {
     push({ ...def("videos"), state: "UNVERIFIED", reason: "probe_target_not_present" });
   } else {
     const ambient = t.videos.filter((v) => v.autoplay);
@@ -441,7 +463,18 @@ export function computeVerificationReport(input: {
   }
 
   // --- countdown ------------------------------------------------------
-  if (t.countdown.slotOnly) {
+  // A present, ticking timer is a PASS even when a legacy slot
+  // placeholder also rendered elsewhere on the page — the slot
+  // only matters when no real timer was found.
+  if (stepErr("countdown")) {
+    pushProbeError("countdown", "countdown");
+  } else if (t.countdown.present && t.countdown.ticking) {
+    push({
+      ...def("countdown"),
+      state: "VERIFIED_PASS",
+      evidence: `“${t.countdown.textAt0}” → “${t.countdown.textAt1200}”`,
+    });
+  } else if (t.countdown.slotOnly && !t.countdown.present) {
     push({ ...def("countdown"), state: "UNVERIFIED", reason: "js_hydration_required" });
   } else if (!t.countdown.present) {
     if (exp.hasCountdown) {
@@ -454,12 +487,6 @@ export function computeVerificationReport(input: {
     } else {
       push({ ...def("countdown"), state: "UNVERIFIED", reason: "probe_target_not_present" });
     }
-  } else if (t.countdown.ticking) {
-    push({
-      ...def("countdown"),
-      state: "VERIFIED_PASS",
-      evidence: `“${t.countdown.textAt0}” → “${t.countdown.textAt1200}”`,
-    });
   } else {
     push({
       ...def("countdown"),
@@ -470,7 +497,9 @@ export function computeVerificationReport(input: {
   }
 
   // --- gallery --------------------------------------------------------
-  if (!t.gallery.present) {
+  if (stepErr("gallery")) {
+    pushProbeError("gallery", "gallery");
+  } else if (!t.gallery.present) {
     push({ ...def("gallery"), state: "UNVERIFIED", reason: "probe_target_not_present" });
   } else if (t.gallery.clickChangesMedia) {
     push({
@@ -488,7 +517,9 @@ export function computeVerificationReport(input: {
   }
 
   // --- accordion ------------------------------------------------------
-  if (!t.accordion.present) {
+  if (stepErr("accordion")) {
+    pushProbeError("accordion", "accordion");
+  } else if (!t.accordion.present) {
     push({ ...def("accordion"), state: "UNVERIFIED", reason: "probe_target_not_present" });
   } else if (t.accordion.clickChangesState) {
     push({
@@ -530,7 +561,9 @@ export function computeVerificationReport(input: {
 
   // --- prices -----------------------------------------------------------
   const expectedFmt = input.manifest?.priceFormat ?? exp.priceFormat;
-  if (t.priceSamples.length === 0) {
+  if (stepErr("prices")) {
+    pushProbeError("prices", "prices");
+  } else if (t.priceSamples.length === 0) {
     push({ ...def("prices"), state: "UNVERIFIED", reason: "probe_target_not_present" });
   } else if (expectedFmt) {
     const bad = t.priceSamples.filter(

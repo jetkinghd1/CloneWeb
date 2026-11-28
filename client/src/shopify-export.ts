@@ -1714,7 +1714,16 @@ function collectLocalPreviewCandidates(html: string): LocalPreviewCandidate[] {
   const byFetch = new Map<string, LocalPreviewCandidate>();
   const usedPaths = new Map<string, string>();
   for (const htmlForm of rawForms) {
-    const fetchUrl = htmlForm.replace(/&amp;/g, "&").trim();
+    let fetchUrl = htmlForm.replace(/&amp;/g, "&").trim();
+    // Protocol-relative references ("//host/…", the form Shopify
+    // srcsets use) are https references: normalize for the plan
+    // (the rescan already counts them in https form). Without
+    // this they were never fetched or rewritten — the packaged
+    // clone kept hotlinking the source CDN through its srcsets
+    // and the rescan flagged them unaccounted (draft 76: 56
+    // srcset variants). htmlForm keeps the original "//…" string
+    // so the rewrite pass replaces what the HTML actually says.
+    if (fetchUrl.startsWith("//")) fetchUrl = `https:${fetchUrl}`;
     if (!fetchUrl || byFetch.has(fetchUrl)) continue;
     const stored = /^\.?\/?blobs\/(\S+)$/.exec(fetchUrl);
     let kind: "image" | "video" | "file" | null = mediaKindOf(fetchUrl);
@@ -1972,6 +1981,11 @@ export async function buildLocalPreviewFiles(
       html = html.split(cand.htmlForm).join(local);
     }
     html = html.split(cand.fetchUrl).join(local);
+    // The same reference may also appear in protocol-relative
+    // form ("//host/…") elsewhere in the document.
+    if (cand.fetchUrl.startsWith("https://")) {
+      html = html.split(cand.fetchUrl.slice("https:".length)).join(local);
+    }
   }
 
   // Rescan reconciliation (item 2): the FINAL html is the single

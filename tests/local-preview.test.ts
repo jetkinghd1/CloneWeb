@@ -425,13 +425,19 @@ describe("Local Preview — server media channel (2026-11-28)", () => {
     expect([...(await fetcher2("./blobs/TOKEN"))]).toEqual([4, 4]);
   });
 
-  test("rescan reconciliation: a protocol-relative orphan is named unaccounted, a srcset-only URL joins the plan", async () => {
+  test("rescan reconciliation: an href-only orphan is named unaccounted; protocol-relative and srcset-only URLs join the plan", async () => {
     // Item 2 (2026-11-28 supplement): the final HTML is the single
-    // source of truth. A protocol-relative <img> never becomes a
-    // fetch candidate — the rescan must NAME it in `unaccounted`
-    // instead of the manifest reporting a clean build. A URL that
-    // appears only inside a srcset DOES join the plan now and is
-    // bundled + rewritten like any other reference.
+    // source of truth — a media URL the plan never contained must
+    // be NAMED in `unaccounted` instead of the manifest reporting
+    // a clean build (here: an <a href> to a media file — the
+    // rescan reads href, the fetch plan deliberately does not
+    // bundle link targets).
+    // Contract change (2026-11-28, verification cluster 1): a
+    // protocol-relative reference ("//host/…") used to be exactly
+    // such an orphan; it now JOINS the plan in https form and is
+    // bundled + rewritten like any other reference (draft 76
+    // carried 56 unaccounted srcset variants before this). A URL
+    // that appears only inside a srcset joins the plan too.
     const formWithOrphans: CloneForm = {
       ...form,
       genericBlocks: [
@@ -439,7 +445,7 @@ describe("Local Preview — server media channel (2026-11-28)", () => {
           id: "generic-orphan",
           placement: "main_section",
           label: "orphan test",
-          html: `<div><img src="//cdn.example.com/orphan.jpg" alt=""><img src="./blobs/TOKEN" srcset="https://cdn.example.com/wide.jpg 800w" alt=""></div>`,
+          html: `<div><a href="https://cdn.example.com/linked.jpg">x</a><img src="//cdn.example.com/orphan.jpg" alt=""><img src="./blobs/TOKEN" srcset="https://cdn.example.com/wide.jpg 800w" alt=""></div>`,
           provenance: "source",
         },
       ],
@@ -456,13 +462,21 @@ describe("Local Preview — server media channel (2026-11-28)", () => {
       smallFetcher,
     );
     if (!built.ok) throw new Error(built.errors.join("; "));
-    expect(built.unaccounted).toContain("https://cdn.example.com/orphan.jpg");
+    expect(built.unaccounted).toContain("https://cdn.example.com/linked.jpg");
+    expect(built.unaccounted).not.toContain(
+      "https://cdn.example.com/orphan.jpg",
+    );
     expect(built.unaccounted).not.toContain(
       "https://cdn.example.com/wide.jpg",
     );
     const index = built.files.find((f) => f.path === "index.html");
     const html = new TextDecoder().decode(index!.data);
-    expect(html).toContain('"unaccounted":["https://cdn.example.com/orphan.jpg"]');
+    expect(html).toContain('"unaccounted":["https://cdn.example.com/linked.jpg"]');
+    // The protocol-relative img was bundled and rewritten local.
+    expect(html).toContain('src="./blobs/orphan.jpg"');
+    expect(
+      built.files.some((f) => f.path === "blobs/orphan.jpg"),
+    ).toBe(true);
     // The srcset URL was bundled and its reference rewritten to
     // the local path (its original URL survives only as manifest
     // provenance in the files list).

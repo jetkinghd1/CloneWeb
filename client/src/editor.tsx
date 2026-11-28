@@ -1371,6 +1371,8 @@ const UNVERIFIED_REASON_VI: Record<string, string> = {
   js_hydration_required:
     "Mục này do JavaScript của app nguồn dựng nên — bản clone tĩnh không khẳng định được",
   probe_target_not_present: "Bản clone không có phần tử này để đo",
+  probe_error:
+    "Đầu dò gặp lỗi khi đo mục này nên chưa kết luận được — bấm Chạy lại; nếu vẫn lỗi, báo lại cho Muse kèm dòng lỗi trong bảng",
 };
 
 function VerifyCheckRow({
