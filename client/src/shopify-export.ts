@@ -16,6 +16,13 @@
 import { bytesToBase64 } from "@hatch/space-sdk/client";
 import { api } from "./api";
 import {
+  bridgeCall,
+  uploadFilesViaCompanion,
+  windowCompanionChannel,
+  type BridgeFailureCode,
+  type CompanionChannel,
+} from "./bridge-transport";
+import {
   blockHidden,
   countdownModelFromForm,
   detailsBlockOrder,
@@ -2386,37 +2393,41 @@ const defaultBridgeFetch: BridgeFetch = (url, init) => fetch(url, init);
 // artifact client code by build validation (stack overflow on
 // multi-megabyte inputs), even chunked (2026-11-27).
 
-/** True when the bridge answers /health with its own identity. */
+/** True when the bridge answers /health with its own identity —
+ *  through the transport chain (direct fetch, else the Chrome
+ *  Companion relay for when the app shell's CSP blocks direct
+ *  calls to 127.0.0.1). */
 export async function checkLocalPreviewBridge(
   base: string = LOCAL_PREVIEW_BRIDGE_BASE,
   timeoutMs = 1500,
   fetchImpl: BridgeFetch = defaultBridgeFetch,
+  companion: CompanionChannel | null = windowCompanionChannel,
 ): Promise<boolean> {
-  try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-    try {
-      const res = await fetchImpl(`${base}/health`, { signal: ctrl.signal });
-      if (!res.ok) return false;
-      const body = (await res.json().catch(() => null)) as {
-        ok?: boolean;
-        app?: string;
-      } | null;
-      return body?.ok === true && body?.app === "clone-studio-preview-bridge";
-    } finally {
-      clearTimeout(timer);
-    }
-  } catch {
-    return false;
-  }
+  const r = await bridgeCall({
+    base,
+    path: "/health",
+    command: "bridge:health",
+    timeoutMs,
+    deps: { fetchImpl, companion },
+  });
+  if (!r.ok || r.status < 200 || r.status >= 300) return false;
+  const body = r.body as { ok?: boolean; app?: string } | null;
+  return body?.ok === true && body?.app === "clone-studio-preview-bridge";
 }
 
-/** POST the bundle file list to the bridge; it opens the tab itself. */
+/** POST the bundle file list to the bridge; it opens the tab
+ *  itself. Direct POST first; when the direct call is refused
+ *  before reaching the bridge (the app shell's CSP), the same
+ *  files go up through the Companion session protocol. */
 export async function pushLocalPreviewToBridge(
   files: LocalPreviewFile[],
   base: string = LOCAL_PREVIEW_BRIDGE_BASE,
   fetchImpl: BridgeFetch = defaultBridgeFetch,
-): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
+  companion: CompanionChannel | null = windowCompanionChannel,
+): Promise<
+  | { ok: true; url: string }
+  | { ok: false; error: string; code?: BridgeFailureCode }
+> {
   try {
     const res = await fetchImpl(`${base}/preview`, {
       method: "POST",
@@ -2439,10 +2450,27 @@ export async function pushLocalPreviewToBridge(
       return { ok: false, error: "Cầu nối không xác nhận đã nhận bản xem." };
     }
     return { ok: true, url: body.url ?? `${base}/` };
-  } catch (err) {
+  } catch {
+    if (!companion) {
+      return {
+        ok: false,
+        error: "Không gọi được cầu nối trực tiếp và không có Companion để đi đường vòng.",
+        code: "CSP_BLOCKED_NO_COMPANION",
+      };
+    }
+    const up = await uploadFilesViaCompanion({
+      files,
+      kind: "preview",
+      companion,
+    });
+    if (up.ok) {
+      const body = up.body as { url?: string } | null;
+      return { ok: true, url: body?.url ?? `${base}/` };
+    }
     return {
       ok: false,
-      error: err instanceof Error ? err.message : String(err),
+      error: `Đẩy bản xem qua Companion thất bại (${up.code}).`,
+      code: up.code,
     };
   }
 }

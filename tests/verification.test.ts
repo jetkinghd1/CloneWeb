@@ -526,8 +526,19 @@ describe("bridge v2 client", () => {
         version: 2,
         capabilities: ["preview", "verify", "telemetry", "manifest"],
       })) as never,
+      null,
     );
-    expect(caps).toEqual({ online: true, version: 2, verify: true, manifest: true });
+    // Extended 2026-11-28 (Companion transport): the result now
+    // also reports which transport leg answered and, when
+    // offline, the specific failure code.
+    expect(caps).toEqual({
+      online: true,
+      version: 2,
+      verify: true,
+      manifest: true,
+      via: "direct",
+      unreachableReason: null,
+    });
   });
 
   test("checkBridgeCapabilities: v1 bridge is online but cannot verify", async () => {

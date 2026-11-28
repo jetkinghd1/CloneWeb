@@ -137,6 +137,7 @@ import {
   guardVerificationPatch,
   planVerificationPatches,
   pushVerificationToBridge,
+  unverifiedReasonForBridgeFailure,
   type CloneProbeTelemetry,
   type SourceBehaviorManifest,
   type VerificationExpectation,
@@ -1349,6 +1350,14 @@ function BlockArt({ art }: { art: string }) {
 const UNVERIFIED_REASON_VI: Record<string, string> = {
   bridge_offline:
     "Không gọi được cầu nối từ app — hoặc cầu nối chưa chạy, hoặc trình duyệt đã chặn lời gọi từ trang web xuống máy bạn. Phân biệt: mở http://127.0.0.1:4173/health ở tab mới — hiện {\"ok\":true} nghĩa là cầu nối đang chạy (lỗi do trình duyệt chặn, báo lại cho Muse); không mở được thì bật Mo-Cau-Noi-Local-Preview.bat rồi chạy lại",
+  csp_blocked_no_companion:
+    "Trình duyệt chặn lời gọi trực tiếp xuống cầu nối (CSP của vỏ app) và không thấy Clone Studio Companion để đi đường vòng — vào chrome://extensions, nạp hoặc cập nhật tiện ích Clone Studio Companion từ file chrome-companion.zip mới nhất, rồi chạy lại",
+  bridge_not_running:
+    "Companion đã nối được nhưng cầu nối chưa chạy trên máy bạn — bật Mo-Cau-Noi-Local-Preview.bat (bản mới nhất trong file cau-noi-local-preview.zip) rồi chạy lại",
+  bridge_upload_failed:
+    "Cầu nối từ chối gói kiểm chứng khi nạp lên — bấm Chạy lại; nếu vẫn lỗi, báo lại cho Muse kèm dòng này",
+  bridge_transport_interrupted:
+    "Đường truyền qua Companion bị đứt giữa chừng khi đang nạp gói kiểm chứng — kiểm tra cầu nối còn đang chạy, rồi bấm Chạy lại",
   telemetry_timeout:
     "Cầu nối có chạy nhưng đầu dò không gửi kết quả về kịp (tab kiểm chứng có thể đã bị đóng)",
   no_source_runtime_snapshot:
@@ -2751,6 +2760,8 @@ export function EditorView({
           analysisId: analysisId ?? null,
           sourceUrl,
           bridgeOnline: false,
+          bridgeUnreachableReason:
+            unverifiedReasonForBridgeFailure(caps.unreachableReason),
           telemetry: null,
           manifest,
           expected,
@@ -2788,6 +2799,9 @@ export function EditorView({
           analysisId: analysisId ?? null,
           sourceUrl,
           bridgeOnline: false,
+          bridgeUnreachableReason: unverifiedReasonForBridgeFailure(
+            pushed.code,
+          ),
           telemetry: null,
           manifest,
           expected,

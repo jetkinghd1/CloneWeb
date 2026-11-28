@@ -48,6 +48,24 @@ $MaxPostBytes = 200MB
 # cau noi — app luon lay ve ngay sau khi chay nen khong can luu dia).
 $TelemetryStore = @{}
 
+# Upload theo SESSION (2026-11-28): app trong vo muse.ai bi CSP
+# chan fetch truc tiep, nen goi lon (verify/preview) di qua
+# service worker cua Chrome Companion theo tung chunk nho:
+#   POST /session/<id>/start  {kind:"verify"|"preview", runId,
+#     chunks:[{seq,path,offset,size}]} — khai bao ke hoach chunk.
+#   POST /session/<id>/chunk  {seq, base64} — ghi chunk THANG
+#     xuong dia, ack CHI SAU khi ghi xong; ghi lai cung seq la
+#     an toan (idempotent — de lai dung file .part do).
+#   GET  /session/<id>/status -> {ok, received:[seq...]} de
+#     client resume tu seq cuoi da ack khi duong truyen dut.
+#   POST /session/<id>/commit — du chunk thi ghep file vao
+#     verify\ hoac current\ (theo kind) va mo tab nhu /verify,
+#     /preview; thieu chunk thi 409 kem danh sach seq thieu.
+# Trang thai session giu trong bo nho; chunk nam o
+#   %LOCALAPPDATA%\CloneStudioPreview\sessions\<id>\
+$SessionRoot  = Join-Path $env:LOCALAPPDATA 'CloneStudioPreview\sessions'
+$SessionStore = @{}
+
 $MimeTypes = @{
     '.html' = 'text/html; charset=utf-8'
     '.htm'  = 'text/html; charset=utf-8'
@@ -152,6 +170,16 @@ function Write-FilePackage($Payload, [string]$DestRoot) {
             New-Item -ItemType Directory -Force -Path $parent | Out-Null
         }
         [IO.File]::WriteAllBytes($full, [Convert]::FromBase64String($item[1]))
+    }
+    return $true
+}
+
+# Kiem tra duong dan tuong doi an toan (cung quy tac voi
+# Write-FilePackage): chan "..", duong dan tuyet doi, o dia.
+function Test-SafeRelPath([string]$Rel) {
+    if (-not $Rel) { return $false }
+    if ($Rel -match '\.\.' -or [IO.Path]::IsPathRooted($Rel) -or $Rel.Contains(':')) {
+        return $false
     }
     return $true
 }
@@ -343,6 +371,156 @@ while ($listener.IsListening) {
             } else {
                 Send-Json $res $req 404 '{"ok":false,"error":"no_manifest"}'
             }
+            continue
+        }
+
+        if ($path -like '/session/*') {
+            $seg = $path.Split('/')
+            $sessionId = ''
+            $action = ''
+            if ($seg.Length -eq 4) { $sessionId = $seg[2]; $action = $seg[3] }
+            if ($sessionId -notmatch '^[A-Za-z0-9-]{1,64}$') {
+                Send-Json $res $req 400 '{"ok":false,"error":"bad_session_id"}'
+                continue
+            }
+            $staging = Join-Path $SessionRoot $sessionId
+
+            if ($method -eq 'POST' -and $action -eq 'start') {
+                $bodyText = Read-BodyText $req
+                if ([Text.Encoding]::UTF8.GetByteCount($bodyText) -gt 5MB) {
+                    Send-Json $res $req 413 '{"ok":false,"error":"payload_too_large"}'
+                    continue
+                }
+                $payload = $bodyText | ConvertFrom-Json
+                $kind = [string]$payload.kind
+                if ($kind -ne 'verify' -and $kind -ne 'preview') {
+                    Send-Json $res $req 400 '{"ok":false,"error":"bad_kind"}'
+                    continue
+                }
+                $plan = @{}
+                $planValid = $true
+                foreach ($c in @($payload.chunks)) {
+                    $seq = [int]$c.seq
+                    $rel = ([string]$c.path) -replace '/', '\'
+                    if ($seq -lt 0 -or $plan.ContainsKey($seq) -or -not (Test-SafeRelPath $rel)) {
+                        $planValid = $false
+                        break
+                    }
+                    $plan[$seq] = @{ Path = $rel; Offset = [long]$c.offset; Size = [long]$c.size }
+                }
+                if (-not $planValid) {
+                    Send-Json $res $req 400 '{"ok":false,"error":"bad_chunk_plan"}'
+                    continue
+                }
+                if (Test-Path $staging) { Remove-Item $staging -Recurse -Force }
+                New-Item -ItemType Directory -Force -Path $staging | Out-Null
+                $SessionStore[$sessionId] = @{
+                    Kind = $kind; RunId = [string]$payload.runId
+                    Plan = $plan; Received = @{}
+                }
+                Write-Host "Da mo session upload $sessionId ($kind, $($plan.Count) chunk)."
+                Send-Json $res $req 200 '{"ok":true,"received":[]}'
+                continue
+            }
+
+            if ($method -eq 'POST' -and $action -eq 'chunk') {
+                if (-not $SessionStore.ContainsKey($sessionId)) {
+                    Send-Json $res $req 404 '{"ok":false,"error":"unknown_session"}'
+                    continue
+                }
+                $bodyText = Read-BodyText $req
+                if ([Text.Encoding]::UTF8.GetByteCount($bodyText) -gt 5MB) {
+                    Send-Json $res $req 413 '{"ok":false,"error":"payload_too_large"}'
+                    continue
+                }
+                $payload = $bodyText | ConvertFrom-Json
+                $session = $SessionStore[$sessionId]
+                $seq = [int]$payload.seq
+                if (-not $session.Plan.ContainsKey($seq)) {
+                    Send-Json $res $req 400 '{"ok":false,"error":"unknown_seq"}'
+                    continue
+                }
+                $bytes = [Convert]::FromBase64String([string]$payload.base64)
+                if ($bytes.Length -ne $session.Plan[$seq].Size) {
+                    Send-Json $res $req 400 '{"ok":false,"error":"size_mismatch"}'
+                    continue
+                }
+                # Ghi thang xuong dia; ack chi tra SAU khi ghi xong.
+                # Gui lai cung seq = ghi de dung file .part do
+                # (idempotent), nen duong truyen dut giua chung thi
+                # client resume duoc tu trang thai /status.
+                [IO.File]::WriteAllBytes((Join-Path $staging ($seq.ToString() + '.part')), $bytes)
+                $session.Received[$seq] = $true
+                Send-Json $res $req 200 ('{"ok":true,"seq":' + $seq + ',"receivedCount":' + $session.Received.Count + '}')
+                continue
+            }
+
+            if ($method -eq 'GET' -and $action -eq 'status') {
+                if (-not $SessionStore.ContainsKey($sessionId)) {
+                    Send-Json $res $req 404 '{"ok":false,"error":"unknown_session"}'
+                    continue
+                }
+                $seqs = @($SessionStore[$sessionId].Received.Keys | Sort-Object)
+                Send-Json $res $req 200 ('{"ok":true,"received":[' + ($seqs -join ',') + ']}')
+                continue
+            }
+
+            if ($method -eq 'POST' -and $action -eq 'commit') {
+                if (-not $SessionStore.ContainsKey($sessionId)) {
+                    Send-Json $res $req 404 '{"ok":false,"error":"unknown_session"}'
+                    continue
+                }
+                $session = $SessionStore[$sessionId]
+                $missing = @()
+                foreach ($seq in $session.Plan.Keys) {
+                    if (-not $session.Received.ContainsKey($seq)) { $missing += $seq }
+                }
+                if ($missing.Count -gt 0) {
+                    $missing = @($missing | Sort-Object)
+                    Send-Json $res $req 409 ('{"ok":false,"error":"incomplete","missing":[' + ($missing -join ',') + ']}')
+                    continue
+                }
+                $dest = $Root
+                if ($session.Kind -eq 'verify') { $dest = $VerifyRoot }
+                $byPath = @{}
+                foreach ($seq in $session.Plan.Keys) {
+                    $p = $session.Plan[$seq].Path
+                    if (-not $byPath.ContainsKey($p)) { $byPath[$p] = @() }
+                    $byPath[$p] += ,@($session.Plan[$seq].Offset, $seq)
+                }
+                if (Test-Path $dest) { Remove-Item $dest -Recurse -Force }
+                New-Item -ItemType Directory -Force -Path $dest | Out-Null
+                foreach ($p in $byPath.Keys) {
+                    $full = Join-Path $dest $p
+                    $parent = Split-Path $full -Parent
+                    if (-not (Test-Path $parent)) {
+                        New-Item -ItemType Directory -Force -Path $parent | Out-Null
+                    }
+                    $parts = @($byPath[$p] | Sort-Object { $_[0] })
+                    $fs = [IO.File]::Create($full)
+                    try {
+                        foreach ($part in $parts) {
+                            $b = [IO.File]::ReadAllBytes((Join-Path $staging ($part[1].ToString() + '.part')))
+                            $fs.Write($b, 0, $b.Length)
+                        }
+                    } finally { $fs.Close() }
+                }
+                $SessionStore.Remove($sessionId)
+                if (Test-Path $staging) { Remove-Item $staging -Recurse -Force }
+                if ($session.Kind -eq 'verify') {
+                    $openUrl = $BaseUrl + 'verify/?run=' + [Uri]::EscapeDataString($session.RunId)
+                    Write-Host "Session $sessionId da ghep xong (verify) — dang mo tab kiem chung..."
+                    Send-Json $res $req 200 ('{"ok":true,"url":"' + $openUrl + '"}')
+                    Start-Process $openUrl
+                } else {
+                    Write-Host "Session $sessionId da ghep xong (preview) — dang mo tab ban xem..."
+                    Send-Json $res $req 200 ('{"ok":true,"url":"' + $BaseUrl + '"}')
+                    Start-Process $BaseUrl
+                }
+                continue
+            }
+
+            Send-Json $res $req 404 '{"ok":false,"error":"unknown_session_action"}'
             continue
         }
 

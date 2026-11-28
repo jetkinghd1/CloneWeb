@@ -11,6 +11,18 @@ Tiện ích Chrome nhỏ đi kèm Clone Studio Pro. Nó ghi lại **hành vi th�
 
 Kết quả gọi là **Source Behavior Manifest**. App dùng nó để đối chiếu hành vi bản clone với trang nguồn (các mục "Parity" trong ngăn Kiểm chứng). Chưa có manifest thì các mục đó ghi rõ **"chưa kiểm chứng được"** — app không đoán thay.
 
+## Vai trò mới từ bản 1.1.0 — kênh vận chuyển cho app
+
+App Clone Studio Pro chạy trong vỏ muse.ai, và chính sách bảo mật (CSP) của vỏ **chặn đứng mọi lời gọi từ trang app xuống cầu nối** trên máy bạn — lời gọi không hề ra khỏi trang, nên bản kiểm chứng không tới được cầu nối dù cầu nối đang chạy. Từ bản 1.1.0, Companion kiêm luôn **kênh vận chuyển**: trang app nhờ tiện ích (qua một script chuyển tin chỉ chạy trên trang muse.ai), phần chạy nền của tiện ích gọi cầu nối thay — nó nằm ngoài CSP của trang và chỉ được phép gọi đúng địa chỉ cầu nối `127.0.0.1:4173`, với một **bộ lệnh cố định** (kiểm tra cầu nối, lấy/gửi manifest, lấy kết quả đo, nạp gói kiểm chứng theo từng phần nhỏ). Không có lệnh "gọi địa chỉ bất kỳ" — tiện ích không thể bị lạm dụng để gọi đi nơi khác.
+
+Nhờ kênh này, các nút **Kiểm chứng qua cầu nối** và **Mở Local Preview (1 click)** trong app mới hoạt động được. Chưa cài Companion (hoặc còn bản cũ) thì app sẽ báo rõ lý do "không thấy Companion" thay vì đoán cầu nối chưa chạy.
+
+## Cập nhật lên bản 1.1.0 (nếu bạn đã cài bản cũ)
+
+1. Giải nén `chrome-companion.zip` mới, **thay toàn bộ nội dung** thư mục `chrome-companion` bạn đã nạp trước đó bằng các file mới (thêm 2 file mới: `sw.js` và `relay.js`).
+2. Mở `chrome://extensions`, tìm thẻ **Clone Studio Companion**, bấm nút **tải lại** (biểu tượng ↻) trên thẻ đó.
+3. Xong — số phiên bản trên thẻ phải hiện **1.1.0**.
+
 ## Cách cài (làm 1 lần)
 
 1. Mở Chrome, gõ vào thanh địa chỉ: `chrome://extensions`
@@ -33,6 +45,7 @@ Popup vẫn ghi lại được hành vi nhưng không gửi đi được — nó
 
 ## An toàn
 
-- Tiện ích chỉ đo khi bạn bấm nút; không tự chạy nền, không theo dõi duyệt web.
+- Phần ghi hành vi chỉ đo khi bạn bấm nút; không theo dõi duyệt web.
+- Phần vận chuyển chỉ thức dậy khi trang app Clone Studio Pro (trên muse.ai) hoặc popup gọi, và chỉ gọi được cầu nối `127.0.0.1:4173` bằng bộ lệnh cố định — không gọi đi nơi nào khác, không có lệnh gọi địa chỉ tùy ý.
 - Dữ liệu chỉ gửi tới `127.0.0.1:4173` — cầu nối trên chính máy của bạn. Không gửi đi nơi nào khác.
 - Không đọc cookie, mật khẩu hay nội dung cá nhân: chỉ đo các phần tử công khai của trang (video, đồng hồ, gallery, accordion, giá).

@@ -28,6 +28,13 @@ import {
   LOCAL_PREVIEW_BRIDGE_BASE,
   type LocalPreviewFile,
 } from "./shopify-export";
+import {
+  bridgeCall,
+  uploadFilesViaCompanion,
+  windowCompanionChannel,
+  type BridgeFailureCode,
+  type CompanionChannel,
+} from "./bridge-transport";
 
 // ---------------------------------------------------------------------
 // Telemetry — những gì đầu dò trong trang clone đo được.
@@ -141,7 +148,30 @@ export type UnverifiedReason =
   | "telemetry_timeout"
   | "no_source_runtime_snapshot"
   | "js_hydration_required"
-  | "probe_target_not_present";
+  | "probe_target_not_present"
+  | "csp_blocked_no_companion"
+  | "bridge_not_running"
+  | "bridge_upload_failed"
+  | "bridge_transport_interrupted";
+
+/** Transport failure code → panel reason code (same fact, the
+ *  panel's vocabulary). */
+export function unverifiedReasonForBridgeFailure(
+  code: BridgeFailureCode | null | undefined,
+): UnverifiedReason {
+  switch (code) {
+    case "CSP_BLOCKED_NO_COMPANION":
+      return "csp_blocked_no_companion";
+    case "BRIDGE_NOT_RUNNING":
+      return "bridge_not_running";
+    case "BRIDGE_UPLOAD_FAILED":
+      return "bridge_upload_failed";
+    case "BRIDGE_TRANSPORT_INTERRUPTED":
+      return "bridge_transport_interrupted";
+    default:
+      return "bridge_offline";
+  }
+}
 
 export interface VerificationCheck {
   id: string;
@@ -327,6 +357,9 @@ export function computeVerificationReport(input: {
   /** Why telemetry is missing when the bridge answered but no
    *  telemetry arrived in time. */
   telemetryMissingReason?: UnverifiedReason;
+  /** Specific transport reason when the bridge could not be
+   *  reached at all (supersedes the generic bridge_offline). */
+  bridgeUnreachableReason?: UnverifiedReason;
   manifest: SourceBehaviorManifest | null;
   expected: VerificationExpectation;
 }): VerificationReport {
@@ -344,7 +377,7 @@ export function computeVerificationReport(input: {
   const t = input.telemetry;
   if (!input.bridgeOnline || !t) {
     const reason: UnverifiedReason = !input.bridgeOnline
-      ? "bridge_offline"
+      ? (input.bridgeUnreachableReason ?? "bridge_offline")
       : (input.telemetryMissingReason ?? "telemetry_timeout");
     base.checks = unverifiedAll(reason);
     base.parityChecks = parityUnverified(
@@ -895,58 +928,71 @@ export interface BridgeCapabilities {
   version: number;
   verify: boolean;
   manifest: boolean;
+  /** Which leg of the transport chain answered (null = none). */
+  via: "direct" | "companion" | null;
+  /** Specific failure code when offline — never a lumped guess. */
+  unreachableReason: BridgeFailureCode | null;
 }
 
 export async function checkBridgeCapabilities(
   base: string = LOCAL_PREVIEW_BRIDGE_BASE,
   timeoutMs = 1500,
   fetchImpl: BridgeFetch = defaultBridgeFetch,
+  companion: CompanionChannel | null = windowCompanionChannel,
 ): Promise<BridgeCapabilities> {
-  const down: BridgeCapabilities = {
+  const down = (reason: BridgeFailureCode | null): BridgeCapabilities => ({
     online: false,
     version: 0,
     verify: false,
     manifest: false,
-  };
-  try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-    try {
-      const res = await fetchImpl(`${base}/health`, { signal: ctrl.signal });
-      if (!res.ok) return down;
-      const body = (await res.json().catch(() => null)) as {
-        ok?: boolean;
-        app?: string;
-        version?: number;
-        capabilities?: string[];
-      } | null;
-      if (body?.ok !== true || body?.app !== "clone-studio-preview-bridge") {
-        return down;
-      }
-      const caps = body.capabilities ?? [];
-      return {
-        online: true,
-        version: body.version ?? 1,
-        verify: caps.includes("verify"),
-        manifest: caps.includes("manifest"),
-      };
-    } finally {
-      clearTimeout(timer);
-    }
-  } catch {
-    return down;
+    via: null,
+    unreachableReason: reason,
+  });
+  const r = await bridgeCall({
+    base,
+    path: "/health",
+    command: "bridge:health",
+    timeoutMs,
+    deps: { fetchImpl, companion },
+  });
+  if (!r.ok) return down(r.code);
+  if (r.status < 200 || r.status >= 300) return down(null);
+  const body = r.body as {
+    ok?: boolean;
+    app?: string;
+    version?: number;
+    capabilities?: string[];
+  } | null;
+  if (body?.ok !== true || body?.app !== "clone-studio-preview-bridge") {
+    return down(null);
   }
+  const caps = body.capabilities ?? [];
+  return {
+    online: true,
+    version: body.version ?? 1,
+    verify: caps.includes("verify"),
+    manifest: caps.includes("manifest"),
+    via: r.via,
+    unreachableReason: null,
+  };
 }
 
 /** POST the verification package (Local Preview files with the
  *  probe injected into index.html) to the bridge's verify slot;
- *  the bridge opens it in the user's default browser. */
+ *  the bridge opens it in the user's default browser. Direct
+ *  POST first (contract unchanged); when the direct call is
+ *  refused before reaching the bridge (the shell CSP), the same
+ *  package goes up through the Companion session protocol. */
 export async function pushVerificationToBridge(
   files: LocalPreviewFile[],
   runId: string,
   base: string = LOCAL_PREVIEW_BRIDGE_BASE,
   fetchImpl: BridgeFetch = defaultBridgeFetch,
-): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
+  companion: CompanionChannel | null = windowCompanionChannel,
+): Promise<
+  | { ok: true; url: string }
+  | { ok: false; error: string; code?: BridgeFailureCode }
+> {
   try {
     const res = await fetchImpl(`${base}/verify`, {
       method: "POST",
@@ -966,34 +1012,55 @@ export async function pushVerificationToBridge(
     } | null;
     if (!body?.ok) return { ok: false, error: "Cầu nối không xác nhận gói kiểm chứng." };
     return { ok: true, url: body.url ?? `${base}/verify/` };
-  } catch (err) {
+  } catch {
+    // Direct refused — Companion session upload.
+    if (!companion) {
+      return {
+        ok: false,
+        error: "Không gọi được cầu nối trực tiếp và không có Companion để đi đường vòng.",
+        code: "CSP_BLOCKED_NO_COMPANION",
+      };
+    }
+    const up = await uploadFilesViaCompanion({
+      files,
+      kind: "verify",
+      runId,
+      companion,
+    });
+    if (up.ok) {
+      const body = up.body as { url?: string } | null;
+      return { ok: true, url: body?.url ?? `${base}/verify/` };
+    }
     return {
       ok: false,
-      error: err instanceof Error ? err.message : String(err),
+      error: `Đẩy gói kiểm chứng qua Companion thất bại (${up.code}).`,
+      code: up.code,
     };
   }
 }
 
 /** Poll the bridge for the telemetry a probe run posted back.
- *  Returns null while the run is still pending (404). */
+ *  Returns null while the run is still pending (404). Goes
+ *  through the transport chain (direct → Companion relay). */
 export async function fetchBridgeTelemetry(
   runId: string,
   base: string = LOCAL_PREVIEW_BRIDGE_BASE,
   fetchImpl: BridgeFetch = defaultBridgeFetch,
+  companion: CompanionChannel | null = windowCompanionChannel,
 ): Promise<CloneProbeTelemetry | null> {
-  try {
-    const res = await fetchImpl(
-      `${base}/telemetry/${encodeURIComponent(runId)}`,
-    );
-    if (!res.ok) return null;
-    const body = (await res.json().catch(() => null)) as {
-      ok?: boolean;
-      telemetry?: CloneProbeTelemetry;
-    } | null;
-    return body?.ok && body.telemetry ? body.telemetry : null;
-  } catch {
-    return null;
-  }
+  const r = await bridgeCall({
+    base,
+    path: `/telemetry/${encodeURIComponent(runId)}`,
+    command: "bridge:telemetry",
+    payload: { runId },
+    deps: { fetchImpl, companion },
+  });
+  if (!r.ok || r.status < 200 || r.status >= 300) return null;
+  const body = r.body as {
+    ok?: boolean;
+    telemetry?: CloneProbeTelemetry;
+  } | null;
+  return body?.ok && body.telemetry ? body.telemetry : null;
 }
 
 /** Fetch a Source Behavior Manifest the Companion relayed through
@@ -1002,18 +1069,19 @@ export async function fetchBridgeManifest(
   url: string,
   base: string = LOCAL_PREVIEW_BRIDGE_BASE,
   fetchImpl: BridgeFetch = defaultBridgeFetch,
+  companion: CompanionChannel | null = windowCompanionChannel,
 ): Promise<SourceBehaviorManifest | null> {
-  try {
-    const res = await fetchImpl(
-      `${base}/manifest?url=${encodeURIComponent(url)}`,
-    );
-    if (!res.ok) return null;
-    const body = (await res.json().catch(() => null)) as {
-      ok?: boolean;
-      manifest?: SourceBehaviorManifest;
-    } | null;
-    return body?.ok && body.manifest ? body.manifest : null;
-  } catch {
-    return null;
-  }
+  const r = await bridgeCall({
+    base,
+    path: `/manifest?url=${encodeURIComponent(url)}`,
+    command: "bridge:manifest_get",
+    payload: { url },
+    deps: { fetchImpl, companion },
+  });
+  if (!r.ok || r.status < 200 || r.status >= 300) return null;
+  const body = r.body as {
+    ok?: boolean;
+    manifest?: SourceBehaviorManifest;
+  } | null;
+  return body?.ok && body.manifest ? body.manifest : null;
 }

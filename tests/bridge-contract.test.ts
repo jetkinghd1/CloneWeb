@@ -68,6 +68,23 @@ describe("bridge.ps1 — preflight + CORS/PNA contract", () => {
     expect(ps1).toContain("Add-CorsHeaders $Response $Request");
   });
 
+  test("session upload endpoints: plan → disk chunks → status → commit", () => {
+    // Start validates the chunk plan through the same path
+    // safety as file packages; chunks land on disk as .part
+    // files and are acked only after the write; commit refuses
+    // (409) while any planned seq is missing.
+    expect(ps1).toContain("$path -like '/session/*'");
+    expect(ps1).toContain("$action -eq 'start'");
+    expect(ps1).toContain("$action -eq 'chunk'");
+    expect(ps1).toContain("$action -eq 'status'");
+    expect(ps1).toContain("$action -eq 'commit'");
+    expect(ps1).toContain("Test-SafeRelPath $rel");
+    expect(ps1).toContain("'.part'");
+    expect(ps1).toContain("[IO.File]::WriteAllBytes");
+    expect(ps1).toContain('"error":"incomplete"');
+    expect(ps1).toContain("$sessionId -notmatch '^[A-Za-z0-9-]{1,64}$'");
+  });
+
   test("endpoint contracts + loopback-only safety are unchanged", () => {
     for (const p of ["/health", "/preview", "/verify", "/telemetry", "/manifest"]) {
       expect(ps1).toContain(`'${p}'`);

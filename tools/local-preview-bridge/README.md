@@ -15,6 +15,7 @@ Cầu nối này giúp Muse xem trực quan bản clone của bạn ngay trong C
 - Khi bạn bấm "Mở Local Preview (1 click)", app gửi các file của bản xem (index.html + thư mục blobs/ chứa ảnh và video thật) xuống cầu nối; cầu nối lưu vào `%LOCALAPPDATA%\CloneStudioPreview\current\`, phục vụ qua HTTP và tự mở tab.
 - Khi chạy **kiểm chứng**, app gửi một gói riêng vào `%LOCALAPPDATA%\CloneStudioPreview\verify\` — bản clone đã được chèn đầu dò đo lường. Đầu dò chạy trong chính trang đó: kiểm tra từng ảnh có nạp được không, video có đang chạy không (đo thời gian phát ở 2 thời điểm), đồng hồ đếm ngược có nhảy số không, bấm chấm gallery / mục accordion có tác dụng không, có lỗi ẩn nào không, giá hiển thị có đúng định dạng không — rồi gửi kết quả đo (telemetry) về cầu nối cho app lấy về. Nếu cầu nối không chạy, app ghi rõ **"chưa kiểm chứng được"** chứ không đoán.
 - Khi tiện ích **Chrome Companion** ghi lại hành vi của một trang nguồn, nó cũng gửi kết quả (Source Behavior Manifest) qua cầu nối này; cầu nối lưu vào `%LOCALAPPDATA%\CloneStudioPreview\manifests.json` để app lấy về đối chiếu hành vi bản clone với trang nguồn.
+- **Đường nạp gói qua Companion (bản mới nhất)**: chính sách bảo mật (CSP) của vỏ muse.ai chặn lời gọi trực tiếp từ trang app xuống cầu nối, nên app nạp các gói lớn (bản xem / gói kiểm chứng) qua tiện ích Companion theo từng phần nhỏ (mỗi phần ~512KB): cầu nối nhận từng phần, **ghi thẳng xuống đĩa** trong `%LOCALAPPDATA%\CloneStudioPreview\sessions\`, chỉ xác nhận sau khi ghi xong; nạp xong mới ghép thành file hoàn chỉnh vào thư mục `current\` hoặc `verify\` và mở tab như thường. Đứt giữa chừng thì app hỏi cầu nối đã nhận tới đâu và gửi tiếp từ đó — không phải nạp lại từ đầu. Đường gọi trực tiếp (khi app chạy ngoài vỏ) vẫn giữ nguyên như cũ.
 - Mỗi lần bấm nút, bản xem cũ trong thư mục tương ứng bị thay bằng bản mới nhất.
 
 ## Cách tắt
@@ -28,6 +29,7 @@ Cầu nối này giúp Muse xem trực quan bản clone của bạn ngay trong C
 - **Cổng 4173 bị chiếm / lỗi mở cổng**: nếu cửa sổ báo không mở được cổng, thường là cầu nối đang chạy sẵn ở một cửa sổ khác (đóng bớt một cái). Trường hợp hiếm khi Windows đòi quyền nghe ở địa chỉ này, thông báo trong cửa sổ có sẵn dòng lệnh `netsh http add urlacl ...` để chạy một lần trong CMD (Admin).
 - Nếu cầu nối chưa chạy mà bạn bấm nút trong app, app sẽ tự tải bản **Local Preview (.zip)** thay thế và hiện thông báo nhắc chạy file .bat này.
 - **Nâng cấp từ v1**: chỉ cần thay cả thư mục cầu nối bằng bản mới này rồi chạy lại file .bat. Cầu nối v1 vẫn mở được Local Preview, nhưng app sẽ báo các mục kiểm chứng là "chưa kiểm chứng được" cho tới khi bạn dùng v2.
+- **Đã có v2 rồi nhưng app vẫn báo không gọi được cầu nối**: hãy thay thư mục cầu nối bằng bản trong file zip mới nhất và chạy lại file .bat (bản mới nhất có thêm đường nạp gói theo từng phần cho Companion), đồng thời cập nhật tiện ích Companion lên 1.1.0 — hai bản mới phải đi cùng nhau thì kênh vận chuyển mới thông.
 
 ## An toàn
 
