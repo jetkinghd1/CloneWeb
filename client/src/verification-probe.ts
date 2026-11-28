@@ -15,6 +15,22 @@
 // fetch, Promise, setTimeout). It is deliberately written without
 // async/await or optional chaining so the serialized form runs
 // identically regardless of bundler transforms.
+//
+// TUNNEL TRAP (bit twice, 2026-11-28): the app bundle is compiled
+// for the Muse Spaces shell, whose compiler rewrites certain DOM
+// calls — setAttribute becomes __tunnel.setAttr(...) — into calls
+// on a shell global that exists ONLY in the app document. The
+// serialized probe runs in the bridge-served verify page, where
+// that global does not exist: every rewritten call throws
+// "__tunnel is not defined". That one throw first masqueraded as
+// four "element not present" verdicts (before step isolation),
+// then as probe_error on exactly the video + countdown steps.
+// RULE: the probe body must never call setAttribute (nor other
+// shell-rewritten APIs); hold element references in closures
+// instead of marking the DOM. tests/verification.test.ts pins
+// this contract on the serialized form, and
+// scripts/verify-probe-surface.mjs executes the time-based steps
+// in Chromium with the rewrite simulated.
 
 import type { LocalPreviewFile } from "./shopify-export";
 
@@ -97,12 +113,12 @@ function verificationProbeMain(): void {
   function badge(msg: string, ok: boolean): void {
     try {
       const d = doc.createElement("div");
-      d.setAttribute(
-        "style",
+      // Style via cssText property, never the attribute API —
+      // see the TUNNEL TRAP note at the top of this file.
+      d.style.cssText =
         "position:fixed;right:10px;bottom:10px;z-index:99999;background:" +
-          (ok ? "rgba(20,83,45,.92)" : "rgba(127,29,29,.92)") +
-          ";color:#fff;font:12px/1.5 system-ui,sans-serif;padding:8px 10px;border-radius:8px;max-width:320px",
-      );
+        (ok ? "rgba(20,83,45,.92)" : "rgba(127,29,29,.92)") +
+        ";color:#fff;font:12px/1.5 system-ui,sans-serif;padding:8px 10px;border-radius:8px;max-width:320px";
       d.textContent = msg;
       doc.body.appendChild(d);
     } catch (e) {
@@ -148,6 +164,12 @@ function verificationProbeMain(): void {
     // never masquerade as a missing element or a code-fix FAIL.
     stepErrors: {},
   };
+
+  // Element references held across the two measurement passes
+  // (closure-held instead of DOM-marked — see the TUNNEL TRAP
+  // note at the top of this file).
+  let markedVideos: any[] = [];
+  let markedCountdown: any = null;
 
   function step(name: string, fn: () => any): any {
     let r: any;
@@ -225,7 +247,7 @@ function verificationProbeMain(): void {
             doc.querySelectorAll("video"),
           );
           vids.forEach(function (v: any, i: number) {
-            v.setAttribute("data-cspv-video", String(i));
+            markedVideos[i] = v;
             telemetry.videos.push({
               index: i,
               src: String(v.getAttribute("src") || v.currentSrc || "").slice(
@@ -246,7 +268,7 @@ function verificationProbeMain(): void {
         step("countdown", function () {
           const cd = findCountdown();
           if (cd) {
-            cd.setAttribute("data-cspv-countdown", "1");
+            markedCountdown = cd;
             telemetry.countdown.present = true;
             telemetry.countdown.textAt0 = visibleText(cd);
           }
@@ -255,22 +277,58 @@ function verificationProbeMain(): void {
           );
         });
         step("prices", function () {
-          // prices (rendered strings, source-format evidence)
-          const bodyText = String(
-            (doc.body && doc.body.innerText) || "",
-          );
+          // Sample rendered price VALUES: text nodes whose whole
+          // trimmed content is exactly one price string. Amounts
+          // buried in prose are copy, not price renders — the
+          // source's own bundle caption reads "Save $22 + FREE
+          // eBook" (its app trims whole dollars in captions while
+          // its prices render "$22.00"), the clone captures that
+          // caption verbatim, and regexing body text flagged the
+          // faithful copy as a format defect (user's machine,
+          // build 3, 2026-11-28). A formatter bug that renders a
+          // standalone "$22" price is still caught: its text node
+          // is exactly that string.
           const priceRe =
-            /[₫$€£¥₹₽₩]\s?\d[\d.,]*|\d[\d.,]*\s?[₫$€£¥₹₽₩]/g;
+            /^(?:[₫$€£¥₹₽₩]\s?\d[\d.,]*|\d[\d.,]*\s?[₫$€£¥₹₽₩])$/;
           const seen: Record<string, boolean> = {};
           const samples: string[] = [];
-          const matches = bodyText.match(priceRe) || [];
-          for (const m of matches) {
-            const v = m.trim();
-            if (v && !seen[v]) {
-              seen[v] = true;
-              samples.push(v);
+          try {
+            const walker = doc.createTreeWalker(doc.body, 4, {
+              acceptNode: function (n: any) {
+                const p = n.parentElement;
+                const tag = p ? String(p.tagName || "") : "";
+                if (tag === "STYLE" || tag === "SCRIPT" || tag === "NOSCRIPT")
+                  return 2;
+                return 1;
+              },
+            });
+            let node: any;
+            while ((node = walker.nextNode())) {
+              const s = String(node.textContent || "").trim();
+              if (s && priceRe.test(s) && !seen[s]) {
+                seen[s] = true;
+                samples.push(s);
+              }
+              if (samples.length >= 8) break;
             }
-            if (samples.length >= 8) break;
+          } catch (e) {
+            // Fall back to the body-text scan if TreeWalker is
+            // unavailable for any reason.
+            const bodyText = String(
+              (doc.body && doc.body.innerText) || "",
+            );
+            const matches =
+              bodyText.match(
+                /[₫$€£¥₹₽₩]\s?\d[\d.,]*|\d[\d.,]*\s?[₫$€£¥₹₽₩]/g,
+              ) || [];
+            for (const m of matches) {
+              const v = m.trim();
+              if (v && !seen[v]) {
+                seen[v] = true;
+                samples.push(v);
+              }
+              if (samples.length >= 8) break;
+            }
           }
           telemetry.priceSamples = samples;
           telemetry.marqueePresent = !!doc.querySelector(
@@ -283,9 +341,12 @@ function verificationProbeMain(): void {
         // videos t1
         step("videos", function () {
           telemetry.videos = telemetry.videos.map(function (rec: any) {
-          const v = doc.querySelector(
-            'video[data-cspv-video="' + rec.index + '"]',
-          );
+          let v = markedVideos[rec.index] || null;
+          if (!v || !v.isConnected) {
+            // The element was replaced between passes — fall back
+            // to the video at the same document index.
+            v = doc.querySelectorAll("video")[rec.index] || null;
+          }
           if (!v) return rec;
           const t1 = Number((v.currentTime || 0).toFixed(2));
           const advanced = t1 > rec.t0;
@@ -301,7 +362,8 @@ function verificationProbeMain(): void {
         });
         // countdown t1
         step("countdown", function () {
-          const cd = doc.querySelector('[data-cspv-countdown="1"]');
+          let cd = markedCountdown;
+          if (!cd || !cd.isConnected) cd = findCountdown();
           if (cd) {
             telemetry.countdown.textAt1200 = visibleText(cd);
             telemetry.countdown.ticking =

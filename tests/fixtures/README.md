@@ -18,6 +18,19 @@ change that alters a baseline must update that test consciously.
 | 3 | `mudwtr-home.html` | https://mudwtr.com/ | 2026-11-26 | 542,338 | Long-form landing page (store homepage, 16 h2 / 65 h3 sections, FAQ + reviews content): no product JSON endpoint and no cart form in the static HTML, so it exercises the pure-HTML analysis path end to end. Gate baseline: score 100, no warnings. |
 | 4 | `feetyfirst-cloud-insoles.html` + `feetyfirst-cloud-insoles.js.json` | https://feetyfirst.com/products/cloud-insoles (+ its `/products/cloud-insoles.js`) | 2026-11-27 | 1,658,627 + 35,302 | Stock-Dawn Shopify product page locked for the Wave 0 anti-fabrication / hydration work as the JS-hydrated buy box regression: analysis must classify `buy_box_hydration_required`, emit stub/skeleton + `flag_partial_hydration`, contain zero fabricated text, and coverage unaccounted = 0. Product JSON: title `FeetyFirst™ Cloud Insoles`, Color(3) × Size(8) = 24 variants, VND prices (price 52600000, compare-at 126500000), 10 images / 10 media. Capture note (2026-11-27, browser-UA curl, HTTP 200, no Cloudflare/challenge markers): the server HTML's `ProductInfo-template--27668811579759__main` section does contain Dawn price / `<variant-selects>` / Add-to-cart markup and ends with the `View full details` link (`<a href="/products/cloud-insoles" class="link product__view-details animate-arrow"> View full details …</a>`); the JS/app-injected parts in the served page are the Vairo countdown app block inside ProductInfo (script + empty `vairo-countdown-timer-bar` div, loaded via an external storefront.js) and the Vitals 3-tier quantity-break bundle (`tier simple-quantity-break`, e.g. `data-tpl-title="Starter"`) in a separate section — see the capture report before writing hydration assertions against this fixture. |
 
+Draft fixtures (saved analyzer output, not page captures):
+
+- `stepprs-draft-48.json` — production analysis id 48 of the
+  Stepprs page (2026-11-27): the production-shaped draft the
+  ambient-surface proof (`verify:ambient`) renders.
+- `stepprs-draft-77.json` — production analysis id 77 of the same
+  page (2026-11-28, saved from `app.db` unedited): the first
+  draft carrying the extracted `priceFormat`, the full Tier 1
+  countdown model and the verbatim bundle captions. The probe
+  execution proof (`verify:probe`) builds its verification
+  package from it; its media tokens resolve against the local
+  `blobs/` storage like draft 48's.
+
 Notes:
 
 - Fixtures 1–2 keep the product JSON snapshot next to the HTML,

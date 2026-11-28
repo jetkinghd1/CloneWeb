@@ -558,6 +558,25 @@ describe("probe injection", () => {
     expect(out).toContain('classList.contains("on")');
     expect(out).toContain("data-gallery-track");
     expect(out).toContain("track.style.transform");
+    // Price sampling reads whole price VALUES (anchored pattern
+    // over text nodes), never amounts buried in prose — the
+    // source's verbatim "Save $22 + FREE eBook" caption must not
+    // be sampled as a price render.
+    expect(out).toContain("^(?:");
+  });
+
+  test("the serialized probe carries no shell-rewritten API calls", () => {
+    const out = injectVerificationProbe(html, "verify-abc", "http://127.0.0.1:4173");
+    // The Muse Spaces compiler rewrites setAttribute into a call
+    // on a shell global (__tunnel) that exists only in the app
+    // document — in the bridge-served verify page it throws
+    // "__tunnel is not defined" and kills the step that calls it
+    // (bit twice on 2026-11-28: first as the hidden cause of the
+    // all-absent cascade, then as probe_error on exactly the
+    // video + countdown steps). The probe must contain neither
+    // the call nor the global, in any form.
+    expect(out).not.toContain("setAttribute");
+    expect(out).not.toContain("__tunnel");
   });
 
   test("buildVerificationFiles only rewrites index.html", () => {
