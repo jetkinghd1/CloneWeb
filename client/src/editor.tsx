@@ -145,6 +145,12 @@ import {
 } from "./verification";
 import { buildVerificationFiles } from "./verification-probe";
 import { api } from "./api";
+import { BUILD_ID } from "./build-info";
+
+// Build Stamp (§7b rule 10 — Checkpoint ≠ Live): the build this
+// tab is actually running, logged once so any console screenshot
+// settles repo ↔ live ↔ tab disagreements mechanically.
+console.info(`[Clone Studio Pro] build ${BUILD_ID}`);
 
 // Inspector typography follows the shopify-theme-editor-ui skill
 // verbatim (user decision, 2026-11-26): compact 12–13px controls.
@@ -6986,6 +6992,12 @@ export function EditorView({
           }`}
         >
           {saveState === "saving" ? "Đang lưu…" : "Đã lưu ✓"}
+        </span>
+        <span
+          title="Mã bản dựng (Build Stamp): số bản · mã git của bản đang chạy trong tab này. Đối chiếu với bản live khi báo lỗi (§7b rule 10)."
+          className="shrink-0 text-[10px] font-medium text-[#8a8f98]"
+        >
+          build {BUILD_ID}
         </span>
         {mediaReport && (
           <span

@@ -18,7 +18,9 @@
     "verify:ambient": "bun scripts/verify-ambient-surface.mjs",
     "checkpoint:save": "node scripts/checkpoint.mjs save",
     "checkpoint:list": "node scripts/checkpoint.mjs list",
-    "checkpoint:restore": "node scripts/checkpoint.mjs restore"
+    "checkpoint:restore": "node scripts/checkpoint.mjs restore",
+    "stamp": "node scripts/build-stamp.mjs",
+    "stamp:bump": "node scripts/build-stamp.mjs --bump"
   },
   "dependencies": {
     "@hatch/space-sdk": "file:/opt/hatch/skills/spaces/ts-runtime/dist/space-sdk.tgz",
