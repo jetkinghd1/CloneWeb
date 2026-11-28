@@ -149,7 +149,11 @@ import {
   type AutoVerificationJobRef,
 } from "./bridge-transport";
 import { api } from "./api";
+import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
+import type { Actions } from "../../server/src/actions";
 import { BUILD_ID } from "./build-info";
+
+const FIELDS = actionFields<typeof Actions>();
 
 // Build Stamp (§7b rule 10 — Checkpoint ≠ Live): the build this
 // tab is actually running, logged once so any console screenshot
@@ -7474,6 +7478,7 @@ export function EditorView({
             ) : (
               <>
                 <input
+                  {...FIELDS.setPairingSecret.secret}
                   type="password"
                   value={pairingInput}
                   onChange={(e) => setPairingInput(e.target.value)}

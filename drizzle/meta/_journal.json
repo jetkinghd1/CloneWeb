@@ -36,6 +36,13 @@
       "when": 1795831161605,
       "tag": "0005_add_verification_reports_and_source_manifests",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1795853805431,
+      "tag": "0006_add_verification_jobs_and_app_pairing",
+      "breakpoints": true
     }
   ]
 }
