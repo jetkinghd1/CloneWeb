@@ -1,0 +1,600 @@
+// Auto-Verification qua cầu nối + Chrome Companion (2026-11-28).
+//
+// The honesty contract under test: telemetry from the in-page probe
+// (measured in the user's Chrome via the bridge) computes exactly
+// three states per check — VERIFIED_PASS / VERIFIED_FAIL (with
+// evidence) / UNVERIFIED (with a reason code) — the bridge being
+// offline can never produce a guessed verdict; parity without a
+// Source Behavior Manifest is UNVERIFIED; auto-patches come only
+// from the allowlist and the guard rejects any patch that shrinks
+// accounted regions or media.
+
+import { describe, expect, test } from "bun:test";
+import { blankForm, type CloneForm } from "../client/src/clone-shared";
+import {
+  applyVerificationPatch,
+  checkBridgeCapabilities,
+  computeVerificationReport,
+  countFormMedia,
+  countFormRegions,
+  derivePriceFormat,
+  fetchBridgeManifest,
+  fetchBridgeTelemetry,
+  guardVerificationPatch,
+  planVerificationPatches,
+  priceStringMatchesFormat,
+  pushVerificationToBridge,
+  timerFormatOf,
+  type CloneProbeTelemetry,
+  type SourceBehaviorManifest,
+  type VerificationExpectation,
+} from "../client/src/verification";
+import {
+  buildVerificationFiles,
+  injectVerificationProbe,
+} from "../client/src/verification-probe";
+import type { PriceFormat } from "../client/src/price-format";
+
+const VND_FMT: PriceFormat = {
+  symbol: "₫",
+  position: "suffix",
+  thousandsSep: ".",
+  decimalSep: ",",
+  decimals: 0,
+  symbolSpace: false,
+};
+const USD_FMT: PriceFormat = {
+  symbol: "$",
+  position: "prefix",
+  thousandsSep: ",",
+  decimalSep: ".",
+  decimals: 2,
+  symbolSpace: false,
+};
+
+const EXPECTED: VerificationExpectation = {
+  currency: "VND",
+  priceFormat: VND_FMT,
+  hasCountdown: true,
+  countdownSlotOnly: false,
+  hydrationRequired: false,
+};
+
+function goodTelemetry(): CloneProbeTelemetry {
+  return {
+    url: "http://127.0.0.1:4173/verify/?run=x",
+    capturedAt: new Date().toISOString(),
+    images: { total: 12, broken: [] },
+    videos: [
+      {
+        index: 0,
+        src: "./blobs/intro",
+        muted: true,
+        playsInline: true,
+        autoplay: true,
+        paused: false,
+        readyState: 4,
+        t0: 0.4,
+        t1: 1.8,
+        isPlaying: true,
+      },
+    ],
+    countdown: {
+      present: true,
+      slotOnly: false,
+      textAt0: "14:52",
+      textAt1200: "14:51",
+      ticking: true,
+    },
+    gallery: {
+      present: true,
+      slideCount: 12,
+      activeBefore: 0,
+      activeAfter: 1,
+      mediaBefore: "a.jpg",
+      mediaAfter: "b.jpg",
+      clickChangesMedia: true,
+    },
+    accordion: {
+      present: true,
+      itemCount: 5,
+      openBefore: false,
+      openAfter: true,
+      clickChangesState: true,
+    },
+    consoleErrors: [],
+    failedRequests: [],
+    priceSamples: ["526.000₫", "967.840₫"],
+    marqueePresent: true,
+  };
+}
+
+function goodManifest(): SourceBehaviorManifest {
+  return {
+    url: "https://example.com/products/x",
+    capturedAt: new Date().toISOString(),
+    source: "chrome-companion",
+    videos: [
+      {
+        playing: true,
+        muted: true,
+        hasProgressBar: false,
+        hasVolumeControl: false,
+        startsWithSound: false,
+      },
+    ],
+    countdown: {
+      present: true,
+      textAt0: "14:59",
+      textAt1200: "14:58",
+      format: "MM:SS",
+    },
+    gallery: { present: true, slideCount: 12, clickChangesMedia: true },
+    accordions: { itemCount: 5, initiallyOpenCount: 1 },
+    priceSamples: ["526.000₫"],
+    currencySymbol: "₫",
+    priceFormat: VND_FMT,
+    marqueePresent: true,
+  };
+}
+
+function compute(
+  overrides: Partial<Parameters<typeof computeVerificationReport>[0]> = {},
+) {
+  return computeVerificationReport({
+    runId: "verify-test",
+    analysisId: 42,
+    sourceUrl: "https://example.com/products/x",
+    bridgeOnline: true,
+    telemetry: goodTelemetry(),
+    manifest: goodManifest(),
+    expected: EXPECTED,
+    ...overrides,
+  });
+}
+
+describe("computeVerificationReport — clone-side checks", () => {
+  test("healthy telemetry → every clone check VERIFIED_PASS", () => {
+    const r = compute();
+    expect(r.checks).toHaveLength(8);
+    expect(r.checks.every((c) => c.state === "VERIFIED_PASS")).toBe(true);
+  });
+
+  test("bridge offline → all UNVERIFIED with bridge_offline, never guessed", () => {
+    const r = compute({ bridgeOnline: false, telemetry: null });
+    expect(r.checks.every((c) => c.state === "UNVERIFIED")).toBe(true);
+    expect(r.checks.every((c) => c.reason === "bridge_offline")).toBe(true);
+  });
+
+  test("bridge online but no telemetry → telemetry_timeout", () => {
+    const r = compute({ telemetry: null });
+    expect(r.checks.every((c) => c.state === "UNVERIFIED")).toBe(true);
+    expect(r.checks.every((c) => c.reason === "telemetry_timeout")).toBe(true);
+  });
+
+  test("broken image → VERIFIED_FAIL with selector evidence", () => {
+    const t = goodTelemetry();
+    t.images.broken = [
+      { src: "./blobs/dead", alt: "hero", selector: "div[0]>img[2]", alternates: [] },
+    ];
+    const r = compute({ telemetry: t });
+    const images = r.checks.find((c) => c.id === "images")!;
+    expect(images.state).toBe("VERIFIED_FAIL");
+    expect(images.selector).toBe("div[0]>img[2]");
+    expect(images.evidence).toContain("1/12");
+    // No alternate URL anywhere → nothing to rebind → code/data fault label.
+    expect(images.needsCodeFix).toBe(true);
+  });
+
+  test("broken image WITH an alternate is patchable (no code-fix label)", () => {
+    const t = goodTelemetry();
+    t.images.broken = [
+      {
+        src: "./blobs/dead",
+        alt: "",
+        selector: "img[0]",
+        alternates: ["https://cdn.example.com/hero.jpg"],
+      },
+    ];
+    const r = compute({ telemetry: t });
+    expect(r.checks.find((c) => c.id === "images")!.needsCodeFix).toBe(false);
+  });
+
+  test("autoplay video not advancing → FAIL + needs_code_fix", () => {
+    const t = goodTelemetry();
+    t.videos[0]!.isPlaying = false;
+    t.videos[0]!.t1 = t.videos[0]!.t0;
+    const r = compute({ telemetry: t });
+    const v = r.checks.find((c) => c.id === "videos")!;
+    expect(v.state).toBe("VERIFIED_FAIL");
+    expect(v.needsCodeFix).toBe(true);
+  });
+
+  test("countdown slot only → UNVERIFIED js_hydration_required", () => {
+    const t = goodTelemetry();
+    t.countdown = {
+      present: false,
+      slotOnly: true,
+      textAt0: null,
+      textAt1200: null,
+      ticking: false,
+    };
+    const r = compute({ telemetry: t });
+    const cd = r.checks.find((c) => c.id === "countdown")!;
+    expect(cd.state).toBe("UNVERIFIED");
+    expect(cd.reason).toBe("js_hydration_required");
+  });
+
+  test("absent probe targets → UNVERIFIED probe_target_not_present", () => {
+    const t = goodTelemetry();
+    t.images = { total: 0, broken: [] };
+    t.videos = [];
+    t.gallery.present = false;
+    t.accordion.present = false;
+    t.priceSamples = [];
+    const r = compute({ telemetry: t, manifest: null });
+    for (const id of ["images", "videos", "gallery", "accordion", "prices"]) {
+      const c = r.checks.find((x) => x.id === id)!;
+      expect(c.state).toBe("UNVERIFIED");
+      expect(c.reason).toBe("probe_target_not_present");
+    }
+  });
+
+  test("wrong rendered price format → prices FAIL", () => {
+    const t = goodTelemetry();
+    t.priceSamples = ["₫526000", "₫967840"];
+    const r = compute({ telemetry: t });
+    expect(r.checks.find((c) => c.id === "prices")!.state).toBe(
+      "VERIFIED_FAIL",
+    );
+  });
+
+  test("console errors → FAIL + needs_code_fix", () => {
+    const t = goodTelemetry();
+    t.consoleErrors = ["TypeError: x is not a function"];
+    const r = compute({ telemetry: t });
+    const c = r.checks.find((x) => x.id === "console")!;
+    expect(c.state).toBe("VERIFIED_FAIL");
+    expect(c.needsCodeFix).toBe(true);
+  });
+});
+
+describe("computeVerificationReport — parity", () => {
+  test("no manifest → parity UNVERIFIED no_source_runtime_snapshot", () => {
+    const r = compute({ manifest: null });
+    expect(r.parityChecks).toHaveLength(1);
+    expect(r.parityChecks[0]!.state).toBe("UNVERIFIED");
+    expect(r.parityChecks[0]!.reason).toBe("no_source_runtime_snapshot");
+  });
+
+  test("matching manifest → parity passes", () => {
+    const r = compute();
+    expect(r.parityChecks.every((c) => c.state === "VERIFIED_PASS")).toBe(
+      true,
+    );
+  });
+
+  test("slide count mismatch → parity_gallery FAIL", () => {
+    const m = goodManifest();
+    m.gallery.slideCount = 8;
+    const r = compute({ manifest: m });
+    expect(r.parityChecks.find((c) => c.id === "parity_gallery")!.state).toBe(
+      "VERIFIED_FAIL",
+    );
+  });
+
+  test("countdown format mismatch → parity_countdown FAIL", () => {
+    const m = goodManifest();
+    m.countdown.format = "HH:MM:SS";
+    const r = compute({ manifest: m });
+    expect(
+      r.parityChecks.find((c) => c.id === "parity_countdown")!.state,
+    ).toBe("VERIFIED_FAIL");
+  });
+});
+
+describe("price format signatures", () => {
+  test("priceStringMatchesFormat accepts the source's own renderings", () => {
+    expect(priceStringMatchesFormat("526.000₫", VND_FMT)).toBe(true);
+    expect(priceStringMatchesFormat("1.341.300₫", VND_FMT)).toBe(true);
+    expect(priceStringMatchesFormat("$1,265.00", USD_FMT)).toBe(true);
+    expect(priceStringMatchesFormat("$29.00", USD_FMT)).toBe(true);
+  });
+
+  test("priceStringMatchesFormat rejects wrong renders", () => {
+    expect(priceStringMatchesFormat("₫526000", VND_FMT)).toBe(false);
+    expect(priceStringMatchesFormat("526,000₫", VND_FMT)).toBe(false);
+    expect(priceStringMatchesFormat("526.000$", VND_FMT)).toBe(false);
+    expect(priceStringMatchesFormat("$1265.00", USD_FMT)).toBe(false);
+    expect(priceStringMatchesFormat("$1,265.0", USD_FMT)).toBe(false);
+  });
+
+  test("derivePriceFormat recovers signatures from rendered strings", () => {
+    expect(derivePriceFormat("526.000₫")).toEqual(VND_FMT);
+    expect(derivePriceFormat("$1,265.00")).toEqual(USD_FMT);
+    expect(derivePriceFormat("không có giá")).toBeNull();
+  });
+
+  test("timerFormatOf reads unit patterns", () => {
+    expect(timerFormatOf("14:52")).toBe("MM:SS");
+    expect(timerFormatOf("02:14:52")).toBe("HH:MM:SS");
+    expect(timerFormatOf("không phải giờ")).toBeNull();
+    expect(timerFormatOf(null)).toBeNull();
+  });
+});
+
+describe("auto-patch planner + guard", () => {
+  function formWithMedia(): CloneForm {
+    const form = blankForm();
+    form.images = [
+      { url: "./blobs/dead", alt: "", included: true },
+      { url: "./blobs/ok", alt: "", included: true },
+    ] as CloneForm["images"];
+    form.priceFormat = null;
+    return form;
+  }
+
+  test("planner emits ONLY allowlist types, driven by real failures", () => {
+    const t = goodTelemetry();
+    t.images.broken = [
+      {
+        src: "./blobs/dead",
+        alt: "",
+        selector: "img[0]",
+        alternates: ["https://cdn.example.com/hero.jpg"],
+      },
+    ];
+    t.priceSamples = ["₫526000"];
+    const form = formWithMedia();
+    const report = compute({ telemetry: t });
+    const patches = planVerificationPatches({
+      report,
+      telemetry: t,
+      manifest: goodManifest(),
+      form,
+      fabricatedTexts: [],
+    });
+    const types = patches.map((p) => p.type).sort();
+    expect(types).toEqual(["currency_format", "rebind_broken_image"]);
+  });
+
+  test("code faults produce NO patch (needs_code_fix route only)", () => {
+    const t = goodTelemetry();
+    t.videos[0]!.isPlaying = false;
+    t.consoleErrors = ["boom"];
+    const report = compute({ telemetry: t });
+    const patches = planVerificationPatches({
+      report,
+      telemetry: t,
+      manifest: goodManifest(),
+      form: formWithMedia(),
+      fabricatedTexts: [],
+    });
+    expect(patches).toHaveLength(0);
+  });
+
+  test("clear_fabricated_fallback only for gate-proven texts present in the form", () => {
+    const form = formWithMedia();
+    form.productName = "Giày thật";
+    (form as unknown as Record<string, unknown>).tagline =
+      "Text bịa mẫu không có trên nguồn";
+    const report = compute();
+    const patches = planVerificationPatches({
+      report,
+      telemetry: goodTelemetry(),
+      manifest: null,
+      form,
+      fabricatedTexts: ["Text bịa mẫu không có trên nguồn", "Không hề có trong form này"],
+    });
+    expect(patches).toHaveLength(1);
+    expect(patches[0]!.type).toBe("clear_fabricated_fallback");
+    const after = applyVerificationPatch(form, patches[0]!);
+    expect(JSON.stringify(after)).not.toContain("Text bịa mẫu");
+    expect(guardVerificationPatch(form, after).ok).toBe(true);
+  });
+
+  test("rebind patch applies 1:1 and passes the guard (media count unchanged)", () => {
+    const form = formWithMedia();
+    const before = countFormMedia(form);
+    const after = applyVerificationPatch(form, {
+      type: "rebind_broken_image",
+      description: "test",
+      from: "./blobs/dead",
+      to: "https://cdn.example.com/hero.jpg",
+    });
+    expect(countFormMedia(after)).toBe(before);
+    expect(guardVerificationPatch(form, after).ok).toBe(true);
+    expect(JSON.stringify(after)).toContain("https://cdn.example.com/hero.jpg");
+  });
+
+  test("guard REJECTS a patch that shrinks media count", () => {
+    const form = formWithMedia();
+    const shrunk = applyVerificationPatch(form, {
+      type: "clear_fabricated_fallback",
+      description: "test",
+      text: "./blobs/dead",
+    });
+    // Clearing the media URL text deletes a media reference.
+    expect(countFormMedia(shrunk)).toBeLessThan(countFormMedia(form));
+    const guard = guardVerificationPatch(form, shrunk);
+    expect(guard.ok).toBe(false);
+    if (!guard.ok) expect(guard.reason).toContain("media");
+  });
+
+  test("guard REJECTS a patch that shrinks accounted regions", () => {
+    const form = formWithMedia();
+    form.coverageJson = JSON.stringify({
+      score: { total: 12, unaccounted: 2 },
+    });
+    const shrunk: CloneForm = {
+      ...form,
+      coverageJson: JSON.stringify({ score: { total: 11, unaccounted: 2 } }),
+    };
+    expect(countFormRegions(form)).toBe(10);
+    expect(countFormRegions(shrunk)).toBeLessThan(countFormRegions(form));
+    expect(guardVerificationPatch(form, shrunk).ok).toBe(false);
+  });
+
+  test("currency_format patch sets the source signature on the form", () => {
+    const form = formWithMedia();
+    const after = applyVerificationPatch(form, {
+      type: "currency_format",
+      description: "test",
+      priceFormat: VND_FMT,
+    });
+    expect(after.priceFormat).toEqual(VND_FMT);
+    expect(guardVerificationPatch(form, after).ok).toBe(true);
+  });
+
+  test("countdown_config patch rewrites the unit list to the source format", () => {
+    const form = formWithMedia();
+    form.countdownUnits = [
+      { unit: "days", label: "Days", initialValue: "0" },
+      { unit: "hours", label: "Hrs", initialValue: "1" },
+      { unit: "minutes", label: "Min", initialValue: "2" },
+      { unit: "seconds", label: "Sec", initialValue: "3" },
+    ];
+    const after = applyVerificationPatch(form, {
+      type: "countdown_config",
+      description: "test",
+      countdownFormat: "MM:SS",
+    });
+    expect((after.countdownUnits ?? []).map((u) => u.unit)).toEqual([
+      "minutes",
+      "seconds",
+    ]);
+  });
+
+  test("non-allowlist patch types are refused by applyVerificationPatch", () => {
+    const form = formWithMedia();
+    const after = applyVerificationPatch(form, {
+      type: "delete_module" as never,
+      description: "cheat",
+    });
+    expect(after).toBe(form);
+  });
+});
+
+describe("probe injection", () => {
+  const html =
+    "<!doctype html><html><head><title>x</title></head><body><p>clone</p></body></html>";
+
+  test("injectVerificationProbe adds config, head hook and main probe", () => {
+    const out = injectVerificationProbe(html, "verify-abc", "http://127.0.0.1:4173");
+    expect(out).toContain("__CSP_VERIFY_CONFIG__");
+    expect(out).toContain("verify-abc");
+    expect(out).toContain("__cspVerifyCollected");
+    expect(out).toContain("/telemetry");
+    // The generated script must be syntactically valid JS.
+    const scripts = [...out.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(
+      (m) => m[1]!,
+    );
+    expect(scripts.length).toBeGreaterThanOrEqual(3);
+    for (const s of scripts) {
+      expect(() => new Function(s)).not.toThrow();
+    }
+  });
+
+  test("buildVerificationFiles only rewrites index.html", () => {
+    const files = [
+      { path: "index.html", data: new TextEncoder().encode(html) },
+      { path: "blobs/x", data: new Uint8Array([1, 2, 3]) },
+    ];
+    const out = buildVerificationFiles(files, "run-1", "http://127.0.0.1:4173");
+    expect(out[1]).toBe(files[1]);
+    expect(new TextDecoder().decode(out[0]!.data)).toContain("run-1");
+  });
+});
+
+describe("bridge v2 client", () => {
+  function fakeFetch(handler: (url: string) => unknown) {
+    return async (url: string) =>
+      ({
+        ok: true,
+        status: 200,
+        json: async () => handler(url),
+      }) as Response;
+  }
+
+  test("checkBridgeCapabilities reads v2 capabilities", async () => {
+    const caps = await checkBridgeCapabilities(
+      "http://127.0.0.1:4173",
+      100,
+      fakeFetch(() => ({
+        ok: true,
+        app: "clone-studio-preview-bridge",
+        version: 2,
+        capabilities: ["preview", "verify", "telemetry", "manifest"],
+      })) as never,
+    );
+    expect(caps).toEqual({ online: true, version: 2, verify: true, manifest: true });
+  });
+
+  test("checkBridgeCapabilities: v1 bridge is online but cannot verify", async () => {
+    const caps = await checkBridgeCapabilities(
+      "http://127.0.0.1:4173",
+      100,
+      fakeFetch(() => ({
+        ok: true,
+        app: "clone-studio-preview-bridge",
+        version: 1,
+      })) as never,
+    );
+    expect(caps.online).toBe(true);
+    expect(caps.verify).toBe(false);
+  });
+
+  test("checkBridgeCapabilities: unreachable bridge → offline", async () => {
+    const caps = await checkBridgeCapabilities(
+      "http://127.0.0.1:4173",
+      100,
+      (async () => {
+        throw new Error("ECONNREFUSED");
+      }) as never,
+    );
+    expect(caps.online).toBe(false);
+  });
+
+  test("fetchBridgeTelemetry returns the stored telemetry", async () => {
+    const t = goodTelemetry();
+    const got = await fetchBridgeTelemetry(
+      "run-9",
+      "http://127.0.0.1:4173",
+      fakeFetch(() => ({ ok: true, runId: "run-9", telemetry: t })) as never,
+    );
+    expect(got?.images.total).toBe(12);
+  });
+
+  test("fetchBridgeManifest returns null on 404", async () => {
+    const got = await fetchBridgeManifest(
+      "https://example.com/products/x",
+      "http://127.0.0.1:4173",
+      (async () =>
+        ({ ok: false, status: 404, json: async () => ({}) }) as Response) as never,
+    );
+    expect(got).toBeNull();
+  });
+
+  test("pushVerificationToBridge posts runId + files to /verify", async () => {
+    let seenUrl = "";
+    let seenBody = "";
+    const fetchImpl = (async (url: string, init?: RequestInit) => {
+      seenUrl = url;
+      seenBody = String(init?.body ?? "");
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, url: "http://127.0.0.1:4173/verify/?run=r1" }),
+      } as Response;
+    }) as never;
+    const res = await pushVerificationToBridge(
+      [{ path: "index.html", data: new TextEncoder().encode("<html/>") }],
+      "r1",
+      "http://127.0.0.1:4173",
+      fetchImpl,
+    );
+    expect(res.ok).toBe(true);
+    expect(seenUrl).toBe("http://127.0.0.1:4173/verify");
+    expect(seenBody).toContain('"runId":"r1"');
+  });
+});

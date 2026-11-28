@@ -1,0 +1,1019 @@
+// Auto-Verification qua cầu nối (user-approved plan, 2026-11-28).
+//
+// Sau mỗi lần phân tích (và theo yêu cầu trong editor), app đóng gói
+// bản clone bằng CHÍNH builder của Local Preview, chèn một đầu dò
+// (probe) rồi đẩy qua cầu nối trên máy người dùng: Chrome của họ mở
+// trang, đầu dò đo hành vi thật (ảnh nạp, video chạy, countdown đếm,
+// gallery/accordion bấm được, lỗi console, giá đã render) và gửi
+// telemetry về cầu nối; app lấy telemetry về và tính trạng thái cho
+// từng mục kiểm tra. Render KHÔNG BAO GIỜ chạy ở server (quyết định
+// hạ tầng đã chốt: phương án U) — cầu nối tắt thì mọi mục là
+// UNVERIFIED kèm mã lý do, không đoán.
+//
+// Ba trạng thái trung thực (§7/§7b): VERIFIED_PASS / VERIFIED_FAIL
+// (kèm selector + bằng chứng) / UNVERIFIED (kèm mã lý do). Vá tự
+// động: TỐI ĐA 1 vòng, CHỈ các loại trong allowlist
+// (PATCH_ALLOWLIST), và mọi patch đều qua guard: patch nào làm giảm
+// số vùng đã đối chiếu (accounted regions) hoặc số media đều bị
+// loại. Lỗi tầng code/renderer mang nhãn needs_code_fix và KHÔNG
+// thử lại lúc runtime.
+
+import { bytesToBase64 } from "@hatch/space-sdk/client";
+import type { CloneForm } from "./clone-shared";
+import {
+  currencySymbol,
+  type PriceFormat,
+} from "./price-format";
+import {
+  LOCAL_PREVIEW_BRIDGE_BASE,
+  type LocalPreviewFile,
+} from "./shopify-export";
+
+// ---------------------------------------------------------------------
+// Telemetry — những gì đầu dò trong trang clone đo được.
+// ---------------------------------------------------------------------
+
+export interface ProbeBrokenImage {
+  src: string;
+  alt: string;
+  /** CSS-path-ish evidence of WHERE the broken frame sits. */
+  selector: string;
+  /** Alternate URLs the element itself carries (data-src, srcset):
+   *  the only legal source for a rebind patch. */
+  alternates: string[];
+}
+
+export interface ProbeVideo {
+  index: number;
+  src: string;
+  muted: boolean;
+  playsInline: boolean;
+  autoplay: boolean;
+  paused: boolean;
+  readyState: number;
+  t0: number;
+  t1: number;
+  isPlaying: boolean;
+}
+
+export interface CloneProbeTelemetry {
+  url: string;
+  capturedAt: string;
+  images: { total: number; broken: ProbeBrokenImage[] };
+  videos: ProbeVideo[];
+  countdown: {
+    present: boolean;
+    /** Only the app-block slot placeholder rendered (Tier 3) — the
+     *  timer itself needs the source app's JS, so ticking cannot be
+     *  judged from the static clone. */
+    slotOnly: boolean;
+    textAt0: string | null;
+    textAt1200: string | null;
+    ticking: boolean;
+  };
+  gallery: {
+    present: boolean;
+    slideCount: number;
+    activeBefore: number;
+    activeAfter: number;
+    mediaBefore: string;
+    mediaAfter: string;
+    clickChangesMedia: boolean;
+  };
+  accordion: {
+    present: boolean;
+    itemCount: number;
+    openBefore: boolean;
+    openAfter: boolean;
+    clickChangesState: boolean;
+  };
+  consoleErrors: string[];
+  failedRequests: string[];
+  priceSamples: string[];
+  marqueePresent: boolean;
+  probeError?: string;
+}
+
+// ---------------------------------------------------------------------
+// Source Behavior Manifest — do Chrome Companion ghi trên trang
+// nguồn trong Chrome của người dùng. Không có manifest thì parity
+// là UNVERIFIED, không giả vờ (cùng luật với
+// video_presence_unconfirmed).
+// ---------------------------------------------------------------------
+
+export interface SourceBehaviorManifest {
+  url: string;
+  capturedAt: string;
+  source: "chrome-companion";
+  videos: {
+    playing: boolean;
+    muted: boolean;
+    hasProgressBar: boolean;
+    hasVolumeControl: boolean;
+    startsWithSound: boolean;
+  }[];
+  countdown: {
+    present: boolean;
+    textAt0: string | null;
+    textAt1200: string | null;
+    /** "MM:SS" | "HH:MM:SS" | null — the printed unit pattern. */
+    format: string | null;
+  };
+  gallery: { present: boolean; slideCount: number; clickChangesMedia: boolean };
+  accordions: { itemCount: number; initiallyOpenCount: number };
+  priceSamples: string[];
+  currencySymbol: string;
+  priceFormat: PriceFormat | null;
+  marqueePresent: boolean;
+}
+
+// ---------------------------------------------------------------------
+// Report — trạng thái từng mục kiểm tra.
+// ---------------------------------------------------------------------
+
+export type VerificationState =
+  | "VERIFIED_PASS"
+  | "VERIFIED_FAIL"
+  | "UNVERIFIED";
+
+export type UnverifiedReason =
+  | "bridge_offline"
+  | "telemetry_timeout"
+  | "no_source_runtime_snapshot"
+  | "js_hydration_required"
+  | "probe_target_not_present";
+
+export interface VerificationCheck {
+  id: string;
+  label: string;
+  state: VerificationState;
+  reason?: UnverifiedReason;
+  evidence?: string;
+  selector?: string;
+  /** Renderer/code fault: the Fixer route, never a runtime retry. */
+  needsCodeFix?: boolean;
+}
+
+export interface VerificationReport {
+  runId: string;
+  analysisId: number | null;
+  sourceUrl: string;
+  generatedAt: string;
+  bridgeOnline: boolean;
+  checks: VerificationCheck[];
+  parityChecks: VerificationCheck[];
+  patchesApplied: { type: string; description: string }[];
+  patchesRejected: { type: string; description: string; reason: string }[];
+}
+
+export interface VerificationExpectation {
+  currency: string;
+  priceFormat: PriceFormat | null;
+  /** The draft carries a real countdown model (not just a slot). */
+  hasCountdown: boolean;
+  countdownSlotOnly: boolean;
+  hydrationRequired: boolean;
+}
+
+const CLONE_CHECK_DEFS: { id: string; label: string }[] = [
+  { id: "images", label: "Ảnh nạp được (mọi <img> complete, naturalWidth > 0)" },
+  { id: "videos", label: "Video ambient chạy (muted + playsInline, currentTime tiến)" },
+  { id: "countdown", label: "Countdown đếm thật (text đổi sau ~1,2s)" },
+  { id: "gallery", label: "Gallery: bấm chấm phân trang đổi slide" },
+  { id: "accordion", label: "Accordion: bấm mục đầu đổi trạng thái mở" },
+  { id: "console", label: "Không lỗi console" },
+  { id: "requests", label: "Không request media hỏng" },
+  { id: "prices", label: "Giá đã render đúng ký hiệu + định dạng nguồn" },
+];
+
+function unverifiedAll(reason: UnverifiedReason): VerificationCheck[] {
+  return CLONE_CHECK_DEFS.map((d) => ({
+    id: d.id,
+    label: d.label,
+    state: "UNVERIFIED" as const,
+    reason,
+  }));
+}
+
+function parityUnverified(reason: UnverifiedReason): VerificationCheck[] {
+  return [
+    {
+      id: "parity",
+      label: "Đối chiếu hành vi với trang nguồn (Source Behavior Manifest)",
+      state: "UNVERIFIED",
+      reason,
+    },
+  ];
+}
+
+/** Derive the printed unit pattern of a timer text: "14:52" →
+ *  "MM:SS", "02:14:52" → "HH:MM:SS", "18 HRS : 14 MIN" →
+ *  "HH:MM"-ish labelled form. Null when no timer pattern. */
+export function timerFormatOf(text: string | null): string | null {
+  if (!text) return null;
+  const t = text.trim();
+  const colon = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(t);
+  if (colon) return colon[3] !== undefined ? "HH:MM:SS" : "MM:SS";
+  if (/\d{1,2}\s*(h|hr|hrs|hour|giờ)/i.test(t) && /\d{1,2}\s*(m|min|phút)/i.test(t)) {
+    return /\d{1,2}\s*(s|sec|giây)/i.test(t) ? "HH:MM:SS" : "HH:MM";
+  }
+  if (/\d{1,2}:\d{2}/.test(t)) return "MM:SS";
+  return null;
+}
+
+const PRICE_SYMBOLS = "₫$€£¥₹₽₩";
+
+/** Derive a price-format signature from ONE rendered price string
+ *  ("526.000₫", "$1,265.00", "29,00 €"). Ambiguity rule (same as
+ *  the server's extractPriceFormat): a lone separator followed by
+ *  exactly 3 trailing digits reads as thousands grouping; 1–2
+ *  trailing digits read as decimals. */
+export function derivePriceFormat(rendered: string): PriceFormat | null {
+  const s = (rendered ?? "").trim();
+  if (!s) return null;
+  const symMatch = new RegExp(`[${PRICE_SYMBOLS}]`).exec(s);
+  if (!symMatch) return null;
+  const symbol = symMatch[0]!;
+  const position: PriceFormat["position"] =
+    symMatch.index === 0 ? "prefix" : "suffix";
+  const symbolSpace =
+    position === "prefix" ? s[symMatch.index + 1] === " " : s[symMatch.index - 1] === " ";
+  const numeric = s.replace(new RegExp(`[${PRICE_SYMBOLS}]`, "g"), "").trim();
+  if (!/^\d[\d.,' ]*$/.test(numeric)) return null;
+  const seps = [...new Set(numeric.replace(/\d/g, "").split(""))].filter(
+    (c) => c !== " ",
+  );
+  let thousandsSep = "";
+  let decimalSep = ".";
+  let decimals = 0;
+  if (seps.length >= 2) {
+    decimalSep = seps[seps.length - 1]!;
+    thousandsSep = seps[0]!;
+    const tail = numeric.slice(numeric.lastIndexOf(decimalSep) + 1);
+    decimals = /^\d+$/.test(tail) ? tail.length : 0;
+  } else if (seps.length === 1) {
+    const sep = seps[0]!;
+    const parts = numeric.split(sep);
+    const last = parts[parts.length - 1] ?? "";
+    if (parts.length > 2 || (parts.length === 2 && last.length === 3)) {
+      thousandsSep = sep;
+      decimalSep = sep === "," ? "." : ",";
+      decimals = 0;
+    } else {
+      decimalSep = sep;
+      decimals = last.length;
+    }
+  }
+  return { symbol, position, thousandsSep, decimalSep, decimals, symbolSpace };
+}
+
+/** Does one rendered price string conform to a format signature?
+ *  Checks symbol + position, the grouping of the integer part and
+ *  the decimal tail — the exact things a wrong render breaks. */
+export function priceStringMatchesFormat(
+  rendered: string,
+  fmt: PriceFormat,
+): boolean {
+  const s = (rendered ?? "").trim();
+  if (!s || !s.includes(fmt.symbol)) return false;
+  if (fmt.position === "prefix" && !s.replace(/^-/, "").startsWith(fmt.symbol)) {
+    return false;
+  }
+  if (fmt.position === "suffix" && !s.endsWith(fmt.symbol)) return false;
+  const numeric = s
+    .replace(new RegExp(`[${PRICE_SYMBOLS}]`, "g"), "")
+    .replace(/\s/g, "");
+  if (!/^-?\d[\d.,']*$/.test(numeric)) return false;
+  let intPart = numeric.replace(/^-/, "");
+  let fracPart: string | null = null;
+  if (fmt.decimals > 0) {
+    const idx = numeric.lastIndexOf(fmt.decimalSep);
+    if (idx < 0) return false;
+    fracPart = numeric.slice(idx + 1);
+    if (!/^\d+$/.test(fracPart) || fracPart.length !== fmt.decimals) return false;
+    intPart = numeric.slice(0, idx).replace(/^-/, "");
+  } else if (
+    fmt.decimalSep &&
+    intPart.includes(fmt.decimalSep) &&
+    fmt.decimalSep !== fmt.thousandsSep
+  ) {
+    return false;
+  }
+  const digits = intPart.replace(/[.,']/g, "");
+  if (!/^\d+$/.test(digits)) return false;
+  if (fmt.thousandsSep) {
+    const regrouped = digits.replace(
+      /\B(?=(\d{3})+(?!\d))/g,
+      fmt.thousandsSep,
+    );
+    if (regrouped !== intPart) return false;
+  } else if (/[.,']/.test(intPart)) {
+    return false;
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------------
+// Telemetry → per-check states. Pure: every verdict in the panel
+// and every test flows through here.
+// ---------------------------------------------------------------------
+
+export function computeVerificationReport(input: {
+  runId: string;
+  analysisId: number | null;
+  sourceUrl: string;
+  bridgeOnline: boolean;
+  telemetry: CloneProbeTelemetry | null;
+  /** Why telemetry is missing when the bridge answered but no
+   *  telemetry arrived in time. */
+  telemetryMissingReason?: UnverifiedReason;
+  manifest: SourceBehaviorManifest | null;
+  expected: VerificationExpectation;
+}): VerificationReport {
+  const base: VerificationReport = {
+    runId: input.runId,
+    analysisId: input.analysisId,
+    sourceUrl: input.sourceUrl,
+    generatedAt: new Date().toISOString(),
+    bridgeOnline: input.bridgeOnline,
+    checks: [],
+    parityChecks: [],
+    patchesApplied: [],
+    patchesRejected: [],
+  };
+  const t = input.telemetry;
+  if (!input.bridgeOnline || !t) {
+    const reason: UnverifiedReason = !input.bridgeOnline
+      ? "bridge_offline"
+      : (input.telemetryMissingReason ?? "telemetry_timeout");
+    base.checks = unverifiedAll(reason);
+    base.parityChecks = parityUnverified(
+      input.manifest ? reason : "no_source_runtime_snapshot",
+    );
+    return base;
+  }
+  const exp = input.expected;
+  const checks: VerificationCheck[] = [];
+  const push = (c: VerificationCheck) => checks.push(c);
+  const def = (id: string) => CLONE_CHECK_DEFS.find((d) => d.id === id)!;
+
+  // --- images -------------------------------------------------------
+  if (t.images.total === 0) {
+    push({ ...def("images"), state: "UNVERIFIED", reason: "probe_target_not_present" });
+  } else if (t.images.broken.length > 0) {
+    const first = t.images.broken[0]!;
+    push({
+      ...def("images"),
+      state: "VERIFIED_FAIL",
+      evidence: `${t.images.broken.length}/${t.images.total} ảnh hỏng — đầu tiên: ${first.src || "(không src)"}`,
+      selector: first.selector,
+      needsCodeFix: t.images.broken.every((b) => b.alternates.length === 0),
+    });
+  } else {
+    push({ ...def("images"), state: "VERIFIED_PASS", evidence: `${t.images.total} ảnh đều nạp tốt` });
+  }
+
+  // --- videos -------------------------------------------------------
+  if (t.videos.length === 0) {
+    push({ ...def("videos"), state: "UNVERIFIED", reason: "probe_target_not_present" });
+  } else {
+    const ambient = t.videos.filter((v) => v.autoplay);
+    const attrBad = ambient.filter((v) => !v.muted || !v.playsInline);
+    const playBad = ambient.filter((v) => !v.isPlaying);
+    if (attrBad.length > 0) {
+      push({
+        ...def("videos"),
+        state: "VERIFIED_FAIL",
+        evidence: `${attrBad.length} video autoplay thiếu muted/playsInline — trình duyệt sẽ chặn tự phát`,
+        selector: `video[${attrBad[0]!.index}]`,
+        needsCodeFix: true,
+      });
+    } else if (playBad.length > 0) {
+      push({
+        ...def("videos"),
+        state: "VERIFIED_FAIL",
+        evidence: `${playBad.length} video autoplay không chạy (currentTime không tiến sau ~1,3s)`,
+        selector: `video[${playBad[0]!.index}]`,
+        needsCodeFix: true,
+      });
+    } else {
+      push({
+        ...def("videos"),
+        state: "VERIFIED_PASS",
+        evidence: ambient.length
+          ? `${ambient.length} video ambient đang chạy thật`
+          : `${t.videos.length} video theo lượt bấm (không autoplay) — không có gì để đối chứng`,
+      });
+    }
+  }
+
+  // --- countdown ------------------------------------------------------
+  if (t.countdown.slotOnly) {
+    push({ ...def("countdown"), state: "UNVERIFIED", reason: "js_hydration_required" });
+  } else if (!t.countdown.present) {
+    if (exp.hasCountdown) {
+      push({
+        ...def("countdown"),
+        state: "VERIFIED_FAIL",
+        evidence: "Bản nháp có model countdown nhưng bản render không thấy đồng hồ nào",
+        needsCodeFix: true,
+      });
+    } else {
+      push({ ...def("countdown"), state: "UNVERIFIED", reason: "probe_target_not_present" });
+    }
+  } else if (t.countdown.ticking) {
+    push({
+      ...def("countdown"),
+      state: "VERIFIED_PASS",
+      evidence: `“${t.countdown.textAt0}” → “${t.countdown.textAt1200}”`,
+    });
+  } else {
+    push({
+      ...def("countdown"),
+      state: "VERIFIED_FAIL",
+      evidence: `Text đứng yên ở “${t.countdown.textAt0 ?? ""}” sau ~1,2s`,
+      needsCodeFix: !input.manifest?.countdown.present,
+    });
+  }
+
+  // --- gallery --------------------------------------------------------
+  if (!t.gallery.present) {
+    push({ ...def("gallery"), state: "UNVERIFIED", reason: "probe_target_not_present" });
+  } else if (t.gallery.clickChangesMedia) {
+    push({
+      ...def("gallery"),
+      state: "VERIFIED_PASS",
+      evidence: `${t.gallery.slideCount} slide — bấm chấm ${t.gallery.activeBefore + 1} → ${t.gallery.activeAfter + 1}, media đổi thật`,
+    });
+  } else {
+    push({
+      ...def("gallery"),
+      state: "VERIFIED_FAIL",
+      evidence: "Bấm chấm phân trang nhưng slide/media không đổi",
+      needsCodeFix: true,
+    });
+  }
+
+  // --- accordion ------------------------------------------------------
+  if (!t.accordion.present) {
+    push({ ...def("accordion"), state: "UNVERIFIED", reason: "probe_target_not_present" });
+  } else if (t.accordion.clickChangesState) {
+    push({
+      ...def("accordion"),
+      state: "VERIFIED_PASS",
+      evidence: `${t.accordion.itemCount} mục — bấm mục đầu đổi trạng thái mở thật`,
+    });
+  } else {
+    push({
+      ...def("accordion"),
+      state: "VERIFIED_FAIL",
+      evidence: "Bấm mục accordion đầu tiên nhưng trạng thái mở không đổi",
+      needsCodeFix: true,
+    });
+  }
+
+  // --- console --------------------------------------------------------
+  if (t.consoleErrors.length === 0) {
+    push({ ...def("console"), state: "VERIFIED_PASS", evidence: "0 lỗi console" });
+  } else {
+    push({
+      ...def("console"),
+      state: "VERIFIED_FAIL",
+      evidence: `${t.consoleErrors.length} lỗi — đầu tiên: ${t.consoleErrors[0]}`,
+      needsCodeFix: true,
+    });
+  }
+
+  // --- failed requests --------------------------------------------------
+  if (t.failedRequests.length === 0) {
+    push({ ...def("requests"), state: "VERIFIED_PASS", evidence: "0 request hỏng" });
+  } else {
+    push({
+      ...def("requests"),
+      state: "VERIFIED_FAIL",
+      evidence: `${t.failedRequests.length} request hỏng — đầu tiên: ${t.failedRequests[0]}`,
+    });
+  }
+
+  // --- prices -----------------------------------------------------------
+  const expectedFmt = input.manifest?.priceFormat ?? exp.priceFormat;
+  if (t.priceSamples.length === 0) {
+    push({ ...def("prices"), state: "UNVERIFIED", reason: "probe_target_not_present" });
+  } else if (expectedFmt) {
+    const bad = t.priceSamples.filter(
+      (s) => !priceStringMatchesFormat(s, expectedFmt),
+    );
+    if (bad.length === 0) {
+      push({
+        ...def("prices"),
+        state: "VERIFIED_PASS",
+        evidence: `Mẫu: ${t.priceSamples.slice(0, 3).join(" · ")}`,
+      });
+    } else {
+      push({
+        ...def("prices"),
+        state: "VERIFIED_FAIL",
+        evidence: `Giá render lệch định dạng nguồn — ví dụ: “${bad[0]}” (nguồn: ${expectedFmt.symbol} ${expectedFmt.position === "prefix" ? "trước" : "sau"}, nghìn “${expectedFmt.thousandsSep || "—"}”, thập phân ${expectedFmt.decimals})`,
+      });
+    }
+  } else {
+    const sym = currencySymbol(exp.currency);
+    const withSym = t.priceSamples.filter((s) => s.includes(sym));
+    if (withSym.length > 0) {
+      push({
+        ...def("prices"),
+        state: "VERIFIED_PASS",
+        evidence: `Đúng ký hiệu ${sym} (chưa có chữ ký định dạng nguồn để đối chiếu sâu hơn) — mẫu: ${withSym[0]}`,
+      });
+    } else {
+      push({
+        ...def("prices"),
+        state: "VERIFIED_FAIL",
+        evidence: `Không mẫu giá nào mang ký hiệu ${sym} của tiền tệ bản nháp — mẫu: ${t.priceSamples[0]}`,
+      });
+    }
+  }
+
+  base.checks = checks;
+  base.parityChecks = computeParityChecks(t, input.manifest);
+  return base;
+}
+
+function computeParityChecks(
+  t: CloneProbeTelemetry,
+  manifest: SourceBehaviorManifest | null,
+): VerificationCheck[] {
+  if (!manifest) return parityUnverified("no_source_runtime_snapshot");
+  const out: VerificationCheck[] = [];
+  // videos
+  if (manifest.videos.length !== t.videos.length) {
+    out.push({
+      id: "parity_videos",
+      label: "Parity · số video",
+      state: "VERIFIED_FAIL",
+      evidence: `Nguồn có ${manifest.videos.length} video, bản clone có ${t.videos.length}`,
+    });
+  } else {
+    const srcPlaying = manifest.videos.some((v) => v.playing);
+    const clonePlaying = t.videos.some((v) => v.isPlaying);
+    out.push({
+      id: "parity_videos",
+      label: "Parity · video",
+      state:
+        manifest.videos.length === 0 || srcPlaying === clonePlaying
+          ? "VERIFIED_PASS"
+          : "VERIFIED_FAIL",
+      evidence:
+        manifest.videos.length === 0
+          ? "Cả nguồn lẫn clone đều không có video"
+          : `Nguồn ${srcPlaying ? "có" : "không có"} video đang chạy · clone ${clonePlaying ? "có" : "không có"}`,
+    });
+  }
+  // countdown
+  const srcCd = manifest.countdown;
+  if (srcCd.present !== t.countdown.present) {
+    out.push({
+      id: "parity_countdown",
+      label: "Parity · countdown",
+      state: "VERIFIED_FAIL",
+      evidence: `Nguồn ${srcCd.present ? "có" : "không có"} countdown · clone ${t.countdown.present ? "có" : "không có"}`,
+    });
+  } else if (!srcCd.present) {
+    out.push({ id: "parity_countdown", label: "Parity · countdown", state: "VERIFIED_PASS", evidence: "Cả hai đều không có countdown" });
+  } else {
+    const srcTick = srcCd.textAt0 !== null && srcCd.textAt1200 !== null && srcCd.textAt0 !== srcCd.textAt1200;
+    const fmtSrc = srcCd.format;
+    const fmtClone = timerFormatOf(t.countdown.textAt0);
+    const fmtOk = !fmtSrc || !fmtClone || fmtSrc === fmtClone;
+    out.push({
+      id: "parity_countdown",
+      label: "Parity · countdown",
+      state: srcTick === t.countdown.ticking && fmtOk ? "VERIFIED_PASS" : "VERIFIED_FAIL",
+      evidence: `Nguồn: “${srcCd.textAt0}” → “${srcCd.textAt1200}” (${fmtSrc ?? "?"}) · clone ticking=${t.countdown.ticking} (${fmtClone ?? "?"})`,
+    });
+  }
+  // gallery
+  if (manifest.gallery.present !== t.gallery.present) {
+    out.push({
+      id: "parity_gallery",
+      label: "Parity · gallery",
+      state: "VERIFIED_FAIL",
+      evidence: `Nguồn ${manifest.gallery.present ? "có" : "không có"} gallery · clone ${t.gallery.present ? "có" : "không có"}`,
+    });
+  } else if (!manifest.gallery.present) {
+    out.push({ id: "parity_gallery", label: "Parity · gallery", state: "VERIFIED_PASS", evidence: "Cả hai đều không có gallery" });
+  } else {
+    const countOk =
+      manifest.gallery.slideCount === 0 ||
+      t.gallery.slideCount === 0 ||
+      manifest.gallery.slideCount === t.gallery.slideCount;
+    const clickOk =
+      manifest.gallery.clickChangesMedia === t.gallery.clickChangesMedia;
+    out.push({
+      id: "parity_gallery",
+      label: "Parity · gallery",
+      state: countOk && clickOk ? "VERIFIED_PASS" : "VERIFIED_FAIL",
+      evidence: `Slide nguồn ${manifest.gallery.slideCount} · clone ${t.gallery.slideCount} · bấm đổi media: nguồn ${manifest.gallery.clickChangesMedia}, clone ${t.gallery.clickChangesMedia}`,
+    });
+  }
+  // accordions
+  if (manifest.accordions.itemCount === 0 && !t.accordion.present) {
+    out.push({ id: "parity_accordion", label: "Parity · accordion", state: "VERIFIED_PASS", evidence: "Cả hai đều không có accordion" });
+  } else if (manifest.accordions.itemCount !== t.accordion.itemCount) {
+    out.push({
+      id: "parity_accordion",
+      label: "Parity · accordion",
+      state: "VERIFIED_FAIL",
+      evidence: `Nguồn có ${manifest.accordions.itemCount} mục accordion, clone có ${t.accordion.itemCount}`,
+    });
+  } else {
+    out.push({
+      id: "parity_accordion",
+      label: "Parity · accordion",
+      state: "VERIFIED_PASS",
+      evidence: `${t.accordion.itemCount} mục khớp nguồn`,
+    });
+  }
+  // prices
+  if (!manifest.priceFormat || manifest.priceSamples.length === 0) {
+    out.push({
+      id: "parity_prices",
+      label: "Parity · giá",
+      state: "UNVERIFIED",
+      reason: "probe_target_not_present",
+      evidence: "Manifest nguồn không ghi được mẫu giá nào",
+    });
+  } else if (t.priceSamples.length === 0) {
+    out.push({
+      id: "parity_prices",
+      label: "Parity · giá",
+      state: "VERIFIED_FAIL",
+      evidence: "Nguồn có giá render nhưng clone không thấy mẫu giá nào",
+    });
+  } else {
+    const bad = t.priceSamples.filter(
+      (s) => !priceStringMatchesFormat(s, manifest.priceFormat!),
+    );
+    out.push({
+      id: "parity_prices",
+      label: "Parity · giá",
+      state: bad.length === 0 ? "VERIFIED_PASS" : "VERIFIED_FAIL",
+      evidence:
+        bad.length === 0
+          ? `Clone khớp định dạng nguồn — mẫu nguồn: ${manifest.priceSamples[0]}`
+          : `Clone lệch định dạng nguồn — “${bad[0]}” vs mẫu nguồn “${manifest.priceSamples[0]}”`,
+    });
+  }
+  // marquee
+  out.push({
+    id: "parity_marquee",
+    label: "Parity · dải chữ chạy",
+    state:
+      manifest.marqueePresent === t.marqueePresent
+        ? "VERIFIED_PASS"
+        : "VERIFIED_FAIL",
+    evidence: `Nguồn ${manifest.marqueePresent ? "có" : "không có"} marquee · clone ${t.marqueePresent ? "có" : "không có"}`,
+  });
+  return out;
+}
+
+// ---------------------------------------------------------------------
+// Auto-patch — MAX 1 round, allowlist ONLY, guard against shrinkage.
+// ---------------------------------------------------------------------
+
+export const PATCH_ALLOWLIST = [
+  "rebind_broken_image",
+  "currency_format",
+  "clear_fabricated_fallback",
+  "countdown_config",
+] as const;
+export type VerificationPatchType = (typeof PATCH_ALLOWLIST)[number];
+
+export interface VerificationPatch {
+  type: VerificationPatchType;
+  description: string;
+  from?: string;
+  to?: string;
+  priceFormat?: PriceFormat;
+  text?: string;
+  countdownFormat?: string;
+}
+
+export function planVerificationPatches(input: {
+  report: VerificationReport;
+  telemetry: CloneProbeTelemetry | null;
+  manifest: SourceBehaviorManifest | null;
+  form: CloneForm;
+  /** Texts the grounding gate proved fabricated (code
+   *  fabricated_content_detected on the draft's diff) — the only
+   *  legal input for clear_fabricated_fallback. */
+  fabricatedTexts: string[];
+}): VerificationPatch[] {
+  const patches: VerificationPatch[] = [];
+  const t = input.telemetry;
+  const check = (id: string) =>
+    input.report.checks.find((c) => c.id === id) ??
+    input.report.parityChecks.find((c) => c.id === id);
+  // rebind_broken_image: a broken frame whose element itself
+  // carries an alternate URL (data-src / srcset / product .js).
+  if (t && check("images")?.state === "VERIFIED_FAIL") {
+    for (const b of t.images.broken) {
+      const alt = b.alternates.find((a) => a && a !== b.src);
+      if (alt) {
+        patches.push({
+          type: "rebind_broken_image",
+          description: `Gắn lại ảnh hỏng ${b.src || b.selector} → URL thay thế ${alt}`,
+          from: b.src,
+          to: alt,
+        });
+      }
+    }
+  }
+  // currency_format: the SOURCE manifest's signature is the
+  // authority; the draft's stored format is what gets corrected.
+  const fmt = input.manifest?.priceFormat ?? null;
+  if (
+    fmt &&
+    (check("prices")?.state === "VERIFIED_FAIL" ||
+      check("parity_prices")?.state === "VERIFIED_FAIL") &&
+    JSON.stringify(input.form.priceFormat ?? null) !== JSON.stringify(fmt)
+  ) {
+    patches.push({
+      type: "currency_format",
+      description: `Đặt lại định dạng giá theo chữ ký nguồn (${fmt.symbol} ${fmt.position}, nghìn “${fmt.thousandsSep || "—"}”, thập phân ${fmt.decimals})`,
+      priceFormat: fmt,
+    });
+  }
+  // clear_fabricated_fallback: only texts the grounding gate
+  // already proved fabricated, and only when the text still sits
+  // in the form.
+  const formJson = JSON.stringify(input.form);
+  for (const text of input.fabricatedTexts) {
+    const trimmed = (text ?? "").trim();
+    if (trimmed.length >= 8 && formJson.includes(trimmed)) {
+      patches.push({
+        type: "clear_fabricated_fallback",
+        description: `Gỡ text mặc định bịa khỏi fallback: “${trimmed.slice(0, 60)}…”`,
+        text: trimmed,
+      });
+    }
+  }
+  // countdown_config: source format recovered by the Companion
+  // disagrees with the units the clone renders with.
+  const cdFmt = input.manifest?.countdown.format ?? null;
+  if (
+    cdFmt &&
+    input.manifest?.countdown.present &&
+    (check("countdown")?.state === "VERIFIED_FAIL" ||
+      check("parity_countdown")?.state === "VERIFIED_FAIL")
+  ) {
+    const current = (input.form.countdownUnits ?? [])
+      .map((u) => (u.unit ?? "").toLowerCase())
+      .join(",");
+    const want =
+      cdFmt === "HH:MM:SS"
+        ? "hours,minutes,seconds"
+        : cdFmt === "MM:SS"
+          ? "minutes,seconds"
+          : "";
+    if (want && current && current !== want) {
+      patches.push({
+        type: "countdown_config",
+        description: `Đồng bộ đơn vị countdown theo nguồn (${cdFmt})`,
+        countdownFormat: cdFmt,
+      });
+    }
+  }
+  return patches;
+}
+
+/** Media references carried by the form (stored ./blobs tokens +
+ *  external media URLs), counted on the serialized form — the
+ *  guard's media yardstick. */
+export function countFormMedia(form: CloneForm): number {
+  const json = JSON.stringify(form);
+  const stored = json.match(/\.\/blobs\/[A-Za-z0-9_-]+/g) ?? [];
+  const external =
+    json.match(/https?:\/\/[^"'\s)]+?\.(?:png|jpe?g|webp|gif|svg|mp4|webm|mov)/gi) ??
+    [];
+  return stored.length + external.length;
+}
+
+/** Accounted regions: the coverage score's accounted total when
+ *  the draft carries one (the production case — every fresh
+ *  analysis records coverageJson), else the structural fallback of
+ *  generic Tier-2 captures the form carries. */
+export function countFormRegions(form: CloneForm): number {
+  try {
+    const cov = form.coverageJson ? JSON.parse(form.coverageJson) : null;
+    const score = cov?.score;
+    if (score && typeof score.total === "number") {
+      const unaccounted =
+        typeof score.unaccounted === "number" ? score.unaccounted : 0;
+      return score.total - unaccounted;
+    }
+  } catch {
+    // fall through to the structural count
+  }
+  return (form.genericBlocks ?? []).length;
+}
+
+/** The guard: a patch whose result shrinks accounted regions or
+ *  media count is REJECTED — passing the gate by deleting content
+ *  is exactly the cheating this pipeline forbids. */
+export function guardVerificationPatch(
+  before: CloneForm,
+  after: CloneForm,
+): { ok: true } | { ok: false; reason: string } {
+  const mediaBefore = countFormMedia(before);
+  const mediaAfter = countFormMedia(after);
+  if (mediaAfter < mediaBefore) {
+    return {
+      ok: false,
+      reason: `Số media giảm ${mediaBefore} → ${mediaAfter}`,
+    };
+  }
+  const regionsBefore = countFormRegions(before);
+  const regionsAfter = countFormRegions(after);
+  if (regionsAfter < regionsBefore) {
+    return {
+      ok: false,
+      reason: `Số vùng đã đối chiếu giảm ${regionsBefore} → ${regionsAfter}`,
+    };
+  }
+  return { ok: true };
+}
+
+/** Apply ONE allowlisted patch to a form copy. Pure: returns a new
+ *  form; the caller runs guardVerificationPatch before committing. */
+export function applyVerificationPatch(
+  form: CloneForm,
+  patch: VerificationPatch,
+): CloneForm {
+  if (!PATCH_ALLOWLIST.includes(patch.type)) return form;
+  if (patch.type === "currency_format" && patch.priceFormat) {
+    return { ...form, priceFormat: patch.priceFormat };
+  }
+  if (patch.type === "countdown_config" && patch.countdownFormat) {
+    const units =
+      patch.countdownFormat === "HH:MM:SS"
+        ? ["hours", "minutes", "seconds"]
+        : ["minutes", "seconds"];
+    const prev = form.countdownUnits ?? [];
+    return {
+      ...form,
+      countdownUnits: units.map((unit, i) => ({
+        ...(prev[i] ?? { label: "", initialValue: "" }),
+        unit,
+      })),
+    };
+  }
+  if (patch.type === "rebind_broken_image" && patch.from && patch.to) {
+    const json = JSON.stringify(form);
+    if (!json.includes(patch.from)) return form;
+    return JSON.parse(json.split(patch.from).join(patch.to)) as CloneForm;
+  }
+  if (patch.type === "clear_fabricated_fallback" && patch.text) {
+    const json = JSON.stringify(form);
+    if (!json.includes(patch.text)) return form;
+    return JSON.parse(json.split(patch.text).join("")) as CloneForm;
+  }
+  return form;
+}
+
+// ---------------------------------------------------------------------
+// Bridge v2 client — verification + manifest relay endpoints.
+// v1 contracts (/health, /preview) stay untouched in
+// shopify-export.ts; everything here is additive.
+// ---------------------------------------------------------------------
+
+type BridgeFetch = (url: string, init?: RequestInit) => Promise<Response>;
+const defaultBridgeFetch: BridgeFetch = (url, init) => fetch(url, init);
+
+export interface BridgeCapabilities {
+  online: boolean;
+  version: number;
+  verify: boolean;
+  manifest: boolean;
+}
+
+export async function checkBridgeCapabilities(
+  base: string = LOCAL_PREVIEW_BRIDGE_BASE,
+  timeoutMs = 1500,
+  fetchImpl: BridgeFetch = defaultBridgeFetch,
+): Promise<BridgeCapabilities> {
+  const down: BridgeCapabilities = {
+    online: false,
+    version: 0,
+    verify: false,
+    manifest: false,
+  };
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const res = await fetchImpl(`${base}/health`, { signal: ctrl.signal });
+      if (!res.ok) return down;
+      const body = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        app?: string;
+        version?: number;
+        capabilities?: string[];
+      } | null;
+      if (body?.ok !== true || body?.app !== "clone-studio-preview-bridge") {
+        return down;
+      }
+      const caps = body.capabilities ?? [];
+      return {
+        online: true,
+        version: body.version ?? 1,
+        verify: caps.includes("verify"),
+        manifest: caps.includes("manifest"),
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch {
+    return down;
+  }
+}
+
+/** POST the verification package (Local Preview files with the
+ *  probe injected into index.html) to the bridge's verify slot;
+ *  the bridge opens it in the user's default browser. */
+export async function pushVerificationToBridge(
+  files: LocalPreviewFile[],
+  runId: string,
+  base: string = LOCAL_PREVIEW_BRIDGE_BASE,
+  fetchImpl: BridgeFetch = defaultBridgeFetch,
+): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
+  try {
+    const res = await fetchImpl(`${base}/verify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        runId,
+        files: files.map((f) => ({
+          path: f.path,
+          base64: bytesToBase64(f.data),
+        })),
+      }),
+    });
+    if (!res.ok) return { ok: false, error: `Cầu nối trả HTTP ${res.status}` };
+    const body = (await res.json().catch(() => null)) as {
+      ok?: boolean;
+      url?: string;
+    } | null;
+    if (!body?.ok) return { ok: false, error: "Cầu nối không xác nhận gói kiểm chứng." };
+    return { ok: true, url: body.url ?? `${base}/verify/` };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+/** Poll the bridge for the telemetry a probe run posted back.
+ *  Returns null while the run is still pending (404). */
+export async function fetchBridgeTelemetry(
+  runId: string,
+  base: string = LOCAL_PREVIEW_BRIDGE_BASE,
+  fetchImpl: BridgeFetch = defaultBridgeFetch,
+): Promise<CloneProbeTelemetry | null> {
+  try {
+    const res = await fetchImpl(
+      `${base}/telemetry/${encodeURIComponent(runId)}`,
+    );
+    if (!res.ok) return null;
+    const body = (await res.json().catch(() => null)) as {
+      ok?: boolean;
+      telemetry?: CloneProbeTelemetry;
+    } | null;
+    return body?.ok && body.telemetry ? body.telemetry : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Fetch a Source Behavior Manifest the Companion relayed through
+ *  the bridge for this exact source URL. Null when none stored. */
+export async function fetchBridgeManifest(
+  url: string,
+  base: string = LOCAL_PREVIEW_BRIDGE_BASE,
+  fetchImpl: BridgeFetch = defaultBridgeFetch,
+): Promise<SourceBehaviorManifest | null> {
+  try {
+    const res = await fetchImpl(
+      `${base}/manifest?url=${encodeURIComponent(url)}`,
+    );
+    if (!res.ok) return null;
+    const body = (await res.json().catch(() => null)) as {
+      ok?: boolean;
+      manifest?: SourceBehaviorManifest;
+    } | null;
+    return body?.ok && body.manifest ? body.manifest : null;
+  } catch {
+    return null;
+  }
+}

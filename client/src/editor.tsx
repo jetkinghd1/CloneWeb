@@ -117,6 +117,7 @@ import {
   buildLocalPreviewFiles,
   buildShopifyProject,
   checkLocalPreviewBridge,
+  LOCAL_PREVIEW_BRIDGE_BASE,
   downloadLocalPreviewZip,
   downloadSingleFilePreviewHtml,
   downloadMediaZip,
@@ -127,6 +128,21 @@ import {
   type LocalPreviewOmitted,
   type LocalPreviewSkipped,
 } from "./shopify-export";
+import {
+  applyVerificationPatch,
+  checkBridgeCapabilities,
+  computeVerificationReport,
+  fetchBridgeManifest,
+  fetchBridgeTelemetry,
+  guardVerificationPatch,
+  planVerificationPatches,
+  pushVerificationToBridge,
+  type CloneProbeTelemetry,
+  type SourceBehaviorManifest,
+  type VerificationExpectation,
+  type VerificationReport,
+} from "./verification";
+import { buildVerificationFiles } from "./verification-probe";
 import { api } from "./api";
 
 // Inspector typography follows the shopify-theme-editor-ui skill
@@ -1326,6 +1342,72 @@ function BlockArt({ art }: { art: string }) {
   }
 }
 
+// Auto-Verification panel helpers (2026-11-28): reason codes are
+// stored machine-readable on the report; the panel speaks
+// Vietnamese. A check is never hidden for being UNVERIFIED — the
+// grey rows with their reasons ARE the honesty contract.
+const UNVERIFIED_REASON_VI: Record<string, string> = {
+  bridge_offline:
+    "Cầu nối chưa chạy trên máy bạn — bật Mo-Cau-Noi-Local-Preview.bat rồi chạy lại",
+  telemetry_timeout:
+    "Cầu nối có chạy nhưng đầu dò không gửi kết quả về kịp (tab kiểm chứng có thể đã bị đóng)",
+  no_source_runtime_snapshot:
+    "Chưa có Source Behavior Manifest — mở trang nguồn trong Chrome, bấm Clone Studio Companion để ghi lại",
+  js_hydration_required:
+    "Mục này do JavaScript của app nguồn dựng nên — bản clone tĩnh không khẳng định được",
+  probe_target_not_present: "Bản clone không có phần tử này để đo",
+};
+
+function VerifyCheckRow({
+  check,
+}: {
+  check: VerificationReport["checks"][number];
+}) {
+  const icon =
+    check.state === "VERIFIED_PASS"
+      ? "✓"
+      : check.state === "VERIFIED_FAIL"
+        ? "✗"
+        : "?";
+  const color =
+    check.state === "VERIFIED_PASS"
+      ? "text-[#1d7a4f]"
+      : check.state === "VERIFIED_FAIL"
+        ? "text-[#b42318]"
+        : "text-[#6d7175]";
+  return (
+    <li className="flex items-start gap-2 py-1">
+      <span aria-hidden className={`w-4 shrink-0 font-bold ${color}`}>
+        {icon}
+      </span>
+      <span className="min-w-0">
+        <span className="font-medium">{check.label}</span>
+        {check.needsCodeFix && (
+          <span className="ml-1.5 rounded bg-[#fdf0f0] px-1.5 py-0.5 text-[11px] font-bold text-[#b42318]">
+            cần sửa code
+          </span>
+        )}
+        {check.state === "UNVERIFIED" && check.reason && (
+          <span className="block text-[12px] text-[#6d7175]">
+            Chưa kiểm chứng được —{" "}
+            {UNVERIFIED_REASON_VI[check.reason] ?? check.reason}
+          </span>
+        )}
+        {check.evidence && (
+          <span className="block text-[12px] text-[#5c5f62]">
+            {check.evidence}
+          </span>
+        )}
+        {check.selector && (
+          <span className="block font-mono text-[11px] text-[#6d7175]">
+            {check.selector}
+          </span>
+        )}
+      </span>
+    </li>
+  );
+}
+
 export function EditorView({
   form,
   modules,
@@ -1669,6 +1751,12 @@ export function EditorView({
     ok: boolean;
     lines: string[];
   } | null>(null);
+  // --- Auto-Verification qua cầu nối (2026-11-28) -------------------
+  const [verifyBusy, setVerifyBusy] = useState(false);
+  const [verifyReport, setVerifyReport] = useState<VerificationReport | null>(
+    null,
+  );
+  const [showVerifyPanel, setShowVerifyPanel] = useState(false);
   // --- Version History (server snapshots per Save) -------------------
   const [snapshots, setSnapshots] = useState<
     { id: number; label: string; createdAt: string }[]
@@ -2585,6 +2673,222 @@ export function EditorView({
       setBridgeBusy(false);
     }
   }
+  // Auto-Verification qua cầu nối (user-approved plan, 2026-11-28):
+  // build the verification package from the SAME Local Preview
+  // builder, inject the probe, push it to the bridge on the user's
+  // PC; Chrome there opens it, the probe measures the rendered
+  // clone and posts telemetry back; the app polls the bridge,
+  // computes the per-check states and stores the report with the
+  // draft. Bridge offline → every check is UNVERIFIED
+  // (bridge_offline), never guessed. Auto-patch: ONE round,
+  // allowlist only, each patch guard-checked against shrinking
+  // accounted regions / media. Code faults are labelled
+  // needs_code_fix in the report and never retried here.
+  async function loadSourceManifest(
+    url: string,
+  ): Promise<SourceBehaviorManifest | null> {
+    const fromBridge = await fetchBridgeManifest(url).catch(() => null);
+    if (fromBridge) {
+      // Persist the relayed manifest server-side so later analyses
+      // of this URL attach it even when the bridge is offline.
+      api
+        .saveSourceBehaviorManifest({
+          url,
+          manifestJson: JSON.stringify(fromBridge),
+        })
+        .catch(() => {});
+      return fromBridge;
+    }
+    try {
+      const r = await api.getSourceBehaviorManifest({ url });
+      if (r.manifest) {
+        return JSON.parse(
+          r.manifest.manifestJson,
+        ) as SourceBehaviorManifest;
+      }
+    } catch {
+      // No stored manifest — parity stays UNVERIFIED.
+    }
+    return null;
+  }
+  function finishVerificationReport(report: VerificationReport) {
+    setVerifyReport(report);
+    if (analysisId) {
+      api
+        .saveVerificationReport({
+          analysisId,
+          runId: report.runId,
+          reportJson: JSON.stringify(report),
+        })
+        .catch(() => {});
+    }
+  }
+  async function runVerification(auto = false) {
+    if (verifyBusy) return;
+    setVerifyBusy(true);
+    if (!auto) setShowVerifyPanel(true);
+    const runId = `verify-${Date.now().toString(36)}-${Math.floor(
+      Math.random() * 1e6,
+    ).toString(36)}`;
+    const sourceUrl = form.sourceUrl ?? "";
+    const expected: VerificationExpectation = {
+      currency: form.currency ?? "USD",
+      priceFormat: form.priceFormat ?? null,
+      hasCountdown:
+        (form.countdownUnits?.length ?? 0) > 0 ||
+        (form.countdownRenderTier ?? 0) >= 1,
+      countdownSlotOnly: false,
+      hydrationRequired: form.hydrationRequired === true,
+    };
+    try {
+      const caps = await checkBridgeCapabilities();
+      const manifest = sourceUrl
+        ? await loadSourceManifest(sourceUrl)
+        : null;
+      if (!caps.online || !caps.verify) {
+        const report = computeVerificationReport({
+          runId,
+          analysisId: analysisId ?? null,
+          sourceUrl,
+          bridgeOnline: false,
+          telemetry: null,
+          manifest,
+          expected,
+        });
+        finishVerificationReport(report);
+        if (
+          auto &&
+          report.checks.some((c) => c.state === "VERIFIED_FAIL")
+        ) {
+          setShowVerifyPanel(true);
+        }
+        return;
+      }
+      const built = await buildLocalPreviewFiles(
+        form,
+        modules,
+        opts,
+        localPreviewMeta(),
+      );
+      if (!built.ok) {
+        setExportMsg(
+          `Kiểm chứng: không đóng gói được bản clone — ${built.errors[0] ?? "lỗi không rõ"}`,
+        );
+        return;
+      }
+      const files = buildVerificationFiles(
+        built.files,
+        runId,
+        LOCAL_PREVIEW_BRIDGE_BASE,
+      );
+      const pushed = await pushVerificationToBridge(files, runId);
+      if (!pushed.ok) {
+        const report = computeVerificationReport({
+          runId,
+          analysisId: analysisId ?? null,
+          sourceUrl,
+          bridgeOnline: false,
+          telemetry: null,
+          manifest,
+          expected,
+        });
+        finishVerificationReport(report);
+        setExportMsg(
+          `Kiểm chứng: cầu nối không nhận gói kiểm chứng (${pushed.error}) — các mục ghi chưa kiểm chứng được.`,
+        );
+        return;
+      }
+      let telemetry: CloneProbeTelemetry | null = null;
+      for (let i = 0; i < 25 && !telemetry; i += 1) {
+        await new Promise((r) => setTimeout(r, 1000));
+        telemetry = await fetchBridgeTelemetry(runId);
+      }
+      const report = computeVerificationReport({
+        runId,
+        analysisId: analysisId ?? null,
+        sourceUrl,
+        bridgeOnline: true,
+        telemetry,
+        telemetryMissingReason: "telemetry_timeout",
+        manifest,
+        expected,
+      });
+      if (telemetry) {
+        // ONE patch round, allowlist only, guard-checked. The
+        // fabricated texts come from the analysis gate itself
+        // (code fabricated_content_detected embeds the offending
+        // text in curly quotes; truncated quotes are skipped so a
+        // patch can never mangle a longer field).
+        const fabricatedTexts = (form.analysisDiff?.items ?? [])
+          .filter((it) => it.code === "fabricated_content_detected")
+          .map((it) => /“([^”]+)”/.exec(it.message)?.[1] ?? "")
+          .filter((t) => t.length >= 8 && t.length < 120);
+        const patches = planVerificationPatches({
+          report,
+          telemetry,
+          manifest,
+          form,
+          fabricatedTexts,
+        });
+        let current = form;
+        for (const patch of patches) {
+          const next = applyVerificationPatch(current, patch);
+          if (next === current) continue;
+          const guard = guardVerificationPatch(current, next);
+          if (guard.ok) {
+            current = next;
+            report.patchesApplied.push({
+              type: patch.type,
+              description: patch.description,
+            });
+          } else {
+            report.patchesRejected.push({
+              type: patch.type,
+              description: patch.description,
+              reason: guard.reason,
+            });
+          }
+        }
+        if (current !== form) onPatch(current);
+        if (
+          auto &&
+          report.checks.some((c) => c.state === "VERIFIED_FAIL")
+        ) {
+          setShowVerifyPanel(true);
+        }
+      }
+      finishVerificationReport(report);
+    } catch (err) {
+      setExportMsg(
+        `Kiểm chứng qua cầu nối thất bại: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    } finally {
+      setVerifyBusy(false);
+    }
+  }
+  // On open: restore the stored report when one exists; a draft
+  // that was never verified gets ONE automatic run (cheap when the
+  // bridge is offline — a 1.5s health probe and a grey report).
+  const verifyAutoRef = useRef(false);
+  useEffect(() => {
+    if (!analysisId || verifyAutoRef.current) return;
+    verifyAutoRef.current = true;
+    (async () => {
+      try {
+        const r = await api.getVerificationReport({ analysisId });
+        if (r.report) {
+          setVerifyReport(
+            JSON.parse(r.report.reportJson) as VerificationReport,
+          );
+          return;
+        }
+      } catch {
+        // fall through to the automatic run
+      }
+      void runVerification(true);
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [analysisId]);
   // Top Bar Save: persist a version snapshot of the whole editor
   // state against the project, so Version History can roll back.
   async function saveSnapshotNow() {
@@ -6704,6 +7008,23 @@ export function EditorView({
           <OpenInBrowserIcon />
           {bridgeBusy ? "Đang mở Local Preview…" : "Local Preview"}
         </button>
+        {/* Auto-Verification chip (2026-11-28): the last bridge
+            verification verdict for this draft; click opens the
+            panel with every check's state + evidence. */}
+        <button
+          type="button"
+          onClick={() => setShowVerifyPanel((v) => !v)}
+          aria-label="Kiểm chứng tự động qua cầu nối — xem kết quả kiểm chứng"
+          aria-expanded={showVerifyPanel}
+          title="Kiểm chứng tự động: bản clone được mở thật trong Chrome của bạn qua cầu nối và đo ảnh/video/countdown/gallery/accordion/giá. Cầu nối tắt thì các mục ghi chưa kiểm chứng được."
+          className="hidden h-8 shrink-0 items-center gap-1.5 rounded-md border border-[#d2d5d9] bg-white px-2.5 text-[13px] font-semibold text-[#202223] transition hover:bg-[#f1f2f3] disabled:opacity-50 lg:flex"
+        >
+          {verifyBusy
+            ? "Đang kiểm chứng…"
+            : verifyReport
+              ? `Kiểm chứng: ✓ ${[...verifyReport.checks, ...verifyReport.parityChecks].filter((c) => c.state === "VERIFIED_PASS").length} · ✗ ${[...verifyReport.checks, ...verifyReport.parityChecks].filter((c) => c.state === "VERIFIED_FAIL").length} · ? ${[...verifyReport.checks, ...verifyReport.parityChecks].filter((c) => c.state === "UNVERIFIED").length}`
+              : "Kiểm chứng: chưa chạy"}
+        </button>
         <button
           type="button"
           onClick={() => void saveSnapshotNow()}
@@ -6811,6 +7132,22 @@ export function EditorView({
                 {bridgeBusy
                   ? "Đang mở Local Preview…"
                   : "Mở Local Preview (1 click)"}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                aria-label="Kiểm chứng qua cầu nối"
+                disabled={verifyBusy}
+                onClick={() => {
+                  setShowMoreMenu(false);
+                  void runVerification();
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium transition hover:bg-[#f1f2f3] disabled:opacity-50"
+              >
+                <OpenInBrowserIcon />
+                {verifyBusy
+                  ? "Đang kiểm chứng qua cầu nối…"
+                  : "Kiểm chứng qua cầu nối"}
               </button>
               <button
                 type="button"
@@ -6947,6 +7284,92 @@ export function EditorView({
               <li key={i}>{l}</li>
             ))}
           </ul>
+        </div>
+      )}
+      {showVerifyPanel && (
+        <div
+          role="region"
+          aria-label="Kết quả kiểm chứng tự động qua cầu nối"
+          className="relative z-[94] max-h-[46vh] shrink-0 overflow-y-auto border-b border-[#d2d5d9] bg-white px-4 py-2.5 text-[13px] leading-relaxed text-[#202223] shadow-sm"
+        >
+          <button
+            type="button"
+            aria-label="Đóng ngăn kiểm chứng"
+            onClick={() => setShowVerifyPanel(false)}
+            className="absolute right-2 top-1.5 rounded px-1.5 py-0.5 font-bold opacity-70 hover:opacity-100"
+          >
+            ✕
+          </button>
+          <div className="flex flex-wrap items-center gap-2 pr-6">
+            <p className="font-bold">Kiểm chứng tự động qua cầu nối</p>
+            {verifyReport && (
+              <span className="text-[12px] text-[#6d7175]">
+                {new Date(verifyReport.generatedAt).toLocaleString("vi-VN")}
+                {verifyReport.bridgeOnline
+                  ? " · đo thật trong Chrome của bạn"
+                  : " · cầu nối chưa chạy — chưa đo được"}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => void runVerification()}
+              disabled={verifyBusy}
+              aria-label="Chạy lại kiểm chứng qua cầu nối"
+              className="rounded-md border border-[#d2d5d9] px-2 py-0.5 text-[12px] font-semibold transition hover:bg-[#f1f2f3] disabled:opacity-50"
+            >
+              {verifyBusy ? "Đang kiểm chứng…" : "Chạy lại"}
+            </button>
+          </div>
+          {verifyBusy && !verifyReport && (
+            <p className="mt-1 text-[12px] text-[#6d7175]">
+              Đang đóng gói bản clone, đẩy qua cầu nối và chờ đầu dò
+              trong Chrome của bạn đo xong…
+            </p>
+          )}
+          {verifyReport && (
+            <>
+              <ul className="mt-1 divide-y divide-[#f1f2f3]">
+                {verifyReport.checks.map((c) => (
+                  <VerifyCheckRow key={c.id} check={c} />
+                ))}
+              </ul>
+              <p className="mt-2 font-bold">
+                Đối chiếu hành vi với trang nguồn
+              </p>
+              <ul className="divide-y divide-[#f1f2f3]">
+                {verifyReport.parityChecks.map((c) => (
+                  <VerifyCheckRow key={c.id} check={c} />
+                ))}
+              </ul>
+              {verifyReport.patchesApplied.length > 0 && (
+                <div className="mt-2 rounded-lg bg-[#eafaf1] px-3 py-2 text-[12px] text-[#14532d]">
+                  <p className="font-bold">
+                    Đã vá tự động (1 vòng, chỉ lỗi dữ liệu trong danh
+                    sách cho phép) — bấm "Chạy lại" để đo lại sau vá:
+                  </p>
+                  <ul className="list-inside list-disc">
+                    {verifyReport.patchesApplied.map((p, i) => (
+                      <li key={i}>{p.description}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {verifyReport.patchesRejected.length > 0 && (
+                <div className="mt-2 rounded-lg bg-[#fdf0f0] px-3 py-2 text-[12px] text-[#7f1d1d]">
+                  <p className="font-bold">
+                    Vá bị loại vì sẽ làm giảm nội dung đã đối chiếu:
+                  </p>
+                  <ul className="list-inside list-disc">
+                    {verifyReport.patchesRejected.map((p, i) => (
+                      <li key={i}>
+                        {p.description} — {p.reason}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </>
+          )}
         </div>
       )}
       {exportMsg && (

@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <title>Clone Studio Companion</title>
+    <style>
+      body {
+        width: 320px;
+        margin: 0;
+        padding: 14px;
+        font: 13px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif;
+        color: #202223;
+        background: #fff;
+      }
+      h1 {
+        font-size: 14px;
+        margin: 0 0 6px;
+      }
+      p {
+        margin: 0 0 10px;
+        color: #5c5f62;
+      }
+      button {
+        width: 100%;
+        padding: 9px 12px;
+        border: 0;
+        border-radius: 8px;
+        background: #e4571d;
+        color: #fff;
+        font-weight: 600;
+        font-size: 13px;
+        cursor: pointer;
+      }
+      button:disabled {
+        opacity: 0.55;
+        cursor: default;
+      }
+      #status {
+        margin-top: 10px;
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+      #download {
+        display: none;
+        margin-top: 8px;
+        background: #f1f2f3;
+        color: #202223;
+        border: 1px solid #d2d5d9;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Clone Studio Companion</h1>
+    <p>
+      Ghi lại hành vi thật của trang sản phẩm đang mở (video, countdown,
+      gallery, accordion, định dạng giá) rồi gửi về cầu nối Local Preview
+      để Clone Studio Pro đối chiếu với bản clone.
+    </p>
+    <button id="capture" type="button">Ghi lại hành vi trang này</button>
+    <div id="status" role="status"></div>
+    <button id="download" type="button">Tải file manifest (.json) thay thế</button>
+    <script src="popup.js"></script>
+  </body>
+</html>

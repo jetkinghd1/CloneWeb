@@ -10939,6 +10939,193 @@ export const Actions = {
     },
   }),
 
+  // Auto-Verification (2026-11-28): reports computed client-side
+  // from probe telemetry measured in the user's Chrome via the
+  // Local Preview bridge are stored with the draft, so the editor's
+  // verification panel reopens with the last verdict instead of
+  // re-measuring (or worse, pretending) on every open.
+  saveVerificationReport: defineAction({
+    description:
+      "Stores one Auto-Verification report (per-check states computed from bridge probe telemetry) against a saved analysis.",
+    request: z.object({
+      analysisId: z.number().int().positive(),
+      runId: z.string().trim().min(1).max(120),
+      reportJson: z.string().min(2).max(2_000_000),
+    }),
+    response: z.object({ id: z.number(), createdAt: z.string() }),
+    async handler(
+      ctx,
+      args,
+    ): Promise<{ id: number; createdAt: string }> {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(args.reportJson);
+      } catch {
+        throw new Error("Báo cáo kiểm chứng không hợp lệ (JSON hỏng) — không lưu.");
+      }
+      const p = parsed as { checks?: unknown };
+      if (!p || typeof p !== "object" || !Array.isArray(p.checks)) {
+        throw new Error("Báo cáo kiểm chứng thiếu danh sách mục kiểm tra — không lưu.");
+      }
+      const db = ctx.db<typeof schema>();
+      const parent = await db
+        .select({ id: schema.analyses.id })
+        .from(schema.analyses)
+        .where(eq(schema.analyses.id, args.analysisId))
+        .limit(1);
+      if (!parent[0]) throw new Error("Không tìm thấy dự án của báo cáo kiểm chứng.");
+      const inserted = await db
+        .insert(schema.verificationReports)
+        .values({
+          analysisId: args.analysisId,
+          runId: args.runId,
+          reportJson: args.reportJson,
+        })
+        .returning({
+          id: schema.verificationReports.id,
+          createdAt: schema.verificationReports.createdAt,
+        });
+      const created = inserted[0];
+      if (!created) throw new Error("Không lưu được báo cáo kiểm chứng.");
+      return { id: created.id, createdAt: created.createdAt.toISOString() };
+    },
+  }),
+
+  getVerificationReport: defineAction({
+    description:
+      "Returns the newest Auto-Verification report stored for an analysis, or null when the draft was never verified.",
+    request: z.object({ analysisId: z.number().int().positive() }),
+    response: z.object({
+      report: z
+        .object({
+          id: z.number(),
+          runId: z.string(),
+          reportJson: z.string(),
+          createdAt: z.string(),
+        })
+        .nullable(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.verificationReports)
+        .where(eq(schema.verificationReports.analysisId, args.analysisId))
+        .orderBy(desc(schema.verificationReports.id))
+        .limit(1);
+      const row = rows[0];
+      if (!row) return { report: null };
+      return {
+        report: {
+          id: row.id,
+          runId: row.runId,
+          reportJson: row.reportJson,
+          createdAt: row.createdAt.toISOString(),
+        },
+      };
+    },
+  }),
+
+  // Source Behavior Manifests (Chrome Companion, 2026-11-28): the
+  // companion records how the SOURCE page actually behaves in the
+  // user's browser and relays the manifest through the bridge; the
+  // editor then persists it here, keyed by the page URL, so any
+  // later analysis of that URL can attach it for parity checks.
+  saveSourceBehaviorManifest: defineAction({
+    description:
+      "Stores (upserts by URL) one Source Behavior Manifest captured by the Chrome Companion on a source page.",
+    request: z.object({
+      url: z.string().trim().min(1).max(2000),
+      manifestJson: z.string().min(2).max(500_000),
+    }),
+    response: z.object({ id: z.number(), updatedAt: z.string() }),
+    async handler(
+      ctx,
+      args,
+    ): Promise<{ id: number; updatedAt: string }> {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(args.manifestJson);
+      } catch {
+        throw new Error("Manifest hành vi nguồn không hợp lệ (JSON hỏng) — không lưu.");
+      }
+      const m = parsed as { url?: unknown; videos?: unknown };
+      if (
+        !m ||
+        typeof m !== "object" ||
+        typeof m.url !== "string" ||
+        !Array.isArray(m.videos)
+      ) {
+        throw new Error("Manifest hành vi nguồn thiếu trường bắt buộc — không lưu.");
+      }
+      const db = ctx.db<typeof schema>();
+      const existing = await db
+        .select({ id: schema.sourceManifests.id })
+        .from(schema.sourceManifests)
+        .where(eq(schema.sourceManifests.url, args.url))
+        .limit(1);
+      if (existing[0]) {
+        const updated = await db
+          .update(schema.sourceManifests)
+          .set({ manifestJson: args.manifestJson, updatedAt: new Date() })
+          .where(eq(schema.sourceManifests.id, existing[0].id))
+          .returning({
+            id: schema.sourceManifests.id,
+            updatedAt: schema.sourceManifests.updatedAt,
+          });
+        const row = updated[0];
+        if (!row) throw new Error("Không cập nhật được manifest hành vi nguồn.");
+        return { id: row.id, updatedAt: row.updatedAt.toISOString() };
+      }
+      const inserted = await db
+        .insert(schema.sourceManifests)
+        .values({ url: args.url, manifestJson: args.manifestJson })
+        .returning({
+          id: schema.sourceManifests.id,
+          updatedAt: schema.sourceManifests.updatedAt,
+        });
+      const created = inserted[0];
+      if (!created) throw new Error("Không lưu được manifest hành vi nguồn.");
+      return { id: created.id, updatedAt: created.updatedAt.toISOString() };
+    },
+  }),
+
+  getSourceBehaviorManifest: defineAction({
+    description:
+      "Returns the Source Behavior Manifest stored for a source page URL (exact match, tolerating a trailing-slash difference), or null when the Companion never captured that page.",
+    request: z.object({ url: z.string().trim().min(1).max(2000) }),
+    response: z.object({
+      manifest: z
+        .object({ url: z.string(), manifestJson: z.string(), updatedAt: z.string() })
+        .nullable(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const candidates = [
+        args.url,
+        args.url.endsWith("/") ? args.url.slice(0, -1) : `${args.url}/`,
+      ];
+      for (const candidate of candidates) {
+        const rows = await db
+          .select()
+          .from(schema.sourceManifests)
+          .where(eq(schema.sourceManifests.url, candidate))
+          .limit(1);
+        const row = rows[0];
+        if (row) {
+          return {
+            manifest: {
+              url: row.url,
+              manifestJson: row.manifestJson,
+              updatedAt: row.updatedAt.toISOString(),
+            },
+          };
+        }
+      }
+      return { manifest: null };
+    },
+  }),
+
   // Upload-from-device for the wizard's product gallery: the client
   // sends ONE image file (base64), the server validates it (real
   // image signature, the pipeline's 8MB per-image cap) and stores it
