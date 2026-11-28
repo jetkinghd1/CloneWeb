@@ -59,6 +59,24 @@
     <button id="capture" type="button">Ghi lại hành vi trang này</button>
     <div id="status" role="status"></div>
     <button id="download" type="button">Tải file manifest (.json) thay thế</button>
+
+    <hr style="border:0;border-top:1px solid #e3e5e7;margin:14px 0" />
+    <h1>Kiểm chứng tự động</h1>
+    <p>
+      Ghép cặp một lần để máy này tự nhận việc kiểm chứng từ Clone
+      Studio Pro (không cần mở editor). Mã ghép cặp cũng phải được
+      gõ vào app: mục Kiểm chứng → Ghép cặp.
+    </p>
+    <label style="display:block;margin-bottom:6px">Địa chỉ app Clone Studio Pro
+      <input id="pair-base" type="text" placeholder="https://…muse.ai/…" style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #d2d5d9;border-radius:6px;margin-top:2px" />
+    </label>
+    <label style="display:block;margin-bottom:8px">Mã ghép cặp
+      <input id="pair-secret" type="text" style="width:100%;box-sizing:border-box;padding:7px;border:1px solid #d2d5d9;border-radius:6px;margin-top:2px" />
+    </label>
+    <button id="pair-gen" type="button" style="background:#f1f2f3;color:#202223;border:1px solid #d2d5d9;margin-bottom:8px">Tạo mã mới</button>
+    <button id="pair-save" type="button">Lưu ghép cặp</button>
+    <button id="pair-poll" type="button" style="background:#f1f2f3;color:#202223;border:1px solid #d2d5d9;margin-top:8px">Kiểm tra việc ngay</button>
+    <div id="pair-status" role="status" style="margin-top:10px;white-space:pre-wrap;word-break:break-word"></div>
     <script src="popup.js"></script>
   </body>
 </html>

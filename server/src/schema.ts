@@ -95,3 +95,41 @@ export const analysisJobs = sqliteTable(
   },
   (t) => [uniqueIndex("analysis_jobs_run_id_unique").on(t.runId)],
 );
+
+// Auto-verification jobs (2026-11-28): a verification run queued
+// server-side (by the main chat) for a saved analysis, claimed by
+// the user's own machine through the Chrome Companion's service
+// worker (pairing-secret authenticated), executed by the app page
+// with the exact manual "Chạy lại" core, and settled with the
+// stored report's id. States: queued → claimed → reported |
+// failed | expired. An expired job NEVER produces a report.
+export const verificationJobs = sqliteTable("verification_jobs", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  analysisId: integer("analysis_id").notNull(),
+  state: text("state", {
+    enum: ["queued", "claimed", "reported", "failed", "expired"],
+  }).notNull(),
+  reportId: integer("report_id"),
+  failReason: text("fail_reason").notNull().default(""),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+  claimedAt: integer("claimed_at", { mode: "timestamp_ms" }),
+  expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+// Singleton (id = 1): the SHA-256 hash of the auto-verification
+// pairing secret. The secret itself is generated in the Companion
+// popup, kept in the extension's local storage, and typed ONCE
+// into the app — only its hash ever reaches the server, and
+// nothing about it is ever returned by an action.
+export const appPairing = sqliteTable("app_pairing", {
+  id: integer("id").primaryKey(),
+  secretHash: text("secret_hash").notNull(),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});

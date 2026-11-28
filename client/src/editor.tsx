@@ -144,6 +144,10 @@ import {
   type VerificationReport,
 } from "./verification";
 import { buildVerificationFiles } from "./verification-probe";
+import {
+  notifyAutoJobSettled,
+  type AutoVerificationJobRef,
+} from "./bridge-transport";
 import { api } from "./api";
 import { BUILD_ID } from "./build-info";
 
@@ -1440,6 +1444,7 @@ export function EditorView({
   onRestore,
   onClose,
   analysisId,
+  autoVerifyJob,
 }: {
   form: CloneForm;
   modules: ModuleState[];
@@ -1450,6 +1455,12 @@ export function EditorView({
   // to — Save snapshots and Version History attach to it. Null for
   // a form that never came from / was never saved as an analysis.
   analysisId?: number | null;
+  // A server-queued auto-verification job handed to this page by
+  // the Companion (2026-11-28): when it matches analysisId, the
+  // verification panel runs the exact manual core fresh and
+  // settles the job (complete with the stored report, or failed
+  // with the honest reason). Null for ordinary editor opens.
+  autoVerifyJob?: AutoVerificationJobRef | null;
   // Full-state restore for Undo/Redo: replaces the whole form +
   // module list with a history snapshot (a merge patch could not
   // bring back cleared optional fields or a deleted module's exact
@@ -1780,6 +1791,18 @@ export function EditorView({
     null,
   );
   const [showVerifyPanel, setShowVerifyPanel] = useState(false);
+  // Pairing for server-queued auto-verification jobs (2026-11-28):
+  // the user generates the secret in the Companion popup and types
+  // it here ONCE; the server stores only its SHA-256 hash.
+  const [pairingDone, setPairingDone] = useState<boolean | null>(null);
+  const [pairingInput, setPairingInput] = useState("");
+  const [pairingNote, setPairingNote] = useState("");
+  useEffect(() => {
+    api
+      .getPairingStatus({})
+      .then((r) => setPairingDone(r.paired))
+      .catch(() => setPairingDone(null));
+  }, []);
   // --- Version History (server snapshots per Save) -------------------
   const [snapshots, setSnapshots] = useState<
     { id: number; label: string; createdAt: string }[]
@@ -2746,7 +2769,13 @@ export function EditorView({
         .catch(() => {});
     }
   }
-  async function runVerification(auto = false) {
+  async function runVerification(
+    auto = false,
+    onSettled?: (outcome: {
+      measured: boolean;
+      reason?: string;
+    }) => void,
+  ) {
     if (verifyBusy) return;
     setVerifyBusy(true);
     if (!auto) setShowVerifyPanel(true);
@@ -2781,6 +2810,12 @@ export function EditorView({
           expected,
         });
         finishVerificationReport(report);
+        onSettled?.({
+          measured: false,
+          reason:
+            unverifiedReasonForBridgeFailure(caps.unreachableReason) ??
+            "bridge_offline",
+        });
         if (
           auto &&
           report.checks.some((c) => c.state === "VERIFIED_FAIL")
@@ -2799,6 +2834,7 @@ export function EditorView({
         setExportMsg(
           `Kiểm chứng: không đóng gói được bản clone — ${built.errors[0] ?? "lỗi không rõ"}`,
         );
+        onSettled?.({ measured: false, reason: "package_build_failed" });
         return;
       }
       const files = buildVerificationFiles(
@@ -2821,6 +2857,12 @@ export function EditorView({
           expected,
         });
         finishVerificationReport(report);
+        onSettled?.({
+          measured: false,
+          reason:
+            unverifiedReasonForBridgeFailure(pushed.code) ??
+            "bridge_upload_failed",
+        });
         setExportMsg(
           `Kiểm chứng: cầu nối không nhận gói kiểm chứng (${pushed.error}) — các mục ghi chưa kiểm chứng được.`,
         );
@@ -2886,7 +2928,13 @@ export function EditorView({
         }
       }
       finishVerificationReport(report);
+      onSettled?.(
+        telemetry
+          ? { measured: true }
+          : { measured: false, reason: "telemetry_timeout" },
+      );
     } catch (err) {
+      onSettled?.({ measured: false, reason: "run_exception" });
       setExportMsg(
         `Kiểm chứng qua cầu nối thất bại: ${err instanceof Error ? err.message : String(err)}`,
       );
@@ -2894,12 +2942,66 @@ export function EditorView({
       setVerifyBusy(false);
     }
   }
+  // Auto-verification job (2026-11-28): a job handed to this page
+  // by the Companion runs the SAME core fresh (never the stored
+  // report), then settles server-side — complete with the stored
+  // report's id when the run really measured, failed with the
+  // honest reason when it could not. The Companion is told the
+  // job settled so it can release it (and close a tab it opened).
+  const autoJobRef = useRef<number | null>(null);
+  const [autoJobNote, setAutoJobNote] = useState("");
+  useEffect(() => {
+    if (!autoVerifyJob || !analysisId) return;
+    if (autoJobRef.current === autoVerifyJob.id) return;
+    autoJobRef.current = autoVerifyJob.id;
+    const jobId = autoVerifyJob.id;
+    setShowVerifyPanel(true);
+    setAutoJobNote("Đang chạy việc kiểm chứng tự động…");
+    void runVerification(true, (outcome) => {
+      void (async () => {
+        try {
+          if (outcome.measured) {
+            const r = await api.getVerificationReport({ analysisId });
+            if (r.report) {
+              await api.completeVerificationJob({
+                jobId,
+                reportId: r.report.id,
+              });
+            } else {
+              await api.failVerificationJob({
+                jobId,
+                reason: "report_missing",
+              });
+            }
+          } else {
+            await api.failVerificationJob({
+              jobId,
+              reason: outcome.reason ?? "unknown",
+            });
+          }
+        } catch {
+          // The server state machine stays honest even if this
+          // settle call is lost: the claim expires on its own.
+        }
+        await notifyAutoJobSettled(jobId).catch(() => {});
+        setAutoJobNote(
+          outcome.measured
+            ? "Việc kiểm chứng tự động đã xong — báo cáo đã lưu về app. Tab này có thể đóng."
+            : `Việc kiểm chứng tự động không đo được (${outcome.reason ?? "unknown"}) — đã báo thất bại trung thực về app, không có báo cáo giả.`,
+        );
+      })();
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoVerifyJob, analysisId]);
   // On open: restore the stored report when one exists; a draft
   // that was never verified gets ONE automatic run (cheap when the
   // bridge is offline — a 1.5s health probe and a grey report).
   const verifyAutoRef = useRef(false);
   useEffect(() => {
     if (!analysisId || verifyAutoRef.current) return;
+    // An auto-verification job owns this open — it runs fresh
+    // above and must not be short-circuited by a stored report.
+    if (autoVerifyJob) return;
     verifyAutoRef.current = true;
     (async () => {
       try {
@@ -7360,6 +7462,52 @@ export function EditorView({
               trong Chrome của bạn đo xong…
             </p>
           )}
+          {autoJobNote && (
+            <p className="mt-1 rounded-md bg-[#eef4ff] px-2 py-1 text-[12px] font-semibold text-[#1e3a8a]">
+              {autoJobNote}
+            </p>
+          )}
+          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[12px] text-[#6d7175]">
+            <span className="font-semibold">Ghép cặp kiểm chứng tự động:</span>
+            {pairingDone ? (
+              <span>đã ghép cặp ✓ — máy này tự nhận việc kiểm chứng được xếp từ server</span>
+            ) : (
+              <>
+                <input
+                  type="password"
+                  value={pairingInput}
+                  onChange={(e) => setPairingInput(e.target.value)}
+                  placeholder="Mã ghép cặp từ Companion"
+                  aria-label="Mã ghép cặp kiểm chứng tự động"
+                  className="w-52 rounded-md border border-[#d2d5d9] px-2 py-0.5 text-[12px] text-[#202223]"
+                />
+                <button
+                  type="button"
+                  disabled={pairingInput.trim().length < 16}
+                  onClick={() => {
+                    void api
+                      .setPairingSecret({ secret: pairingInput.trim() })
+                      .then(() => {
+                        setPairingDone(true);
+                        setPairingInput("");
+                        setPairingNote("Đã lưu mã ghép cặp ✓");
+                      })
+                      .catch(() =>
+                        setPairingNote("Không lưu được mã — thử lại."),
+                      );
+                  }}
+                  className="rounded-md border border-[#d2d5d9] px-2 py-0.5 font-semibold text-[#202223] transition hover:bg-[#f1f2f3] disabled:opacity-50"
+                >
+                  Lưu mã
+                </button>
+                <span>
+                  Tạo mã trong popup của Companion rồi gõ vào đây một
+                  lần (server chỉ giữ bản băm của mã).
+                </span>
+              </>
+            )}
+            {pairingNote && <span>{pairingNote}</span>}
+          </div>
           {verifyReport && (
             <>
               <ul className="mt-1 divide-y divide-[#f1f2f3]">

@@ -14,7 +14,8 @@ import {
   type ActionsModule,
   type Ctx,
 } from "@hatch/space-sdk";
-import { desc, eq } from "drizzle-orm";
+import { createHash, timingSafeEqual } from "node:crypto";
+import { and, asc, desc, eq } from "drizzle-orm";
 import { privileged } from "@space/privileged";
 import * as schema from "./schema";
 import {
@@ -8327,6 +8328,128 @@ export function mergeHotlinkGateItems(
   };
 }
 
+// --- Auto-verification jobs (2026-11-28) -----------------------
+// Pure lifecycle core for the server-queued verification jobs.
+// The Companion's service worker polls claimVerificationJob with
+// the pairing secret; the app page then runs the EXACT manual
+// verification core and settles the job. Honesty rules: a job
+// nobody claims inside its queue window EXPIRES (never a fake
+// report); a claim is one run — the state-guarded updates below
+// make a second claim/complete a no-op rejection.
+
+export const VERIFICATION_JOB_QUEUE_TTL_MS = 30 * 60_000;
+export const VERIFICATION_JOB_CLAIM_TTL_MS = 10 * 60_000;
+
+export type VerificationJobState =
+  | "queued"
+  | "claimed"
+  | "reported"
+  | "failed"
+  | "expired";
+
+export interface VerificationJobLike {
+  state: VerificationJobState;
+  createdAt: Date;
+  claimedAt: Date | null;
+  expiresAt: Date;
+}
+
+/** The state a job is effectively in at `now`: queued past its
+ *  expiry and claimed past its run deadline both read expired. */
+export function effectiveVerificationJobState(
+  job: VerificationJobLike,
+  now: Date,
+): VerificationJobState {
+  if (job.state === "queued" && now.getTime() > job.expiresAt.getTime()) {
+    return "expired";
+  }
+  if (
+    job.state === "claimed" &&
+    job.claimedAt &&
+    now.getTime() > job.claimedAt.getTime() + VERIFICATION_JOB_CLAIM_TTL_MS
+  ) {
+    return "expired";
+  }
+  return job.state;
+}
+
+/** The job a claim may take: the OLDEST effectively-queued one. */
+export function pickClaimableJob<T extends VerificationJobLike & { id: number }>(
+  jobs: readonly T[],
+  now: Date,
+): T | null {
+  const claimable = jobs
+    .filter((j) => effectiveVerificationJobState(j, now) === "queued")
+    .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+  return claimable[0] ?? null;
+}
+
+/** SHA-256 of the pairing secret — the only form ever stored. */
+export function hashPairingSecret(secret: string): string {
+  return createHash("sha256").update(secret, "utf8").digest("hex");
+}
+
+/** Constant-time comparison of a presented secret against the
+ *  stored hash. Length/format mismatches reject, never throw. */
+export function pairingSecretMatches(
+  presented: string,
+  storedHash: string,
+): boolean {
+  if (!/^[0-9a-f]{64}$/.test(storedHash)) return false;
+  const a = Buffer.from(hashPairingSecret(presented), "hex");
+  const b = Buffer.from(storedHash, "hex");
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+export const verificationJobView = z.object({
+  id: z.number(),
+  analysisId: z.number(),
+  state: z.enum(["queued", "claimed", "reported", "failed", "expired"]),
+  reportId: z.number().nullable(),
+  failReason: z.string(),
+  createdAt: z.string(),
+  claimedAt: z.string().nullable(),
+  expiresAt: z.string(),
+});
+
+type VerificationJobRow = typeof schema.verificationJobs.$inferSelect;
+
+export function verificationJobToView(
+  row: VerificationJobRow,
+  now: Date,
+): z.infer<typeof verificationJobView> {
+  return {
+    id: row.id,
+    analysisId: row.analysisId,
+    state: effectiveVerificationJobState(row, now),
+    reportId: row.reportId ?? null,
+    failReason: row.failReason,
+    createdAt: row.createdAt.toISOString(),
+    claimedAt: row.claimedAt ? row.claimedAt.toISOString() : null,
+    expiresAt: row.expiresAt.toISOString(),
+  };
+}
+
+/** Persist lazy expiry: rows whose effective state has become
+ *  "expired" are written back so every reader sees one truth. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function sweepVerificationJobs(db: any, now: Date): Promise<void> {
+  const rows = (await db
+    .select()
+    .from(schema.verificationJobs)) as VerificationJobRow[];
+  for (const row of rows) {
+    if (
+      (row.state === "queued" || row.state === "claimed") &&
+      effectiveVerificationJobState(row, now) === "expired"
+    ) {
+      await db
+        .update(schema.verificationJobs)
+        .set({ state: "expired", updatedAt: now })
+        .where(eq(schema.verificationJobs.id, row.id));
+    }
+  }
+}
+
 const analysisSummary = z.object({
   id: z.number(),
   url: z.string(),
@@ -11053,6 +11176,246 @@ export const Actions = {
           createdAt: row.createdAt.toISOString(),
         },
       };
+    },
+  }),
+
+  // Auto-verification jobs (2026-11-28): the main chat queues a
+  // verification for a saved analysis; the user's machine claims
+  // it through the Companion service worker (pairing secret), the
+  // app page runs the exact manual core, and the job settles with
+  // the stored report. See the lifecycle core above the Actions
+  // object for the state machine + TTLs.
+  queueVerificationJob: defineAction({
+    description:
+      "Queues one auto-verification job for a saved analysis. The job waits (30 min) for the user's machine to claim it, then expires — it never fabricates a report.",
+    request: z.object({ analysisId: z.number().int().positive() }),
+    response: z.object({ job: verificationJobView }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const parent = await db
+        .select({ id: schema.analyses.id })
+        .from(schema.analyses)
+        .where(eq(schema.analyses.id, args.analysisId))
+        .limit(1);
+      if (!parent[0]) throw new Error("Không tìm thấy bản phân tích để xếp việc kiểm chứng.");
+      const now = new Date();
+      await sweepVerificationJobs(db, now);
+      const inserted = await db
+        .insert(schema.verificationJobs)
+        .values({
+          analysisId: args.analysisId,
+          state: "queued",
+          expiresAt: new Date(now.getTime() + VERIFICATION_JOB_QUEUE_TTL_MS),
+        })
+        .returning();
+      const row = inserted[0];
+      if (!row) throw new Error("Không xếp được việc kiểm chứng.");
+      return { job: verificationJobToView(row, now) };
+    },
+  }),
+
+  claimVerificationJob: defineAction({
+    description:
+      "Claims the oldest queued auto-verification job for the paired machine. Requires the pairing secret (only its hash is stored; a wrong secret is rejected without detail). One job = one claim: the state-guarded update makes a second claim return the next job or none.",
+    request: z.object({
+      pairingSecret: z.string().trim().min(1).max(200),
+    }),
+    response: z.object({
+      job: z
+        .object({ id: z.number(), analysisId: z.number() })
+        .nullable(),
+      error: z.string().nullable(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const pairing = await db
+        .select()
+        .from(schema.appPairing)
+        .where(eq(schema.appPairing.id, 1))
+        .limit(1);
+      const stored = pairing[0]?.secretHash ?? "";
+      if (!stored || !pairingSecretMatches(args.pairingSecret, stored)) {
+        return { job: null, error: "pairing_rejected" };
+      }
+      const now = new Date();
+      await sweepVerificationJobs(db, now);
+      const rows = (await db
+        .select()
+        .from(schema.verificationJobs)
+        .orderBy(asc(schema.verificationJobs.id))) as VerificationJobRow[];
+      const pick = pickClaimableJob(rows, now);
+      if (!pick) return { job: null, error: null };
+      // Atomic claim: the state guard in the WHERE is the lock —
+      // a racing claim updates zero rows and falls through to
+      // "no job", never a double run.
+      const claimed = await db
+        .update(schema.verificationJobs)
+        .set({ state: "claimed", claimedAt: now, updatedAt: now })
+        .where(
+          and(
+            eq(schema.verificationJobs.id, pick.id),
+            eq(schema.verificationJobs.state, "queued"),
+          ),
+        )
+        .returning({ id: schema.verificationJobs.id });
+      if (!claimed[0]) return { job: null, error: null };
+      return { job: { id: pick.id, analysisId: pick.analysisId }, error: null };
+    },
+  }),
+
+  completeVerificationJob: defineAction({
+    description:
+      "Settles a claimed auto-verification job with the stored report it produced. The report must belong to the job's analysis and the job must still be in the claimed state — anything else is rejected.",
+    request: z.object({
+      jobId: z.number().int().positive(),
+      reportId: z.number().int().positive(),
+    }),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const now = new Date();
+      await sweepVerificationJobs(db, now);
+      const jobs = await db
+        .select()
+        .from(schema.verificationJobs)
+        .where(eq(schema.verificationJobs.id, args.jobId))
+        .limit(1);
+      const job = jobs[0];
+      if (!job || job.state !== "claimed") return { ok: false };
+      const reports = await db
+        .select({
+          id: schema.verificationReports.id,
+          analysisId: schema.verificationReports.analysisId,
+        })
+        .from(schema.verificationReports)
+        .where(eq(schema.verificationReports.id, args.reportId))
+        .limit(1);
+      if (!reports[0] || reports[0].analysisId !== job.analysisId) {
+        return { ok: false };
+      }
+      const updated = await db
+        .update(schema.verificationJobs)
+        .set({
+          state: "reported",
+          reportId: args.reportId,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(schema.verificationJobs.id, args.jobId),
+            eq(schema.verificationJobs.state, "claimed"),
+          ),
+        )
+        .returning({ id: schema.verificationJobs.id });
+      return { ok: !!updated[0] };
+    },
+  }),
+
+  failVerificationJob: defineAction({
+    description:
+      "Marks a claimed auto-verification job failed with a short reason (bridge_offline, telemetry_timeout, …). A failed job produces no report.",
+    request: z.object({
+      jobId: z.number().int().positive(),
+      reason: z.string().trim().min(1).max(120),
+    }),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const now = new Date();
+      await sweepVerificationJobs(db, now);
+      const updated = await db
+        .update(schema.verificationJobs)
+        .set({ state: "failed", failReason: args.reason, updatedAt: now })
+        .where(
+          and(
+            eq(schema.verificationJobs.id, args.jobId),
+            eq(schema.verificationJobs.state, "claimed"),
+          ),
+        )
+        .returning({ id: schema.verificationJobs.id });
+      return { ok: !!updated[0] };
+    },
+  }),
+
+  getVerificationJob: defineAction({
+    description:
+      "Returns one auto-verification job with its effective state (lazy expiry applied), or null.",
+    request: z.object({ jobId: z.number().int().positive() }),
+    response: z.object({ job: verificationJobView.nullable() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const now = new Date();
+      await sweepVerificationJobs(db, now);
+      const rows = await db
+        .select()
+        .from(schema.verificationJobs)
+        .where(eq(schema.verificationJobs.id, args.jobId))
+        .limit(1);
+      return {
+        job: rows[0] ? verificationJobToView(rows[0], now) : null,
+      };
+    },
+  }),
+
+  listVerificationJobs: defineAction({
+    description:
+      "Lists the newest auto-verification jobs with effective states (lazy expiry applied).",
+    request: z.object({ limit: z.number().int().min(1).max(50).default(10) }),
+    response: z.object({ jobs: z.array(verificationJobView) }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const now = new Date();
+      await sweepVerificationJobs(db, now);
+      const rows = await db
+        .select()
+        .from(schema.verificationJobs)
+        .orderBy(desc(schema.verificationJobs.id))
+        .limit(args.limit);
+      return { jobs: rows.map((r) => verificationJobToView(r, now)) };
+    },
+  }),
+
+  setPairingSecret: defineAction({
+    description:
+      "Stores the SHA-256 hash of the auto-verification pairing secret (typed once into the app by the user; the secret itself is never stored or returned).",
+    request: z.object({ secret: z.string().trim().min(16).max(200) }),
+    response: z.object({ paired: z.boolean() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const hash = hashPairingSecret(args.secret);
+      const now = new Date();
+      const existing = await db
+        .select({ id: schema.appPairing.id })
+        .from(schema.appPairing)
+        .where(eq(schema.appPairing.id, 1))
+        .limit(1);
+      if (existing[0]) {
+        await db
+          .update(schema.appPairing)
+          .set({ secretHash: hash, updatedAt: now })
+          .where(eq(schema.appPairing.id, 1));
+      } else {
+        await db
+          .insert(schema.appPairing)
+          .values({ id: 1, secretHash: hash, updatedAt: now });
+      }
+      return { paired: true };
+    },
+  }),
+
+  getPairingStatus: defineAction({
+    description:
+      "Reports only whether an auto-verification pairing secret has been set — never the secret or its hash.",
+    request: z.object({}),
+    response: z.object({ paired: z.boolean() }),
+    async handler(ctx) {
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select({ id: schema.appPairing.id })
+        .from(schema.appPairing)
+        .where(eq(schema.appPairing.id, 1))
+        .limit(1);
+      return { paired: !!rows[0] };
     },
   }),
 

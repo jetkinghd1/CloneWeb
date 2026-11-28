@@ -33,6 +33,10 @@ type Draft, type ModuleState
 } from "./clone-shared";
 import { type ExportOptions } from "./export";
 import { EditorView } from "./editor";
+import {
+  requestAutoVerificationJob,
+  type AutoVerificationJobRef,
+} from "./bridge-transport";
 import { ImagePicker } from "./image-picker";
 import { Preview } from "./preview";
 
@@ -1275,6 +1279,51 @@ export function App() {
       ),
   });
 
+  // Auto-verification jobs (2026-11-28): the Companion's service
+  // worker claims a server-queued job and either pushes it to
+  // this page (window message from the relay) or opens this app
+  // in a fresh tab — in which case the page asks the worker for
+  // the job on load. Either way the analysis opens in the editor
+  // and the verification panel runs the exact manual core, then
+  // settles the job server-side. The user does nothing.
+  const [autoVerifyJob, setAutoVerifyJob] =
+    useState<AutoVerificationJobRef | null>(null);
+  const autoJobHandledRef = useRef<number | null>(null);
+  useEffect(() => {
+    const handleJob = (job: AutoVerificationJobRef) => {
+      if (!job || !Number.isInteger(job.id) || !Number.isInteger(job.analysisId)) {
+        return;
+      }
+      if (autoJobHandledRef.current === job.id) return;
+      autoJobHandledRef.current = job.id;
+      setAutoVerifyJob(job);
+      reopen.mutate(job.analysisId);
+    };
+    const onMsg = (event: MessageEvent) => {
+      if (event.source !== window) return;
+      const d = event.data as {
+        ns?: string;
+        kind?: string;
+        job?: AutoVerificationJobRef;
+      } | null;
+      if (!d || d.ns !== "clone-studio-bridge-relay" || d.kind !== "auto_job") {
+        return;
+      }
+      if (d.job) handleJob(d.job);
+    };
+    window.addEventListener("message", onMsg);
+    void requestAutoVerificationJob().then((job) => {
+      if (job) handleJob(job);
+    });
+    return () => window.removeEventListener("message", onMsg);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (autoVerifyJob && currentAnalysisId === autoVerifyJob.analysisId) {
+      setShowEditor(true);
+    }
+  }, [autoVerifyJob, currentAnalysisId]);
+
   const remove = useMutation({
     mutationFn: (id: number) => api.deleteAnalysis({ id }),
     onSuccess: () =>
@@ -2090,6 +2139,11 @@ export function App() {
           modules={modules}
           opts={opts}
           analysisId={currentAnalysisId}
+          autoVerifyJob={
+            autoVerifyJob && currentAnalysisId === autoVerifyJob.analysisId
+              ? autoVerifyJob
+              : null
+          }
           onPatch={patch}
           onModulesChange={setModules}
           onRestore={(f, m) => {

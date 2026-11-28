@@ -306,3 +306,45 @@ export async function uploadFilesViaCompanion(opts: {
     clearInterval(ping);
   }
 }
+
+// --------------------------------------------------------------------
+// Auto-verification jobs (2026-11-28): the Companion's service
+// worker claims server-queued verification jobs with the pairing
+// secret and either pushes one to this page (relay kind
+// "auto_job") or opens this app in a tab — in which case the page
+// ASKS for the job through the relay claim command below. The
+// claim/hand-out/settle bookkeeping lives in the service worker;
+// the page only receives { id, analysisId } and later reports the
+// settle so the worker can release the job (and close a tab it
+// opened for it).
+// --------------------------------------------------------------------
+
+export interface AutoVerificationJobRef {
+  id: number;
+  analysisId: number;
+}
+
+export async function requestAutoVerificationJob(
+  deps?: BridgeDeps,
+): Promise<AutoVerificationJobRef | null> {
+  const companion = resolveCompanion(deps);
+  if (!companion) return null;
+  const r = (await companion.request(
+    "bridge:auto_job_claim",
+    {},
+    10_000,
+  )) as { ok?: boolean; job?: AutoVerificationJobRef | null };
+  if (!r?.ok || !r.job) return null;
+  return r.job;
+}
+
+export async function notifyAutoJobSettled(
+  jobId: number,
+  deps?: BridgeDeps,
+): Promise<void> {
+  const companion = resolveCompanion(deps);
+  if (!companion) return;
+  await companion
+    .request("bridge:auto_job_settled", { jobId }, 4000)
+    .catch(() => ({ ok: false }));
+}
