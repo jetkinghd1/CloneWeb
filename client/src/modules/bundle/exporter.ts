@@ -107,9 +107,9 @@ export function bundleCustomLiquid(
       const floating = tokens.badgeStyle === "floating" ? badgeHtml : "";
       const inline = tokens.badgeStyle === "inline" ? badgeHtml : "";
       const priceHtml = t.price
-        ? `<span class="csp-bundle-price"><strong>${esc(formatBundleMoney(t.price, data.currency))}</strong>${
+        ? `<span class="csp-bundle-price"><strong>${esc(formatBundleMoney(t.price, data.currency, data.priceFormat))}</strong>${
             t.compareAtPrice && t.compareAtPrice !== t.price
-              ? `<s>${esc(formatBundleMoney(t.compareAtPrice, data.currency))}</s>`
+              ? `<s>${esc(formatBundleMoney(t.compareAtPrice, data.currency, data.priceFormat))}</s>`
               : ""
           }${t.unitSuffix ? `<span class="csp-bundle-unit">${esc(t.unitSuffix)}</span>` : ""}${
             t.inferredPrice && !t.priceConfirmed

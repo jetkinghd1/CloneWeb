@@ -43,6 +43,7 @@ type CloneForm,
 type ModuleState,
 } from "./clone-shared";
 import { slotIconHtml } from "./icons";
+import { formatPriceDisplay } from "./price-format";
 import { bundleStandaloneHtml } from "./modules/bundle/exporter";
 import { bundleDataFromForm } from "./modules/bundle/schema";
 import { purifyBundleHtml } from "./modules/bundle/purify";
@@ -99,17 +100,10 @@ export function esc(text: string): string {
 }
 
 export function money(form: CloneForm, value: string): string {
-  const symbols: Record<string, string> = {
-    USD: "$",
-    EUR: "€",
-    GBP: "£",
-    VND: "₫",
-    AUD: "A$",
-    CAD: "C$",
-    JPY: "¥",
-  };
-  const sym = symbols[form.currency.toUpperCase()] ?? `${form.currency} `;
-  return `${sym}${value}`;
+  // Item 5: when the analysis extracted the source's own price
+  // display format, prices render in that format ("526.000₫");
+  // without it, formatPriceDisplay keeps the legacy convention.
+  return formatPriceDisplay(value, form.currency, form.priceFormat ?? null);
 }
 
 // Empty media slots export as PLAIN soft-coloured tiles with no text

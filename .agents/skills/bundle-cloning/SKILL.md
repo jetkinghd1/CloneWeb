@@ -530,3 +530,24 @@ code app sau").
   against measured source values) + locale cases in
   `tests/unit/bundle-scraper.spec.ts` (dot-thousands AND
   comma-thousands formats locked side by side).
+- Price DISPLAY format (2026-11-28): correct price DATA rendered
+  wrong for a year — every renderer concatenated symbol + raw
+  digits ("₫526000") while the source displays its own format
+  ("526.000₫"). Rule: prices render through the source's extracted
+  format signature (server `extractPriceFormat` → draft
+  `priceFormat` → shared `formatPriceDisplay` in
+  client/src/price-format.ts; bundle tiers via
+  `formatBundleMoney(value, currency, priceFormat)`). The
+  signature's primary evidence is the page's OWN rendered price
+  strings value-matched against the known product price (the
+  known value resolves the dot-thousands vs dot-decimal
+  ambiguity; signatures vote, the store's dominant format wins).
+  The money_format template is only a fallback — its placeholder
+  NAME ("comma_separator") does not dictate the separator char
+  (Shopify localizes the rendering; FeetyFirst's template says
+  comma while the page renders dots). No format evidence → the
+  legacy symbol-prefix convention, unchanged.
+- Pinned by: `tests/feetyfirst.test.ts` item-5 test (VND
+  dot-thousands signature + a comma-thousands US case locked side
+  by side) + the live-page pipeline check (draft score 84,
+  format exact, 2026-11-28).

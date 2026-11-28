@@ -2443,6 +2443,9 @@ export function EditorView({
       .map((s) => s.path)
       .join(", ")}. Chi tiết từng file nằm ở mục skipped trong mediaManifest ở index.html.`;
   }
+  function localPreviewUnaccountedLine(unaccounted: string[]): string {
+    return `⚠ Rescan sau khi dựng phát hiện ${unaccounted.length} URL media ngoài chưa từng nằm trong kế hoạch mirror (vẫn trỏ về nguồn trong bản xem): ${unaccounted.join(", ")}. Chi tiết nằm ở mục unaccounted trong mediaManifest ở index.html.`;
+  }
   async function exportLocalPreview(notice?: string) {
     if (localBusy) return;
     setLocalBusy(true);
@@ -2464,6 +2467,9 @@ export function EditorView({
         }
         if (res.skipped.length > 0) {
           lines.push(localPreviewSkippedLine(res.skipped));
+        }
+        if (res.unaccounted.length > 0) {
+          lines.push(localPreviewUnaccountedLine(res.unaccounted));
         }
         setZipReport({ ok: true, lines });
       } else {
@@ -2558,6 +2564,9 @@ export function EditorView({
         }
         if (built.skipped.length > 0) {
           lines.push(localPreviewSkippedLine(built.skipped));
+        }
+        if (built.unaccounted.length > 0) {
+          lines.push(localPreviewUnaccountedLine(built.unaccounted));
         }
         setZipReport({ ok: true, lines });
       } else {

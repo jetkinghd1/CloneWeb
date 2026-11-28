@@ -164,11 +164,11 @@ export function BundleRenderer({
             className="font-bold"
             style={typoStyle("price", typo.price)}
           >
-            {formatBundleMoney(t.price, data.currency)}
+            {formatBundleMoney(t.price, data.currency, data.priceFormat)}
           </span>
           {t.compareAtPrice && t.compareAtPrice !== t.price && (
             <s className="ml-1.5 text-[13px] font-normal text-[#8b96a3]">
-              {formatBundleMoney(t.compareAtPrice, data.currency)}
+              {formatBundleMoney(t.compareAtPrice, data.currency, data.priceFormat)}
             </s>
           )}
           {t.unitSuffix && (
@@ -189,11 +189,11 @@ export function BundleRenderer({
           className="text-[17px] font-bold leading-tight"
           style={typoStyle("price", typo.price)}
         >
-          {formatBundleMoney(t.price, data.currency)}
+          {formatBundleMoney(t.price, data.currency, data.priceFormat)}
         </span>
         {t.compareAtPrice && t.compareAtPrice !== t.price && (
           <s className="text-[13px] font-normal leading-tight text-[#8b96a3]">
-            {formatBundleMoney(t.compareAtPrice, data.currency)}
+            {formatBundleMoney(t.compareAtPrice, data.currency, data.priceFormat)}
           </s>
         )}
         {t.unitSuffix && (
@@ -243,7 +243,7 @@ export function BundleRenderer({
                   className="ml-2 font-bold"
                   style={typoStyle("price", typo.price)}
                 >
-                  {formatBundleMoney(t.price, data.currency)}
+                  {formatBundleMoney(t.price, data.currency, data.priceFormat)}
                 </span>
               )}
             </button>
@@ -281,10 +281,10 @@ export function BundleRenderer({
                   className="px-3 py-2 text-right font-bold"
                   style={typoStyle("price", typo.price)}
                 >
-                  {t.price ? formatBundleMoney(t.price, data.currency) : ""}
+                  {t.price ? formatBundleMoney(t.price, data.currency, data.priceFormat) : ""}
                   {t.compareAtPrice && t.compareAtPrice !== t.price && (
                     <s className="ml-1.5 text-[13px] font-normal text-[#8b96a3]">
-                      {formatBundleMoney(t.compareAtPrice, data.currency)}
+                      {formatBundleMoney(t.compareAtPrice, data.currency, data.priceFormat)}
                     </s>
                   )}
                 </td>
@@ -311,7 +311,7 @@ export function BundleRenderer({
           {data.tiers.map((t, i) => (
             <option key={i} value={i}>
               {t.title}
-              {t.price ? ` — ${formatBundleMoney(t.price, data.currency)}` : ""}
+              {t.price ? ` — ${formatBundleMoney(t.price, data.currency, data.priceFormat)}` : ""}
               {t.discountBadge ? ` (${t.discountBadge})` : ""}
             </option>
           ))}
@@ -350,7 +350,7 @@ export function BundleRenderer({
                   className="font-bold"
                   style={typoStyle("price", typo.price)}
                 >
-                  {formatBundleMoney(t.price, data.currency)}
+                  {formatBundleMoney(t.price, data.currency, data.priceFormat)}
                 </span>
               )}
             </label>

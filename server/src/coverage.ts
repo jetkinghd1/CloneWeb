@@ -179,6 +179,10 @@ export interface SourceRegion {
   kind: "anchor" | "significant";
   textPreview: string;
   offset: number;
+  /** End of the region's source range (extra field: containment
+   *  checks in the reconciler — a region nested inside another
+   *  region's range must not be captured twice). */
+  endOffset: number;
   mediaCount: number;
   interactiveControls: string[];
   /** Tag name of the region root (extra field for the reconciler). */
@@ -299,6 +303,7 @@ export function inventoryRegions(html: string, baseUrl: string): RegionInventory
       kind,
       textPreview: normalizeRegionText(fragment).slice(0, 140),
       offset: range.start,
+      endOffset: range.end,
       mediaCount: mediaCountOf(fragment),
       interactiveControls: interactiveControlsOf(fragment),
       tagName: open.name,
@@ -622,6 +627,47 @@ export function reconcileRegions(
         };
     byRegion.set(region.id, assignment);
     assignments.push(assignment);
+  }
+
+  // Containment subsumption (2026-11-28 supplement, item 3): a
+  // Tier 2 capture whose region sits STRICTLY INSIDE another
+  // rendering region's range renders its content twice — once
+  // inside the ancestor's capture (or native render), once as its
+  // own block. Live case: the Judge.me review SECTION captured as
+  // a generic block AND the review app-block inside that same
+  // section captured as a second one — the widget rendered twice
+  // in the export. The inner capture is subsumed: it stays
+  // accounted (tier 2) but carries no snippet, so assembly emits
+  // no second block. Ancestors are considered outermost-first so
+  // nested captures collapse to the outermost render; a Tier 3
+  // stub ancestor renders nothing and never subsumes.
+  const regionById = new Map(inventory.regions.map((r) => [r.id, r]));
+  const renders = (a: ReconciledAssignment): boolean =>
+    a.tier === 1 || a.tier === "hydration" ||
+    (a.tier === 2 && Boolean(a.htmlSnippet));
+  const byOffset = [...assignments].sort(
+    (x, y) =>
+      (regionById.get(x.regionId)?.offset ?? 0) -
+      (regionById.get(y.regionId)?.offset ?? 0),
+  );
+  for (const inner of byOffset) {
+    if (inner.tier !== 2 || !inner.htmlSnippet) continue;
+    const ir = regionById.get(inner.regionId);
+    if (!ir) continue;
+    const ancestor = byOffset.find((outer) => {
+      if (outer === inner || !renders(outer)) return false;
+      const or = regionById.get(outer.regionId);
+      if (!or) return false;
+      return (
+        or.offset <= ir.offset &&
+        (or.endOffset ?? 0) >= (ir.endOffset ?? 0) &&
+        (or.offset < ir.offset || (or.endOffset ?? 0) > (ir.endOffset ?? 0))
+      );
+    });
+    if (ancestor) {
+      inner.htmlSnippet = undefined;
+      inner.reason = "subsumed_by_ancestor_capture";
+    }
   }
 
   const unaccounted = inventory.regions.filter((r) => !byRegion.has(r.id));

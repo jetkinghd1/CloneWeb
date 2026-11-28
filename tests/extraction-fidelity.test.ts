@@ -315,11 +315,18 @@ describe("F3 — source currency parity", () => {
       FEETY_URL,
     );
     expect(form.currency).toBe("VND");
-    expect(money(form, form.price)).toBe("₫526000");
+    // Superseded in part 2026-11-28 (supplement item 5): this
+    // assertion used to pin the legacy "₫526000" (symbol prefix +
+    // raw digits). Prices now render in the source's OWN display
+    // format — "526.000₫" — which keeps this test's parity intent
+    // (the source's ₫, never a $ substitution) and strengthens it
+    // (right symbol AND right grouping/position).
+    expect(money(form, form.price)).toBe("526.000₫");
     const modules = modulesFromDetected(feetyDet.detectedSections);
     const html = buildPreviewHtml(form, modules, opts);
-    expect(html).toContain("₫526000");
+    expect(html).toContain("526.000₫");
     expect(html).not.toContain("$526000");
+    expect(html).not.toContain("$526.000");
   });
 });
 

@@ -22,6 +22,7 @@ import {
   detectBundleFootprint,
 } from "../../client/src/modules/bundle/detect";
 import type { BundleModel } from "../../client/src/modules/bundle/schema";
+import type { PriceFormat } from "../../client/src/price-format";
 import {
   countdownSentinel,
   detectCountdown,
@@ -388,6 +389,21 @@ export const formDraftSchema = z.object({
   price: z.string().max(20),
   compareAtPrice: z.string().max(20),
   currency: z.string().max(8),
+  // The source page's price DISPLAY format (2026-11-28 supplement,
+  // item 5): extracted from the source's own rendered prices /
+  // money_format by extractPriceFormat; null = no evidence, and
+  // renderers keep the legacy symbol-prefix convention.
+  priceFormat: z
+    .object({
+      symbol: z.string().max(8),
+      position: z.enum(["prefix", "suffix"]),
+      thousandsSep: z.string().max(2),
+      decimalSep: z.string().max(2),
+      decimals: z.number().int().min(0).max(4),
+      symbolSpace: z.boolean(),
+    })
+    .nullable()
+    .default(null),
   colors: z.array(draftColor).max(12),
   // The variant picker's options as a LIST — one entry per size,
   // never a comma-joined string (the consolidated editor round: the
@@ -1872,6 +1888,162 @@ export function extractSourceCurrency(html: string): string | null {
   }
   const blob = /"currency"\s*:\s*"([A-Z]{3})"/.exec(html);
   if (blob?.[1]) return blob[1];
+  return null;
+}
+
+const PRICE_FORMAT_SYMBOLS = "$€£¥₫₩₹₽";
+
+/** Parse the format signature out of ONE rendered price string
+ *  whose numeric value is already known: symbol + position from
+ *  where the symbol sits, separators + decimals by reconciling
+ *  the digit groups against the known value (a separator followed
+ *  by a non-3-digit tail or matching a non-zero fraction is the
+ *  decimal separator; 3-digit groups are thousands). */
+function priceFormatFromRendered(
+  rendered: string,
+  value: number,
+): PriceFormat | null {
+  const symMatch = new RegExp(
+    `([${PRICE_FORMAT_SYMBOLS}])(\\s*)([\\d][\\d.,]*)|([\\d][\\d.,]*)(\\s*)([${PRICE_FORMAT_SYMBOLS}])`,
+  ).exec(rendered.trim());
+  if (!symMatch) return null;
+  const prefix = symMatch[1] !== undefined;
+  const symbol = (prefix ? symMatch[1] : symMatch[6]) ?? "";
+  if (!symbol) return null;
+  const symbolSpace = ((prefix ? symMatch[2] : symMatch[5]) ?? "").length > 0;
+  const digits = ((prefix ? symMatch[3] : symMatch[4]) ?? "").replace(/\s/g, "");
+  if (!digits) return null;
+  const seps = [...new Set(digits.replace(/\d/g, "").split(""))].filter(
+    (c) => c === "." || c === "," || c === "'" || c === " ",
+  );
+  const frac = Math.abs(value - Math.trunc(value));
+  let thousandsSep = "";
+  let decimalSep = ".";
+  let decimals = 0;
+  if (seps.length > 0) {
+    const lastSep = seps.reduce((acc, s) =>
+      digits.lastIndexOf(s) > digits.lastIndexOf(acc) ? s : acc,
+    );
+    const tail = digits.slice(digits.lastIndexOf(lastSep) + 1);
+    if (frac > 0.001 || (tail.length !== 3 && tail.length > 0)) {
+      decimalSep = lastSep;
+      decimals = tail.length;
+      thousandsSep = seps.find((s) => s !== lastSep) ?? "";
+    } else {
+      thousandsSep = lastSep;
+      decimals = 0;
+      decimalSep = lastSep === "." ? "," : ".";
+    }
+  } else if (frac > 0.001) {
+    decimals = 2;
+  }
+  return {
+    symbol,
+    position: prefix ? "prefix" : "suffix",
+    thousandsSep,
+    decimalSep,
+    decimals,
+    symbolSpace,
+  };
+}
+
+/** The source page's price DISPLAY format (item 5): primary
+ *  evidence is the page's OWN rendered price strings — a rendered
+ *  string whose parsed value equals the product price or
+ *  compare-at price proves symbol, position, grouping and
+ *  decimals exactly as shoppers see them ("526.000₫"). Fallback:
+ *  the store's money_format template (symbol/position/spacing and
+ *  the placeholder's decimals family — its separator NAME is not
+ *  trusted for the char, the rendered string outranks it).
+ *  Null when the page offers neither. */
+export function extractPriceFormat(
+  html: string,
+  priceMajor: string,
+  compareMajor: string,
+): PriceFormat | null {
+  if (!html) return null;
+  const targets = [priceMajor, compareMajor]
+    .map((s) => Number((s ?? "").replace(/[^0-9.]/g, "")))
+    .filter((n) => Number.isFinite(n) && n > 0);
+  if (targets.length > 0) {
+    const text = htmlToText(html);
+    const re = new RegExp(
+      `[${PRICE_FORMAT_SYMBOLS}]\\s*\\d[\\d.,]*\\d|\\d[\\d.,]*\\d\\s*[${PRICE_FORMAT_SYMBOLS}]|[${PRICE_FORMAT_SYMBOLS}]\\s*\\d|\\d\\s*[${PRICE_FORMAT_SYMBOLS}]`,
+      "g",
+    );
+    // A rendered string like "526.000" is ambiguous in isolation
+    // (dot-thousands vs dot-decimal) — the KNOWN product price
+    // resolves it: score the string under both readings and keep
+    // the reading that lands on a target value. Signatures then
+    // vote: the store's real format dominates its page, stray
+    // strings (a script template, a foreign widget) are minority.
+    const bySig = new Map<
+      string,
+      { fmt: PriceFormat; count: number; longest: number }
+    >();
+    for (const m of text.matchAll(re)) {
+      const rendered = m[0].trim();
+      const digits = rendered.replace(/[^0-9.,' ]/g, "").trim();
+      if (!digits) continue;
+      const readings: number[] = [];
+      const asInt = Number(digits.replace(/[.,' ]/g, ""));
+      if (Number.isFinite(asInt)) readings.push(asInt);
+      const lastSep = Math.max(
+        digits.lastIndexOf("."),
+        digits.lastIndexOf(","),
+      );
+      if (lastSep > 0) {
+        const asDecimal = Number(
+          digits.slice(0, lastSep).replace(/[.,' ]/g, "") +
+            "." +
+            digits.slice(lastSep + 1),
+        );
+        if (Number.isFinite(asDecimal)) readings.push(asDecimal);
+      }
+      const value = readings.find((r) =>
+        targets.some((t) => Math.abs(t - r) < 0.011),
+      );
+      if (value === undefined) continue;
+      const fmt = priceFormatFromRendered(rendered, value);
+      if (!fmt) continue;
+      const key = JSON.stringify(fmt);
+      const entry = bySig.get(key) ?? { fmt, count: 0, longest: 0 };
+      entry.count += 1;
+      entry.longest = Math.max(entry.longest, rendered.length);
+      bySig.set(key, entry);
+    }
+    const winner = [...bySig.values()].sort(
+      (a, b) => b.count - a.count || b.longest - a.longest,
+    )[0];
+    if (winner) return winner.fmt;
+  }
+  const rawFormat = /money_format\s*=\s*"([^"]*)"/.exec(html)?.[1] ?? "";
+  const format = rawFormat.replace(/\\u([0-9a-f]{4})/gi, (_, h: string) =>
+    String.fromCharCode(parseInt(h, 16)),
+  );
+  const ph = /\{\{\s*([a-z_]+)\s*\}\}/.exec(format);
+  if (ph) {
+    const before = format.slice(0, ph.index);
+    const after = format.slice(ph.index + (ph[0] ?? "").length);
+    const symbol = (before + after).trim();
+    if (symbol) {
+      const placeholder = ph[1] ?? "";
+      const decimals = placeholder.includes("no_decimals") ? 0 : 2;
+      const thousandsSep = placeholder.includes("apostrophe_separator")
+        ? "'"
+        : ",";
+      return {
+        symbol,
+        position: before.trim() ? "prefix" : "suffix",
+        thousandsSep,
+        decimalSep: thousandsSep === "," ? "." : ",",
+        decimals,
+        symbolSpace:
+          (before.trim() ? before.endsWith(" ") : after.startsWith(" ")) ??
+          false,
+      };
+    }
+  }
   return null;
 }
 
@@ -4729,6 +4901,7 @@ function basicDraft(facts: ShopifyFacts): FormDraft {
     price: facts.priceMajor,
     compareAtPrice: facts.compareMajor,
     currency: "USD",
+    priceFormat: null,
     colors: facts.colorValues.map((name) => ({
       name,
       hex: hexForColor(name, ""),
@@ -5461,6 +5634,18 @@ export interface SourceInventory {
   // as firm (fail closed for hand-built inventories).
   headingFirmModules?: string[];
   mediaSections: Record<string, boolean>;
+  /** Video accounting (2026-11-28 supplement, item 1): how many
+   *  videos the SOURCE page provably carries in the captured
+   *  input, and whether video presence is even decidable from
+   *  this input. A static read of a JS/app-driven page cannot
+   *  prove "no video" — presence is "unconfirmed" there, never
+   *  silently "none". */
+  videoCount: number;
+  videoPresence: "present" | "none" | "unconfirmed";
+  /** Videos carried by the PREVIOUS saved analysis of the same
+   *  URL (stamped by analyzeUrl; 0 = no evidence). A new draft
+   *  that loses videos a prior draft had is a flagged loss. */
+  previousVideoCount?: number;
   buyBox: {
     hasName: boolean;
     hasPrice: boolean;
@@ -5693,6 +5878,46 @@ export function applyCountdownModelToDraft(
   return draft;
 }
 
+/** Video evidence in a captured page (item 1): <video> elements
+ *  carrying a source or poster, external-video embeds (YouTube /
+ *  Vimeo iframes), and gallery media items typed as video (Dawn
+ *  defers their <video> to JS, so the typed item is the static
+ *  evidence). The max() merge avoids double-counting a slide that
+ *  shows up in two channels. */
+export function extractVideoEvidence(html: string): { count: number } {
+  if (!html) return { count: 0 };
+  let direct = 0;
+  for (const m of html.matchAll(/<video\b[^>]*>/gi)) {
+    const tag = m[0];
+    if (/\bsrc\s*=|data-src|poster\s*=/.test(tag)) {
+      direct++;
+      continue;
+    }
+    const tail = html.slice(m.index ?? 0, (m.index ?? 0) + 600);
+    if (/<source\b[^>]*\bsrc\s*=/.test(tail)) direct++;
+  }
+  direct +=
+    (html.match(/<iframe\b[^>]*(?:youtube\.com\/embed|player\.vimeo\.com\/video)/gi) ?? [])
+      .length;
+  const typedItems =
+    (html.match(/data-media-type\s*=\s*"(?:video|external_video)"/gi) ?? [])
+      .length;
+  return { count: Math.max(direct, typedItems) };
+}
+
+/** How many videos a DRAFT carries across every video-bearing
+ *  field (gallery videos, sanitized players, UGC card videos). */
+export function draftVideoCount(draft: FormDraft): number {
+  let n = (draft.videos ?? []).length;
+  n += (draft.videoPlayers ?? []).filter(
+    (p) => (p.src ?? "").trim().length > 0,
+  ).length;
+  n += (draft.ugcImages ?? []).filter(
+    (u) => (u.video ?? "").trim().length > 0,
+  ).length;
+  return n;
+}
+
 export function buildSourceInventory(
   html: string,
   baseUrl: string,
@@ -5703,6 +5928,8 @@ export function buildSourceInventory(
     sections: [],
     headings: {},
     mediaSections: {},
+    videoCount: 0,
+    videoPresence: "none",
     buyBox: {
       hasName: false,
       hasPrice: false,
@@ -5812,6 +6039,33 @@ export function buildSourceInventory(
     // A page with product videos but no provable intro section
     // still has main media the clone must not lose.
     inv.mediaSections.intro = true;
+  }
+  // Video accounting (item 1): count the video evidence in THIS
+  // input, and decide whether "no video found" is a fact or just
+  // an artifact of reading a JS/app-driven page statically. The
+  // FeetyFirst case: every saved input had zero video evidence
+  // while the live page may inject one — the honest verdict for
+  // such a page is "unconfirmed", and the browser-snapshot input
+  // is the recovery path.
+  inv.videoCount = extractVideoEvidence(html).count;
+  if (inv.videoCount > 0) {
+    inv.videoPresence = "present";
+  } else {
+    // "Unconfirmed" is reserved for captures that are PROVABLY
+    // skeletal (hydration-required buy box / body skeleton): the
+    // static read demonstrably lacks content the page has. Mere
+    // app scripts or app blocks do NOT qualify — nearly every
+    // Shopify page loads apps, yet theme-rendered videos still
+    // appear in static HTML there (Stepprs/MUD\WTR prove it), so
+    // a broad signal would make the warning pure noise (it fired
+    // on the Bloom baseline within a day of landing).
+    const hydrationDiag = detectHydration(html, null);
+    if (
+      hydrationDiag.buyBoxHydrationRequired ||
+      hydrationDiag.bodySkeleton
+    ) {
+      inv.videoPresence = "unconfirmed";
+    }
   }
   // Heading typography inventory (2026-11-27): the same module
   // mapping the assembly runs, resolved against the page's own CSS
@@ -6711,6 +6965,14 @@ export function compareDraftWithSource(
     difference:
       draft.beforeImage.trim().length > 0 || draft.afterImage.trim().length > 0,
     promo_banner: draft.promoImage.trim().length > 0,
+    // The features entry was missing when the image-card claim
+    // landed (2026-11-28): the inventory learned to see feature
+    // photos but this map predated the field, so every live
+    // FeetyFirst analysis warned missing_main_media for a section
+    // whose cards were in fact filled and mirrored (draft 70).
+    features: draft.features.some(
+      (f) => (f.image ?? "").trim().length > 0,
+    ),
   };
   for (const [mod, hasMedia] of Object.entries(inv.mediaSections)) {
     if (!hasMedia) continue;
@@ -6721,6 +6983,37 @@ export function compareDraftWithSource(
       "missing_main_media",
       `Section ${mod} trên trang nguồn có media nhưng bản clone chưa có media thật ở section này.`,
       mod,
+    );
+  }
+  // Video accounting (item 1): a video the source provably has —
+  // or a previous analysis of this same URL carried — that the
+  // new draft lost is a CRITICAL flagged loss, never a silent
+  // drop. And when the input cannot decide video presence at all
+  // (static read of a JS/app-driven page), the gate says so
+  // instead of implying "no video".
+  const draftVideos = draftVideoCount(draft);
+  if (inv.videoCount > 0 && draftVideos === 0) {
+    push(
+      "critical",
+      "video_lost",
+      `Trang nguồn có ${inv.videoCount} video nhưng bản clone không giữ được video nào.`,
+    );
+  } else if ((inv.previousVideoCount ?? 0) > 0 && draftVideos === 0) {
+    push(
+      "critical",
+      "video_lost",
+      `Bản phân tích trước của cùng trang có ${inv.previousVideoCount} video nhưng bản mới không còn video nào.`,
+    );
+  }
+  if (
+    inv.videoPresence === "unconfirmed" &&
+    inv.videoCount === 0 &&
+    draftVideos === 0
+  ) {
+    push(
+      "warning",
+      "video_presence_unconfirmed",
+      "Không xác nhận được trang nguồn có video hay không: trang nạp nội dung bằng JS/app nên bản đọc tĩnh có thể sót video. Dùng bản chụp từ trình duyệt (đã chạy JS) để chắc chắn.",
     );
   }
   // Render-level media checks (2026-11-26): the checks above are
@@ -7108,6 +7401,7 @@ function emptyDeterministicBase(): FormDraft {
     price: "",
     compareAtPrice: "",
     currency: "USD",
+    priceFormat: null,
     colors: [],
     benefits: [],
     bundleTiers: [],
@@ -7165,6 +7459,14 @@ export function buildDeterministicDraft(
     // later inference guess corrected the saved row.
     const srcCurrency = extractSourceCurrency(html);
     if (srcCurrency) draft.currency = srcCurrency;
+    // The source's price DISPLAY format rides along (item 5):
+    // renderers format through it so "526000" shows as the source
+    // shows it ("526.000₫"), not as symbol + raw digits.
+    draft.priceFormat = extractPriceFormat(
+      html,
+      draft.price,
+      draft.compareAtPrice,
+    );
     draft.colors = facts.colorValues.map((name) => ({
       name,
       hex: hexForColor(name, ""),
@@ -7617,22 +7919,36 @@ export function htmlMediaUrls(html: string): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
   if (!html) return out;
-  for (const m of html.matchAll(
-    /(?:src|poster|href)\s*=\s*"([^"]+)"/gi,
-  )) {
-    const raw = (m[1] ?? "").replace(/&amp;/g, "&").trim();
-    if (!raw) continue;
+  const take = (rawIn: string) => {
+    const raw = rawIn.replace(/&amp;/g, "&").trim();
+    if (!raw) return;
     if (
       !/\.(?:png|jpe?g|webp|gif|svg|avif|mp4|webm|mov)(?:[?#]|$)/i.test(raw)
     ) {
-      continue;
+      return;
     }
     const u = normalizeMediaUrl(raw);
-    if (!/^https?:\/\//i.test(u)) continue;
+    if (!/^https?:\/\//i.test(u)) return;
     const key = mediaFileKey(u);
-    if (!key || seen.has(key)) continue;
+    if (!key || seen.has(key)) return;
     seen.add(key);
     out.push(u);
+  };
+  for (const m of html.matchAll(
+    /(?:src|poster|href)\s*=\s*"([^"]+)"/gi,
+  )) {
+    take(m[1] ?? "");
+  }
+  // srcset candidates (2026-11-28 supplement, item 2): a media URL
+  // that appears ONLY inside a srcset (responsive variants in
+  // captured markup) was invisible to this harvest, so it never
+  // entered the mirror plan and no report ever missed it. Each
+  // candidate is "url descriptor" — the URL is the first token.
+  for (const m of html.matchAll(/srcset\s*=\s*"([^"]+)"/gi)) {
+    for (const part of (m[1] ?? "").split(",")) {
+      const url = part.trim().split(/\s+/)[0] ?? "";
+      if (url && !url.startsWith("data:")) take(url);
+    }
   }
   return out;
 }
@@ -8534,6 +8850,11 @@ export const Actions = {
         // pass's guess (which defaults to USD when unsure).
         const srcCurrency = extractSourceCurrency(pageHtml);
         if (srcCurrency) draft.currency = srcCurrency;
+        draft.priceFormat = extractPriceFormat(
+          pageHtml,
+          draft.price,
+          draft.compareAtPrice,
+        );
       }
       // Same rescue for the description points: when the pass's
       // split found fewer than 3, read the description's own bullet
@@ -9448,6 +9769,31 @@ export const Actions = {
         gateError: string;
         coverageCandidates: UnknownComponentCandidate[];
       }[] = [];
+      // Video-loss evidence (item 1): the newest prior saved
+      // analysis of this same URL — if it carried videos, the
+      // gate compares the new draft against that count too.
+      // Best-effort: any failure simply means no evidence.
+      let previousVideoCount = 0;
+      try {
+        const priors = await ctx
+          .db<typeof schema>()
+          .select()
+          .from(schema.analyses)
+          .where(eq(schema.analyses.url, url))
+          .orderBy(desc(schema.analyses.id))
+          .limit(3);
+        for (const row of priors) {
+          try {
+            const parsed = formDraftSchema.parse(JSON.parse(row.formJson));
+            previousVideoCount = draftVideoCount(parsed);
+            if (previousVideoCount > 0) break;
+          } catch {
+            // An unparseable old row is no evidence; keep looking.
+          }
+        }
+      } catch {
+        // No prior evidence available.
+      }
       await setStage("extract");
       for (let round = 1; round <= MAX_ANALYZE_ATTEMPTS; round++) {
         if (
@@ -9523,6 +9869,7 @@ export const Actions = {
           // (computed in this pass's map step) join the inventory
           // as gate evidence for silent_drop_detected.
           inv.coverageUnaccounted = current.coverageUnaccounted;
+          inv.previousVideoCount = previousVideoCount;
           const dead = await deadMediaOf(current.draft);
           const g = safeGate(current.draft, inv, dead);
           gate = g.gate;

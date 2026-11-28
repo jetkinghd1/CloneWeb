@@ -22,13 +22,16 @@ import {
   extractBeforeAfterPair,
   extractComparisonTable,
   extractFeatureCards,
+  extractPriceFormat,
   extractTrustItems,
+  htmlMediaUrls,
   findHotlinkedMedia,
   formDraftSchema,
   parseShopifyJson,
   planMediaMirror,
 } from "../server/src/actions";
 import { trustItemsFor } from "../client/src/clone-shared";
+import { formatPriceDisplay } from "../client/src/price-format";
 import { detectHydration } from "../server/src/coverage";
 import {
   countdownSentinel,
@@ -256,6 +259,15 @@ describe("feetyfirst — corrected ground truth", () => {
       cards.map((c) => c.title),
     );
     expect(draft.detectedSections).toContain("features");
+    // The gate's draft-media map must know the features image
+    // field: live draft 70 carried all four mirrored photos yet
+    // still warned missing_main_media, because the map predated
+    // the field (2026-11-28 supplement, item 4).
+    expect(
+      gate.items.some(
+        (i) => i.code === "missing_main_media" && i.module === "features",
+      ),
+    ).toBe(false);
   });
 
   test("comparison: the table's check/cross SVG cells read via class tokens + feather geometry", () => {
@@ -334,6 +346,109 @@ describe("feetyfirst — corrected ground truth", () => {
     ).toEqual([]);
     expect(
       after.genericBlocks.every((b) => !/src="\/\//.test(b.html)),
+    ).toBe(true);
+  });
+
+  test("item 2: the media harvest sees srcset-only URLs", () => {
+    // A URL that appears ONLY inside a srcset was invisible to
+    // htmlMediaUrls, so it never entered the mirror plan and no
+    // report ever missed it (the draft-69 manifest said
+    // skipped: [] over 10 hotlinked <img> tags).
+    const urls = htmlMediaUrls(
+      `<img src="./blobs/TOKEN" srcset="//cdn.example.com/wide-800.jpg 800w, https://cdn.example.com/wide-1200.jpg 1200w">`,
+    );
+    expect(urls).toContain("https://cdn.example.com/wide-800.jpg");
+    expect(urls).toContain("https://cdn.example.com/wide-1200.jpg");
+  });
+
+  test("item 1: video accounting — unconfirmed presence, flagged loss", () => {
+    // The fixture carries NO video evidence, but the page is an
+    // app-driven page (app-block mounts): presence must read
+    // "unconfirmed", never an implied "none" — and the gate says
+    // so instead of flagging a loss it cannot prove.
+    expect(inv.videoCount).toBe(0);
+    expect(inv.videoPresence).toBe("unconfirmed");
+    expect(
+      gate.items.some((i) => i.code === "video_presence_unconfirmed"),
+    ).toBe(true);
+    expect(gate.items.some((i) => i.code === "video_lost")).toBe(false);
+    // A source that PROVABLY has a video + a draft with none =
+    // critical video_lost.
+    const withVideo = buildSourceInventory(
+      `<html><body><main><video src="https://cdn.example.com/squeeze.mp4" poster="https://cdn.example.com/p.jpg"></video></main></body>`,
+      URL,
+    );
+    expect(withVideo.videoCount).toBe(1);
+    expect(withVideo.videoPresence).toBe("present");
+    const lostGate = compareDraftWithSource(draft, withVideo, []);
+    expect(
+      lostGate.items.some(
+        (i) => i.code === "video_lost" && i.level === "critical",
+      ),
+    ).toBe(true);
+    // A previous draft of the same URL had videos, the new one
+    // has none = the same flagged loss via the stamped count.
+    const priorInv = buildSourceInventory(html, URL);
+    priorInv.previousVideoCount = 2;
+    const priorGate = compareDraftWithSource(draft, priorInv, []);
+    expect(priorGate.items.some((i) => i.code === "video_lost")).toBe(true);
+  });
+
+  test("item 5: prices render in the source's own display format", () => {
+    // Draft 70's data was right but rendered "₫526000"; the source
+    // displays "526.000₫". The extracted signature must reproduce
+    // the source display for the buy box AND every bundle tier.
+    expect(draft.priceFormat).toEqual({
+      symbol: "₫",
+      position: "suffix",
+      thousandsSep: ".",
+      decimalSep: ",",
+      decimals: 0,
+      symbolSpace: false,
+    });
+    const fmt = draft.priceFormat;
+    expect(formatPriceDisplay(draft.price, "VND", fmt)).toBe("526.000₫");
+    expect(formatPriceDisplay(draft.compareAtPrice, "VND", fmt)).toBe(
+      "1.265.000₫",
+    );
+    expect(formatPriceDisplay("967840", "VND", fmt)).toBe("967.840₫");
+    expect(formatPriceDisplay("1341300", "VND", fmt)).toBe("1.341.300₫");
+    // The mechanism is locale-general, not VND-shaped: a
+    // comma-thousands source yields its own signature.
+    const us = extractPriceFormat(
+      `<div class="price">$1,265.00 <s>$2,530.00</s></div>`,
+      "1265",
+      "2530",
+    );
+    expect(us).toEqual({
+      symbol: "$",
+      position: "prefix",
+      thousandsSep: ",",
+      decimalSep: ".",
+      decimals: 2,
+      symbolSpace: false,
+    });
+    expect(formatPriceDisplay("1265", "USD", us)).toBe("$1,265.00");
+    // No format evidence → legacy convention untouched.
+    expect(formatPriceDisplay("526000", "VND", null)).toBe("₫526000");
+  });
+
+  test("coverage: nested regions are subsumed, never captured twice", () => {
+    // The Judge.me app-block region sits INSIDE the review
+    // section region; capturing both rendered the widget twice
+    // (live draft 70). The reconciler subsumes the inner capture:
+    // exactly one generic block carries the widget markup.
+    const withWidget = draft.genericBlocks.filter((b) =>
+      b.html.includes("jdgm-rev-widg__title"),
+    );
+    expect(withWidget.length).toBe(1);
+    const cov = JSON.parse(draft.coverageJson) as {
+      assignments: { reason?: string }[];
+    };
+    expect(
+      cov.assignments.some(
+        (a) => a.reason === "subsumed_by_ancestor_capture",
+      ),
     ).toBe(true);
   });
 

@@ -207,6 +207,24 @@ export function collectShopifyAssets(form: CloneForm): ShopifyAsset[] {
       if (skipKeys.has(key) || usedSourceUrls.has(value)) return;
       const kind = mediaKindOf(value);
       if (kind) add(value, value, kind);
+      // Long strings are markup payloads (generic-block captures,
+      // bundle/countdown fallback HTML): media referenced INSIDE
+      // them must ship too — the same rescan principle as the
+      // rendered exports (item 2). Before this, a blob token or
+      // external URL that only existed inside a capture string
+      // was referenced by the exported liquid but never collected
+      // as an asset.
+      if (value.length > 60) {
+        for (const u of scanExternalMediaUrls(value)) {
+          const k = mediaKindOf(u);
+          if (k) add(u, u, k);
+        }
+        for (const m of value.matchAll(/\.?\/?blobs\/[A-Za-z0-9_-]+/g)) {
+          const token = m[0].startsWith(".") ? m[0] : `./${m[0].replace(/^\//, "")}`;
+          const k = mediaKindOf(token);
+          if (k) add(token, token, k);
+        }
+      }
       return;
     }
     if (Array.isArray(value)) {
@@ -1635,11 +1653,54 @@ interface LocalPreviewCandidate {
 // stored media ("./blobs/…", kept at their own path) and external
 // http(s) URLs whose path ends in a media extension (downloaded
 // into blobs/ under their file name, references rewritten).
+/** Every external media URL a rendered HTML document references
+ *  (src / poster / data-* media attrs / CSS url() / srcset
+ *  candidates), decoded to fetch form. This is the EXPORT-TIME
+ *  RESCAN (2026-11-28 supplement, item 2): the builders reconcile
+ *  their reports against it, so a URL the fetch plan never
+ *  contained can no longer pass as "all media handled" — the
+ *  draft-69 defect, where the manifest said skipped: [] while 10
+ *  <img> tags still hotlinked the source. */
+export function scanExternalMediaUrls(html: string): string[] {
+  const out = new Set<string>();
+  const take = (rawIn: string) => {
+    let raw = (rawIn ?? "").replace(/&amp;/g, "&").trim();
+    if (!raw || raw.startsWith("data:") || raw.startsWith("blob:")) return;
+    if (raw.startsWith("//")) raw = `https:${raw}`;
+    if (!/^https?:\/\//i.test(raw)) return;
+    if (!mediaKindOf(raw)) return;
+    out.add(raw);
+  };
+  for (const m of html.matchAll(
+    /(?:src|poster|href|data-video|data-click-video|data-adapt-poster|data-src)\s*=\s*"([^"]+)"/gi,
+  )) {
+    take(m[1] ?? "");
+  }
+  for (const m of html.matchAll(/srcset\s*=\s*"([^"]+)"/gi)) {
+    for (const part of (m[1] ?? "").split(",")) {
+      take(part.trim().split(/\s+/)[0] ?? "");
+    }
+  }
+  for (const m of html.matchAll(/url\(\s*(['"]?)([^)'"]+)\1\s*\)/gi)) {
+    take(m[2] ?? "");
+  }
+  return [...out];
+}
+
 function collectLocalPreviewCandidates(html: string): LocalPreviewCandidate[] {
   const rawForms = new Set<string>();
   const attrRe =
     /(?:src|poster|data-video|data-click-video|data-adapt-poster|data-src)\s*=\s*"([^"]+)"/g;
   for (const m of html.matchAll(attrRe)) rawForms.add(m[1] ?? "");
+  // srcset candidates join the plan too (item 2): a URL that only
+  // appears inside a srcset must be fetched + rewritten like any
+  // other reference, not left pointing at the source.
+  for (const m of html.matchAll(/srcset\s*=\s*"([^"]+)"/gi)) {
+    for (const part of (m[1] ?? "").split(",")) {
+      const url = part.trim().split(/\s+/)[0] ?? "";
+      if (url && !url.startsWith("data:")) rawForms.add(url);
+    }
+  }
   const cssRe = /url\(\s*(['"]?)([^)'"]+)\1\s*\)/g;
   for (const m of html.matchAll(cssRe)) rawForms.add(m[2] ?? "");
 
@@ -1809,6 +1870,10 @@ export type LocalPreviewBuildResult =
       totalBytes: number;
       omitted: LocalPreviewOmitted[];
       skipped: LocalPreviewSkipped[];
+      /** External media URLs the final HTML still references that
+       *  the fetch plan never contained (rescan reconciliation,
+       *  item 2) — reported, never silently passed. */
+      unaccounted: string[];
     }
   | { ok: false; errors: string[] };
 
@@ -1902,6 +1967,21 @@ export async function buildLocalPreviewFiles(
     html = html.split(cand.fetchUrl).join(local);
   }
 
+  // Rescan reconciliation (item 2): the FINAL html is the single
+  // source of truth. Every external media URL it still references
+  // must be accounted for by exactly one of: bundled (fetched),
+  // skipped (fetch failed, original kept), omitted (size cap).
+  // Anything else never entered the plan — name it in the
+  // manifest and the result instead of reporting a clean build.
+  const accounted = new Set<string>([
+    ...fetched.map((f) => f.cand.fetchUrl),
+    ...skipped.map((s) => s.originalUrl),
+    ...omitted.map((o) => o.url),
+  ]);
+  const unaccounted = scanExternalMediaUrls(html).filter(
+    (u) => !accounted.has(u),
+  );
+
   const manifest = {
     files: fetched.map((f) => ({
       path: f.cand.path,
@@ -1911,6 +1991,7 @@ export async function buildLocalPreviewFiles(
     })),
     omitted,
     skipped,
+    unaccounted,
     totalBytes,
     capBytes: LOCAL_PREVIEW_CAP_BYTES,
   };
@@ -1941,6 +2022,7 @@ export async function buildLocalPreviewFiles(
     totalBytes,
     omitted,
     skipped,
+    unaccounted,
   };
 }
 
@@ -1972,6 +2054,7 @@ export async function downloadLocalPreviewZip(
       totalBytes: number;
       omitted: LocalPreviewOmitted[];
       skipped: LocalPreviewSkipped[];
+      unaccounted: string[];
     }
   | { ok: false; errors: string[] }
 > {
@@ -1985,6 +2068,7 @@ export async function downloadLocalPreviewZip(
     totalBytes: built.totalBytes,
     omitted: built.omitted,
     skipped: built.skipped,
+    unaccounted: built.unaccounted,
   };
 }
 
@@ -2175,6 +2259,26 @@ export async function buildSingleFilePreviewHtml(
   // Classic scripts only: file:// refuses module scripts.
   html = html.replace(/(<script[^>]*?)\s*type\s*=\s*"module"/gi, "$1");
   html = html.replace(/(<script[^>]*?)\s*type\s*=\s*'module'/gi, "$1");
+
+  // Rescan reconciliation (item 2): any external media URL still
+  // in the final HTML that the candidate plan never contained is
+  // reported as skipped-with-reason, not passed over in silence.
+  // (Video candidates are accounted by design — they keep their
+  // original src in a single-file preview.)
+  const accountedSingle = new Set<string>([
+    ...candidates.map((c) => c.fetchUrl),
+    ...skipped.map((s) => s.originalUrl),
+  ]);
+  for (const u of scanExternalMediaUrls(html)) {
+    if (accountedSingle.has(u)) continue;
+    skipped.push({
+      originalUrl: u,
+      path: "",
+      status: null,
+      reason:
+        "Ngoài kế hoạch mirror — vòng rescan sau khi dựng phát hiện URL media ngoài còn sót trong bản xem",
+    });
+  }
 
   const snapshotMeta = {
     sourceUrl: meta.sourceUrl,

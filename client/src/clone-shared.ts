@@ -2,6 +2,7 @@
 // modules, the InsoleAir sample preset, and the pure helpers the UI and the
 // in-app self-checks both run against.
 
+import type { PriceFormat } from "./price-format";
 import type { ApiResponse } from "./api";
 import type { api } from "./api";
 import { DEFAULT_ICON_WIDTH, defaultIconFor } from "./icons";
@@ -414,6 +415,9 @@ export interface CloneForm {
   price: string;
   compareAtPrice: string;
   currency: string;
+  /** The source page's price display format (item 5); null = no
+   *  evidence, renderers keep the legacy symbol-prefix look. */
+  priceFormat?: PriceFormat | null;
   accentHex: string;
   colors: {
     name: string;
@@ -2761,6 +2765,7 @@ export function blankForm(): CloneForm {
     price: "",
     compareAtPrice: "",
     currency: "USD",
+    priceFormat: null,
     accentHex: "#E4571D",
     colors: [{ name: "", hex: "#CCCCCC" }],
     sizes: [],
@@ -2844,6 +2849,7 @@ export function insoleAirSample(): CloneForm {
     price: "29",
     compareAtPrice: "58",
     currency: "USD",
+    priceFormat: null,
     accentHex: "#E4571D",
     colors: [
       { name: "Orange", hex: "#F97316" },
@@ -3075,6 +3081,11 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
     price: keep(draft.price, base.price, emptyStr),
     compareAtPrice: keep(draft.compareAtPrice, base.compareAtPrice, emptyStr),
     currency: keep(draft.currency, base.currency, emptyStr),
+    priceFormat: keep(
+      draft.priceFormat ?? null,
+      base.priceFormat ?? null,
+      (v: PriceFormat | null) => v === null,
+    ),
     colors: keep(
       draft.colors.map((c) => ({
         name: c.name,

@@ -1,3 +1,6 @@
+import type { PriceFormat } from "../../price-format";
+import { formatPriceDisplay } from "../../price-format";
+
 // Universal Bundle Cloning — data model + Right Inspector schema.
 //
 // Single source of truth for the bundle / quantity-break widget's
@@ -208,6 +211,9 @@ export interface BundleData {
   fallbackHtml: string;
   /** ISO currency code the prices are denominated in ("USD"). */
   currency: string;
+  /** The source page's price display format (item 5), when the
+   *  analysis extracted one; tier prices render through it. */
+  priceFormat?: PriceFormat | null;
 }
 
 export const DEFAULT_BUNDLE_TOKENS: BundleTokens = {
@@ -232,6 +238,7 @@ export interface BundleFormShape {
   price: string;
   compareAtPrice: string;
   currency: string;
+  priceFormat?: PriceFormat | null;
   accentHex: string;
   bundleTiers: {
     qty: string;
@@ -270,24 +277,18 @@ export interface BundleFormShape {
   };
 }
 
-const moneySymbols: Record<string, string> = {
-  USD: "$",
-  EUR: "€",
-  GBP: "£",
-  VND: "₫",
-  AUD: "A$",
-  CAD: "C$",
-  JPY: "¥",
-};
-
-/** "$17.60" from a numeric string + currency code (the app's money
- *  convention: symbol prefix, no thousands separators added). */
-export function formatBundleMoney(value: string, currency: string): string {
+/** Format a tier price for display. With the source page's
+ *  extracted price format (item 5) the price renders exactly as
+ *  the source renders it ("526.000₫"); without one, the legacy
+ *  convention applies (symbol prefix, raw value). */
+export function formatBundleMoney(
+  value: string,
+  currency: string,
+  priceFormat?: PriceFormat | null,
+): string {
   const v = (value ?? "").trim();
   if (!v) return "";
-  const sym = moneySymbols[(currency || "USD").toUpperCase()] ??
-    `${(currency || "USD").toUpperCase()} `;
-  return `${sym}${v}`;
+  return formatPriceDisplay(v, currency || "USD", priceFormat ?? null);
 }
 
 /** Derive the per-unit price a tier displays when the widget's own
@@ -409,6 +410,7 @@ export function bundleDataFromForm(form: BundleFormShape): BundleData {
     renderTier: fallbackHtml ? 2 : 1,
     fallbackHtml,
     currency: form.currency || "USD",
+    priceFormat: form.priceFormat ?? null,
   };
 }
 

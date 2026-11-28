@@ -425,6 +425,53 @@ describe("Local Preview — server media channel (2026-11-28)", () => {
     expect([...(await fetcher2("./blobs/TOKEN"))]).toEqual([4, 4]);
   });
 
+  test("rescan reconciliation: a protocol-relative orphan is named unaccounted, a srcset-only URL joins the plan", async () => {
+    // Item 2 (2026-11-28 supplement): the final HTML is the single
+    // source of truth. A protocol-relative <img> never becomes a
+    // fetch candidate — the rescan must NAME it in `unaccounted`
+    // instead of the manifest reporting a clean build. A URL that
+    // appears only inside a srcset DOES join the plan now and is
+    // bundled + rewritten like any other reference.
+    const formWithOrphans: CloneForm = {
+      ...form,
+      genericBlocks: [
+        {
+          id: "generic-orphan",
+          placement: "main_section",
+          label: "orphan test",
+          html: `<div><img src="//cdn.example.com/orphan.jpg" alt=""><img src="./blobs/TOKEN" srcset="https://cdn.example.com/wide.jpg 800w" alt=""></div>`,
+          provenance: "source",
+        },
+      ],
+    };
+    const mods = modulesFromDetected([
+      ...draft.detectedSections,
+      "generic_block",
+    ]);
+    const built = await buildLocalPreviewFiles(
+      formWithOrphans,
+      mods,
+      opts,
+      { sourceUrl: "https://stepprs.com/products/massage" },
+      smallFetcher,
+    );
+    if (!built.ok) throw new Error(built.errors.join("; "));
+    expect(built.unaccounted).toContain("https://cdn.example.com/orphan.jpg");
+    expect(built.unaccounted).not.toContain(
+      "https://cdn.example.com/wide.jpg",
+    );
+    const index = built.files.find((f) => f.path === "index.html");
+    const html = new TextDecoder().decode(index!.data);
+    expect(html).toContain('"unaccounted":["https://cdn.example.com/orphan.jpg"]');
+    // The srcset URL was bundled and its reference rewritten to
+    // the local path (its original URL survives only as manifest
+    // provenance in the files list).
+    expect(html).toContain('srcset="./blobs/wide.jpg 800w"');
+    expect(
+      built.files.some((f) => f.path === "blobs/wide.jpg"),
+    ).toBe(true);
+  });
+
   test("the builder bundles the full media set through the channel; only the genuinely dead file skips", async () => {
     const fetcher = createServerMediaFetcher(
       chunkCaller(new Map(), "Social_pickleball"),
