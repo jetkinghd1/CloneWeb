@@ -324,13 +324,68 @@ describe("computeVerificationReport — parity", () => {
     );
   });
 
-  test("slide count mismatch → parity_gallery FAIL", () => {
+  // Definition change (2026-11-28, Việc B3): the manifest counts
+  // slides page-wide (every carousel — 297 on the real Stepprs
+  // page) while the probe counts the main product gallery. A
+  // count gap between different scopes is UNVERIFIED, never a
+  // FAIL; FAIL is reserved for same-definition deviation.
+  test("slide count mismatch → parity_gallery UNVERIFIED count_scope_mismatch", () => {
     const m = goodManifest();
-    m.gallery.slideCount = 8;
+    m.gallery.slideCount = 297;
     const r = compute({ manifest: m });
-    expect(r.parityChecks.find((c) => c.id === "parity_gallery")!.state).toBe(
-      "VERIFIED_FAIL",
-    );
+    const g = r.parityChecks.find((c) => c.id === "parity_gallery")!;
+    expect(g.state).toBe("UNVERIFIED");
+    expect(g.reason).toBe("count_scope_mismatch");
+  });
+
+  test("video + accordion count gaps → UNVERIFIED count_scope_mismatch", () => {
+    const m = goodManifest();
+    m.videos = Array.from({ length: 21 }, () => ({ ...m.videos[0]! }));
+    m.accordions.itemCount = 9;
+    const r = compute({ manifest: m });
+    const v = r.parityChecks.find((c) => c.id === "parity_videos")!;
+    expect(v.state).toBe("UNVERIFIED");
+    expect(v.reason).toBe("count_scope_mismatch");
+    const a = r.parityChecks.find((c) => c.id === "parity_accordion")!;
+    expect(a.state).toBe("UNVERIFIED");
+    expect(a.reason).toBe("count_scope_mismatch");
+  });
+
+  // Việc B1: the manifest was recorded while the source store
+  // geo-displayed VND; the draft is USD. Both price rows must be
+  // UNVERIFIED currency_mismatch — not FAIL (the clone's "$22.00"
+  // is correct) and not PASS.
+  test("manifest in another currency → price rows UNVERIFIED currency_mismatch", () => {
+    const t = goodTelemetry();
+    t.priceSamples = ["$22.00", "$44.00"];
+    const r = compute({
+      telemetry: t,
+      manifest: goodManifest(),
+      expected: {
+        currency: "USD",
+        priceFormat: USD_FMT,
+        hasCountdown: true,
+        countdownSlotOnly: false,
+        hydrationRequired: false,
+      },
+    });
+    const prices = r.checks.find((c) => c.id === "prices")!;
+    expect(prices.state).toBe("UNVERIFIED");
+    expect(prices.reason).toBe("currency_mismatch");
+    const pp = r.parityChecks.find((c) => c.id === "parity_prices")!;
+    expect(pp.state).toBe("UNVERIFIED");
+    expect(pp.reason).toBe("currency_mismatch");
+  });
+
+  // Việc B2: the source capture could not read the SBF timer's
+  // text ("" → "") while the clone ticks — UNVERIFIED, never FAIL.
+  test("empty source countdown samples → parity_countdown UNVERIFIED source_sample_unreadable", () => {
+    const m = goodManifest();
+    m.countdown = { present: true, textAt0: "", textAt1200: "", format: null };
+    const r = compute({ manifest: m });
+    const cd = r.parityChecks.find((c) => c.id === "parity_countdown")!;
+    expect(cd.state).toBe("UNVERIFIED");
+    expect(cd.reason).toBe("source_sample_unreadable");
   });
 
   test("countdown format mismatch → parity_countdown FAIL", () => {

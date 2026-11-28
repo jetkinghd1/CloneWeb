@@ -149,16 +149,9 @@
   function captureGallery() {
     var result = { present: false, slideCount: 0, clickChangesMedia: false };
     try {
-      var dots = Array.prototype.slice.call(
-        document.querySelectorAll(
-          "[data-gallery-dot], [class*='dot' i] > button, [class*='dots' i] button, [class*='pagination' i] button",
-        ),
-      );
-      var slides = document.querySelectorAll(
-        "[class*='slide' i], [data-slide], swiper-slide",
-      );
-      result.slideCount = Math.max(dots.length, slides.length);
-      result.present = result.slideCount > 1;
+      var DOT_SEL =
+        "[data-gallery-dot], [class*='dot' i] > button, [class*='dots' i] button, [class*='pagination' i] button";
+      var SLIDE_SEL = "[class*='slide' i], [data-slide], swiper-slide";
       // Ảnh chính: ảnh lớn nhất trong nửa trên trang.
       var imgs = Array.prototype.slice
         .call(document.images)
@@ -172,6 +165,31 @@
           return rb.width * rb.height - ra.width * ra.height;
         });
       var main = imgs[0];
+      // Đếm trong phạm vi GALLERY SẢN PHẨM CHÍNH (tổ tiên gần nhất
+      // của ảnh chính có chứa slide/chấm) — đếm toàn trang trộn
+      // mọi carousel của trang vào một con số (Stepprs: 297, gồm
+      // cả rail review/UGC) mà gallery clone 12 slide không bao
+      // giờ khớp; không tìm được phạm vi thì mới đếm toàn trang.
+      var scope = null;
+      if (main) {
+        var up = main;
+        for (var i = 0; i < 6 && up; i++) {
+          up = up.parentElement;
+          if (
+            up &&
+            (up.querySelectorAll(SLIDE_SEL).length >= 2 ||
+              up.querySelectorAll(DOT_SEL).length >= 2)
+          ) {
+            scope = up;
+            break;
+          }
+        }
+      }
+      var root = scope || document;
+      var dots = Array.prototype.slice.call(root.querySelectorAll(DOT_SEL));
+      var slides = root.querySelectorAll(SLIDE_SEL);
+      result.slideCount = Math.max(dots.length, slides.length);
+      result.present = result.slideCount > 1;
       if (result.present && main && dots.length > 1) {
         var before = main.currentSrc || main.getAttribute("src") || "";
         dots[1].click();

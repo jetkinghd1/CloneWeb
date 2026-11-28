@@ -40,7 +40,7 @@ describe("companion manifest", () => {
   test("service worker registered; bridge host permission held", () => {
     expect(manifest.background?.service_worker).toBe("sw.js");
     expect(manifest.host_permissions).toContain("http://127.0.0.1:4173/*");
-    expect(manifest.version).toBe("1.1.0");
+    expect(manifest.version).toBe("1.1.1");
   });
 
   test("relay reaches the shell's app frame (all_frames + origin fallback)", () => {

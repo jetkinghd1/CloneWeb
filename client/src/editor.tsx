@@ -1373,6 +1373,12 @@ const UNVERIFIED_REASON_VI: Record<string, string> = {
   probe_target_not_present: "Bản clone không có phần tử này để đo",
   probe_error:
     "Đầu dò gặp lỗi khi đo mục này nên chưa kết luận được — bấm Chạy lại; nếu vẫn lỗi, báo lại cho Muse kèm dòng lỗi trong bảng",
+  currency_mismatch:
+    "Manifest nguồn ghi ở tiền tệ khác với bản nháp — ghi lại manifest khi trang nguồn hiển thị đúng tiền tệ của bản nháp rồi chạy lại",
+  source_sample_unreadable:
+    "Bản ghi nguồn không đọc được nội dung mục này (mẫu rỗng) nên chưa đối chiếu được — ghi lại manifest nguồn rồi chạy lại",
+  count_scope_mismatch:
+    "Hai phía đếm khác phạm vi (nguồn đếm toàn trang, clone đếm trong các module đã clone) nên số lượng không đối chiếu trực tiếp được",
 };
 
 function VerifyCheckRow({

@@ -8053,8 +8053,14 @@ export function planMediaMirror(draft: FormDraft): MirrorTarget[] {
   for (const v of draft.videos) {
     if (v.kind === "file") add(v.url, "video");
   }
+  // The cap bounds per-analysis download time/storage. It was 40
+  // when pages were smaller; the current Stepprs page carries 45
+  // unique files (analyses 78–81, 2026-11-28: three new seasonal
+  // colour variants pushed the queue past 40 and the cap silently
+  // cut the last gallery heroes — the plan must fit a real page,
+  // and what it cannot fit still surfaces via mediaGaps/partial).
   return [...byKey.values()]
-    .slice(0, 40)
+    .slice(0, 80)
     .map(({ url, kind }) => ({ url, kind }));
 }
 
@@ -8148,18 +8154,42 @@ export function applyMediaMirror(
   const rwHtml = (html: string): string => {
     if (!html) return html;
     let out = html;
-    for (const [src, m] of results) {
-      if (typeof m !== "string" || !m) continue;
-      const rel = src.replace(/^https:/, "");
+    const replaceForms = (srcUrl: string, m: string) => {
+      const rel = srcUrl.replace(/^https:/, "");
       const variants = new Set([
-        src,
+        srcUrl,
         rel,
-        src.replace(/&/g, "&amp;"),
+        srcUrl.replace(/&/g, "&amp;"),
         rel.replace(/&/g, "&amp;"),
       ]);
       for (const v of variants) {
         if (v && out.includes(v)) out = out.split(v).join(m);
       }
+    };
+    for (const [src, m] of results) {
+      if (typeof m !== "string" || !m) continue;
+      replaceForms(src, m);
+    }
+    // Key-based pass, the rw() semantics for HTML blobs: the plan
+    // downloads ONE width form per file, so a captured srcset's
+    // other widths are not in `results` under their own URL and
+    // the exact pass cannot see them — they kept hotlinking the
+    // source CDN (draft 81, genericBlocks[1]: 7 use-case files
+    // whose width=3840 form mirrored while 375–2000 survived).
+    // Re-attach every surviving URL whose FILE key has a stored
+    // copy; harvest → replace → re-harvest because the harvest
+    // dedupes by key (one width per pass).
+    for (let pass = 0; pass < 16; pass++) {
+      let changed = false;
+      for (const u of htmlMediaUrls(out)) {
+        const k = mediaFileKey(u);
+        const m = k ? byKey.get(k) : undefined;
+        if (!m) continue;
+        const before = out;
+        replaceForms(u, m);
+        if (out !== before) changed = true;
+      }
+      if (!changed) break;
     }
     return out;
   };

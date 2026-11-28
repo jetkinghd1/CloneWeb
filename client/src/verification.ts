@@ -148,6 +148,9 @@ export type VerificationState =
   | "UNVERIFIED";
 
 export type UnverifiedReason =
+  | "currency_mismatch"
+  | "source_sample_unreadable"
+  | "count_scope_mismatch"
   | "bridge_offline"
   | "telemetry_timeout"
   | "no_source_runtime_snapshot"
@@ -391,6 +394,23 @@ export function computeVerificationReport(input: {
     return base;
   }
   const exp = input.expected;
+  // Currency of the source recording vs the draft: a manifest
+  // recorded while the source store geo-displayed another
+  // currency (Stepprs in VND for a Vietnam-located browser,
+  // 2026-11-28) carries that currency's format — comparing the
+  // clone's USD renders against it FAILs a correct clone. Price
+  // rows then report currency_mismatch instead of a verdict.
+  const draftSymbol = exp.priceFormat?.symbol || currencySymbol(exp.currency);
+  const manifestSymbol =
+    input.manifest?.priceFormat?.symbol ||
+    input.manifest?.currencySymbol ||
+    null;
+  const currencyMismatch = !!(
+    input.manifest &&
+    manifestSymbol &&
+    draftSymbol &&
+    manifestSymbol !== draftSymbol
+  );
   const checks: VerificationCheck[] = [];
   const push = (c: VerificationCheck) => checks.push(c);
   const def = (id: string) => CLONE_CHECK_DEFS.find((d) => d.id === id)!;
@@ -563,6 +583,13 @@ export function computeVerificationReport(input: {
   const expectedFmt = input.manifest?.priceFormat ?? exp.priceFormat;
   if (stepErr("prices")) {
     pushProbeError("prices", "prices");
+  } else if (currencyMismatch) {
+    push({
+      ...def("prices"),
+      state: "UNVERIFIED",
+      reason: "currency_mismatch",
+      evidence: `Manifest nguồn ghi ở ${manifestSymbol} nhưng bản nháp là ${draftSymbol} — ghi lại manifest khi trang nguồn hiển thị ${draftSymbol} rồi chạy lại`,
+    });
   } else if (t.priceSamples.length === 0) {
     push({ ...def("prices"), state: "UNVERIFIED", reason: "probe_target_not_present" });
   } else if (expectedFmt) {
@@ -601,23 +628,39 @@ export function computeVerificationReport(input: {
   }
 
   base.checks = checks;
-  base.parityChecks = computeParityChecks(t, input.manifest);
+  base.parityChecks = computeParityChecks(t, input.manifest, exp);
   return base;
 }
 
 function computeParityChecks(
   t: CloneProbeTelemetry,
   manifest: SourceBehaviorManifest | null,
+  exp: VerificationExpectation,
 ): VerificationCheck[] {
   if (!manifest) return parityUnverified("no_source_runtime_snapshot");
   const out: VerificationCheck[] = [];
-  // videos
+  const draftSymbol = exp.priceFormat?.symbol || currencySymbol(exp.currency);
+  const manifestSymbol =
+    manifest.priceFormat?.symbol || manifest.currencySymbol || null;
+  const currencyMismatch = !!(
+    manifestSymbol &&
+    draftSymbol &&
+    manifestSymbol !== draftSymbol
+  );
+  // videos — the manifest counts EVERY <video> on the source page
+  // (review widgets, rails, popups included); the probe counts
+  // the videos inside the cloned modules. Different counting
+  // scopes: a count gap is not a clone defect, so it never FAILs
+  // — FAIL is reserved for same-definition deviation.
   if (manifest.videos.length !== t.videos.length) {
+    const srcPlaying = manifest.videos.some((v) => v.playing);
+    const clonePlaying = t.videos.some((v) => v.isPlaying);
     out.push({
       id: "parity_videos",
       label: "Parity · số video",
-      state: "VERIFIED_FAIL",
-      evidence: `Nguồn có ${manifest.videos.length} video, bản clone có ${t.videos.length}`,
+      state: "UNVERIFIED",
+      reason: "count_scope_mismatch",
+      evidence: `Nguồn đếm toàn trang: ${manifest.videos.length} video · clone đếm trong các module đã clone: ${t.videos.length} — khác phạm vi đếm; video đang chạy: nguồn ${srcPlaying ? "có" : "không"}, clone ${clonePlaying ? "có" : "không"}`,
     });
   } else {
     const srcPlaying = manifest.videos.some((v) => v.playing);
@@ -646,6 +689,23 @@ function computeParityChecks(
     });
   } else if (!srcCd.present) {
     out.push({ id: "parity_countdown", label: "Parity · countdown", state: "VERIFIED_PASS", evidence: "Cả hai đều không có countdown" });
+  } else if (
+    // The source capture read the timer element but got no text
+    // (the SBF bar's digits were unreadable to it, 2026-11-28:
+    // "" → ""). An unreadable source sample is not evidence the
+    // clone deviates — never FAIL on it.
+    srcCd.textAt0 === null ||
+    srcCd.textAt1200 === null ||
+    srcCd.textAt0.trim() === "" ||
+    srcCd.textAt1200.trim() === ""
+  ) {
+    out.push({
+      id: "parity_countdown",
+      label: "Parity · countdown",
+      state: "UNVERIFIED",
+      reason: "source_sample_unreadable",
+      evidence: `Bản ghi nguồn không đọc được chữ của đồng hồ (mẫu rỗng) · clone ticking=${t.countdown.ticking} — ghi lại manifest nguồn rồi chạy lại`,
+    });
   } else {
     const srcTick = srcCd.textAt0 !== null && srcCd.textAt1200 !== null && srcCd.textAt0 !== srcCd.textAt1200;
     const fmtSrc = srcCd.format;
@@ -668,6 +728,22 @@ function computeParityChecks(
     });
   } else if (!manifest.gallery.present) {
     out.push({ id: "parity_gallery", label: "Parity · gallery", state: "VERIFIED_PASS", evidence: "Cả hai đều không có gallery" });
+  } else if (
+    // The manifest's slide count is page-wide (every carousel on
+    // the source page — 297 on Stepprs) while the probe counts
+    // the main product gallery's controls (12). Different scopes:
+    // the gap is not a clone defect and must not FAIL.
+    manifest.gallery.slideCount > 0 &&
+    t.gallery.slideCount > 0 &&
+    manifest.gallery.slideCount !== t.gallery.slideCount
+  ) {
+    out.push({
+      id: "parity_gallery",
+      label: "Parity · gallery",
+      state: "UNVERIFIED",
+      reason: "count_scope_mismatch",
+      evidence: `Nguồn đếm ${manifest.gallery.slideCount} slide trên toàn trang (mọi carousel) · clone có ${t.gallery.slideCount} slide ở gallery sản phẩm chính — khác phạm vi đếm; bấm đổi media: nguồn ${manifest.gallery.clickChangesMedia}, clone ${t.gallery.clickChangesMedia}`,
+    });
   } else {
     const countOk =
       manifest.gallery.slideCount === 0 ||
@@ -686,11 +762,15 @@ function computeParityChecks(
   if (manifest.accordions.itemCount === 0 && !t.accordion.present) {
     out.push({ id: "parity_accordion", label: "Parity · accordion", state: "VERIFIED_PASS", evidence: "Cả hai đều không có accordion" });
   } else if (manifest.accordions.itemCount !== t.accordion.itemCount) {
+    // Same scope problem as gallery/videos: the manifest counts
+    // every <details>/[aria-expanded] on the source page, the
+    // probe counts the clone's FAQ/accordion items.
     out.push({
       id: "parity_accordion",
       label: "Parity · accordion",
-      state: "VERIFIED_FAIL",
-      evidence: `Nguồn có ${manifest.accordions.itemCount} mục accordion, clone có ${t.accordion.itemCount}`,
+      state: "UNVERIFIED",
+      reason: "count_scope_mismatch",
+      evidence: `Nguồn đếm toàn trang: ${manifest.accordions.itemCount} mục · clone có ${t.accordion.itemCount} mục accordion/FAQ — khác phạm vi đếm`,
     });
   } else {
     out.push({
@@ -701,7 +781,15 @@ function computeParityChecks(
     });
   }
   // prices
-  if (!manifest.priceFormat || manifest.priceSamples.length === 0) {
+  if (currencyMismatch) {
+    out.push({
+      id: "parity_prices",
+      label: "Parity · giá",
+      state: "UNVERIFIED",
+      reason: "currency_mismatch",
+      evidence: `Manifest nguồn ghi ở ${manifestSymbol} (mẫu: ${manifest.priceSamples[0] ?? "—"}) nhưng bản nháp là ${draftSymbol} — ghi lại manifest khi trang nguồn hiển thị ${draftSymbol} rồi chạy lại`,
+    });
+  } else if (!manifest.priceFormat || manifest.priceSamples.length === 0) {
     out.push({
       id: "parity_prices",
       label: "Parity · giá",
