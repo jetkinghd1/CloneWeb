@@ -280,3 +280,39 @@ inferred-price UX); strict CI hard-fails until confirmed.
   TOKEN (never hardcoded).
 - Pinned by: `Pass A — Stepprs-like boxed timer` in
   `tests/unit/countdown-detect.spec.ts`.
+
+### 2026-11-28 — Widget data-* config + Tier 3 placement facts (FeetyFirst archetype)
+- Shape: TWO timers on one page — an app-block mount whose
+  inline config is pure product JSON with ZERO timer settings
+  (real config server-side in the app; honestly unmineable →
+  stays Tier 3 `app_mount_only`) and a second timer embedded
+  in another app's widget (the bundle widget's own countdown)
+  whose config lives in the element's own data attributes
+  (`data-mode="fixedDuration" data-duration-minutes="15"
+  data-end-utc="0"`, placeholder `--:--`).
+- Fix: a data-attribute pass (Pass B2) between config mining
+  and footprint detection — any element whose class/id names a
+  countdown/timer OR that carries timer data-* config yields a
+  real model when its own attributes resolve an end behavior
+  (epoch/ISO end with "0" = unset; fixedDuration-family mode +
+  duration attrs → evergreen). Display format derives from
+  the placeholder shape (`--:--` → MM:SS, no unit labels);
+  the heading comes from the nearest preceding header/heading
+  element, the subtext from an in-widget title span. Placement
+  honours runtime relocation: an element inside a bundle-class
+  container is buy_box even when the static markup sits after
+  </main>, because app widgets are body-end injected and
+  JS-relocated. When only a footprint exists, the Tier 3 route
+  now records placement + format + config-name as draft facts
+  (`fact:placement:*`, `fact:format:MM:SS`, `fact:config:*`)
+  instead of a bare stub.
+- Consequence for locked expectations: the FeetyFirst case in
+  `tests/feetyfirst.test.ts` no longer expects a bare Tier 3
+  for the page's countdown — it asserts the B2 real model
+  (Tier 1, evergreen 900s, buy_box, MM:SS) while the app-block
+  mount itself remains Tier 3. AGENTS.md §7's sentence
+  describing "its Vairo countdown is Tier 3" refers to that
+  mount only.
+- Pinned by: `tests/feetyfirst.test.ts` +
+  `tests/unit/countdown-detect.spec.ts` (Tier 3 facts,
+  unknown-app empty mount, synthetic data-* MM:SS model).

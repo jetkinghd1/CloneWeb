@@ -56,9 +56,10 @@ pageLabels,
 removeAt,
 stepStatusLabel,
 swatchTypeForColorName,
+TITLE_TEXT_MODULES,
 toolbarPlacement,
 treePathToNode,
-trustItemsFor,
+withUgcVideo,
 type BundleTierForm,
 type CloneForm,
 type EditorTreeNode,
@@ -88,7 +89,7 @@ import {
   type LibrarySetting,
   type SchemaValues,
 } from "./schema-library";
-import { ImagePicker } from "./image-picker";
+import { ImagePicker, VideoAssignField } from "./image-picker";
 
 import {
   CodeEditorPage,
@@ -1532,15 +1533,27 @@ export function EditorView({
     (id: string | null): HTMLElement | null => {
       const surface = surfaceRef.current;
       if (!surface || !id) return null;
-      if (id.includes(":"))
-        return surface.querySelector<HTMLElement>(
+      if (id.includes(":")) {
+        const blockEl = surface.querySelector<HTMLElement>(
           `[data-editor-block="${CSS.escape(id)}"]`,
         );
+        if (blockEl) return blockEl;
+        // Fallback: a block id with no matching canvas element
+        // (e.g. "<id>:content", whose region carries no
+        // data-editor-block) still outlines its owning module's
+        // unit instead of losing the selection chrome entirely.
+        const unit = unitIdForSel(id);
+        return unit
+          ? surface.querySelector<HTMLElement>(
+              `[data-editor-unit="${CSS.escape(unit)}"]`,
+            )
+          : null;
+      }
       return surface.querySelector<HTMLElement>(
         `[data-editor-unit="${CSS.escape(id)}"]`,
       );
     },
-    [],
+    [unitIdForSel],
   );
   // Position the floating toolbar from the selected element's own
   // rect, measured in this document against the canvas wrapper.
@@ -1826,6 +1839,25 @@ export function EditorView({
 
   const selModule = sel ? (sel.split(":")[0] ?? "") : "";
   const selBlock = sel && sel.includes(":") ? sel.slice(sel.indexOf(":") + 1) : null;
+  // Blocks bound to a FIXED form field (Content / Title / Text):
+  // they are organisational rows, not list items — no Remove/Restore
+  // block cluster and no float-delete. The buy box is excluded:
+  // details:title / details:text (selModule "details") and the
+  // product_details Content container are real blocks and keep
+  // every existing behaviour.
+  const isFixedFieldBlock =
+    !!selBlock &&
+    (selBlock === "content" || selBlock === "title" || selBlock === "text") &&
+    selModule !== "details" &&
+    selModule !== "product_details";
+  // Title/Text rows of the four split modules (TITLE_TEXT_MODULES):
+  // preview/export do not key visibility on "<id>:title"/"<id>:text"
+  // yet, so an eye toggle for them would be a dead control — hide
+  // shortcuts and toolbar treat them like the Heading row instead.
+  const isSplitTitleText =
+    !!selBlock &&
+    (selBlock === "title" || selBlock === "text") &&
+    TITLE_TEXT_MODULES.includes(selModule);
 
   // The floating toolbar follows the selected element's real rect
   // in this document: re-measured after every commit (edits can
@@ -1886,7 +1918,8 @@ export function EditorView({
         return;
       if (e.ctrlKey && e.shiftKey && (e.key === "H" || e.key === "h")) {
         e.preventDefault();
-        if (sel.includes(":") && selBlock !== "heading")
+        if (isSplitTitleText) toggleModule(selModule);
+        else if (sel.includes(":") && selBlock !== "heading")
           toggleBlockHidden(sel);
         else toggleModule(selModule);
       } else if (e.shiftKey && e.key === "Backspace" && sel.includes(":")) {
@@ -2665,6 +2698,18 @@ export function EditorView({
       return {
         title: `Câu hỏi ${pos >= 0 ? pos + 1 : rowIdx + 1}`,
         sub: `Câu hỏi thường gặp · hàng ${pos >= 0 ? pos + 1 : "—"} / ${visible.length}`,
+      };
+    }
+    if (selBlock === "title" && TITLE_TEXT_MODULES.includes(selModule)) {
+      return {
+        title: `${moduleLabelEn(selModule)} · Title`,
+        sub: "Section · block Title — chỉ trường tiêu đề của module",
+      };
+    }
+    if (selBlock === "text" && TITLE_TEXT_MODULES.includes(selModule)) {
+      return {
+        title: `${moduleLabelEn(selModule)} · Text`,
+        sub: "Section · block Text — chỉ trường nội dung của module",
       };
     }
     const i = modIdx(selModule);
@@ -4534,26 +4579,26 @@ export function EditorView({
             <div className="space-y-3">
               <p className="text-xs leading-relaxed text-[var(--dim)]">
                 Hàng icon tin cậy ở cuối cột mua (icon trên, nhãn dưới).
-                Để trống cả danh sách thì dùng bộ 3 mặc định của trang
-                mẫu.
+                Để trống thì clone không hiện hàng này — không mượn mặc
+                định của trang khác.
               </p>
-              {trustItemsFor(form).map((t, i) => (
+              {(form.trustItems ?? []).map((t, i) => (
                 <ItemShell
                   key={i}
                   title={`Mục ${i + 1}${t.label ? ` — ${t.label}` : ""}`}
                   onUp={() =>
                     onPatch({
-                      trustItems: moveItem(trustItemsFor(form), i, -1),
+                      trustItems: moveItem((form.trustItems ?? []), i, -1),
                     })
                   }
                   onDown={() =>
                     onPatch({
-                      trustItems: moveItem(trustItemsFor(form), i, 1),
+                      trustItems: moveItem((form.trustItems ?? []), i, 1),
                     })
                   }
                   onRemove={() =>
                     onPatch({
-                      trustItems: removeAt(trustItemsFor(form), i),
+                      trustItems: removeAt((form.trustItems ?? []), i),
                     })
                   }
                 >
@@ -4563,7 +4608,7 @@ export function EditorView({
                     images={form.images}
                     onChange={(slot) =>
                       onPatch({
-                        trustItems: trustItemsFor(form).map((x, j) =>
+                        trustItems: (form.trustItems ?? []).map((x, j) =>
                           j === i ? { ...x, icon: slot.icon } : x,
                         ),
                       })
@@ -4574,7 +4619,7 @@ export function EditorView({
                     value={t.label}
                     onChange={(v) =>
                       onPatch({
-                        trustItems: trustItemsFor(form).map((x, j) =>
+                        trustItems: (form.trustItems ?? []).map((x, j) =>
                           j === i ? { ...x, label: v } : x,
                         ),
                       })
@@ -4586,7 +4631,7 @@ export function EditorView({
                 label="Thêm mục tin cậy"
                 onClick={() =>
                   onPatch({
-                    trustItems: addItem(trustItemsFor(form), {
+                    trustItems: addItem((form.trustItems ?? []), {
                       icon: "check_circle",
                       label: "",
                     }),
@@ -4638,6 +4683,107 @@ export function EditorView({
           </div>
         </div>
       );
+    }
+
+    // Title / Text blocks of the four split modules: the panel
+    // shows ONLY that block's own field (same component, label and
+    // patch as in the module's full panel — no headingSizes, no
+    // other fields).
+    if (TITLE_TEXT_MODULES.includes(selModule) && selBlock === "title") {
+      switch (selModule) {
+        case "ebook":
+          return (
+            <div className="space-y-4">
+              <PText
+                label="Tên eBook"
+                value={form.ebookTitle}
+                onChange={(v) => onPatch({ ebookTitle: v })}
+              />
+            </div>
+          );
+        case "upsell":
+          return (
+            <div className="space-y-4">
+              <PText
+                label="Tiêu đề thẻ bán chéo (nguyên văn trang mẫu)"
+                value={form.upsellTitle ?? ""}
+                onChange={(v) => onPatch({ upsellTitle: v })}
+              />
+            </div>
+          );
+        case "cta":
+          return (
+            <div className="space-y-4">
+              <PText
+                label="Headline chốt trang"
+                value={form.ctaHeadline}
+                onChange={(v) => onPatch({ ctaHeadline: v })}
+              />
+            </div>
+          );
+        case "expert":
+          return (
+            <div className="space-y-4">
+              <PText
+                label="Tiêu đề phụ (giữa ảnh và trích dẫn)"
+                value={form.expertSubheading ?? ""}
+                onChange={(v) => onPatch({ expertSubheading: v })}
+              />
+            </div>
+          );
+        default:
+          break;
+      }
+    }
+    if (TITLE_TEXT_MODULES.includes(selModule) && selBlock === "text") {
+      switch (selModule) {
+        case "ebook":
+          return (
+            <div className="space-y-4">
+              <PArea
+                label="Mô tả eBook"
+                value={form.ebookText}
+                rows={3}
+                onChange={(v) => onPatch({ ebookText: v })}
+              />
+            </div>
+          );
+        case "upsell":
+          return (
+            <div className="space-y-4">
+              <PArea
+                label="Mô tả thẻ"
+                value={form.upsellText ?? ""}
+                rows={2}
+                onChange={(v) => onPatch({ upsellText: v })}
+              />
+            </div>
+          );
+        case "cta":
+          return (
+            <div className="space-y-4">
+              <PArea
+                label="Dòng phụ dưới headline"
+                value={form.ctaSubtext}
+                rows={3}
+                onChange={(v) => onPatch({ ctaSubtext: v })}
+              />
+            </div>
+          );
+        case "expert":
+          return (
+            <div className="space-y-4">
+              <PArea
+                label="Trích dẫn"
+                value={form.expertQuote}
+                rows={4}
+                onChange={(v) => onPatch({ expertQuote: v })}
+              />
+            </div>
+          );
+        default:
+          break;
+      }
     }
 
     // Whole modules
@@ -4807,6 +4953,21 @@ export function EditorView({
                     })
                   }
                 />
+                <div>
+                  <span className={pLabelCls}>Ảnh thẻ tính năng</span>
+                  <ImagePicker
+                    label={`Tính năng: ${f.title || `Tính năng ${i + 1}`}`}
+                    value={f.image}
+                    images={form.images}
+                    onChange={(v) =>
+                      onPatch({
+                        features: form.features.map((x, j) =>
+                          j === i ? { ...x, image: v } : x,
+                        ),
+                      })
+                    }
+                  />
+                </div>
                 <IconField
                   label="Icon tính năng"
                   slot={{
@@ -5536,10 +5697,44 @@ export function EditorView({
             />
             <p className="text-xs leading-relaxed text-[var(--dim)]">
               {(form.ugcImages ?? []).length} ảnh lấy từ đúng section này
-              trên trang mẫu. Đổi ảnh: gán lại từng ảnh bằng cách sửa dữ
-              liệu bản clone (mục Ảnh & video) hoặc xoá module rồi phân
-              tích lại.
+              trên trang mẫu. Video của từng thẻ sửa ngay dưới đây: dán
+              link video hoặc tải file lên cho từng thẻ.
             </p>
+            {(form.ugcImages ?? []).map((im, i) => (
+              <div
+                key={i}
+                className="space-y-2 rounded-xl border border-[var(--border)] p-3"
+              >
+                <div className="flex items-center gap-3">
+                  {im.url ? (
+                    <img
+                      src={im.url}
+                      alt={im.alt ?? ""}
+                      className="h-12 w-12 shrink-0 rounded-lg object-cover"
+                      loading="lazy"
+                    />
+                  ) : (
+                    <span
+                      aria-hidden
+                      className="block h-12 w-12 shrink-0 rounded-lg bg-[#232d3d]"
+                    />
+                  )}
+                  <p className="text-[13px] font-bold leading-tight">
+                    Thẻ {i + 1}
+                  </p>
+                </div>
+                <VideoAssignField
+                  label={`Video thẻ ${i + 1}`}
+                  poster={im.url}
+                  value={im.video ?? ""}
+                  onChange={(v) =>
+                    onPatch({
+                      ugcImages: withUgcVideo(form.ugcImages, i, v),
+                    })
+                  }
+                />
+              </div>
+            ))}
             {headingSizes("ugc")}
           </div>
         );
@@ -5694,7 +5889,8 @@ export function EditorView({
               }
             : selBlock === "heading" ||
                 selBlock === "group" ||
-                selBlock === "group-header"
+                selBlock === "group-header" ||
+                isFixedFieldBlock
               ? null
               : () => deleteBlock(sel);
 
@@ -6023,6 +6219,13 @@ export function EditorView({
     // Sub-section / group / block rows.
     const isSel = sel === node.id;
     const bid = node.blockId;
+    // Title/Text rows of the split modules: preview/export do not
+    // key hide/delete on "<id>:title"/"<id>:text", so the eye and
+    // trash buttons would be dead controls — they are not rendered.
+    const isTitleTextNode =
+      node.kind === "block" &&
+      TITLE_TEXT_MODULES.includes(node.moduleId) &&
+      (bid?.endsWith(":title") === true || bid?.endsWith(":text") === true);
     const deleted = bid ? (form.deletedBlocks ?? []).includes(bid) : false;
     const hidden = bid ? blockHidden(form, bid) : false;
     const subOpen = !collapsedNodes.has(node.id);
@@ -6100,7 +6303,7 @@ export function EditorView({
           {railLabelText(node.label, isSel)}
           {deleted && <span className="text-[#d72c0d]"> · deleted</span>}
         </button>
-        {bid && !deleted && (
+        {bid && !deleted && !isTitleTextNode && (
           <>
             <button
               type="button"
@@ -7277,7 +7480,7 @@ export function EditorView({
                   >
                     👁
                   </button>
-                ) : selBlock !== "heading" ? (
+                ) : selBlock !== "heading" && !isSplitTitleText ? (
                   <button
                     type="button"
                     aria-label={`Ẩn hoặc hiện block ${header.title}`}
@@ -7466,7 +7669,7 @@ export function EditorView({
                   >
                     {modules.find((m) => m.id === sel)?.enabled ? "Hide" : "Show"}
                   </button>
-                ) : selBlock !== "heading" ? (
+                ) : selBlock !== "heading" && !isSplitTitleText ? (
                   <button
                     type="button"
                     role="menuitem"
@@ -7522,6 +7725,7 @@ export function EditorView({
                 {selBlock !== "heading" &&
                   selBlock !== "group" &&
                   selBlock !== "group-header" &&
+                  !isFixedFieldBlock &&
                   !sel.startsWith("faq:row-") &&
                   !sel.startsWith("details:tier-") &&
                   ((form.deletedBlocks ?? []).includes(sel) ? (
@@ -7618,6 +7822,13 @@ export function EditorView({
             const canDuplicate =
               ctxMenu.nodeId.startsWith("details:tier-") ||
               ctxMenu.nodeId.startsWith("faq:row-");
+            // Title/Text rows of the split modules have no working
+            // hide/remove (see renderTreeNode) — the context menu
+            // omits both items for them too.
+            const isCtxTitleText =
+              TITLE_TEXT_MODULES.includes(ctxMenu.moduleId) &&
+              (ctxMenu.nodeId.endsWith(":title") ||
+                ctxMenu.nodeId.endsWith(":text"));
             const itemCls =
               "flex w-full items-center justify-between gap-6 px-3 py-[7px] text-left text-[13.5px] text-[#202223] transition hover:bg-[#f1f2f3] disabled:text-[#b5b9be] disabled:hover:bg-transparent";
             const shortcutCls = "text-[12.5px] text-[#8a8f98]";
@@ -7776,17 +7987,19 @@ export function EditorView({
                     >
                       Rename
                     </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      aria-label={`${blockHiddenNow ? "Show" : "Hide"} ${ctxMenu.label}`}
-                      disabled={deleted}
-                      onClick={hide}
-                      className={itemCls}
-                    >
-                      {blockHiddenNow ? "Show" : "Hide"}
-                      <span className={shortcutCls}>CtrlShiftH</span>
-                    </button>
+                    {!isCtxTitleText && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        aria-label={`${blockHiddenNow ? "Show" : "Hide"} ${ctxMenu.label}`}
+                        disabled={deleted}
+                        onClick={hide}
+                        className={itemCls}
+                      >
+                        {blockHiddenNow ? "Show" : "Hide"}
+                        <span className={shortcutCls}>CtrlShiftH</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       role="menuitem"
@@ -7846,26 +8059,28 @@ export function EditorView({
                     >
                       {"</>"} Edit code
                     </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      aria-label={`Remove ${ctxMenu.label}`}
-                      disabled={deleted}
-                      onClick={() => {
-                        deleteTreeNode({
-                          id: ctxMenu.nodeId,
-                          label: ctxMenu.label,
-                          kind: "block",
-                          moduleId: ctxMenu.moduleId,
-                          blockId: ctxMenu.blockId,
-                        });
-                        close();
-                      }}
-                      className="flex w-full items-center justify-between gap-6 px-3 py-[7px] text-left text-[13.5px] font-medium text-[#d72c0d] transition hover:bg-[#fff1f0] disabled:text-[#b5b9be] disabled:hover:bg-transparent"
-                    >
-                      Remove
-                      <span className={shortcutCls}>Shift←</span>
-                    </button>
+                    {!isCtxTitleText && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        aria-label={`Remove ${ctxMenu.label}`}
+                        disabled={deleted}
+                        onClick={() => {
+                          deleteTreeNode({
+                            id: ctxMenu.nodeId,
+                            label: ctxMenu.label,
+                            kind: "block",
+                            moduleId: ctxMenu.moduleId,
+                            blockId: ctxMenu.blockId,
+                          });
+                          close();
+                        }}
+                        className="flex w-full items-center justify-between gap-6 px-3 py-[7px] text-left text-[13.5px] font-medium text-[#d72c0d] transition hover:bg-[#fff1f0] disabled:text-[#b5b9be] disabled:hover:bg-transparent"
+                      >
+                        Remove
+                        <span className={shortcutCls}>Shift←</span>
+                      </button>
+                    )}
                   </>
                 )}
                 {!isSection && !isBlock && (

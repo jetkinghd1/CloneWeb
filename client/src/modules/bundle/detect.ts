@@ -41,6 +41,7 @@ import {
 import {
   bundleTextOf,
   extractBundleWidget,
+  parseAllBundleMoney,
   parseBundleMoney,
   sanitizeBundleFallback,
 } from "./scraper";
@@ -296,15 +297,9 @@ function scoreCluster(
     (mm, i) =>
       QTY_CUE_RE.test(memberTexts[i] ?? "") || "data-quantity" in mm.attrs,
   );
-  const moneyCounts = memberTexts.map(
-    (t) => (t.match(/[$€£¥₫]\s*[\d]/g) ?? []).length,
-  );
+  const moneyCounts = memberTexts.map((t) => parseAllBundleMoney(t).length);
   const distinctPrices = new Set(
-    memberTexts.flatMap((t) =>
-      [...t.matchAll(/[$€£¥₫]\s*([\d][\d,]*(?:\.\d{1,2})?)/g)].map(
-        (x) => x[1] ?? "",
-      ),
-    ),
+    memberTexts.flatMap((t) => parseAllBundleMoney(t).map((x) => x.value)),
   );
   // Price+discount delta: prices that differ across members, an
   // explicit save/% cue, OR members that each carry several
@@ -505,14 +500,9 @@ export function bestCandidateInTree(root: HNode): PassACandidate | null {
 // Tier extraction from a scored candidate
 
 function allMoney(text: string): { value: string; rest: string }[] {
-  const out: { value: string; rest: string }[] = [];
-  const re = /[$€£¥₫]\s*[\d][\d,]*(?:\.\d{1,2})?|[\d][\d,]*(?:\.\d{1,2})?\s*(?:USD|EUR|GBP|VND|AUD|CAD|JPY)\b/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text)) !== null) {
-    const p = parseBundleMoney(m[0]);
-    if (p) out.push(p);
-  }
-  return out;
+  // One shared locale-aware tokenizer (scraper.ts): suffix-symbol
+  // amounts ("526.000₫") count exactly like prefix ones.
+  return parseAllBundleMoney(text);
 }
 
 function firstStrongText(node: HNode): string {
@@ -562,6 +552,58 @@ function blankTier(id: string): BundleModelTier {
   };
 }
 
+// ---------------------------------------------------------------------
+// Structural segmentation of one tier card (2026-11-28). A card's
+// parts are located by STRUCTURE — machine-readable data-*
+// attributes, class-token roles (title / subtitle / badge / price /
+// gift), selection state carried on the card or its wrapper — and
+// only then by text fallbacks. The previous text-first read glued
+// title + pill + subtitle into one 48-char blob whenever the parts
+// were plain <span>s (FeetyFirst draft 69), never assigned the
+// subtitle at all, and could not see a `selected` class sitting on
+// the card's wrapper. All rules are token/attribute shapes, never
+// app or domain names.
+
+function classTokens(node: HNode): string[] {
+  return (node.attrs.class ?? "").split(/\s+/).filter(Boolean);
+}
+
+function tokenMatches(node: HNode, re: RegExp): boolean {
+  return classTokens(node).some((t) => re.test(t));
+}
+
+/** First descendant (not the node itself) carrying a class token
+ *  that matches `re`, skipping subtrees for which `skip` holds. */
+function firstByToken(
+  node: HNode,
+  re: RegExp,
+  skip?: (n: HNode) => boolean,
+): HNode | null {
+  for (const n of walk(node)) {
+    if (n === node) continue;
+    if (skip?.(n)) continue;
+    if (tokenMatches(n, re)) return n;
+  }
+  return null;
+}
+
+/** Visible text of a subtree with whole subtrees pruned. */
+function textOfPruned(node: HNode, prune: (n: HNode) => boolean): string {
+  const parts: string[] = [...node.texts];
+  for (const c of node.children) {
+    if (prune(c)) continue;
+    parts.push(textOfPruned(c, prune));
+  }
+  return bundleTextOf(parts.join(" "));
+}
+
+/** An attribute value that is a literal, not an unrendered
+ *  template (`SAVE {{saved_percentage}} + …` must never ship). */
+function literalAttr(node: HNode, name: string): string {
+  const v = (node.attrs[name] ?? "").trim();
+  return v && !v.includes("{{") && !v.includes("}}") ? v : "";
+}
+
 export function extractCandidateTiers(
   cand: PassACandidate,
 ): ExtractedCandidate {
@@ -569,42 +611,238 @@ export function extractCandidateTiers(
   const tiers: BundleModelTier[] = cand.members.map((member, i) => {
     const tier = blankTier(`tier-${i + 1}`);
     const text = textOf(member);
-    const money = allMoney(text);
+    // Gift subtrees (free-item rows inside the card) are segmented
+    // separately; their struck prices must never pollute the
+    // tier's own price scan (gift rows reuse price-compare hooks).
+    const giftCandidates = [...walk(member)].filter(
+      (n) => n !== member && tokenMatches(n, /gift/i),
+    );
+    const giftCandidateSet = new Set(giftCandidates);
+    // Topmost gift blocks only (a gifts section, or a lone gift
+    // row); badges/titles inside them are parts, not roots.
+    const giftRoots = giftCandidates.filter(
+      (n) => !ancestors(n, 12).some((a) => giftCandidateSet.has(a)),
+    );
+    const giftNodes = new Set<HNode>();
+    for (const g of giftRoots) for (const n of walk(g)) giftNodes.add(n);
+    const inGift = (n: HNode) => giftNodes.has(n);
+
+    // --- Title / subtitle: data-* template attributes first,
+    // then class-token roles, then the legacy text fallbacks.
+    const titleEl = firstByToken(member, /(^|[-_])title($|[-_])/i, inGift);
+    // Badge elements are often nested INSIDE the title element —
+    // prune them (and any highlight tab) from the title's text.
+    const badgePrune = (n: HNode) =>
+      tokenMatches(n, /badge|pill|highlight/i);
     tier.title =
+      literalAttr(member, "data-tpl-title") ||
+      (titleEl ? textOfPruned(titleEl, badgePrune) : "") ||
       firstStrongText(member) ||
       (text.split(/(?<=[.!?])\s+/)[0] ?? "").slice(0, 48) ||
       `Option ${i + 1}`;
+    const subtitleEl = firstByToken(
+      member,
+      /(^|[-_])(?:subtitle|sub-title|caption)($|[-_])/i,
+      inGift,
+    );
+    tier.subtitle =
+      literalAttr(member, "data-tpl-subtitle") ||
+      (subtitleEl ? textOf(subtitleEl) : "");
     tier.qty =
       Number.parseInt(member.attrs["data-quantity"] ?? "", 10) ||
       Number.parseInt(tier.title, 10) ||
       i + 1;
-    const price = money[0];
-    const compare = money.length > 1 ? money[1] : undefined;
-    if (price) {
+
+    // --- Badges: the floating highlight tab (class token carries
+    // "highlight", or a tpl attribute) vs the in-card pill (any
+    // other badge/pill/tag token). Rendered text only.
+    const highlightEl = firstByToken(member, /highlight/i, inGift);
+    // The pill is a badge element that is neither the highlight
+    // tab nor one of its ancestors/descendants (wrappers around
+    // the tab inherit its text and its badge-ish class names).
+    const highlightSet = new Set<HNode>(
+      highlightEl
+        ? [...walk(highlightEl), ...ancestors(highlightEl, 8)]
+        : [],
+    );
+    const pillEl = [...walk(member)].find(
+      (n) =>
+        n !== member &&
+        !highlightSet.has(n) &&
+        !inGift(n) &&
+        !tokenMatches(n, /highlight/i) &&
+        tokenMatches(n, /badge|pill|tag/i),
+    );
+    tier.highlightBadge =
+      literalAttr(member, "data-tpl-highlight") ||
+      (highlightEl ? textOf(highlightEl) : "");
+    const pillText = pillEl ? textOf(pillEl) : "";
+    if (pillText) {
+      if (
+        !tier.highlightBadge &&
+        /popular|best|recommended/i.test(pillText)
+      ) {
+        tier.highlightBadge = pillText;
+      } else {
+        tier.discountBadge = pillText;
+      }
+    }
+
+    // --- Prices: machine-readable cents attributes are
+    // locale-proof and win outright; otherwise the money scan is
+    // scoped to the card's price container, gift subtrees pruned.
+    let priceCents: number | null = null;
+    let compareCents: number | null = null;
+    for (const [k, v] of Object.entries(member.attrs)) {
+      if (!/cents/i.test(k)) continue;
+      const n = Number.parseInt(v, 10);
+      if (!Number.isFinite(n)) continue;
+      if (/compare|was|original|regular/i.test(k)) compareCents = n;
+      else if (/price|bundle|total|amount/i.test(k)) priceCents = n;
+    }
+    const centsToPrice = (c: number): string =>
+      c % 100 === 0 ? String(c / 100) : (c / 100).toFixed(2);
+    const priceBox = firstByToken(member, /(^|[-_])price($|[-_])/i, inGift);
+    const scopedMoney = priceBox
+      ? allMoney(textOf(priceBox))
+      : allMoney(textOfPruned(member, (n) => giftRoots.includes(n)));
+    const money = allMoney(text);
+    let price = scopedMoney[0];
+    let compare =
+      scopedMoney.length > 1 ? scopedMoney[1] : undefined;
+    if (priceBox) {
+      const currentEl = firstByToken(priceBox, /current|sale|now/i);
+      const compareEl = firstByToken(priceBox, /compare|was|old|strike/i);
+      if (currentEl) price = allMoney(textOf(currentEl))[0] ?? price;
+      if (compareEl) compare = allMoney(textOf(compareEl))[0] ?? compare;
+    }
+    if (priceCents != null) {
+      tier.price = centsToPrice(priceCents);
+      tier.price_source = "scraped";
+      tier.bundle_price = priceCents / 100;
+    } else if (price) {
       tier.price = price.value;
       tier.price_source = "scraped";
       tier.bundle_price = Number(price.value) || null;
       tier.unitSuffix = price.rest;
     }
-    if (compare && compare.value !== tier.price) {
+    if (compareCents != null) {
+      tier.compareAtPrice = centsToPrice(compareCents);
+    } else if (compare && compare.value !== tier.price) {
       tier.compareAtPrice = compare.value;
     }
     const pct = /(\d+(?:\.\d+)?)\s*%\s*(?:off|save)|save\s*(\d+(?:\.\d+)?)\s*%/i.exec(text);
+    const effPrice = tier.price ? { value: tier.price } : undefined;
+    const effCompare = tier.compareAtPrice
+      ? { value: tier.compareAtPrice }
+      : undefined;
     tier.discountPct = pct
       ? Number.parseFloat(pct[1] ?? pct[2] ?? "")
-      : price && compare
-        ? Math.round((1 - Number(price.value) / Number(compare.value)) * 100)
+      : effPrice && effCompare
+        ? Math.round(
+            (1 - Number(effPrice.value) / Number(effCompare.value)) * 100,
+          )
         : 0;
     if (!Number.isFinite(tier.discountPct)) tier.discountPct = 0;
-    const badgeNode = [...walk(member)].find((n) =>
-      /(?:^|\s)(?:badge|tag|pill)(?:\s|$)/.test(n.attrs.class ?? ""),
-    );
-    const badgeText = badgeNode ? textOf(badgeNode) : "";
-    if (/popular|best|recommended/i.test(badgeText)) {
-      tier.highlightBadge = badgeText;
-    } else if (/save|off/i.test(badgeText)) {
-      tier.discountBadge = badgeText;
+
+    // --- Gift bar: one composed line per gift row — its title,
+    // its struck price as rendered, and the FREE marker.
+    if (giftRoots.length > 0) {
+      // Rows: explicit gift-item rows inside a gifts section, or
+      // the gift block itself when it is a single row.
+      const rowEls: HNode[] = [];
+      for (const root of giftRoots) {
+        const items = [...walk(root)].filter(
+          (n) => n !== root && tokenMatches(n, /gift-item|gift-row/i),
+        );
+        if (items.length > 0) rowEls.push(...items.slice(0, 4));
+        else rowEls.push(root);
+      }
+      const lines: string[] = [];
+      for (const g of rowEls) {
+        const rowTitle =
+          firstByToken(g, /(^|[-_])title($|[-_])/i) ??
+          firstByToken(g, /gift/i);
+        const struckEl = firstByToken(g, /compare|was|old|strike/i);
+        const struck = struckEl ? textOf(struckEl) : "";
+        const hasFree =
+          firstByToken(g, /free/i) != null || /\bfree\b/i.test(textOf(g));
+        const titleText = rowTitle ? textOf(rowTitle) : textOf(g);
+        const line = [titleText, struck, hasFree ? "FREE" : ""]
+          .filter(Boolean)
+          .join(" ")
+          .replace(/\s+/g, " ")
+          .trim();
+        if (line) lines.push(line);
+      }
+      tier.giftBar = lines.join(" + ").slice(0, 300);
     }
+
+    // --- Nested per-item variant selectors: each <select> in the
+    // card contributes its chosen option, grouped by the item
+    // container it sits in ("#1 — Color: Orange · Size: XS").
+    const selects = [...walk(member)].filter(
+      (n) => n.tag === "select" && !inGift(n),
+    );
+    if (selects.length > 0) {
+      const groups = new Map<HNode, HNode[]>();
+      for (const sel of selects) {
+        // The NEAREST item-shaped ancestor is the per-item box;
+        // climbing further reaches the shared selectors container
+        // and would merge every item into one group.
+        let box: HNode = sel;
+        for (const a of ancestors(sel, 4)) {
+          if (a === member) break;
+          // The item box carries the item's identity (an index
+          // attribute or its "#n" label); inner wrappers like a
+          // selects container match the token shape but hold
+          // neither, so the climb continues past them.
+          if (
+            tokenMatches(a, /variant-item|item|pair/i) &&
+            (a.attrs["data-item-index"] != null ||
+              firstByToken(a, /label/i) != null)
+          ) {
+            box = a;
+            break;
+          }
+        }
+        const arr = groups.get(box) ?? [];
+        arr.push(sel);
+        groups.set(box, arr);
+      }
+      const entries: string[] = [];
+      for (const [box, sels] of groups) {
+        const parts = sels.map((sel) => {
+          const opts = sel.children.filter((c) => c.tag === "option");
+          const chosen =
+            opts.find((o) => "selected" in o.attrs) ?? opts[0];
+          const label =
+            sel.attrs["aria-label"] ?? sel.attrs.name ?? "";
+          const val = chosen ? textOf(chosen) : "";
+          return [label, val].filter(Boolean).join(": ");
+        });
+        const labelEl =
+          box !== sels[0]
+            ? firstByToken(box, /label/i)
+            : null;
+        const idx = box.attrs["data-item-index"];
+        const head =
+          (labelEl ? textOf(labelEl) : "") ||
+          (idx != null && idx !== ""
+            ? `#${Number.parseInt(idx, 10) + 1}`
+            : "") ||
+          (/#\s*\d+/.exec(box === sels[0] ? "" : textOf(box))?.[0] ?? "");
+        const entry = [head, parts.filter(Boolean).join(" · ")]
+          .filter(Boolean)
+          .join(" — ");
+        if (entry) entries.push(entry.slice(0, 60));
+      }
+      tier.nestedVariants = entries.slice(0, 12);
+    }
+
+    // --- Selected: a real checked input, or the selection state
+    // class/ARIA the widget paints on the card or its wrapper
+    // (styled-span radios carry no <input> at all).
     const input =
       [...walk(member)].find(
         (n) =>
@@ -616,7 +854,15 @@ export function extractCandidateTiers(
             (n) => n.tag === "input" && n.attrs.id === member.attrs.for,
           )
         : undefined);
-    tier.selected = input ? "checked" in input.attrs : false;
+    const stateCarriers = [member, ...ancestors(member, 2)];
+    tier.selected =
+      (input ? "checked" in input.attrs : false) ||
+      stateCarriers.some(
+        (n) =>
+          tokenMatches(n, /^(?:selected|checked)$/i) ||
+          n.attrs["aria-checked"] === "true" ||
+          n.attrs["data-selected"] === "true",
+      );
     tier.is_default_selected = tier.selected;
     // Multi-product kit: >= 2 distinct product links in one item.
     const links = memberLinks(member);
@@ -645,8 +891,10 @@ export function extractCandidateTiers(
         .filter((x): x is KitIncludedProduct => x !== null);
       // The kit total: a money amount near a total/only cue, else
       // the member's LAST money amount; none -> missing (Tier 3).
-      const totalCue = /total[^$€£¥₫]{0,24}([$€£¥₫]\s*[\d][\d,]*(?:\.\d{1,2})?)/i.exec(text);
-      const totalMoney = totalCue ? parseBundleMoney(totalCue[1] ?? "") : null;
+      const totalCue = /total/i.exec(text);
+      const totalMoney = totalCue
+        ? parseBundleMoney(text.slice(totalCue.index, totalCue.index + 40))
+        : null;
       const last = money[money.length - 1];
       if (totalMoney) {
         tier.bundle_price = Number(totalMoney.value) || null;

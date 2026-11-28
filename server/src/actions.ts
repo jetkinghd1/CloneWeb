@@ -423,15 +423,18 @@ export const formDraftSchema = z.object({
   bundleTiers: z.array(bundleTier).max(5),
   guaranteeDays: z.number().int().min(0).max(3650),
   shippingNote: z.string().max(300),
-  // Feature tiles are icon + text only — the module carries no
-  // per-feature image at all (the source pages' feature grids have
-  // none; a previous schema field for one produced invented image
-  // frames the user rejected).
+  // Feature tiles: icon + text by default. The optional image is
+  // filled ONLY by the deterministic card-grid extractor when the
+  // source grid's cards genuinely carry photos (a multicolumn
+  // image-card grid) — never invented, never a placeholder frame:
+  // a previous build's invented image frames were rejected, and
+  // an extracted real photo is a different thing entirely.
   features: z
     .array(
       z.object({
         title: z.string().max(120),
         text: z.string().max(400),
+        image: z.string().max(2048).default(""),
       }),
     )
     .max(8),
@@ -1461,11 +1464,24 @@ const FA_XMARK_PATH = "M342.6 150.6";
 
 function cellYesNo(cellHtml: string): boolean | null {
   const labelled = cellHtml.match(
-    /(?:aria-label|alt|title)\s*=\s*["']\s*(yes|no)\s*["']/i,
+    /(?:aria-label|alt|title)\s*=\s*(yes|no)\s*["']/i,
   );
   if (labelled?.[1]) return labelled[1].toLowerCase() === "yes";
   if (cellHtml.includes(FA_CHECK_PATH)) return true;
   if (cellHtml.includes(FA_XMARK_PATH)) return false;
+  // Inline-SVG icon systems whose meaning lives in geometry or in
+  // class names, not in text (2026-11-28 — AI-generated comparison
+  // tables, e.g. FeetyFirst's): the feather-icons check polyline
+  // is a canonical signature, and a `check` / `cross` class-token
+  // PART on any descendant names the glyph outright. Token parts
+  // are compared whole (split on space/dash/underscore) so a class
+  // like "checkbox" can never misfire.
+  if (/points\s*=\s*["']20,6 9,17 4,12["']/.test(cellHtml)) return true;
+  for (const cm of cellHtml.matchAll(/class\s*=\s*["']([^"']+)["']/gi)) {
+    const parts = (cm[1] ?? "").split(/[\s_-]+/).map((s) => s.toLowerCase());
+    if (parts.includes("check") || parts.includes("tick")) return true;
+    if (parts.includes("cross") || parts.includes("xmark")) return false;
+  }
   const text = htmlToText(cellHtml).trim();
   if (/^[✓✔]/u.test(text)) return true;
   if (/^[✗✘×]/u.test(text)) return false;
@@ -1901,7 +1917,52 @@ export function extractBuyBoxBenefitLines(
     out.push({ glyph: m[1] ?? "", text });
     if (out.length >= 6) break;
   }
-  return out.length >= 2 ? out : [];
+  if (out.length >= 2) return out;
+  // Plain-list construct (2026-11-28): many themes print the
+  // buy-box bullets as a bare <ul> of short <li> lines with NO
+  // glyph at all (FeetyFirst/Dawn: the product description's own
+  // list, sitting in the buy-box column). Position + shape are
+  // the discriminators, never an invented glyph: these lines
+  // carry glyph "" and therefore no icon.
+  return extractBuyBoxPlainListLines(html);
+}
+
+/** A bare bullet list inside the main product section: 2–8 short
+ *  text-only items. Lists owned by other constructs are excluded
+ *  by shape — the trust row's icon-with-text list carries SVGs,
+ *  nav/footer/social lists carry links or their own class names. */
+export function extractBuyBoxPlainListLines(
+  html: string,
+): BuyBoxBenefitLine[] {
+  if (!html) return [];
+  const mainIdx = html.indexOf("__main");
+  const scope = mainIdx >= 0 ? html.slice(mainIdx, mainIdx + 480000) : html;
+  for (const m of scope.matchAll(/<ul[^>]*>([\s\S]*?)<\/ul>/gi)) {
+    const openTag = m[0].slice(0, m[0].indexOf(">") + 1);
+    if (/footer|nav|menu|breadcrumb|social|icon-with-text/i.test(openTag)) {
+      continue;
+    }
+    const inner = m[1] ?? "";
+    if (/<svg|<img|<a\s/i.test(inner)) continue;
+    const items = [...inner.matchAll(/<li[^>]*>([\s\S]*?)<\/li>/gi)]
+      .map((li) => htmlToText(li[1] ?? "").replace(/\s+/g, " ").trim())
+      .filter(Boolean);
+    if (items.length < 2 || items.length > 8) continue;
+    if (items.some((t) => t.length < 10 || t.length > 90)) continue;
+    if (items.some((t) => !/[a-zà-ỹ]/i.test(t) || !t.includes(" "))) {
+      continue;
+    }
+    const seen = new Set<string>();
+    const lines: BuyBoxBenefitLine[] = [];
+    for (const text of items) {
+      const key = text.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      lines.push({ glyph: "", text });
+    }
+    if (lines.length >= 2) return lines;
+  }
+  return [];
 }
 
 // The icon a source bullet glyph maps to ("" = the glyph carries no
@@ -2340,6 +2401,100 @@ function elementSpanEnd(html: string, start: number, tag: string): number {
   return html.length;
 }
 
+/** The feature-card grid construct (2026-11-28): a repeated set
+ *  of card elements — same class signature, ≥3 of them — where
+ *  each card carries an image, a heading and a short paragraph
+ *  (Dawn's multicolumn cards are the canonical shape; any theme's
+ *  repeated image+title+text card group qualifies). This claims
+ *  grids the icon-tile features construct cannot: their cards
+ *  carry real photos, which land on the features' image field.
+ *  Cards without an image or a title are not this construct, and
+ *  a group under 3 is not a grid. Pure + exported for tests. */
+export function extractFeatureCards(
+  html: string,
+  pageUrl: string,
+): { title: string; text: string; image: string }[] {
+  if (!html) return [];
+  const starts: { index: number; tag: string; sig: string }[] = [];
+  for (const m of html.matchAll(
+    /<(li|div|article)\b[^>]*class="([^"]*card[^"]*)"[^>]*>/gi,
+  )) {
+    const sig = (m[2] ?? "")
+      .split(/\s+/)
+      .filter(Boolean)
+      .sort()
+      .join(" ");
+    if (sig) starts.push({ index: m.index ?? 0, tag: m[1] ?? "div", sig });
+  }
+  const groups = new Map<string, { index: number; tag: string }[]>();
+  for (const s of starts) {
+    const arr = groups.get(s.sig) ?? [];
+    arr.push(s);
+    groups.set(s.sig, arr);
+  }
+  let best: { title: string; text: string; image: string }[] = [];
+  for (const [sig, members] of groups) {
+    if (members.length < 3) continue;
+    // Testimonial / review cards share the card shape but are a
+    // different construct (person + quote + avatar); their class
+    // vocabulary says so — never claim them as feature cards.
+    if (/(?:^|[\s_-])(testimonial|review|quote)(?:[\s_-]|$)/.test(sig)) {
+      continue;
+    }
+    const cards: { title: string; text: string; image: string }[] = [];
+    for (let i = 0; i < members.length; i++) {
+      const start = members[i]?.index ?? 0;
+      // The card's OWN subtree only (balanced by its tag name):
+      // cutting at the next group member let inner fragments
+      // (a card's __info block) borrow the NEXT card's image and
+      // pose as cards themselves.
+      const end = Math.min(
+        elementSpanEnd(html, start, members[i]?.tag ?? "div"),
+        start + 12000,
+      );
+      const slice = html.slice(start, end);
+      const imgM = /<img[^>]*\ssrc="([^"]+)"/i.exec(slice);
+      // An avatar-sized declared image (≤100×100) is a person's
+      // photo on a testimonial card, not a feature photo.
+      const imgTag = imgM?.[0] ?? "";
+      const dimW = Number(/\bwidth="(\d+)"/.exec(imgTag)?.[1] ?? NaN);
+      const dimH = Number(/\bheight="(\d+)"/.exec(imgTag)?.[1] ?? NaN);
+      if (dimW <= 100 && dimH <= 100) continue;
+      const rawImg = (imgM?.[1] ?? "").replace(/&amp;/g, "&").trim();
+      const file = (rawImg.split("?")[0] ?? "").split("/").pop() ?? "";
+      if (!rawImg || rawImg.startsWith("data:") || SECTION_CHROME_FILE.test(file)) {
+        continue;
+      }
+      const title = htmlToText(
+        /<h[34][^>]*>([\s\S]*?)<\/h[34]>/i.exec(slice)?.[1] ??
+          /<strong[^>]*>([\s\S]*?)<\/strong>/i.exec(slice)?.[1] ??
+          "",
+      )
+        .replace(/\s+/g, " ")
+        .trim();
+      const text = htmlToText(
+        /<p[^>]*>([\s\S]*?)<\/p>/i.exec(slice)?.[1] ?? "",
+      )
+        .replace(/\s+/g, " ")
+        .trim();
+      const image = resolveUrl(rawImg, pageUrl);
+      // A feature card's paragraph is descriptive copy. A short
+      // line ("Warehouse Picker") marks a review/testimonial card
+      // — a different construct that merely shares the card shape.
+      if (!title || !image || text.length < 40) continue;
+      cards.push({
+        title: title.slice(0, 120),
+        text: text.slice(0, 400),
+        image,
+      });
+    }
+    if (cards.length >= 3 && cards.length > best.length) {
+      best = cards.slice(0, 8);
+    }
+  }
+  return best;
+}
+
 export function extractUseCaseSlides(
   html: string,
   baseUrl: string,
@@ -2592,6 +2747,13 @@ export function mapHeadingsDetailed(
     knownTexts: Partial<Record<string, string>>;
     faqTexts?: readonly string[];
     faqOffset?: number;
+    /** Headings proven to head a quote/testimonial area (by the
+     *  content that follows them). They are CONSUMED here — as
+     *  the testimonials module's own heading when that module is
+     *  detected, otherwise as a sink — so step 3's positional fill
+     *  can never hand a quote-area heading to an unrelated module
+     *  (FeetyFirst: "Comfort That Shows Up Daily" → intro). */
+    sinkHeadings?: readonly string[];
   },
 ): { map: Map<string, PageHeading>; firm: Set<string> } {
   const out = new Map<string, PageHeading>();
@@ -2687,6 +2849,26 @@ export function mapHeadingsDetailed(
       }
     }
   }
+  // 2c. Quote-area sink claims — AFTER the verbatim and
+  // construct claims, so a heading a construct owns (an expert
+  // heading whose section merely CONTAINS a quote card) is never
+  // sunk. A leftover heading proven to head testimonial content
+  // belongs to that area even when the testimonials module is
+  // not in this run's detected set: assign it there when
+  // detected, otherwise consume it so step 3's positional fill
+  // can never hand it to an unrelated module.
+  for (const text of opts.sinkHeadings ?? []) {
+    if (!text?.trim()) continue;
+    const h = candidates.find(
+      (x) => !used.has(x) && normHeadingText(x.text) === normHeadingText(text),
+    );
+    if (!h) continue;
+    if (opts.detected.includes("testimonials") && !out.has("testimonials")) {
+      take("testimonials", h, true);
+    } else {
+      used.add(h);
+    }
+  }
   // 3. Document order for the rest — bounded by the modules
   // already placed: a leftover heading may only fill a module when
   // it sits between that module's placed neighbours in the detected
@@ -2694,9 +2876,38 @@ export function mapHeadingsDetailed(
   // never be claimed by an early module that simply has no heading
   // of its own, like the icon-tile features grid).
   const detIdx = new Map(opts.detected.map((id, i) => [id, i] as const));
-  const remaining = ["intro", "difference", "features", "use_cases", "expert"]
+  // "features" is deliberately NOT in this list: the features
+  // module renders no section heading on any surface, so it must
+  // never consume one positionally — when the inventory learned
+  // to detect the image-card grid (2026-11-28), features entering
+  // this fill stole the intro's heading window on FeetyFirst and
+  // bound intro to a discount-popup heading instead.
+  const remaining = ["intro", "difference", "use_cases", "expert"]
     .filter((r) => !out.has(r) && opts.detected.includes(r))
     .sort((a, b) => (detIdx.get(a) ?? 0) - (detIdx.get(b) ?? 0));
+  // Neighbour bounds are only trustworthy when the placed
+  // headings' DOCUMENT order agrees with the detected (canonical)
+  // order. On pages where a canonically-earlier module's section
+  // sits later in the document than a canonically-later one's
+  // (FeetyFirst: the intro section precedes the Difference and
+  // Comparison sections the canonical order lists before it),
+  // the bounds exclude the module's own heading entirely and the
+  // fill lands on a reviews/popup heading instead. Detect the
+  // inversion and fall back to document-order consumption.
+  const placedChain = [...out.entries()]
+    .filter(([m2]) => m2 !== "faq")
+    .sort((a, b) => (detIdx.get(a[0]) ?? 0) - (detIdx.get(b[0]) ?? 0));
+  let boundsTrustworthy = true;
+  for (let i = 1; i < placedChain.length; i++) {
+    if (
+      (placedChain[i]?.[1].offset ?? 0) <
+      (placedChain[i - 1]?.[1].offset ?? 0)
+    ) {
+      boundsTrustworthy = false;
+      break;
+    }
+  }
+  let floor = -1;
   for (const mod of remaining) {
     const mi = detIdx.get(mod) ?? 0;
     let lo = -1;
@@ -2710,14 +2921,19 @@ export function mapHeadingsDetailed(
       // section (MUD\WTR: "Common Questions" @386k vs the intro
       // heading @265k) onto a heading from after the FAQ.
       if (m2 === "faq") continue;
+      if (!boundsTrustworthy) continue;
       const i2 = detIdx.get(m2) ?? 0;
       if (i2 < mi) lo = Math.max(lo, h2.offset);
       if (i2 > mi) hi = Math.min(hi, h2.offset);
     }
     const cand = candidates.find(
-      (h) => !used.has(h) && h.offset > lo && h.offset < hi,
+      (h) =>
+        !used.has(h) && h.offset > Math.max(lo, floor) && h.offset < hi,
     );
-    if (cand) take(mod, cand);
+    if (cand) {
+      take(mod, cand);
+      floor = cand.offset;
+    }
   }
   return { map: out, firm };
 }
@@ -3457,6 +3673,61 @@ export function extractFullReviews(
 // FAQ blocks); lists elsewhere on the page (feature columns reusing
 // the same block type) are not the buy column's row — the search
 // window ends where the cross-sell card begins.
+/** The Material icon name for an inline-SVG icon, read from the
+ *  svg's `icon-*` class tokens (stock-theme icon systems name
+ *  their glyphs this way: icon-star, icon-return, icon-truck).
+ *  Generic shared tokens (icon-accordion, icon-caret…) are not
+ *  glyph names and are skipped; the LAST specific token is the
+ *  discriminator. Known glyph names map to their Material
+ *  equivalents; an unmapped specific token passes through
+ *  stripped of its prefix. "" when the block has no SVG icon. */
+export function svgIconName(block: string): string {
+  const GENERIC = new Set([
+    "accordion", "caret", "plus", "minus", "close", "arrow", "chevron",
+    "menu", "search", "bag", "cart", "account", "user", "filter",
+    "sort", "share", "copy", "external", "zoom", "play", "pause",
+  ]);
+  const MAP: Record<string, string> = {
+    star: "star",
+    return: "keyboard_return",
+    truck: "local_shipping",
+    shipping: "local_shipping",
+    shield: "verified_user",
+    checkmark: "check_circle",
+    check: "check_circle",
+    tick: "check_circle",
+    globe: "public",
+    world: "public",
+    leaf: "eco",
+    heart: "favorite",
+    clock: "schedule",
+    lock: "lock",
+    refresh: "autorenew",
+    recycle: "recycling",
+    box: "inventory_2",
+    package: "inventory_2",
+    medal: "workspace_premium",
+    award: "workspace_premium",
+    trophy: "emoji_events",
+    sparkle: "auto_awesome",
+    sparkles: "auto_awesome",
+    support: "support_agent",
+    chat: "support_agent",
+    mail: "mail",
+    phone: "call",
+  };
+  for (const svgM of block.matchAll(/<svg\b[^>]*class="([^"]*)"/gi)) {
+    const tokens = (svgM[1] ?? "")
+      .split(/\s+/)
+      .filter((t) => t.startsWith("icon-"))
+      .map((t) => t.slice("icon-".length))
+      .filter((t) => t && !GENERIC.has(t));
+    const last = tokens[tokens.length - 1];
+    if (last) return MAP[last] ?? last;
+  }
+  return "";
+}
+
 export function extractTrustItems(
   html: string,
 ): { icon: string; label: string }[] {
@@ -3479,7 +3750,8 @@ export function extractTrustItems(
           /<span[^>]*class="[^"]*material-icon[^"]*"[^>]*>([\s\S]*?)<\/span>/i,
         )?.[1] ?? "",
       ).trim() ||
-      (block.match(/material-symbols[^>]*>\s*([a-z_]+)/i)?.[1] ?? "");
+      (block.match(/material-symbols[^>]*>\s*([a-z_]+)/i)?.[1] ?? "") ||
+      svgIconName(block);
     const label = htmlToText(
       block.match(/<span[^>]*class="[^"]*h[1-6][^"]*"[^>]*>([\s\S]*?)<\/span>/i)?.[1] ??
         "",
@@ -3551,6 +3823,38 @@ export function extractBeforeAfterPair(
     }
     return null;
   };
+  // Strategy 3 — label-anchored pairing (2026-11-28): inside a
+  // before/after construct's container, pair the two images whose
+  // alt text or file name carries a before vs after token. The
+  // stems need not match (FeetyFirst: acupressure-insoles-before.png
+  // vs cloud-insoles-after.jpg, alts "Before image"/"After image")
+  // — the labels are the pairing, not a shared file-name suffix.
+  for (const cm of html.matchAll(
+    /<[^>]*class="[^"]*(?:before-after|comparison-slider|image-compare)[^"]*"[^>]*>/gi,
+  )) {
+    const start = cm.index ?? 0;
+    const window = html.slice(start, start + 30000);
+    let b: string | null = null;
+    let a: string | null = null;
+    for (const im of window.matchAll(/<img[^>]*>/gi)) {
+      const tag = im[0];
+      const src = /\ssrc="([^"]+)"/i.exec(tag)?.[1];
+      if (!src) continue;
+      const alt = (/\salt="([^"]*)"/i.exec(tag)?.[1] ?? "").toLowerCase();
+      const file =
+        (src.split("?")[0] ?? "").split("/").pop()?.toLowerCase() ?? "";
+      const isBefore =
+        /(?:^|[-_\s])before(?:[-_.\s]|$)/.test(alt) ||
+        /(?:^|[-_])before(?:[-_.]|$)/.test(file);
+      const isAfter =
+        /(?:^|[-_\s])after(?:[-_.\s]|$)/.test(alt) ||
+        /(?:^|[-_])after(?:[-_.]|$)/.test(file);
+      if (isBefore && !b) b = resolveUrl(src, pageUrl);
+      if (isAfter && !a) a = resolveUrl(src, pageUrl);
+      if (b && a) break;
+    }
+    if (b && a && b !== a) return { before: b, after: a };
+  }
   return findPair("left", "right") ?? findPair("before", "after");
 }
 
@@ -3875,6 +4179,10 @@ export function assembleDetectedSections(
   if (opts?.hasFaq && !out.includes("faq"))
     place("faq", ["upsell", "sticky_bar", "product_details"], "after");
   if (found.has("promo_banner")) place("promo_banner", ["gallery"], "before");
+  // The announcement marquee is the page's topmost strip — it
+  // fronts everything, including a promo banner.
+  if (found.has("trust_marquee"))
+    place("trust_marquee", ["promo_banner", "gallery"], "before");
   if (found.has("testimonials") && !opts?.testimonialsTail)
     place("testimonials", ["gallery"], "before");
   if (found.has("sticky_bar"))
@@ -3910,6 +4218,48 @@ export function assembleDetectedSections(
   // The buy box always leaves as the adjacent gallery →
   // product_details pair, whatever the pass proposed.
   return normalizeDetectedSections(out);
+}
+
+/** Required-content predicates for the phantom guard: a module
+ *  whose content the pipeline could not fill must not be
+ *  assembled into the render — an empty comparison card or an
+ *  empty before/after frame is worse than no module, and the
+ *  gate flags exactly these as phantom_module after the fact.
+ *  Assembly now applies the same test BEFORE the fact
+ *  (2026-11-28, generalizing the hand-wired sale_banner /
+ *  use_cases drops): gate-flagged-phantom modules are never
+ *  assembled empty. Modules without a predicate pass through. */
+const MODULE_CONTENT_REQUIREMENTS: Record<
+  string,
+  (d: FormDraft) => boolean
+> = {
+  comparison: (d) => d.comparisonRows.length > 0,
+  difference: (d) => Boolean(d.beforeImage || d.afterImage),
+  stats: (d) => d.stats.length >= 2,
+  ugc: (d) => d.ugcImages.length > 0,
+  promo_banner: (d) => Boolean(d.promoImage),
+  upsell: (d) =>
+    Boolean(d.upsellTitle || d.upsellText || d.upsellImage),
+  countdown: (d) => d.hasCountdown || d.countdownRenderTier > 0,
+  sticky_bar: (d) => Boolean(d.stickyBar),
+  features: (d) => d.features.length > 0,
+  testimonials: (d) => d.testimonials.length > 0,
+  reviews: (d) => d.reviews.length > 0,
+  faq: (d) => d.faqs.length > 0,
+  expert: (d) => Boolean(d.expertQuote || d.expertImage),
+  ebook: (d) => Boolean(d.ebookTitle || d.ebookImage),
+  intro: (d) => Boolean(d.introHeading || d.introImage || d.introText),
+  trust_marquee: (d) => d.marqueeItems.length > 0,
+  use_cases: (d) => d.useCases.length > 0,
+  cta: (d) => Boolean(d.ctaHeadline || d.ctaSubtext),
+};
+
+export function dropPhantomModules(draft: FormDraft): FormDraft {
+  draft.detectedSections = draft.detectedSections.filter((s) => {
+    const req = MODULE_CONTENT_REQUIREMENTS[s];
+    return !req || req(draft);
+  }) as FormDraft["detectedSections"];
+  return draft;
 }
 
 // The gallery/page classification merge, factored out of the analyze
@@ -5126,6 +5476,14 @@ export interface SourceInventory {
     hasSizeChart: boolean;
   };
   descriptionBullets: string[];
+  // Benefit lines the deterministic markup read physically
+  // located in the buy-box column (glyph lines or the plain-list
+  // construct). A line can be BOTH a description bullet and a
+  // buy-box benefit when the theme prints its description inside
+  // the buy-box column (stock Dawn) — the gate's description-leak
+  // check exempts lines with this provenance. Optional, same
+  // convention as quoteCards below.
+  buyBoxBenefitLines?: string[];
   // Source quote cards (testimonial / review cards) that carry an
   // author avatar image, parsed from the source markup itself —
   // the gate's evidence that a clone item rendered with the
@@ -5296,8 +5654,12 @@ export function applyCountdownModelToDraft(
       ? ""
       : (draft.countdownWarnings[0] ?? diag.gate_status).slice(0, 200);
   if (diag.tier !== "tier1_preset") {
-    // Tier 3 diagnostic stub: provenance + flags only (recorded
-    // above) — the draft's render fields stay as they were.
+    // Tier 3 diagnostic stub: provenance + flags (recorded above)
+    // plus the mount's PLACEMENT when detection harvested it
+    // (2026-11-28) — where the timer sits is a fact the diagnostic
+    // card shows, not a render field. Other render fields stay
+    // as they were.
+    draft.countdownPlacement = model.placement;
     return draft;
   }
   draft.countdownPlacement = model.placement;
@@ -5353,8 +5715,10 @@ export function buildSourceInventory(
       descriptionText.trim().length > 0
         ? extractDescriptionPoints(descriptionText)
         : [],
+    buyBoxBenefitLines: [],
   };
   if (!html) return inv;
+  inv.buyBoxBenefitLines = extractBuyBoxBenefits(html);
   const has = (id: string) => {
     if (!inv.sections.includes(id)) inv.sections.push(id);
   };
@@ -5410,6 +5774,10 @@ export function buildSourceInventory(
     has("difference");
     inv.mediaSections.difference = true;
   }
+  if (extractFeatureCards(html, baseUrl).length >= 3) {
+    has("features");
+    inv.mediaSections.features = true;
+  }
   // FAQ evidence: at least two question headings on the page.
   const questions = new Set<string>();
   for (const m of html.matchAll(/<h[34][^>]*>([\s\S]*?)<\/h[34]>/gi)) {
@@ -5451,10 +5819,37 @@ export function buildSourceInventory(
   // heading whose size/colour/spans drifted (or was never recorded)
   // can no longer pass silently the way the SIZE CHART element once
   // did. Built from the inventory's own section set + heading texts.
+  let detailedIntro: string | undefined;
   try {
     const pageHeadings = extractPageHeadings(html);
+    // Quote-area headings: a heading whose following content (up
+    // to the next heading) carries quote-card markup or an author
+    // attribution line heads the testimonials area — evidence the
+    // mapping consumes as a sink claim (see mapHeadingsDetailed).
+    const contentStart = mainSectionEnd(html);
+    const sinkHeadings: string[] = [];
+    const sortedHeads = pageHeadings
+      .filter((h) => h.offset >= contentStart)
+      .sort((a, b) => a.offset - b.offset);
+    for (let i = 0; i < sortedHeads.length; i++) {
+      const h = sortedHeads[i];
+      if (!h) continue;
+      const end = Math.min(
+        sortedHeads[i + 1]?.offset ?? html.length,
+        h.offset + 4000,
+      );
+      const window = html.slice(h.offset, end);
+      if (
+        /class="[^"]*(?:testimonial|quote-card|review-card|review-item)/i.test(
+          window,
+        ) ||
+        /[A-Z][a-z]+ [A-Z][a-z]+ \| [A-Z]/.test(htmlToText(window))
+      ) {
+        sinkHeadings.push(h.text);
+      }
+    }
     const detailed = mapHeadingsDetailed(pageHeadings, {
-      contentStart: mainSectionEnd(html),
+      contentStart,
       detected: inv.sections,
       knownTexts: {
         ugc: inv.headings.ugc ?? "",
@@ -5465,6 +5860,7 @@ export function buildSourceInventory(
       },
       faqTexts: [...questions],
       faqOffset: faqQuestionsOffset(html, [...questions]),
+      sinkHeadings,
     });
     inv.headingRecords = headingRecordsForModules(html, detailed.map, {
       stylesheets,
@@ -5472,10 +5868,17 @@ export function buildSourceInventory(
     });
     inv.headingFirmModules = [...detailed.firm];
     inv.headingCssAvailable = stylesheets !== undefined;
+    detailedIntro = detailed.map.get("intro")?.text;
   } catch {
     inv.headingRecords = {};
     inv.headingCssAvailable = stylesheets !== undefined;
   }
+  // One mapping mechanism on both sides (2026-11-28): the
+  // inventory's intro heading comes from the SAME detailed
+  // mapping the assembly runs — the old standalone
+  // first-unclaimed-heading heuristic bound the testimonials
+  // area's heading to intro whenever the two disagreed.
+  if (detailedIntro) inv.headings.intro = detailedIntro;
   // Wave 0 gate evidence: the Source Lexicon (anti-fabrication
   // grounding + fixture-leak checks) and the strict gate-side
   // countdown sentinel. Both are pure reads over the same HTML the
@@ -5549,6 +5952,7 @@ function claimModuleForSlice(slice: string, baseUrl: string): string {
   if (extractComparisonTable(slice)) return "comparison";
   if (extractStats(slice).length >= 2) return "stats";
   if (extractBeforeAfterPair(slice, baseUrl)) return "difference";
+  if (extractFeatureCards(slice, baseUrl).length >= 3) return "features";
   const questions = new Set<string>();
   for (const m of slice.matchAll(/<h[34][^>]*>([\s\S]*?)<\/h[34]>/gi)) {
     const t = htmlToText(m[1] ?? "").trim();
@@ -5586,9 +5990,17 @@ export function applyCoverageToDraft(
   if (!html) return empty;
   const inv = inventoryRegions(html, baseUrl);
   // Theme chrome (header / footer / sticky overlays) is excluded
-  // from the reconciler and counted as intentionally ignored.
+  // from the reconciler and counted as intentionally ignored —
+  // EXCEPT an announcement ticker strip registered inside the
+  // header (2026-11-28): that strip is content (the clone's
+  // trust_marquee module), not chrome, so it is reconciled like
+  // any main region.
   const scoped = inv.regions.filter(
-    (r) => r.placement === "main_section" || r.placement === "buy_box",
+    (r) =>
+      r.placement === "main_section" ||
+      r.placement === "buy_box" ||
+      (r.placement === "header" &&
+        /ticker|marquee|announcement/i.test(r.selector)),
   );
   const ignoredChrome = inv.regions.length - scoped.length;
   const scopedInv = { regions: scoped, ignoredCount: inv.ignoredCount };
@@ -5648,6 +6060,22 @@ export function applyCoverageToDraft(
     // The buy-box anchor itself is the product core's home.
     if (r.placement === "buy_box" && r.kind === "anchor") {
       claim(r, "product_details", 1);
+      continue;
+    }
+    // An announcement ticker strip (registered inside the header)
+    // is claimed by the clone's marquee module when the draft has
+    // one; otherwise it falls through to the generic Tier 2 flow
+    // below — accounted either way, never silently dropped.
+    if (
+      r.placement === "header" &&
+      /ticker|marquee|announcement/i.test(r.selector)
+    ) {
+      if (
+        draft.detectedSections.includes("trust_marquee") ||
+        (draft.marqueeItems ?? []).length > 0
+      ) {
+        claim(r, "trust_marquee", 1);
+      }
       continue;
     }
     const range = rangeOf.get(r.id);
@@ -6209,13 +6637,21 @@ export function compareDraftWithSource(
       );
     }
   }
-  // Description bullets must NEVER sit in the buy box (Step 3).
+  // Description bullets must NEVER sit in the buy box (Step 3) —
+  // except lines the markup read physically located IN the buy
+  // box: themes that print the description inside the buy-box
+  // column make the same list both, and position wins.
   const descNorm = new Set(
     [...draft.descriptionPoints, ...inv.descriptionBullets].map(normCmp),
   );
+  const buyBoxNorm = new Set((inv.buyBoxBenefitLines ?? []).map(normCmp));
   const leaked = draft.benefits.filter((b) => {
     const n = normCmp(b);
-    return n.length > 0 && [...descNorm].some((d) => d && (d.includes(n) || n.includes(d)));
+    if (n.length === 0) return false;
+    if ([...buyBoxNorm].some((d) => d && (d.includes(n) || n.includes(d)))) {
+      return false;
+    }
+    return [...descNorm].some((d) => d && (d.includes(n) || n.includes(d)));
   });
   if (leaked.length > 0) {
     push(
@@ -6361,7 +6797,15 @@ export function compareDraftWithSource(
     comparison: draft.comparisonTitle,
     stats: draft.statsHeading,
   };
+  // Firm-only discipline, same as the typography-records check
+  // below: when the inventory's detailed mapping ran, positional
+  // (soft) pairs legitimately differ between the two mapping runs
+  // and must not raise a mismatch.
+  const firmHeads = inv.headingFirmModules
+    ? new Set(inv.headingFirmModules)
+    : null;
   for (const [mod, src] of Object.entries(inv.headings)) {
+    if (firmHeads && !firmHeads.has(mod)) continue;
     const mine = draftHeadings[mod];
     if (src && mine && normCmp(src) !== normCmp(mine)) {
       push(
@@ -6765,6 +7209,10 @@ export function buildDeterministicDraft(
   const baPair = html ? extractBeforeAfterPair(html, url) : null;
   draft.beforeImage = baPair?.before ?? "";
   draft.afterImage = baPair?.after ?? "";
+  // The feature-card grid (image + title + text cards), when the
+  // page has one, IS the features module's content.
+  const featureCards = html ? extractFeatureCards(html, url) : [];
+  if (featureCards.length >= 3) draft.features = featureCards;
   draft.trustItems = extractTrustItems(html).slice(0, 4);
   const sizeChart = html ? extractSizeChart(html, url) : null;
   draft.sizeChartLabel = sizeChart?.label ?? "";
@@ -6830,7 +7278,16 @@ export function buildDeterministicDraft(
     buyBoxBenefits.length >= 2
       ? extractBuyBoxBenefitIcons(html).slice(0, draft.benefits.length)
       : [];
-  draft.descriptionPoints = benefitSplit.descriptionPoints;
+  // When the markup read claimed the bullets as buy-box benefits,
+  // they are not ALSO description points — the source prints the
+  // list once (in the buy-box column); cloning it into both the
+  // buy box and the details expander would double it.
+  draft.descriptionPoints =
+    buyBoxBenefits.length >= 2
+      ? benefitSplit.descriptionPoints.filter(
+          (p) => !buyBoxBenefits.some((b) => normCmp(b) === normCmp(p)),
+        )
+      : benefitSplit.descriptionPoints;
 
   // Use-case slides from the page's own slide construct (label +
   // image paired inside each slide element). No construct → no
@@ -7146,6 +7603,44 @@ export function mediaFileKey(url: string): string {
   return parts.slice(-2).join("/").toLowerCase();
 }
 
+/** Media URLs referenced inside an HTML blob (generic blocks,
+ *  Tier 2 bundle fallback): src / poster / href attribute values
+ *  whose target is a media file. Returned normalized — entities
+ *  unescaped, protocol-relative upgraded to https — deduplicated,
+ *  in document order. HTML blobs are RENDERED verbatim by the
+ *  clone, so their media is frame media exactly like a named
+ *  field's; the mirror plan, the mirror rewrite and the hotlink
+ *  rescan all treat them through this one extraction (2026-11-28:
+ *  draft 69's only unmirrored rendered media lived here, in
+ *  protocol-relative form, invisible to all three). */
+export function htmlMediaUrls(html: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  if (!html) return out;
+  for (const m of html.matchAll(
+    /(?:src|poster|href)\s*=\s*"([^"]+)"/gi,
+  )) {
+    const raw = (m[1] ?? "").replace(/&amp;/g, "&").trim();
+    if (!raw) continue;
+    if (
+      !/\.(?:png|jpe?g|webp|gif|svg|avif|mp4|webm|mov)(?:[?#]|$)/i.test(raw)
+    ) {
+      continue;
+    }
+    const u = normalizeMediaUrl(raw);
+    if (!/^https?:\/\//i.test(u)) continue;
+    const key = mediaFileKey(u);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(u);
+  }
+  return out;
+}
+
+export function htmlMediaKind(url: string): "image" | "video" {
+  return /\.(?:mp4|webm|mov)(?:[?#]|$)/i.test(url) ? "video" : "image";
+}
+
 function widthParamOf(url: string): number {
   const m = /[?&]width=(\d+)/i.exec(url);
   return m ? Number(m[1] ?? 0) : 0;
@@ -7158,7 +7653,10 @@ export function planMediaMirror(draft: FormDraft): MirrorTarget[] {
   // re-attaches to that single copy in applyMediaMirror).
   const byKey = new Map<string, MirrorTarget & { width: number }>();
   const add = (url: string | undefined, kind: "image" | "video") => {
-    const u = (url ?? "").trim();
+    // Normalize at ingestion: a protocol-relative value
+    // ("//host/file.png") is the same file as its https form and
+    // must be planned, not silently dropped by the scheme test.
+    const u = normalizeMediaUrl((url ?? "").trim());
     if (!u || MIRROR_SKIP.test(u)) return;
     if (!/^https?:\/\//i.test(u)) return;
     const key = mediaFileKey(u);
@@ -7195,6 +7693,8 @@ export function planMediaMirror(draft: FormDraft): MirrorTarget[] {
   add(draft.beforeImage, "image");
   add(draft.afterImage, "image");
   add(draft.upsellImage, "image");
+  // Feature-card photos (extracted card grids) are frame media.
+  for (const f of draft.features) add(f.image, "image");
   for (const r of draft.reviews) add(r.avatar, "image");
   for (const t of draft.testimonials) add(t.avatar, "image");
   for (const p of draft.videoPlayers) {
@@ -7204,6 +7704,15 @@ export function planMediaMirror(draft: FormDraft): MirrorTarget[] {
   for (const u of draft.ugcImages) {
     add(u.url, "image");
     if (u.video) add(u.video, "video");
+  }
+  // HTML-blob media (generic blocks + the Tier 2 bundle fallback)
+  // renders verbatim, so it is planned with the frame media —
+  // before the bulk image list competes for the cap.
+  for (const b of draft.genericBlocks ?? []) {
+    for (const u of htmlMediaUrls(b.html)) add(u, htmlMediaKind(u));
+  }
+  for (const u of htmlMediaUrls(draft.bundleFallbackHtml ?? "")) {
+    add(u, htmlMediaKind(u));
   }
   // The image list itself: gallery files (they render as slides)
   // first, then page files a use-case slide resolves to (they
@@ -7310,11 +7819,39 @@ export function applyMediaMirror(
   draft.beforeImage = rw(draft.beforeImage);
   draft.afterImage = rw(draft.afterImage);
   draft.upsellImage = rw(draft.upsellImage);
+  draft.features = draft.features.map((f) => ({ ...f, image: rw(f.image) }));
   draft.reviews = draft.reviews.map((r) => ({ ...r, avatar: rw(r.avatar) }));
   draft.testimonials = draft.testimonials.map((t) => ({
     ...t,
     avatar: rw(t.avatar),
   }));
+  // HTML blobs: rewrite every planned URL inside the markup, in
+  // whichever form the blob carries it — absolute, protocol-
+  // relative, or &amp;-escaped (attribute values in stored
+  // fragments keep their escaped form).
+  const rwHtml = (html: string): string => {
+    if (!html) return html;
+    let out = html;
+    for (const [src, m] of results) {
+      if (typeof m !== "string" || !m) continue;
+      const rel = src.replace(/^https:/, "");
+      const variants = new Set([
+        src,
+        rel,
+        src.replace(/&/g, "&amp;"),
+        rel.replace(/&/g, "&amp;"),
+      ]);
+      for (const v of variants) {
+        if (v && out.includes(v)) out = out.split(v).join(m);
+      }
+    }
+    return out;
+  };
+  draft.genericBlocks = (draft.genericBlocks ?? []).map((b) => ({
+    ...b,
+    html: rwHtml(b.html),
+  }));
+  draft.bundleFallbackHtml = rwHtml(draft.bundleFallbackHtml ?? "");
   draft.mediaProvenance = [...results.entries()].map(([sourceUrl, m]) => ({
     sourceUrl,
     mirroredUrl: typeof m === "string" && m ? m : "",
@@ -7353,7 +7890,9 @@ const HOTLINK_FIELD_MODULES: Record<string, string> = {
 export function findHotlinkedMedia(draft: FormDraft): HotlinkedMedia[] {
   const out: HotlinkedMedia[] = [];
   const isExternal = (u: string | undefined): boolean =>
-    /^https?:\/\//i.test((u ?? "").trim());
+    // Protocol-relative URLs load from the source host exactly
+    // like absolute ones — they are hotlinks too.
+    /^(?:https?:)?\/\//i.test((u ?? "").trim());
   const add = (field: string, module: string, url: string | undefined) => {
     if (isExternal(url)) out.push({ field, module, url: (url ?? "").trim() });
   };
@@ -7383,12 +7922,25 @@ export function findHotlinkedMedia(draft: FormDraft): HotlinkedMedia[] {
     add(`ugcImages[${i}]`, "ugc", u.url);
     if (u.video) add(`ugcImages[${i}].video`, "ugc", u.video);
   });
+  draft.features.forEach((f, i) =>
+    add(`features[${i}].image`, "features", f.image),
+  );
   draft.reviews.forEach((r, i) =>
     add(`reviews[${i}].avatar`, "reviews", r.avatar),
   );
   draft.testimonials.forEach((t, i) =>
     add(`testimonials[${i}].avatar`, "testimonials", t.avatar),
   );
+  // HTML blobs render verbatim — any media still external inside
+  // them is a hotlinked frame.
+  (draft.genericBlocks ?? []).forEach((b, i) => {
+    for (const u of htmlMediaUrls(b.html)) {
+      out.push({ field: `genericBlocks[${i}].html`, module: "generic_block", url: u });
+    }
+  });
+  for (const u of htmlMediaUrls(draft.bundleFallbackHtml ?? "")) {
+    out.push({ field: "bundleFallbackHtml", module: "product_details", url: u });
+  }
   return out;
 }
 
@@ -7871,6 +8423,13 @@ export const Actions = {
         : null;
       draft.beforeImage = baPair?.before ?? "";
       draft.afterImage = baPair?.after ?? "";
+      // Same deterministic win for the feature-card grid: when the
+      // page's own card grid is readable, its cards (with their
+      // real photos) replace the inference pass's icon-tile list.
+      const featureCards = pageHtml
+        ? extractFeatureCards(pageHtml, url)
+        : [];
+      if (featureCards.length >= 3) draft.features = featureCards;
       // Expert / eBook / intro frame images are NOT blanked: they are
       // assigned deterministically further below by section position
       // (extractSectionMedia — the image inside the section carrying
@@ -7960,6 +8519,11 @@ export const Actions = {
             0,
             detBenefits.length,
           );
+          // Lines claimed as buy-box benefits are not also
+          // description points (the source prints the list once).
+          draft.descriptionPoints = draft.descriptionPoints.filter(
+            (p) => !detBenefits.some((b) => normCmp(b) === normCmp(p)),
+          );
         } else if (hydrationDiag?.buyBoxHydrationRequired) {
           // Hydration-claimed buy box: unprovable benefit lines are
           // inference copy in an unreadable region — drop them.
@@ -7990,6 +8554,15 @@ export const Actions = {
       let ucSlides: UseCaseSlide[] | null = null;
       if (pageHtml) {
         draft.marqueeItems = extractMarqueeItems(pageHtml);
+        // The marquee module can only enter the section list via
+        // foundRegions (assembleDetectedSections has no other
+        // route for it in this path) — register it whenever its
+        // items were actually read, or a page with a real
+        // announcement marquee loses the module silently and the
+        // gate reports missing_module:trust_marquee (2026-11-28).
+        if (draft.marqueeItems.length > 0) {
+          foundRegions.add("trust_marquee");
+        }
         // Source video players, SANITIZED to URL + poster only
         // (pipeline Step 2): the source's autoplay/muted/loop/
         // controls attributes never enter the draft.
@@ -8281,6 +8854,11 @@ export const Actions = {
           ) as FormDraft["detectedSections"];
         }
       }
+      // The phantom guard (general): any module whose required
+      // content the fills above could not produce leaves the
+      // assembly now, instead of rendering an empty frame the
+      // gate would flag as a phantom afterwards.
+      dropPhantomModules(draft);
       // Layout hints: merge whatever the inference pass proposed with the
       // deterministic read of the page HTML (slider/carousel/grid facts),
       // computed against the final detected sections + media counts.
@@ -8782,6 +9360,7 @@ export const Actions = {
                     }),
                   ) as FormDraft["detectedSections"],
                 };
+                draft = dropPhantomModules(draft);
               }
             }
           } catch {

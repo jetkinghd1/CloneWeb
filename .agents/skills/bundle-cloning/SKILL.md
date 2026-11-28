@@ -501,3 +501,32 @@ code app sau").
   warnings and never fail the bundle.
 - Pinned by: `multi-shape detection end-to-end` (sticky bar)
   and `media caps` in `tests/unit/bundle-scraper.spec.ts`.
+
+### 2026-11-28 — Locale money + app-embed widgets in static HTML (FeetyFirst archetype)
+- Shape: anti-clone-family pages where the bundle widget IS in
+  the static HTML but at the END of <body> (app-embed region),
+  JS-relocated into the buy box at runtime; prices in a
+  dot-thousands locale format (`526.000₫`, no decimals, symbol
+  suffix); tier cards carry machine attrs (`data-quantity`,
+  `data-bundle-cents`, `data-compare-cents`, `data-tpl-*`) next
+  to rendered text.
+- Root cause of the original miss: money parsing assumed
+  `$1,265.00`-style formats, so dot-thousands prices never
+  tokenized and no candidate cluster scored.
+- Fix: ONE shared locale-aware money tokenizer for detection
+  AND tier extraction — prefix/suffix symbol or ISO code;
+  separator roles decided structurally (both kinds present →
+  rightmost is decimal; one kind repeated → thousands; single
+  separator + exactly 3 trailing digits → thousands; 1–2
+  trailing digits → decimal). Tier segmentation is structural
+  (class-token title/subtitle/highlight vs in-card pill, cents
+  attrs win over parsed text, gift rows composed per gift item
+  with struck price + FREE, per-unit variant selects grouped by
+  nearest indexed item ancestor, pre-selection read from
+  checked input OR selected/checked class/aria on the card or
+  ≤2 ancestors). `data-tpl-*` values containing `{{…}}` are
+  unrendered templates — never read them as copy.
+- Pinned by: `tests/feetyfirst.test.ts` (full-tier assertion
+  against measured source values) + locale cases in
+  `tests/unit/bundle-scraper.spec.ts` (dot-thousands AND
+  comma-thousands formats locked side by side).

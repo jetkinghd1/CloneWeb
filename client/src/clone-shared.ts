@@ -536,14 +536,16 @@ export interface CloneForm {
   shippingNote: string;
   // Feature tiles are an ICON + TEXT construct (like the buy box's
   // trust row): a named Material icon slot, a title and a description.
-  // There is deliberately NO per-feature image — the source pages'
-  // feature grids carry no photos, and a previous build's image
-  // frames here were an invented construct the user rejected.
+  // The optional image is set ONLY when the analyzer extracted a
+  // real image-card grid (each card's own photo); it is never an
+  // invented frame — a previous build's invented frames were
+  // rejected, extracted photos are a different thing.
   features: {
     title: string;
     text: string;
     icon: string;
     iconWidth: number;
+    image: string;
   }[];
   useCases: {
     label: string;
@@ -611,8 +613,8 @@ export interface CloneForm {
   descriptionPoints?: string[];
   // The buy column's trust row (icon + label items under the buy
   // buttons), captured verbatim from the source page's icon-with-text
-  // blocks. Empty/unset → the standard three items render
-  // (DEFAULT_TRUST_ITEMS below).
+  // blocks. Empty/unset → NO trust row renders (Zero-Default
+  // Contract: never borrow another page's items).
   trustItems?: { icon: string; label: string }[];
   // The buy box's SIZE CHART element, captured from the source
   // page by the analyzer (popup trigger beside the size picker +
@@ -1176,12 +1178,14 @@ export function benefitItem(text = ""): CloneForm["benefits"][number] {
 export function featureItem(
   title = "",
   text = "",
+  image = "",
 ): CloneForm["features"][number] {
   return {
     title,
     text,
     icon: defaultIconFor(`${title} ${text}`),
     iconWidth: DEFAULT_ICON_WIDTH,
+    image,
   };
 }
 
@@ -1299,20 +1303,18 @@ export function modulesFromDetected(detected: string[]): ModuleState[] {
 // subgroup and Buy buttons group).
 // ---------------------------------------------------------------------
 
-// The standard buy-column trust row, as the reference pages render
-// it (icon above label). A clone whose analysis captured the page's
-// own row (form.trustItems) renders that instead.
-export const DEFAULT_TRUST_ITEMS: { icon: string; label: string }[] = [
-  { icon: "local_shipping", label: "Tracked & Shipped Fast" },
-  { icon: "sentiment_very_satisfied", label: "Try Risk-Free for 90 Days" },
-  { icon: "support_agent", label: "24/7 Customer Support" },
-];
-
+// The buy-column trust row renders ONLY the items the analysis
+// captured from the source page itself. There is deliberately NO
+// default set: the previous fallback (a fixed trio copied from
+// one reference page) leaked that page's promises into every
+// clone whose own trust row failed to extract — a Zero-Default
+// Contract violation (AGENTS.md §7), removed 2026-11-28 after the
+// FeetyFirst clone rendered Stepprs-flavoured commitments its
+// source never made. Empty extraction → no row renders.
 export function trustItemsFor(
   form: CloneForm,
 ): { icon: string; label: string }[] {
-  const items = (form.trustItems ?? []).filter((t) => t.label.trim());
-  return items.length > 0 ? items : DEFAULT_TRUST_ITEMS;
+  return (form.trustItems ?? []).filter((t) => t.label.trim());
 }
 
 // The Benefits block's items: the form's benefit bullets MINUS any
@@ -2188,6 +2190,36 @@ export function upsellTreeLabel(form: CloneForm): string {
   return "Cross-Sell Card";
 }
 
+// Modules whose Content row splits into separate Title + Text
+// blocks in the editor tree (spec:
+// nghien-cuu-content-title-text-2026-11-28.md §2/§4.1 — only these
+// four generic modules own a real title/text field pair; every
+// other module keeps the single Content row).
+export const TITLE_TEXT_MODULES: readonly string[] = [
+  "ebook",
+  "upsell",
+  "cta",
+  "expert",
+];
+
+// Pure helper for the UGC panel's per-card video control: returns a
+// NEW array where only the item at `index` gets `video` set (an
+// empty/undefined value removes the video); every other item keeps
+// its object reference and the input array is never mutated.
+export function withUgcVideo(
+  images: CloneForm["ugcImages"],
+  index: number,
+  video: string | undefined,
+): NonNullable<CloneForm["ugcImages"]> {
+  return (images ?? []).map((im, i) => {
+    if (i !== index) return im;
+    const next = { ...im };
+    if (video) next.video = video;
+    else delete next.video;
+    return next;
+  });
+}
+
 // Build the editor's left tree from the form + module list. Pure:
 // the editor renders exactly this, and the suite pins its shape.
 export function buildEditorTree(
@@ -2213,7 +2245,7 @@ export function buildEditorTree(
             blockId: "gallery:heading",
           },
           {
-            id: "gallery",
+            id: "gallery:content",
             label: "Content",
             kind: "content",
             moduleId: "gallery",
@@ -2291,7 +2323,7 @@ export function buildEditorTree(
             blockId: "product_details:heading",
           },
           {
-            id: "product_details",
+            id: "product_details:content",
             label: "Content",
             kind: "content",
             moduleId: "product_details",
@@ -2341,6 +2373,12 @@ export function buildEditorTree(
         });
       });
     }
+    // Title/Text split (spec §4.1): the four modules in
+    // TITLE_TEXT_MODULES get Title + Text block rows instead of the
+    // single Content row; every other module keeps Heading +
+    // Content, with Content carrying its OWN id ("<id>:content")
+    // so selecting it no longer also lights the module row.
+    const splitTitleText = TITLE_TEXT_MODULES.includes(id);
     nodes.push({
       id,
       label: id === "upsell" ? upsellTreeLabel(form) : moduleLabelEnTree(id),
@@ -2354,16 +2392,35 @@ export function buildEditorTree(
           moduleId: id,
           blockId: `${id}:heading`,
         },
-        {
-          id,
-          label: "Content",
-          kind: "content",
-          moduleId: id,
-          blockId: `${id}:content`,
-          ...(contentChildren.length > 0
-            ? { children: contentChildren }
-            : {}),
-        },
+        ...(splitTitleText
+          ? ([
+              {
+                id: `${id}:title`,
+                label: "Title",
+                kind: "block",
+                moduleId: id,
+                blockId: `${id}:title`,
+              },
+              {
+                id: `${id}:text`,
+                label: "Text",
+                kind: "block",
+                moduleId: id,
+                blockId: `${id}:text`,
+              },
+            ] as EditorTreeNode[])
+          : ([
+              {
+                id: `${id}:content`,
+                label: "Content",
+                kind: "content",
+                moduleId: id,
+                blockId: `${id}:content`,
+                ...(contentChildren.length > 0
+                  ? { children: contentChildren }
+                  : {}),
+              },
+            ] as EditorTreeNode[])),
       ],
     });
   }
@@ -2379,8 +2436,8 @@ export function buildEditorTree(
   }
   // User renames (panel "…" → Rename) win over the built-in labels
   // for modules and for any child block — the tree, the panel header
-  // and the canvas label all read the same name. Content/Heading
-  // sub-rows share their module's id and keep their own names.
+  // and the canvas label all read the same name. Content sub-rows
+  // carry their own id ("<id>:content") and keep their own name.
   const renames = form.moduleLabels ?? {};
   const applyRenames = (ns: EditorTreeNode[]) => {
     for (const n of ns) {
@@ -2403,9 +2460,9 @@ export function buildEditorTree(
 // itself last), or null when the id is not in the tree. The editor
 // uses it for canvas → tree sync: when a block picked on the canvas
 // sits inside a collapsed module/group, the editor expands exactly
-// this path and scrolls the row into view. Content sub-rows share
-// their module's id; the outermost match wins, which resolves a
-// bare module id to the module row itself.
+// this path and scrolls the row into view. Content sub-rows now
+// carry their own id ("<id>:content"); the outermost match wins,
+// which still resolves a bare module id to the module row itself.
 export function treePathToNode(
   nodes: EditorTreeNode[],
   id: string,
@@ -3207,6 +3264,9 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
           text: f.text,
           icon: prev?.icon ?? defaultIconFor(`${f.title} ${f.text}`),
           iconWidth: prev?.iconWidth ?? DEFAULT_ICON_WIDTH,
+          // A user's own image pick is never overwritten; the
+          // analyzer's extracted card photo fills an empty frame.
+          image: prev?.image ? prev.image : (f.image ?? ""),
         };
       }),
       base.features,

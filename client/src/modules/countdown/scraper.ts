@@ -350,6 +350,16 @@ function fixedFromIso(
   };
 }
 
+/** The data-attribute end-behavior read, exposed for the
+ *  widget-tag scan in detect.ts (Pass B2): app widgets that render
+ *  client-side often still inline their whole timer config as
+ *  data-* attributes on the mount element itself. */
+export function endBehaviorFromDataAttrs(
+  fragment: string,
+): CountdownEndBehavior | null {
+  return endFromDataAttrs(fragment);
+}
+
 function endFromDataAttrs(containerHtml: string): CountdownEndBehavior | null {
   // <time datetime="…"> inside the container.
   const timeM = /<time\b[^>]*\bdatetime\s*=\s*"([^"]+)"/i.exec(containerHtml);
@@ -377,6 +387,48 @@ function endFromDataAttrs(containerHtml: string): CountdownEndBehavior | null {
         "data_attr",
       );
       if (eb) return eb;
+    }
+  }
+  // data-end-utc: an epoch end some widgets carry beside a mode
+  // flag ("0" is the unset placeholder, never a 1970 end date).
+  const utcM =
+    /\bdata-end-utc\s*=\s*"([^"]+)"/i.exec(containerHtml);
+  if (utcM?.[1] && utcM[1].trim() !== "0") {
+    const raw = utcM[1].trim();
+    if (/^\d{13}$/.test(raw)) {
+      const eb = fixedFromIso(new Date(Number(raw)).toISOString(), "data_attr");
+      if (eb) return eb;
+    } else if (/^\d{10}$/.test(raw)) {
+      const eb = fixedFromIso(
+        new Date(Number(raw) * 1000).toISOString(),
+        "data_attr",
+      );
+      if (eb) return eb;
+    } else if (ISO_DATE_RE.test(raw)) {
+      const eb = fixedFromIso(raw, "data_attr");
+      if (eb) return eb;
+    }
+  }
+  // Mode-flagged fixed duration: data-mode="fixedDuration" (and
+  // its snake/kebab spellings) with the length in a duration attr
+  // — the inline config shape app widgets ship when the timer
+  // itself renders client-side (2026-11-28: the buy-box bundle
+  // countdown on FeetyFirst; the shape is app-agnostic).
+  const modeM = /\bdata-mode\s*=\s*"([^"]+)"/i.exec(containerHtml);
+  if (modeM?.[1] && /fixed[-_]?duration|evergreen|duration/i.test(modeM[1])) {
+    const dm =
+      /\bdata-duration-minutes\s*=\s*"(\d+)"/i.exec(containerHtml) ??
+      /\bdata-duration-seconds\s*=\s*"(\d+)"/i.exec(containerHtml) ??
+      /\bdata-duration\s*=\s*"(\d+)"/i.exec(containerHtml);
+    if (dm?.[1]) {
+      const isMinutes = /minutes/i.test(dm[0]);
+      return {
+        mode: "evergreen_duration",
+        evergreen_seconds: Number(dm[1]) * (isMinutes ? 60 : 1),
+        expiry_action: "restart",
+        source: "data_attr",
+        confidence: "high",
+      };
     }
   }
   // Daily reset: a data-daily flag or a time-of-day cutoff attr.

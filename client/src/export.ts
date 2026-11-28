@@ -876,6 +876,7 @@ export function ebookCardHtml(form: CloneForm, accent: string): string {
 // (icon above label), centred in a row under the buy buttons.
 export function trustRowHtml(form: CloneForm): string {
   const items = trustItemsFor(form);
+  if (items.length === 0) return "";
   return `<div data-trust-row style="display:flex;gap:8px;justify-content:space-between;margin-top:18px;text-align:center">${items
     .map(
       (t) =>
@@ -1310,18 +1311,19 @@ export function sectionHtml(
     case "features": {
       const feats = form.features.filter((f) => f.title.trim());
       if (feats.length === 0) return null;
-      // ICON + TEXT tiles, the sample's construct (same family as
-      // the buy box's trust row): one filled accent icon centred
-      // above a bold title, description below, centred text — NO
-      // image or image frame anywhere in this module. 2 columns on
-      // narrow screens, 4 on desktop.
+      // Tiles: ICON + TEXT by default (the sample's construct,
+      // same family as the buy box's trust row). When the analyzer
+      // extracted a real image-card grid, a tile carries its
+      // card's own photo instead of the icon — an extracted photo,
+      // never an invented frame. 2 columns on narrow screens, 4
+      // on desktop.
       return sectionWrap(
         form,
         "features",
         `<style>.cspfeat-grid{display:grid;grid-template-columns:1fr 1fr;gap:24px 12px}@media(min-width:768px){.cspfeat-grid{grid-template-columns:repeat(4,1fr)}}</style><div class="cspfeat-grid">${feats
           .map(
             (f) =>
-              `<div data-feature-tile style="text-align:center;padding:0 4px"><div>${slotIconHtml({ icon: f.icon, iconImage: "", iconWidth: Math.max(30, f.iconWidth) }, { color: accent, filled: true, fallback: "sparkle" })}</div><h3 style="margin:10px 0 6px;font-size:17px">${esc(f.title)}</h3><p style="margin:0;color:#444;font-size:15px">${esc(f.text)}</p></div>`,
+              `<div data-feature-tile style="text-align:center;padding:0 4px">${f.image ? `<img src="${esc(f.image)}" alt="${esc(f.title)}" loading="lazy" style="width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:12px">` : `<div>${slotIconHtml({ icon: f.icon, iconImage: "", iconWidth: Math.max(30, f.iconWidth) }, { color: accent, filled: true, fallback: "sparkle" })}</div>`}<h3 style="margin:10px 0 6px;font-size:17px">${esc(f.title)}</h3><p style="margin:0;color:#444;font-size:15px">${esc(f.text)}</p></div>`,
           )
           .join("")}</div>`,
       );

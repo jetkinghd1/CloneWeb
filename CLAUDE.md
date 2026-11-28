@@ -147,3 +147,17 @@ Terminology (binding): the **Agentic loop** (plan → edit → run checks → re
 - Main → Fixer: `[HANDOFF TO SIDE-CHAT FIXER]` — Baseline checkpoint: `<tag>` — Error: `<2–3 lines>` — Repro: `<exact failing command/test>` — Allowed scope: `<files/dirs>` — Do-Not-Touch: `<files>` — Pass criteria: `npm run verify` 100% green.
 - Fixer → Main: `[FIX REPORT TO MAIN CHAT]` — Status: `PASS (Round X/3)` | `ESCALATED (<reason>)` — New checkpoint: `<tag>` — Root cause & fix: `<2–4 lines>` — Changed files: `<exact git diff --stat>` — Verify output: `<pass/fail counts>` — AGENTS.md rule proposal: `None` | `<1–2 line rule>`.
 - After receiving a fix report, the main chat MUST re-read `git diff --stat` and the changed files before continuing — it must never act on stale context about what the fixer changed.
+
+## 9. Side-Chat UI Polish (Small UI Updates)
+- **Role:** Fast, low-risk visual/copy tweaks to the app's client UI shell only (font sizes/weights, spacing, panel widths, colors, icon sizes, static labels).
+- **Hard Scope:** Max 2 client UI files (3 only if a shared CSS token file is paired); ZERO changes to backend, analyzer, exporter, schemas, state/logic, `package.json`, or `AGENTS.md`.
+- **Single-Writer Lock:** Never edit, run `git`, or run `verify` while Main Chat or Side-Chat Fixer is active—even on disjoint files.
+- **Escalation Triggers:** Immediately stop and escalate to **Fixer** if a bug/logic error is uncovered, or to **Main** if the request adds a new control, changes layout architecture, or exceeds 2 files.
+- **Batching & Checkpoints:** Batch tweaks made in one sitting into a single `checkpoint:save -- ui-<slug>` at the end (ensure a clean baseline before starting).
+- **Tiered Verify:** Run `typecheck` + `build` (+ targeted spec) per tweak; run full `npm run verify` (100% green) once before handoff, or immediately if touching preview canvas, global tokens, or logic.
+- **Handoff Format (to Main Chat):**
+  `[UI UPDATE TO MAIN CHAT]`
+  `- Checkpoint: <tag-name> | Live rebuild needed: Yes/No`
+  `- Changes: <1-2 lines> | Files (git diff --stat): <list>`
+  `- Verify: <command & pass count> | Escalations: None / <item>`
+- **Founding batch exception (2026-11-28):** the batch that introduced this section (Content id fix + Title/Text split + UGC video controls) was user-approved as one batch exceeding the 2-file scope.

@@ -495,3 +495,27 @@ describe("media caps", () => {
     expect(mixed.warnings).toEqual(["media_skipped", "media_skipped"]);
   });
 });
+
+describe("locale-aware money parsing (2026-11-28)", () => {
+  test("dot-thousands suffix-symbol amounts parse as integers, not decimals", async () => {
+    const { parseBundleMoney, parseAllBundleMoney } = await import(
+      "../../client/src/modules/bundle/scraper"
+    );
+    expect(parseBundleMoney("526.000₫")?.value).toBe("526000");
+    expect(parseBundleMoney("1.265.000₫")?.value).toBe("1265000");
+    expect(parseBundleMoney("967.840₫")?.value).toBe("967840");
+    expect(
+      parseAllBundleMoney("526.000₫ 1.265.000₫").map((m) => m.value),
+    ).toEqual(["526000", "1265000"]);
+  });
+
+  test("comma-thousands and comma-decimal formats stay correct", async () => {
+    const { parseBundleMoney } = await import(
+      "../../client/src/modules/bundle/scraper"
+    );
+    expect(parseBundleMoney("$1,265.00")?.value).toBe("1265.00");
+    expect(parseBundleMoney("$17.60")?.value).toBe("17.60");
+    expect(parseBundleMoney("1.265,00 €")?.value).toBe("1265.00");
+    expect(parseBundleMoney("526000 VND")?.value).toBe("526000");
+  });
+});

@@ -96,12 +96,23 @@ describe("countdown chain — FeetyFirst (Vairo app block)", () => {
     "utf8",
   );
 
-  test("the Vairo countdown is accounted as Tier 3, never missed", () => {
+  test("the page's countdown is accounted — a real model mined from the bundle widget's data-* config, never missed", () => {
+    // Superseded 2026-11-28: this test used to expect a bare
+    // Tier 3 for the whole page. The page carries TWO timers —
+    // the Vairo app-block mount (inline config is pure product
+    // JSON, zero timer settings → that mount alone still routes
+    // Tier 3 by footprint, pinned in countdown-detect.spec) and
+    // the bundle widget's own timer, whose data-* config
+    // (fixedDuration, 15 minutes) the data-attribute pass now
+    // mines into a real Tier 1 model. "Accounted, never missed"
+    // is the invariant; the tier follows the mineable config.
     const model = detectCountdown(html, { fetchState: "ok" });
     expect(model).not.toBeNull();
-    expect(model!.diagnostics.tier).toBe("tier3_hydration_stub");
-    expect(model!.diagnostics.detection_source).toBe("app_mount_only");
-    expect(model!.diagnostics.gate_status).toBe("flag_requires_review");
+    expect(model!.diagnostics.tier).toBe("tier1_preset");
+    expect(model!.diagnostics.detection_source).toBe("embedded_json");
+    expect(model!.end_behavior.mode).toBe("evergreen_duration");
+    expect(model!.end_behavior.evergreen_seconds).toBe(900);
+    expect(model!.placement).toBe("buy_box");
     expect(countdownSentinel(html).positive).toBe(true);
   });
 });

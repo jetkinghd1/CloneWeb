@@ -23,6 +23,7 @@ import {
   migrateModules,
   moduleStyleFor,
   modulesFromDetected,
+  TITLE_TEXT_MODULES,
   insoleAirSample,
   type CloneForm,
   type Draft,
@@ -196,10 +197,21 @@ describe("item 3 — every module = Heading section + Content section", () => {
     for (const node of tree) {
       if (node.kind !== "module") continue;
       const kinds = (node.children ?? []).map((c) => c.kind);
-      expect(kinds, `module ${node.id} children`).toEqual([
-        "heading",
-        "content",
-      ]);
+      // UI Polish founding batch (2026-11-28): the four
+      // TITLE_TEXT_MODULES split Content into Title + Text block
+      // rows — Heading + Title + Text is their locked shape now.
+      if (TITLE_TEXT_MODULES.includes(node.id)) {
+        expect(kinds, `module ${node.id} children`).toEqual([
+          "heading",
+          "block",
+          "block",
+        ]);
+      } else {
+        expect(kinds, `module ${node.id} children`).toEqual([
+          "heading",
+          "content",
+        ]);
+      }
     }
   });
 
@@ -721,9 +733,16 @@ describe("fix B — features are icon + text tiles (no image frames)", () => {
     return doc.slice(idx(doc, "Improve Posture"), idx(doc, "Built for All Purposes"));
   };
 
-  test("the form model carries no per-feature image field", () => {
+  test("the form model carries no INVENTED per-feature image (extraction-only field, empty for icon tiles)", () => {
+    // Superseded in part 2026-11-28: the features model now has
+    // an image field, but it is extraction-only — the analyzer
+    // fills it with a real card photo when the source grid is an
+    // image-card construct, and it is never a default or invented
+    // frame. This form's features are icon tiles, so every image
+    // stays empty and the tiles render icon-only (asserted by the
+    // sibling tests below).
     for (const f of form.features) {
-      expect("image" in f).toBe(false);
+      expect(f.image).toBe("");
       expect("iconImage" in f).toBe(false);
     }
     expect(form.features.map((f) => f.icon)).toEqual([

@@ -14,12 +14,21 @@
 import { describe, expect, test } from "bun:test";
 import {
   applyCountdownModelToDraft,
+  applyMediaMirror,
   buildDeterministicDraft,
   buildSourceInventory,
   compareDraftWithSource,
+  dropPhantomModules,
+  extractBeforeAfterPair,
+  extractComparisonTable,
+  extractFeatureCards,
+  extractTrustItems,
+  findHotlinkedMedia,
   formDraftSchema,
   parseShopifyJson,
+  planMediaMirror,
 } from "../server/src/actions";
+import { trustItemsFor } from "../client/src/clone-shared";
 import { detectHydration } from "../server/src/coverage";
 import {
   countdownSentinel,
@@ -76,26 +85,43 @@ describe("feetyfirst — corrected ground truth", () => {
     expect(draft.detectedSections).toContain("product_details");
   });
 
-  test("Vairo countdown → Tier 3 (app_mount_only, flag_requires_review), sentinel positive, ACCOUNTED", () => {
+  test("countdown → real model mined from the bundle widget's data-* config (Vairo mount itself stays unmineable)", () => {
+    // Updated 2026-11-28 (was: "Vairo countdown → Tier 3"). The
+    // Vairo app-block's inline config is product JSON only — no
+    // timer settings — so that mount alone is honestly Tier 3.
+    // But the page's OTHER countdown, the bundle widget's timer,
+    // inlines its whole config as data attributes
+    // (data-mode="fixedDuration" data-duration-minutes="15") with
+    // the rendered copy beside it; Pass B2 (widget data-attribute
+    // mining, app-agnostic) now builds the real model from it.
+    // Live-measured truth: heading "Limited Time Offer", line
+    // "⚡ Special Pricing Ends In MM:SS", MM:SS only, in the buy box.
     const model = detectCountdown(html, {});
     expect(model).not.toBeNull();
-    expect(model?.diagnostics.tier).toBe("tier3_hydration_stub");
-    expect(model?.diagnostics.detection_source).toBe("app_mount_only");
-    expect(model?.diagnostics.gate_status).toBe("flag_requires_review");
+    expect(model?.diagnostics.tier).toBe("tier1_preset");
+    expect(model?.diagnostics.detection_source).toBe("embedded_json");
+    expect(model?.placement).toBe("buy_box");
+    expect(model?.heading_text).toBe("Limited Time Offer");
+    expect(model?.subtext).toBe("⚡ Special Pricing Ends In");
+    expect(model?.units.map((u) => u.unit)).toEqual(["minutes", "seconds"]);
+    expect(model?.units.map((u) => u.label)).toEqual(["", ""]);
+    expect(model?.end_behavior.mode).toBe("evergreen_duration");
+    expect(model?.end_behavior.evergreen_seconds).toBe(900);
     expect(countdownSentinel(html).positive).toBe(true);
-    // The draft accounts for it as a Tier 3 stub…
-    expect(draft.countdownRenderTier).toBe(3);
-    expect(draft.countdownDetectionSource).toBe("app_mount_only");
-    expect(draft.countdownGateStatus).toBe("flag_requires_review");
+    // The draft carries the real model, not a stub…
+    expect(draft.countdownRenderTier).toBe(1);
+    expect(draft.countdownDetectionSource).toBe("embedded_json");
+    expect(draft.countdownHeading).toBe("Limited Time Offer");
+    expect(draft.countdownDurationSec).toBe(900);
     expect(draft.detectedSections).toContain("countdown");
-    // …so the gate's sentinel critical must NOT fire, while the
-    // review flag surfaces as its named warning.
+    // …so neither the sentinel critical nor the Tier 3 review
+    // flag fires for this page anymore.
     expect(
       gate.items.filter((i) => i.code === "countdown_missed_silently"),
     ).toEqual([]);
     expect(
       gate.items.some((i) => i.code === "countdown_requires_review"),
-    ).toBe(true);
+    ).toBe(false);
   });
 
   test("Vitals quantity-break bundle is accounted (bundle model detected with tiers)", () => {
@@ -111,6 +137,204 @@ describe("feetyfirst — corrected ground truth", () => {
     expect(
       gate.items.filter((i) => i.code === "silent_drop_detected"),
     ).toEqual([]);
+  });
+
+  test("bundle tiers match the measured source values (locale prices, segmentation, selection, gifts)", () => {
+    // Source truth measured on the live page 2026-11-28: three
+    // radio cards with dot-thousands VND prices — the pre-fix read
+    // glued title+pill+subtitle into one blob and parsed the
+    // compare-at "1.265.000₫" as the decimal "1.26".
+    const model = detectBundle({ html, sourceUrl: URL });
+    const tiers = model?.tiers ?? [];
+    expect(tiers.length).toBe(3);
+    expect(tiers.map((t) => t.title)).toEqual([
+      "Starter",
+      "Value Pack",
+      "Multi-Shoe Pack",
+    ]);
+    expect(tiers.map((t) => t.subtitle)).toEqual([
+      "1 Pair • Great for Trying",
+      "2 Pairs • Save More",
+      "3+ Pairs • Best for Multiple Shoes",
+    ]);
+    expect(tiers.map((t) => t.price)).toEqual([
+      "526000",
+      "967840",
+      "1341300",
+    ]);
+    expect(tiers.map((t) => t.compareAtPrice)).toEqual([
+      "1265000",
+      "1052000",
+      "1578000",
+    ]);
+    expect(tiers[0]?.discountBadge).toBe("Today's Lowest Price");
+    expect(tiers[1]?.discountBadge).toBe("SAVE 8% + FREE SHIPPING");
+    expect(tiers[1]?.highlightBadge).toBe("Most Popular");
+    expect(tiers[2]?.highlightBadge).toBe("Best Value ⭐");
+    expect(tiers.map((t) => t.selected)).toEqual([false, true, false]);
+    expect(tiers[0]?.giftBar).toContain("264.000₫ FREE");
+    expect(tiers[2]?.giftBar).toContain("FeetyFirst™ Cloud Insoles");
+    expect(tiers[2]?.giftBar).toContain("526.000₫ FREE");
+    expect(tiers[1]?.nestedVariants).toEqual([
+      "#1 — Color: Orange · Size: XS",
+      "#2 — Color: Orange · Size: XS",
+    ]);
+  });
+
+  test("trust row: the source's own icon-with-text items extract (SVG icon channel), and no default trio exists anymore", () => {
+    // Stock Dawn icons are inline SVGs named by class tokens
+    // (icon-star / icon-return / icon-truck); the old read only
+    // understood material-icon spans, dropped all three items,
+    // and the client then rendered a DIFFERENT page's default
+    // trio ("Tracked & Shipped Fast / Try Risk-Free for 90 Days /
+    // 24/7 Customer Support") — a Zero-Default violation.
+    expect(extractTrustItems(html)).toEqual([
+      { icon: "star", label: "Guaranteed Excellence" },
+      { icon: "keyboard_return", label: "14-Day Free Return" },
+      { icon: "local_shipping", label: "Worldwide Shipping" },
+    ]);
+    expect(draft.trustItems).toEqual(extractTrustItems(html));
+    // An empty capture renders NO row — never borrowed defaults.
+    expect(trustItemsFor({ trustItems: [] } as never)).toEqual([]);
+  });
+
+  test("benefits: the buy box's plain <ul> bullets extract with no invented glyph", () => {
+    // Dawn prints the bullets as a bare list in the buy-box
+    // column (no ✔/✓ prefix); the glyph-gated reader missed them
+    // and the inference copies were split away into the
+    // description. The plain-list construct reads them by
+    // position + shape, glyph "" → no icon is fabricated.
+    expect(draft.benefits).toEqual([
+      "Instant relief from foot pain and pressure",
+      "Arch support to improve posture",
+      "Durable, breathable, odor-free materials",
+    ]);
+    expect(draft.benefitIcons).toEqual(["", "", ""]);
+  });
+
+  test("heading: the testimonials area's heading never binds to intro", () => {
+    // "Comfort That Shows Up Daily" heads the quote area (author
+    // line directly beneath it); "Comfort That Moves With You"
+    // heads the intro section. The inventory's old standalone
+    // first-unclaimed-heading heuristic bound the quote heading
+    // to intro; the inventory now derives its intro heading from
+    // the same detailed mapping the assembly runs, with the
+    // quote-area heading consumed by a sink claim.
+    expect(inv.headings.intro).toBe("Comfort That Moves With You");
+    expect(
+      gate.items.some(
+        (i) => i.code === "heading_mismatch" && i.module === "intro",
+      ),
+    ).toBe(false);
+  });
+
+  test("difference: the before/after pair is claimed by its Before/After labels (stems need not match)", () => {
+    // The pair lives in an AI-generated before-after block whose
+    // two files share neither stem nor extension — filename
+    // pairing missed it. The label-anchored strategy pairs the
+    // images whose alt/filename carries a before vs after token
+    // inside a before-after container.
+    const pair = extractBeforeAfterPair(html, URL);
+    expect(pair?.before).toContain("acupressure-insoles-before.png");
+    expect(pair?.after).toContain("cloud-insoles-after.jpg");
+    expect(draft.beforeImage).toContain("acupressure-insoles-before.png");
+    expect(draft.afterImage).toContain("cloud-insoles-after.jpg");
+    expect(draft.detectedSections).toContain("difference");
+  });
+
+  test("features: the multicolumn image-card grid is claimed with its real photos (testimonial cards are not)", () => {
+    const cards = extractFeatureCards(html, URL);
+    expect(cards.map((c) => c.title)).toEqual([
+      "Improve Your Posture",
+      "Energized Steps",
+      "Personalized Fit",
+      "Simple Care",
+    ]);
+    expect(cards.every((c) => c.image.startsWith("https://"))).toBe(true);
+    expect(cards[0]?.image).toContain("improve-your-posture.png");
+    expect(draft.features.map((f) => f.title)).toEqual(
+      cards.map((c) => c.title),
+    );
+    expect(draft.detectedSections).toContain("features");
+  });
+
+  test("comparison: the table's check/cross SVG cells read via class tokens + feather geometry", () => {
+    // Every yes/no cell is an inline SVG whose meaning lives in
+    // __check-*/__cross-* class names and the feather check
+    // polyline — no glyphs, no aria-labels. The class-token /
+    // geometry channel in cellYesNo reads them.
+    const cmp = extractComparisonTable(html, URL);
+    expect(cmp).not.toBeNull();
+    expect((cmp?.rows.length ?? 0) >= 3).toBe(true);
+    expect(cmp?.rows[0]).toEqual({
+      label: "Responsive Cushioning",
+      ours: true,
+      theirs: false,
+    });
+    expect(draft.comparisonRows.length).toBe(cmp?.rows.length ?? 0);
+    expect(draft.detectedSections).toContain("comparison");
+    // No phantom flags for the now-filled modules.
+    expect(
+      gate.items.filter((i) => i.code === "phantom_module"),
+    ).toEqual([]);
+  });
+
+  test("phantom guard: a module whose required content is empty leaves the assembly", () => {
+    const empty = structuredClone(draft);
+    empty.comparisonRows = [];
+    empty.beforeImage = "";
+    empty.afterImage = "";
+    empty.features = [];
+    empty.detectedSections = [
+      "gallery",
+      "product_details",
+      "comparison",
+      "difference",
+      "features",
+      "faq",
+    ] as typeof empty.detectedSections;
+    const guarded = dropPhantomModules(empty);
+    expect(guarded.detectedSections).not.toContain("comparison");
+    expect(guarded.detectedSections).not.toContain("difference");
+    expect(guarded.detectedSections).not.toContain("features");
+    expect(guarded.detectedSections).toContain("faq");
+  });
+
+  test("mirror: generic-block media is planned, rewritten, and rescanned (protocol-relative included)", () => {
+    // Draft 69's only unmirrored RENDERED media lived inside
+    // genericBlocks[].html as protocol-relative URLs — invisible
+    // to the old plan (https-only ingestion), the old rewrite
+    // (named fields only) and the old rescan (https-only test).
+    const plan = planMediaMirror(draft);
+    const planned = plan.map((t) => t.url);
+    expect(
+      planned.some((u) => u.includes("acupressure-insoles-before.png")),
+    ).toBe(true);
+    expect(planned.some((u) => u.includes("improve-your-posture.png"))).toBe(
+      true,
+    );
+    // A protocol-relative named field is planned + flagged too.
+    const rel = structuredClone(draft);
+    rel.beforeImage =
+      "//feetyfirst.com/cdn/shop/files/acupressure-insoles-before.png?v=1757093391&width=800";
+    expect(
+      planMediaMirror(rel).some((t) =>
+        t.url.startsWith("https://feetyfirst.com/cdn/shop/files/acupressure"),
+      ),
+    ).toBe(true);
+    expect(
+      findHotlinkedMedia(rel).some((h) => h.field === "beforeImage"),
+    ).toBe(true);
+    // After a fully successful mirror, no blob media stays hot.
+    const results = new Map<string, string | null>();
+    for (const t of plan) results.set(t.url, `./blobs/MIRRORED-${t.url.split("/").pop()?.split("?")[0]}`);
+    const after = applyMediaMirror(structuredClone(draft), results);
+    expect(
+      findHotlinkedMedia(after).filter((h) => h.module === "generic_block"),
+    ).toEqual([]);
+    expect(
+      after.genericBlocks.every((b) => !/src="\/\//.test(b.html)),
+    ).toBe(true);
   });
 
   test("coverage: every significant region accounted, unaccounted = 0", () => {

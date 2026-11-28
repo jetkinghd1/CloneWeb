@@ -51,6 +51,135 @@ async function imageFileToDataUrl(file: File): Promise<string> {
 }
 
 
+// Per-card UGC video assignment, modelled on ImagePicker below:
+// a status tile (the card's poster), a paste-a-link input and an
+// upload-from-device button. Uploads are read on the user's own
+// machine into a data URL stored in the very same field — but a
+// video data URL inflates the saved draft payload, so files over
+// 4 MB are rejected with a clear message pointing at the link
+// route instead. A stored data URL is never poured back into the
+// link input (it would flood the field); the status line reads
+// "Video tải từ máy" instead.
+export function VideoAssignField({
+  label,
+  poster,
+  value,
+  onChange,
+}: {
+  label: string;
+  poster?: string;
+  value: string;
+  onChange: (v: string) => void;
+}) {
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [uploadError, setUploadError] = useState("");
+  const [uploading, setUploading] = useState(false);
+  const MAX_VIDEO_BYTES = 4 * 1024 * 1024;
+  async function handleUpload(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setUploadError("");
+    if (file.size > MAX_VIDEO_BYTES) {
+      setUploadError(
+        "File video quá lớn để nhúng trực tiếp (tối đa 4MB) — hãy dán link video thay thế.",
+      );
+      return;
+    }
+    setUploading(true);
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(String(r.result));
+        r.onerror = () => reject(new Error("read failed"));
+        r.readAsDataURL(file);
+      });
+      onChange(dataUrl);
+    } catch {
+      setUploadError(
+        "Không đọc được file video này — hãy thử MP4, WebM hoặc MOV khác, hoặc dán link video thay thế.",
+      );
+    } finally {
+      setUploading(false);
+    }
+  }
+  const hasValue = value.trim() !== "";
+  const isDataUrl = value.startsWith("data:");
+  return (
+    <div
+      data-video-assign
+      className="rounded-xl border border-dashed border-[var(--border)] bg-[var(--surface)] p-3"
+    >
+      <div className="flex items-center gap-3">
+        {poster ? (
+          <img
+            src={poster}
+            alt=""
+            className="h-14 w-14 shrink-0 rounded-lg object-cover"
+            loading="lazy"
+          />
+        ) : (
+          <span
+            aria-hidden
+            className="block h-14 w-14 shrink-0 rounded-lg bg-[#232d3d]"
+          />
+        )}
+        <div className="min-w-0 flex-1">
+          <p className="text-[13px] font-bold leading-tight">
+            KHUNG VIDEO — {label}
+          </p>
+          <p className="mt-0.5 truncate text-[13px] text-[var(--dim)]">
+            {hasValue
+              ? isDataUrl
+                ? "Video tải từ máy"
+                : value.replace(/^https?:\/\//, "")
+              : "Chưa có video — dán link hoặc tải lên"}
+          </p>
+          <button
+            type="button"
+            aria-label={`Tải video từ máy cho ${label}`}
+            disabled={uploading}
+            onClick={() => fileRef.current?.click()}
+            className="mt-1 text-[13px] font-bold text-[var(--accent-strong)] underline-offset-2 transition hover:underline disabled:opacity-60"
+          >
+            {uploading ? "Đang đọc file…" : "⬆ Tải lên của riêng bạn"}
+          </button>
+        </div>
+        {hasValue && (
+          <button
+            type="button"
+            aria-label={`Xoá video ${label}`}
+            onClick={() => onChange("")}
+            className="flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--border)] text-lg leading-none text-[var(--dim)] transition hover:border-[var(--danger)] hover:text-[var(--danger)]"
+          >
+            ×
+          </button>
+        )}
+      </div>
+      <input
+        ref={fileRef}
+        type="file"
+        accept="video/mp4,video/webm,video/quicktime"
+        aria-label={`Chọn file video từ máy cho ${label}`}
+        className="hidden"
+        onChange={handleUpload}
+      />
+      {uploadError && (
+        <p className="mt-1.5 text-sm font-semibold text-[var(--danger)]">
+          {uploadError}
+        </p>
+      )}
+      <input
+        aria-label={`Link video ${label}`}
+        className={`${inputCls} mt-2.5`}
+        value={isDataUrl ? "" : value}
+        placeholder="Dán link video vào đây…"
+        onChange={(e) => onChange(e.target.value)}
+      />
+    </div>
+  );
+}
+
 // Per-frame image assignment — ONE picker design used by every
 // remaining media field, modelled on GetBlocky's media control: a
 // dashed container holding the current-image tile (a PLAIN

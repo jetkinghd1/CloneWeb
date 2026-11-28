@@ -295,3 +295,41 @@ describe("Countdown Sentinel — recall-first, independent", () => {
     expect(countdownSentinel(html).positive).toBe(false);
   });
 });
+
+describe("Tier 3 diagnostic facts + widget data-attr config (2026-11-28)", () => {
+  test("an unmineable app mount's stub carries placement + config facts", () => {
+    const page = `<html><body><form action="/cart/add" method="post">
+      <div class="shopify-block shopify-app-block"><script>
+      const countdonwTimerProduct = {"id":1,"title":"X"};
+      </script><div class="vairo-countdown-timer-bar"></div></div>
+      </form></body></html>`;
+    const model = detectCountdown(page, {});
+    expect(model?.diagnostics.tier).toBe("tier3_hydration_stub");
+    expect(model?.placement).toBe("buy_box");
+    expect(model?.diagnostics.warnings).toContain("fact:placement:buy_box");
+    expect(model?.diagnostics.warnings).toContain(
+      "fact:config:countdonwTimerProduct",
+    );
+  });
+
+  test("a generic empty countdown-named mount (unknown app) is accounted Tier 3", () => {
+    const page = `<html><body><div class="acme-mega-timer-countdown"></div></body></html>`;
+    const model = detectCountdown(page, {});
+    expect(model?.diagnostics.tier).toBe("tier3_hydration_stub");
+    expect(model?.diagnostics.detection_source).toBe("app_mount_only");
+  });
+
+  test("widget data-* config builds a real MM:SS model (app-agnostic shape)", () => {
+    const page = `<html><body><form action="/cart/add" method="post">
+      <div class="bundle-header-text">Limited Time Offer</div>
+      <div class="some-countdown" data-mode="fixedDuration" data-duration-minutes="10" data-end-utc="0"><span class="some-countdown-title">Ends In</span><span class="value">--:--</span></div>
+      </form></body></html>`;
+    const model = detectCountdown(page, {});
+    expect(model?.diagnostics.tier).toBe("tier1_preset");
+    expect(model?.end_behavior.evergreen_seconds).toBe(600);
+    expect(model?.units.map((u) => u.unit)).toEqual(["minutes", "seconds"]);
+    expect(model?.heading_text).toBe("Limited Time Offer");
+    expect(model?.subtext).toBe("Ends In");
+    expect(model?.placement).toBe("buy_box");
+  });
+});

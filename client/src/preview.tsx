@@ -1661,14 +1661,19 @@ export function InlineInput({
   inline,
   className,
   style,
+  editorBlock,
 }: {
   inline: InlineEditState;
   className?: string;
   style?: CSSProperties;
+  // Optional editor selection hook (data-editor-block) so a canvas
+  // click on the inline input still selects its owning block.
+  editorBlock?: string;
 }) {
   return (
     <input
       data-inline-input
+      data-editor-block={editorBlock}
       autoFocus
       aria-label="Sửa chữ ngay trên trang"
       value={inline.value}
@@ -2442,11 +2447,12 @@ function MainBlock({
 }
 
 // The buy column's trust row: the page's own icon-with-text items
-// (or the standard three) — icon above its label, in a row under
-// the buy buttons. On the sample: Tracked & Shipped Fast / Try
-// Risk-Free for 90 Days / 24/7 Customer Support.
+// — icon above its label, in a row under the buy buttons. Only
+// the source page's own captured items render; an empty capture
+// renders no row at all (Zero-Default Contract).
 export function TrustRow({ form }: { form: CloneForm }) {
   const items = trustItemsFor(form);
+  if (items.length === 0) return null;
   return (
     <div data-trust-row className="mt-4 flex gap-2 text-center">
       {items.map((t, i) => (
@@ -2671,7 +2677,10 @@ export function EbookCard({
           borderRadius: "0 0 50% 50% / 0 0 26px 26px",
         }}
       >
-        <h3 className="m-0 text-[23px] font-extrabold leading-tight text-white">
+        <h3
+          data-editor-block="ebook:title"
+          className="m-0 text-[23px] font-extrabold leading-tight text-white"
+        >
           {form.ebookTitle}
         </h3>
       </div>
@@ -3238,11 +3247,17 @@ export function Preview({
               {form.upsellBadge.trim()}
             </p>
           )}
-          <h4 className="text-[17px] font-extrabold leading-snug">
+          <h4
+            data-editor-block="upsell:title"
+            className="text-[17px] font-extrabold leading-snug"
+          >
             {form.upsellTitle}
           </h4>
           {form.upsellText?.trim() && (
-            <p className="mt-0.5 text-[15px] text-[#5b6672]">
+            <p
+              data-editor-block="upsell:text"
+              className="mt-0.5 text-[15px] text-[#5b6672]"
+            >
               {form.upsellText}
             </p>
           )}
@@ -3876,12 +3891,12 @@ export function Preview({
                 the COMPARISON section's own heading (it sits above
                 the comparison table), so it renders there, from
                 form.comparisonTitle, not here. */}
-            {/* ICON + TEXT tiles, the sample's construct (same
-                family as the buy box's trust row): one filled accent
-                icon centred ABOVE a bold title, the description below,
-                all text centred — and NO image or image frame anywhere
-                in this module. 2 columns on narrow screens, 4 on
-                desktop. */}
+            {/* Tiles: ICON + TEXT by default (the sample's
+                construct, same family as the buy box's trust row).
+                When the analyzer extracted a real image-card grid,
+                a tile carries its card's own photo instead of the
+                icon — an extracted photo, never an invented frame.
+                2 columns on narrow screens, 4 on desktop. */}
             <div
               className={
                 full
@@ -3895,16 +3910,25 @@ export function Preview({
                   data-feature-tile
                   className="flex flex-col items-center px-1 text-center"
                 >
-                  <SlotIcon
-                    slot={{
-                      icon: f.icon,
-                      iconImage: "",
-                      iconWidth: Math.max(30, f.iconWidth),
-                    }}
-                    color={accent}
-                    filled
-                    fallback="sparkle"
-                  />
+                  {f.image ? (
+                    <img
+                      src={f.image}
+                      alt={f.title}
+                      className="aspect-[4/3] w-full rounded-xl object-cover"
+                      loading="lazy"
+                    />
+                  ) : (
+                    <SlotIcon
+                      slot={{
+                        icon: f.icon,
+                        iconImage: "",
+                        iconWidth: Math.max(30, f.iconWidth),
+                      }}
+                      color={accent}
+                      filled
+                      fallback="sparkle"
+                    />
+                  )}
                   {editorInline?.spec === `feature:${orig}:title` ? (
                     <InlineInput
                       inline={editorInline}
@@ -4137,11 +4161,17 @@ export function Preview({
         const expertBody = (
           <>
             {form.expertSubheading?.trim() ? (
-              <h4 className="text-[17px] font-bold leading-snug">
+              <h4
+                data-editor-block="expert:title"
+                className="text-[17px] font-bold leading-snug"
+              >
                 {form.expertSubheading.trim()}
               </h4>
             ) : null}
-            <blockquote className="mt-1 text-[15px] leading-relaxed text-[#39424d]">
+            <blockquote
+              data-editor-block="expert:text"
+              className="mt-1 text-[15px] leading-relaxed text-[#39424d]"
+            >
               “{form.expertQuote}”
             </blockquote>
             <p className="mt-1 text-[15px] font-bold">
@@ -4226,7 +4256,7 @@ export function Preview({
           </div>
         );
         const ebookIntro = form.ebookText.trim() ? (
-          <p className="mb-2 text-base text-[#39424d]">
+          <p data-editor-block="ebook:text" className="mb-2 text-base text-[#39424d]">
             {form.ebookText}
           </p>
         ) : null;
@@ -4306,18 +4336,22 @@ export function Preview({
             {editorInline?.spec === "ctaHeadline" ? (
               <InlineInput
                 inline={editorInline}
+                editorBlock="cta:title"
                 className="w-full text-center font-extrabold"
                 style={{
                   fontSize: `${full ? moduleStyleFor(form, "cta").titlePxDesktop : moduleStyleFor(form, "cta").titlePxMobile}px`,
                 }}
               />
             ) : (
-              <div data-inline="ctaHeadline">
+              <div data-inline="ctaHeadline" data-editor-block="cta:title">
                 <H section="cta">{form.ctaHeadline}</H>
               </div>
             )}
             {form.ctaSubtext && (
-              <p className="mt-1 text-[15px] text-[#5b6672]">
+              <p
+                data-editor-block="cta:text"
+                className="mt-1 text-[15px] text-[#5b6672]"
+              >
                 {form.ctaSubtext}
               </p>
             )}

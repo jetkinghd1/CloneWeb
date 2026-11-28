@@ -518,7 +518,14 @@ describe("item 3 — canvas → tree sync: the ancestor path a canvas pick expan
 
   test("an FAQ row resolves under its module; unknown ids give null", () => {
     const path = treePathToNode(tree, "faq:row-0");
-    expect((path ?? []).map((n) => n.id)).toEqual(["faq", "faq", "faq:row-0"]);
+    // The middle node is the Content row, which since the UI
+    // Polish founding batch (2026-11-28) carries its own id
+    // ("faq:content") instead of sharing the module's id.
+    expect((path ?? []).map((n) => n.id)).toEqual([
+      "faq",
+      "faq:content",
+      "faq:row-0",
+    ]);
     expect(treePathToNode(tree, "nope:missing")).toBeNull();
   });
 });

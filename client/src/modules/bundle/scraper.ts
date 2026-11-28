@@ -157,7 +157,52 @@ function elementsByClassSubstring(
 // ---------------------------------------------------------------------
 // Money + CSS token reading
 
-const MONEY_RE = /[$€£¥₫]\s*([\d][\d,]*(?:\.\d{1,2})?)|([\d][\d,]*(?:\.\d{1,2})?)\s*(?:USD|EUR|GBP|VND|AUD|CAD|JPY)\b/;
+// Locale-aware money tokenizer (2026-11-28). Amounts may carry
+// their currency as a prefix symbol ("$29.99"), a suffix symbol
+// ("526.000₫" — the Vietnamese/European storefront form the old
+// prefix-only regex could not see at all), or a suffix ISO code
+// ("526000 VND"). Grouping separators follow the page's locale:
+// "1,265.00" (comma thousands, dot decimal), "1.265.000₫" (dot
+// thousands, no decimals), "1 265,00 €" (space thousands, comma
+// decimal). Disambiguation is structural, never locale-named:
+// both separator kinds → the rightmost is the decimal separator;
+// one kind repeated → thousands; a single separator followed by
+// exactly 3 digits → thousands (no consumer price format prints
+// 3 decimal places); 1–2 trailing digits → decimal fraction.
+const MONEY_SYMBOL_SRC = "[$€£¥₫₩₹₽]";
+const MONEY_CODE_SRC =
+  "(?:USD|EUR|GBP|VND|AUD|CAD|JPY|KRW|CHF|SGD|HKD|NZD|THB|INR|PLN|SEK|NOK|DKK)";
+const MONEY_NUM_SRC = "[\\d][\\d.,\\s]*\\d|\\d";
+const MONEY_RE = new RegExp(
+  `${MONEY_SYMBOL_SRC}\\s*(${MONEY_NUM_SRC})|(${MONEY_NUM_SRC})\\s*(?:${MONEY_SYMBOL_SRC}|${MONEY_CODE_SRC}\\b)`,
+);
+const MONEY_RE_G = new RegExp(MONEY_RE.source, "g");
+
+/** Canonical numeric string for one grouped amount token:
+ *  "1.265.000" → "1265000", "1,265.00" → "1265.00",
+ *  "526.000" → "526000", "17.60" → "17.60", "1 265,00" → "1265.00". */
+export function canonicalMoneyNumber(token: string): string {
+  const s = token.replace(/\s/g, "");
+  if (!s) return "";
+  const hasDot = s.includes(".");
+  const hasComma = s.includes(",");
+  if (hasDot && hasComma) {
+    const decimalSep = s.lastIndexOf(".") > s.lastIndexOf(",") ? "." : ",";
+    const thousandsSep = decimalSep === "." ? "," : ".";
+    const joined = s.split(thousandsSep).join("");
+    return decimalSep === "," ? joined.replace(",", ".") : joined;
+  }
+  if (!hasDot && !hasComma) return s;
+  const sep = hasDot ? "." : ",";
+  const parts = s.split(sep);
+  if (parts.length > 2) return parts.join("");
+  const tail = parts[1] ?? "";
+  if (tail.length === 3) return parts.join("");
+  if (tail.length === 1 || tail.length === 2) {
+    return `${parts[0] ?? ""}.${tail}`;
+  }
+  return s;
+}
 
 /** First money amount in a text: its numeric string ("17.60") and
  *  the text that followed it ("each"). */
@@ -166,9 +211,24 @@ export function parseBundleMoney(
 ): { value: string; rest: string } | null {
   const m = MONEY_RE.exec(text);
   if (!m) return null;
-  const raw = (m[1] ?? m[2] ?? "").replace(/,/g, "");
-  if (!raw) return null;
-  return { value: raw, rest: text.slice(m.index + m[0].length).trim() };
+  const value = canonicalMoneyNumber(m[1] ?? m[2] ?? "");
+  if (!value) return null;
+  return { value, rest: text.slice(m.index + m[0].length).trim() };
+}
+
+/** Every money amount in a text, in order, canonicalized. */
+export function parseAllBundleMoney(
+  text: string,
+): { value: string; rest: string }[] {
+  const out: { value: string; rest: string }[] = [];
+  MONEY_RE_G.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = MONEY_RE_G.exec(text)) !== null) {
+    const value = canonicalMoneyNumber(m[1] ?? m[2] ?? "");
+    if (value) out.push({ value, rest: "" });
+    if (m[0].length === 0) MONEY_RE_G.lastIndex += 1;
+  }
+  return out;
 }
 
 function rgbToHex(r: number, g: number, b: number): string {

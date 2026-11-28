@@ -319,6 +319,19 @@ export function inventoryRegions(html: string, baseUrl: string): RegionInventory
   if (headerRange) {
     const frag = html.slice(headerRange.start, headerRange.end);
     if (isSignificant(frag)) addRegion(headerRange, "header", "significant");
+    // An announcement ticker strip inside the header is its own
+    // region (2026-11-28): registered separately so the
+    // reconciler can account it — claimed by the trust_marquee
+    // module when the clone has one, otherwise a Tier 2 generic
+    // block — instead of vanishing inside the header chrome blob.
+    for (const t of scanTags(html, headerRange.start, headerRange.end)) {
+      if (t.closing) continue;
+      if (!/horizontal-ticker|announcement-bar|marquee/i.test(t.raw)) {
+        continue;
+      }
+      addRegion(elementRange(html, t.start), "header", "significant");
+      break;
+    }
   }
 
   // Mandatory anchor: the buy-box container, ALWAYS registered —

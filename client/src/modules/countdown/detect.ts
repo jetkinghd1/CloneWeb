@@ -40,6 +40,7 @@ import {
 } from "./schema";
 import {
   countdownTextOf,
+  endBehaviorFromDataAttrs,
   extractCountdownTokens,
   inlineScriptBodies,
   mineCountdownEmbeddedConfig,
@@ -380,14 +381,20 @@ function placementOf(html: string, index: number): CountdownPlacement {
     return "announcement_bar";
   }
   if (/announcement/i.test(before.slice(-2000))) return "announcement_bar";
-  // Inside the product form's region = the buy box.
-  const formOpen = before.lastIndexOf("<form");
+  // Inside the product form's region = the buy box. The form
+  // test scans the FULL prefix, not just the local window: app
+  // widgets inject megabytes of markup inside the buy box, so
+  // the <form> opening can sit far above the widget while the
+  // widget is still inside it (forms never nest — an unclosed
+  // /cart/add form at the widget's position settles it).
+  const fullBefore = html.slice(0, index);
+  const formOpen = fullBefore.lastIndexOf("<form");
   if (formOpen >= 0) {
-    const formTag = before.slice(formOpen, formOpen + 400);
-    const formClosed = /<\/form>/i.test(before.slice(formOpen));
+    const formTag = fullBefore.slice(formOpen, formOpen + 400);
+    const formClosed = /<\/form>/i.test(fullBefore.slice(formOpen));
     if (/\/cart\/add/.test(formTag) && !formClosed) return "buy_box";
   }
-  if (/product-form|buy-buttons|product__info/i.test(before.slice(-3000))) {
+  if (/product-form|buy-buttons|product__info/i.test(before.slice(-6000))) {
     return "buy_box";
   }
   return "section_banner";
@@ -479,6 +486,19 @@ export function detectCountdownFootprint(
   ) {
     evidence.push("empty Vairo countdown content mount");
     return { source: "app_mount_only", appSignature: appSignature || "vairo", evidence };
+  }
+  // Structural, app-agnostic: ANY empty element whose class or id
+  // names a countdown/timer is a JS-only mount (2026-11-28 —
+  // replaces nothing above; the named-app branches stay as
+  // richer evidence, this catches every other app's mount).
+  const emptyNamed =
+    /<([a-z][\w-]*)\b[^>]*(?:class|id)="[^"]*(?:countdown|timer)[^"]*"[^>]*>\s*<\/\1>/i
+      .exec(html);
+  if (emptyNamed) {
+    evidence.push(
+      `empty <${emptyNamed[1]}> mount named for a countdown/timer`,
+    );
+    return { source: "app_mount_only", appSignature, evidence };
   }
   const emptyAppBlock =
     /<div\b[^>]*class="[^"]*shopify-app-block[^"]*"[^>]*>[\s\S]{0,4000}?<\/div>/gi;
@@ -700,7 +720,13 @@ export function detectCountdown(
     model.units = defaultCountdownUnits();
     model.end_behavior = mined.endBehavior;
     model.tokens = tokens;
-    model.placement = placementOf(source, source.search(/countdow?n|countdown/i));
+    // Placement from the mined config's own position, not the
+    // first countdown-ish string anywhere on the page.
+    const cfgIdx = mined.configName ? source.indexOf(mined.configName) : -1;
+    model.placement = placementOf(
+      source,
+      cfgIdx >= 0 ? cfgIdx : source.search(/countdow?n|countdown/i),
+    );
     model.diagnostics = {
       tier: "tier1_preset",
       fetch_status: "ok",
@@ -716,10 +742,25 @@ export function detectCountdown(
     return model;
   }
 
+  // Pass B2 — widget data-attribute config (2026-11-28). App
+  // widgets that render client-side often still inline their
+  // timer config as data-* attributes on the mount element
+  // (data-mode="fixedDuration" data-duration-minutes="15" …) even
+  // though no digit slots exist in the static HTML for Pass A.
+  // The scan is structural: a countdown/timer-named element, or
+  // any element carrying a mode/duration data-config, whose own
+  // attributes yield an end behavior. Heading, subtext and the
+  // unit set are harvested from the element's neighbourhood —
+  // the section header printed just before it, a title span
+  // inside it, and the shape of its placeholder value ("--:--"
+  // is MM:SS with no unit labels, exactly as rendered live).
+  const widgetModel = modelFromWidgetDataAttrs(source, opts);
+  if (widgetModel) return widgetModel;
+
   // Footprint — a JS-only countdown (app mount / loader script).
   const footprint = detectCountdownFootprint(source);
   if (footprint.source) {
-    return tier3Model(
+    const model = tier3Model(
       footprint.source,
       footprint.source === "app_mount_only"
         ? "flag_requires_review"
@@ -728,7 +769,126 @@ export function detectCountdown(
       [...footprint.evidence.map((e) => `footprint:${e}`)],
       footprint.appSignature || mined.appSignature,
     );
+    // Tier 3 diagnostic facts (2026-11-28): the stub used to carry
+    // nothing but the mount evidence. Harvest what the page DOES
+    // state — where the mount sits, the display format hinted by
+    // any placeholder near it, and the inline config's name when
+    // Pass B found one — so the editor's diagnostic card shows
+    // facts, not just a flag.
+    const mountIdx = source.search(
+      /(?:class|id)="[^"]*(?:countdown|timer)/i,
+    );
+    if (mountIdx >= 0) model.placement = placementOf(source, mountIdx);
+    const facts: string[] = [];
+    if (mountIdx >= 0) facts.push(`fact:placement:${model.placement}`);
+    const nearMount = mountIdx >= 0 ? source.slice(mountIdx, mountIdx + 3000) : "";
+    if (/--:--/.test(nearMount)) facts.push("fact:format:MM:SS");
+    else if (/--:--:--/.test(nearMount)) facts.push("fact:format:HH:MM:SS");
+    if (mined.configName) facts.push(`fact:config:${mined.configName}`);
+    model.diagnostics.warnings = [
+      ...model.diagnostics.warnings,
+      ...facts,
+    ].slice(0, 12);
+    return model;
   }
 
+  return null;
+}
+
+/** Pass B2 builder: a real model from a widget element's own
+ *  data-* config. Returns null when no element on the page both
+ *  looks like a countdown widget AND yields an end behavior from
+ *  its attributes. */
+function modelFromWidgetDataAttrs(
+  source: string,
+  opts: DetectCountdownOptions,
+): CountdownModel | null {
+  const tagRe = /<([a-z][\w-]*)\b([^>]*)>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = tagRe.exec(source)) !== null) {
+    const attrs = m[2] ?? "";
+    const named = /(?:class|id)="[^"]*(?:countdown|timer)/i.test(attrs);
+    const configured =
+      /\bdata-mode\s*=/i.test(attrs) ||
+      /\bdata-duration(?:-minutes|-seconds)?\s*=/i.test(attrs) ||
+      /\bdata-countdown[-_\w]*\s*=/i.test(attrs);
+    if (!named && !configured) continue;
+    if (!named && !/countdown|timer/i.test(attrs)) continue;
+    const eb = endBehaviorFromDataAttrs(m[0]);
+    if (!eb) continue;
+    const idx = m.index;
+    const window = source.slice(idx, idx + 3000);
+    // Placeholder shape → unit set (labels stay empty when the
+    // source prints none).
+    const ph = /(\d{2}|--):(\d{2}|--)(?::(\d{2}|--))?/.exec(window);
+    const units: CountdownUnit[] = ph
+      ? ph[3] !== undefined
+        ? [
+            { unit: "hours", label: "", initial_static_value: ph[1] ?? "--" },
+            { unit: "minutes", label: "", initial_static_value: ph[2] ?? "--" },
+            { unit: "seconds", label: "", initial_static_value: ph[3] ?? "--" },
+          ]
+        : [
+            { unit: "minutes", label: "", initial_static_value: ph[1] ?? "--" },
+            { unit: "seconds", label: "", initial_static_value: ph[2] ?? "--" },
+          ]
+      : defaultCountdownUnits();
+    // Subtext: a title-ish span inside the widget element.
+    const titleM =
+      /<[^>]*class="[^"]*title[^"]*"[^>]*>([^<]{2,90})</i.exec(window);
+    const subtext = titleM?.[1]?.trim() ?? "";
+    // Heading: the nearest header/heading-classed element printed
+    // just before the widget (its section header).
+    const before = source.slice(Math.max(0, idx - 1500), idx);
+    const headRe =
+      /<[^>]*class="[^"]*(?:header|heading)[^"]*"[^>]*>([^<]{2,90})</gi;
+    let heading = "";
+    let hm: RegExpExecArray | null;
+    while ((hm = headRe.exec(before)) !== null) {
+      const t = (hm[1] ?? "").trim();
+      if (t) heading = t;
+    }
+    const tokens = extractCountdownTokens(source, opts.stylesheets ?? []);
+    const warnings: string[] = ["widget_config:data_attrs"];
+    const modeAttr = /\bdata-mode\s*=\s*"([^"]+)"/i.exec(attrs)?.[1];
+    if (modeAttr) warnings.push(`widget_config:mode=${modeAttr}`);
+    const model = emptyCountdownModel();
+    model.placement = placementOf(source, idx);
+    // App widgets are commonly injected at the end of <body> and
+    // relocated into the buy box by their own JS, so static
+    // position alone misreads them as section banners. A widget
+    // element sitting inside an unclosed bundle/quantity widget
+    // container belongs to that widget's home: the buy box.
+    if (model.placement === "section_banner") {
+      const near = source.slice(Math.max(0, idx - 3000), idx);
+      const bundleOpen = near.lastIndexOf("bundle");
+      if (
+        bundleOpen >= 0 &&
+        /class="[^"]*bundle/i.test(near.slice(Math.max(0, bundleOpen - 200)))
+      ) {
+        model.placement = "buy_box";
+      }
+    }
+    model.layout = "inline_colon";
+    model.heading_text = heading || undefined;
+    model.subtext = subtext || undefined;
+    model.units = units;
+    model.separator = ":";
+    model.end_behavior = eb;
+    model.tokens = tokens;
+    model.diagnostics = {
+      tier: "tier1_preset",
+      fetch_status: "ok",
+      detection_source: "embedded_json",
+      confidence: 70,
+      gate_status:
+        tokens.token_source === "neutral" ||
+        tokens.token_source === "atc_button_fallback"
+          ? "flag_uncertain"
+          : "pass",
+      warnings,
+    };
+    return model;
+  }
   return null;
 }
