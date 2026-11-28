@@ -115,7 +115,10 @@ describe("Step 1 — media mirror plan/apply", () => {
     const draft = cloneDraft();
     const targets = planMediaMirror(draft);
     expect(targets.length).toBeGreaterThan(0);
-    expect(targets.length).toBeLessThanOrEqual(40);
+    // Budget raised 40 → 80 (2026-11-28, Việc A): the current
+    // Stepprs page carries 45 unique media files and the 40 cap
+    // silently cut its last gallery heroes (analyses 78–81).
+    expect(targets.length).toBeLessThanOrEqual(80);
     expect(new Set(targets.map((t) => t.url)).size).toBe(targets.length);
     // The plan leads with the per-frame fields (promo / expert /
     // eBook / …) so the cap can never starve a visible frame

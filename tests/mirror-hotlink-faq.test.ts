@@ -72,7 +72,8 @@ describe("mirror plan — frame fields first, one download per file", () => {
   test("the fixture draft's plan covers expert + eBook and dedupes variants", () => {
     const draft = cloneDraft();
     const targets = planMediaMirror(draft);
-    expect(targets.length).toBeLessThanOrEqual(40);
+    // Budget raised 40 → 80 (2026-11-28, Việc A — analyses 78–81).
+    expect(targets.length).toBeLessThanOrEqual(80);
     const keys = targets.map((t) => mediaFileKey(t.url));
     // No file is downloaded twice under two URL forms.
     expect(new Set(keys).size).toBe(targets.length);
