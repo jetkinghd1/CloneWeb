@@ -19,6 +19,17 @@ const ps1 = (
 const editorSrc = await Bun.file("client/src/editor.tsx").text();
 
 describe("bridge.ps1 — preflight + CORS/PNA contract", () => {
+  test("GET /favicon.ico is served 200 with an embedded icon (never a counted 404)", () => {
+    // Chrome auto-requests /favicon.ico for the verify tab; an
+    // unserved favicon became a 404 that the probe's failed-
+    // request check honestly counted (user's machine, build 4,
+    // 2026-11-28). The fix is at the source — the bridge serves
+    // the icon — NOT a filter exception in the probe/report.
+    expect(ps1).toContain("$path -eq '/favicon.ico'");
+    expect(ps1).toContain("[Convert]::FromBase64String(");
+    expect(ps1).toContain("Send-Bytes $res $req 200 'image/png' $iconBytes");
+  });
+
   test("OPTIONS is answered 204 with the CORS header set, before routing", () => {
     expect(ps1).toContain("$method -eq 'OPTIONS'");
     expect(ps1).toContain("$res.StatusCode = 204");

@@ -262,6 +262,17 @@ while ($listener.IsListening) {
             continue
         }
 
+        # Chrome tu xin /favicon.ico cho moi tab (ke ca tab verify);
+        # khong phuc vu thi thanh 404 va buoc dem request hong cua
+        # dau do tinh ca request nay (dung chuan do, khong noi loc —
+        # sua o nguon phat sinh). Tra 200 voi mot icon PNG 1x1 trong
+        # suot nhung san.
+        if ($method -eq 'GET' -and $path -eq '/favicon.ico') {
+            $iconBytes = [Convert]::FromBase64String('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==')
+            Send-Bytes $res $req 200 'image/png' $iconBytes
+            continue
+        }
+
         if ($method -eq 'POST' -and ($path -eq '/preview' -or $path -eq '/verify')) {
             if ($req.ContentLength64 -gt $MaxPostBytes) {
                 Send-Json $res $req 413 '{"ok":false,"error":"payload_too_large"}'
