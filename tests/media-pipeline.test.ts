@@ -140,11 +140,16 @@ describe("generic-block absorption", () => {
 describe("splide mapping for kept blocks", () => {
   const splide = `<div><h2>Rail</h2><splide-component data-type="loop"><ul class="splide__list"><li class="splide__slide"><img src="https://cdn.example.com/x/photo-alpha-111.jpg"></li><li class="splide__slide"><internal-video><video poster="https://cdn.example.com/x/poster-beta-222.jpg" preload="metadata"><source src="https://cdn.example.com/x/clip-beta-222.mp4"></video><button class="internal-video__play"></button></internal-video></li></ul></splide-component></div>`;
 
-  test("slides become a snap row; video gets poster, preload=none and a CSS play badge", () => {
+  test("slides become the shared slider (arrows + dots + loop); video gets poster, preload=none and a CSS play badge", () => {
     const t = transformGenericCarousel(splide, "#E4571D");
     expect(t.transformed).toBe(true);
-    expect(t.html).toContain("csp-snap-row");
-    expect((t.html.match(/csp-snap-item/g) ?? []).length).toBe(2);
+    expect(t.html).toContain('class="cspc"');
+    expect((t.html.match(/class="cspc-slide"/g) ?? []).length).toBe(2);
+    expect(t.html).toContain("cspc-nav prev");
+    expect(t.html).toContain("cspc-nav next");
+    expect(t.html).toContain("cspc-dots");
+    expect(t.html).toContain("n>m?0");
+    expect(t.html).not.toContain("setInterval");
     expect(t.html).not.toContain("<li");
     expect(t.html).not.toContain("splide-component");
     expect(t.html).not.toContain("internal-video__play");
@@ -159,6 +164,44 @@ describe("splide mapping for kept blocks", () => {
       transformGenericCarousel("<splide-component></splide-component>", "#000")
         .transformed,
     ).toBe(false);
+  });
+});
+
+describe("buy-box size state + reviews link (9C final list)", () => {
+  test("with sizes, the buy button starts gated (Select SHOE SIZE) and the picker script flips it on selection", () => {
+    const html = buildPreviewHtml(
+      formWith({ sizes: ["Men 7", "Men 8"], ratingText: "4.8 (1,234 reviews)", testimonials: [{ name: "A", role: "", text: "Great", stars: 5, avatar: "" } as never] } as never),
+      [{ id: "gallery", enabled: true } as never, { id: "testimonials", enabled: true } as never],
+      {} as never,
+    );
+    expect(html).toContain("data-atc-button");
+    expect(html).toContain("Select SHOE SIZE");
+    expect(html).toContain("data-label-add=");
+    expect(html).toContain("data-size-option");
+    // no size starts pre-selected
+    expect(html).not.toContain("background:#fff1e8\"");
+    // See all reviews link + exactly one reviews anchor target
+    expect(html).toContain('href="#csp-reviews"');
+    expect(html.split('id="csp-reviews"').length - 1).toBe(1);
+  });
+
+  test("deleting the size block lifts the gate (nothing left to pick)", () => {
+    const html = buildPreviewHtml(
+      formWith({ sizes: ["Men 7"], deletedBlocks: ["details:sizes"] } as never),
+      [{ id: "gallery", enabled: true } as never],
+      {} as never,
+    );
+    expect(html).not.toContain("data-atc-button");
+    expect(html).not.toContain("SHOE SIZE");
+  });
+
+  test("without sizes, the buy button is a plain Add to Cart (no gate)", () => {
+    const html = buildPreviewHtml(
+      formWith({ sizes: [] } as never),
+      [{ id: "gallery", enabled: true } as never],
+      {} as never,
+    );
+    expect(html).not.toContain("data-atc-button");
   });
 });
 
@@ -238,3 +281,55 @@ describe("mirror-time optimization policy", () => {
     expect(actions).toContain("optInfo");
   });
 });
+describe("sticky buy-box gallery (desktop)", () => {
+  const withGallery = (over: Partial<CloneForm>) =>
+    formWith({
+      images: [
+        { url: GALLERY_IMG, alt: "", included: true, origin: "gallery" } as never,
+      ],
+      ...over,
+    });
+
+  test("the gallery carries the desktop sticky rule by default", () => {
+    const page = buildPreviewHtml(withGallery({}), [{ id: "gallery", enabled: true } as never], {} as never);
+    expect(page).toContain("@media (min-width:990px){.cspg-wrap{position:sticky;top:30px}}");
+  });
+
+  test("the schema setting can switch it off per clone", () => {
+    const form = withGallery({
+      schemaValues: { gallery: { sticky_gallery: false } } as never,
+    });
+    const page = buildPreviewHtml(form, [{ id: "gallery", enabled: true } as never], {} as never);
+    expect(page).not.toContain(".cspg-wrap{position:sticky");
+    const lib = read("client/src/schema-library.ts");
+    expect(lib).toContain('id: "sticky_gallery"');
+    expect(lib).toContain("default: true");
+  });
+});
+
+describe("mid-page CTA scrolls to the buy box (9C)", () => {
+  test("a dead final CTA is rewired to the buy-box anchor; a real checkout URL wins", () => {
+    const dead = buildPreviewHtml(
+      formWith({ ctaHeadline: "Help Your Feet Today!" } as never),
+      [
+        { id: "gallery", enabled: true } as never,
+        { id: "cta", enabled: true } as never,
+      ],
+      {} as never,
+    );
+    expect(dead).toContain('href="#csp-buy-box"');
+    expect(dead).toContain('id="csp-buy-box"');
+    expect(dead).toContain("scroll-behavior:smooth");
+    const live = buildPreviewHtml(
+      formWith({
+        ctaHeadline: "Help Your Feet Today!",
+        checkoutUrl: "https://checkout.example.com/x",
+      } as never),
+      [{ id: "cta", enabled: true } as never],
+      {} as never,
+    );
+    expect(live).toContain('href="https://checkout.example.com/x"');
+    expect(live).not.toContain('href="#csp-buy-box"');
+  });
+});
+

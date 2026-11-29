@@ -365,6 +365,18 @@ function galleryCarouselHtml(form: CloneForm, opts: ExportOptions): string {
   const pad = (k: string) =>
     typeof gv[k] === "number" ? (gv[k] as number) : 0;
   const wrapPad = `padding:${pad("padding-block-start")}px ${pad("padding-inline-end")}px ${pad("padding-block-end")}px ${pad("padding-inline-start")}px`;
+  // Sticky buy-box gallery (desktop, 2026-11-29): the media
+  // column pins while the longer details column scrolls, and
+  // releases at the buy box's end — a layout BEHAVIOUR of the
+  // media block, carried by its own schema setting
+  // (sticky_gallery, default on) so it applies identically in
+  // the canvas, the previews and the Shopify export. Mobile
+  // stacks the columns, where the rule is disabled by the
+  // min-width media query.
+  const stickyCss =
+    gv.sticky_gallery !== false
+      ? `<style>@media (min-width:990px){.cspg-wrap{position:sticky;top:30px}}</style>`
+      : "";
   if (imgs.length === 0) {
     return opts.showImageFrames
       ? frame(
@@ -383,12 +395,12 @@ function galleryCarouselHtml(form: CloneForm, opts: ExportOptions): string {
           `<img src="${esc(im.url)}" alt="${esc(im.alt || form.productName)}" loading="lazy" draggable="false" style="width:100%;aspect-ratio:${aspect};object-fit:${fit};border-radius:${radius}px;display:block${two && gv.large_first_image === true && i === 0 ? ";grid-column:span 2" : ""}">`,
       )
       .join("");
-    return `<div class="cspg-wrap" style="${wrapPad}"><div data-gallery data-gallery-mode="grid" style="display:grid;grid-template-columns:${two ? "1fr 1fr" : "1fr"};gap:${gap}px">${cells}</div></div>`;
+    return `${stickyCss}<div class="cspg-wrap" style="${wrapPad}"><div data-gallery data-gallery-mode="grid" style="display:grid;grid-template-columns:${two ? "1fr 1fr" : "1fr"};gap:${gap}px">${cells}</div></div>`;
   }
   if (imgs.length === 1) {
     const im = imgs[0];
     if (!im) return "";
-    return `<div class="cspg-wrap" style="${wrapPad}"><img src="${esc(im.url)}" alt="${esc(im.alt || form.productName)}" style="width:100%;aspect-ratio:${aspect};object-fit:${fit};border-radius:${radius}px;display:block"></div>`;
+    return `${stickyCss}<div class="cspg-wrap" style="${wrapPad}"><img src="${esc(im.url)}" alt="${esc(im.alt || form.productName)}" style="width:100%;aspect-ratio:${aspect};object-fit:${fit};border-radius:${radius}px;display:block"></div>`;
   }
   const slides = imgs
     .map(
@@ -440,7 +452,7 @@ function galleryCarouselHtml(form: CloneForm, opts: ExportOptions): string {
       : "";
   const navSize = largeIcons ? 44 : 34;
   const navFont = largeIcons ? 26 : 19;
-  return `<div class="cspg-wrap" style="${wrapPad}">
+  return `${stickyCss}<div class="cspg-wrap" style="${wrapPad}">
 <style>
 .cspg{position:relative}
 .cspg-view{overflow:hidden;border-radius:${radius}px;cursor:grab;touch-action:pan-y${gv.constrain_to_viewport === true ? ";max-height:85vh" : ""}}
@@ -751,7 +763,7 @@ function testimonialsInnerHtml(
   // The Content eye keeps only the heading (mirrors the canvas).
   if (blockHidden(form, "testimonials:content")) {
     if (!form.testimonialsHeading?.trim()) return null;
-    return `<div data-tm-carousel style="background:${accent};border-radius:16px;padding:20px 16px"><h2 style="color:#fff;text-align:center;font-size:${moduleStyleFor(form, "testimonials").titlePxDesktop}px;margin:0;font-weight:800">${esc(form.testimonialsHeading.trim())}</h2></div>`;
+    return `<span id="${REVIEWS_ANCHOR_ID}" style="display:block;scroll-margin-top:30px"></span><div data-tm-carousel style="background:${accent};border-radius:16px;padding:20px 16px"><h2 style="color:#fff;text-align:center;font-size:${moduleStyleFor(form, "testimonials").titlePxDesktop}px;margin:0;font-weight:800">${esc(form.testimonialsHeading.trim())}</h2></div>`;
   }
   const cards = items
     .map(
@@ -767,7 +779,7 @@ function testimonialsInnerHtml(
     .join("");
   // Navigation: drag/swipe the scroll-snap strip (mouse drag via
   // drag-to-scroll) + clickable dots. No arrow buttons.
-  return `<div data-tm-carousel style="background:${accent};border-radius:16px;padding:20px 16px">${form.testimonialsHeading?.trim() ? `<h2 style="color:#fff;text-align:center;font-size:${moduleStyleFor(form, "testimonials").titlePxDesktop}px;margin:0 0 14px;font-weight:800">${esc(form.testimonialsHeading.trim())}</h2>` : ""}<div data-tm-strip style="display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:4px;cursor:grab">${cards}</div>${items.length > 1 ? `<div style="display:flex;gap:6px;justify-content:center;margin-top:10px">${dots}</div><script>(function(){var w=document.currentScript.parentElement;if(!w)return;var strip=w.querySelector('[data-tm-strip]');var dots=w.querySelectorAll('[data-tm-dot]');function paint(){var k=strip.clientWidth?Math.round(strip.scrollLeft/strip.clientWidth):0;dots.forEach(function(d,j){d.style.background=j===k?'#1c1c1e':'rgba(255,255,255,.65)';});}dots.forEach(function(d,k){d.addEventListener('click',function(){strip.scrollTo({left:k*strip.clientWidth,behavior:'smooth'});});});strip.addEventListener('scroll',paint,{passive:true});var sx=null,sl=0;strip.addEventListener('pointerdown',function(e){if(e.target.closest('button'))return;e.preventDefault();try{strip.setPointerCapture(e.pointerId);}catch(_){}sx=e.clientX;sl=strip.scrollLeft;});strip.addEventListener('pointermove',function(e){if(sx===null)return;strip.scrollLeft=sl-(e.clientX-sx);});function up(){sx=null;}strip.addEventListener('pointerup',up);strip.addEventListener('pointercancel',up);})();</script>` : ""}</div>`;
+  return `<span id="${REVIEWS_ANCHOR_ID}" style="display:block;scroll-margin-top:30px"></span><div data-tm-carousel style="background:${accent};border-radius:16px;padding:20px 16px">${form.testimonialsHeading?.trim() ? `<h2 style="color:#fff;text-align:center;font-size:${moduleStyleFor(form, "testimonials").titlePxDesktop}px;margin:0 0 14px;font-weight:800">${esc(form.testimonialsHeading.trim())}</h2>` : ""}<div data-tm-strip style="display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:4px;cursor:grab">${cards}</div>${items.length > 1 ? `<div style="display:flex;gap:6px;justify-content:center;margin-top:10px">${dots}</div><script>(function(){var w=document.currentScript.parentElement;if(!w)return;var strip=w.querySelector('[data-tm-strip]');var dots=w.querySelectorAll('[data-tm-dot]');function paint(){var k=strip.clientWidth?Math.round(strip.scrollLeft/strip.clientWidth):0;dots.forEach(function(d,j){d.style.background=j===k?'#1c1c1e':'rgba(255,255,255,.65)';});}dots.forEach(function(d,k){d.addEventListener('click',function(){strip.scrollTo({left:k*strip.clientWidth,behavior:'smooth'});});});strip.addEventListener('scroll',paint,{passive:true});var sx=null,sl=0;strip.addEventListener('pointerdown',function(e){if(e.target.closest('button'))return;e.preventDefault();try{strip.setPointerCapture(e.pointerId);}catch(_){}sx=e.clientX;sl=strip.scrollLeft;});strip.addEventListener('pointermove',function(e){if(sx===null)return;strip.scrollLeft=sl-(e.clientX-sx);});function up(){sx=null;}strip.addEventListener('pointerup',up);strip.addEventListener('pointercancel',up);})();</script>` : ""}</div>`;
 }
 
 // The cross-sell card's inner markup, shared by the standalone
@@ -813,7 +825,7 @@ export function statsRingsHtml(form: CloneForm, accent: string): string {
       return `<div style="display:flex;gap:18px;align-items:center;margin:0 0 18px"><div style="flex:none">${ring(Number.isFinite(pct) ? pct : 0)}</div><p style="margin:0;font-size:16px;line-height:1.55;color:#39424d">${title ? `<strong style="color:#1c1c1e">${esc(title)}</strong> ` : ""}${esc(rest)}</p></div>`;
     })
     .join("");
-  return `<div data-stats-rings>${rows}<p style="margin:4px 0 0;font-size:13px;color:#5b6672">* Results according to clinical/consumer studies.</p>${form.statsCta?.trim() ? `<div style="text-align:center;margin-top:18px"><a href="#" style="display:inline-block;background:${accent};color:#fff;padding:13px 34px;border-radius:999px;font-weight:800;text-decoration:none">${esc(form.statsCta.trim())}</a></div>` : ""}</div>`;
+  return `<div data-stats-rings>${rows}<p style="margin:4px 0 0;font-size:13px;color:#5b6672">* Results according to clinical/consumer studies.</p>${form.statsCta?.trim() ? `${SMOOTH_SCROLL_STYLE}<div style="text-align:center;margin-top:18px"><a href="#${BUY_BOX_ANCHOR_ID}" style="display:inline-block;background:${accent};color:#fff;padding:13px 34px;border-radius:999px;font-weight:800;text-decoration:none">${esc(form.statsCta.trim())}</a></div>` : ""}</div>`;
 }
 
 // The comparison table as the sample's CARD: rounded corners, the
@@ -864,7 +876,7 @@ export function ebookCardHtml(form: CloneForm, accent: string): string {
         )
         .join("")}</ul>`
     : "";
-  return `<div data-ebook-card style="position:relative;max-width:430px;margin:14px auto 0;background:#fff;border-radius:18px;box-shadow:0 10px 34px rgba(16,24,40,.16);padding:0 22px 22px;text-align:left"><span style="position:absolute;top:-13px;left:50%;transform:translateX(-50%);background:#111;color:#fff;font-weight:800;font-size:14px;padding:4px 16px;border-radius:8px">eBook</span><div style="background:${accent};margin:0 -22px;padding:30px 22px 34px;border-radius:0 0 50% 50% / 0 0 26px 26px;text-align:center"><h3 style="margin:0;color:#fff;font-size:23px;line-height:1.25;font-weight:800">${esc(form.ebookTitle)}</h3></div><p style="text-align:center;margin:16px 0 0;font-size:17px;color:#1c1c1e"><strong style="font-size:19px">FREE</strong> with every purchase</p>${list}<a href="#" style="display:block;text-align:center;background:${accent};color:#fff;padding:14px;border-radius:10px;font-weight:800;text-decoration:none;letter-spacing:.02em">CLAIM OFFER</a></div>`;
+  return `<div data-ebook-card style="position:relative;max-width:430px;margin:14px auto 0;background:#fff;border-radius:18px;box-shadow:0 10px 34px rgba(16,24,40,.16);padding:0 22px 22px;text-align:left"><span style="position:absolute;top:-13px;left:50%;transform:translateX(-50%);background:#111;color:#fff;font-weight:800;font-size:14px;padding:4px 16px;border-radius:8px">eBook</span><div style="background:${accent};margin:0 -22px;padding:30px 22px 34px;border-radius:0 0 50% 50% / 0 0 26px 26px;text-align:center"><h3 style="margin:0;color:#fff;font-size:23px;line-height:1.25;font-weight:800">${esc(form.ebookTitle)}</h3></div><p style="text-align:center;margin:16px 0 0;font-size:17px;color:#1c1c1e"><strong style="font-size:19px">FREE</strong> with every purchase</p>${list}<a href="#${BUY_BOX_ANCHOR_ID}" style="display:block;text-align:center;background:${accent};color:#fff;padding:14px;border-radius:10px;font-weight:800;text-decoration:none;letter-spacing:.02em">CLAIM OFFER</a>${SMOOTH_SCROLL_STYLE}</div>`;
 }
 
 // The buy column's trust row: the page's own icon-with-text items
@@ -910,10 +922,16 @@ export function detailsBlockHtml(
   }
   const labels = pageLabels(form);
   switch (key) {
-    case "rating":
-      return form.ratingText?.trim()
-        ? `<p style="margin:0 0 6px;font-size:15px;font-weight:600"><span style="color:${accent}">★★★★★</span> ${esc(form.ratingText.trim())}</p>`
-        : "";
+    case "rating": {
+      if (!form.ratingText?.trim()) return "";
+      // "See all reviews" under the stars scrolls to the reviews
+      // section (measured source behaviour) — only when a reviews
+      // or testimonials section will actually render below.
+      const hasReviewsTarget =
+        form.reviews.some((r) => r.text.trim()) ||
+        testimonialsInnerHtml(form, accent) !== null;
+      return `<p style="margin:0 0 6px;font-size:15px;font-weight:600"><span style="color:${accent}">★★★★★</span> ${esc(form.ratingText.trim())}</p>${hasReviewsTarget ? `${SMOOTH_SCROLL_STYLE}<p style="margin:0 0 6px"><a href="#${REVIEWS_ANCHOR_ID}" style="color:${accent};font-weight:600">See all reviews</a></p>` : ""}`;
+    }
     case "title": {
       // The Product title block (standard frame): the schema values
       // render into the h1's style — alignment, colour, background,
@@ -1001,12 +1019,15 @@ export function detailsBlockHtml(
     }
     case "sizes": {
       // Variant picker construct: the option list as an EVEN pill
-      // grid (two equal columns in the buy column); the first
-      // option carries the selected state (accent border), exactly
-      // the picker's initial render.
+      // grid (two equal columns in the buy column). Measured
+      // source behaviour (Stepprs inventory 2026-11-29): NO size
+      // starts selected — the buy button reads "SELECT SHOE SIZE"
+      // until the shopper picks one, then flips to "ADD TO CART".
+      // The script paints the picked option and flips the label
+      // on the buy box's [data-atc-button].
       const sizes = form.sizes.map((x) => x.trim()).filter(Boolean);
       if (sizes.length === 0) return "";
-      return `<p style="margin:10px 0 4px;font-weight:700">${esc(labels.size)}</p><div data-variant-picker style="display:grid;grid-template-columns:1fr 1fr;gap:6px">${sizes.map((sz, i) => `<span data-size-option="${esc(sz)}" style="border:2px solid ${i === 0 ? accent : "#c9d1d9"};border-radius:8px;padding:7px 10px;font-size:13px;text-align:center;${i === 0 ? "font-weight:700;background:#fff1e8" : ""}">${esc(sz)}</span>`).join("")}</div>`;
+      return `<p style="margin:10px 0 4px;font-weight:700">${esc(labels.size)}</p><div data-variant-picker style="display:grid;grid-template-columns:1fr 1fr;gap:6px">${sizes.map((sz) => `<span data-size-option="${esc(sz)}" style="border:2px solid #c9d1d9;border-radius:8px;padding:7px 10px;font-size:13px;text-align:center;cursor:pointer">${esc(sz)}</span>`).join("")}</div><script>(function(){var w=document.currentScript.parentElement;if(!w)return;var opts=w.querySelectorAll('[data-size-option]');function paint(sel){opts.forEach(function(o){var on=o===sel;o.style.borderColor=on?'${accent}':'#c9d1d9';o.style.fontWeight=on?'700':'';o.style.background=on?'#fff1e8':'';});var atc=document.querySelector('[data-atc-button]');if(atc)atc.textContent=atc.getAttribute('data-label-add')||atc.textContent;}opts.forEach(function(o){o.addEventListener('click',function(){paint(o);});});})();</script>`;
     }
     case "sizechart": {
       // The size-chart popup construct: an underlined trigger
@@ -1034,8 +1055,21 @@ export function detailsBlockHtml(
       // interactive tier switching), same as the Shopify export.
       return bundleStandaloneHtml(bundleDataFromForm(form));
     }
-    case "cta":
-      return `<a href="${esc((form.checkoutUrl ?? "").trim() || "#")}" style="display:inline-block;background:${accent};color:#fff;padding:13px 26px;border-radius:999px;font-weight:700;text-decoration:none">${esc(labels.addToCart)}</a><!-- payment icons are Shopify-native: not rendered -->${form.hsaNote?.trim() ? `<p style="margin:8px 0 0;text-align:center;color:#5b6672;font-size:13px">${esc(form.hsaNote.trim())}</p>` : ""}`;
+    case "cta": {
+      // With a size picker RENDERED, the button starts gated:
+      // "Select SHOE SIZE" (uppercased like the source) until a
+      // size is picked — the picker's script swaps in the
+      // data-label-add text. A deleted / hidden / code-overridden
+      // size block lifts the gate (the shopper has nothing to
+      // pick), as does a form without sizes: plain ATC.
+      const hasSizes =
+        !form.codeOverrides?.["details:sizes"] &&
+        !blockHidden(form, "details:sizes") &&
+        form.sizes.some((s) => s.trim());
+      if (!hasSizes)
+        return `<a href="${esc((form.checkoutUrl ?? "").trim() || "#")}" style="display:inline-block;background:${accent};color:#fff;padding:13px 26px;border-radius:999px;font-weight:700;text-decoration:none">${esc(labels.addToCart)}</a><!-- payment icons are Shopify-native: not rendered -->${form.hsaNote?.trim() ? `<p style="margin:8px 0 0;text-align:center;color:#5b6672;font-size:13px">${esc(form.hsaNote.trim())}</p>` : ""}`;
+      return `<a data-atc-button data-label-add="${esc(labels.addToCart)}" href="${esc((form.checkoutUrl ?? "").trim() || "#")}" style="display:inline-block;background:${accent};color:#fff;padding:13px 26px;border-radius:999px;font-weight:700;text-decoration:none;text-transform:uppercase">Select ${esc(labels.size)}</a><!-- payment icons are Shopify-native: not rendered -->${form.hsaNote?.trim() ? `<p style="margin:8px 0 0;text-align:center;color:#5b6672;font-size:13px">${esc(form.hsaNote.trim())}</p>` : ""}`;
+    }
     case "trust":
       return trustRowHtml(form);
     default:
@@ -1048,6 +1082,21 @@ export function detailsBlockHtml(
 // the caller nests. The description bullets are never part of
 // this column — or of any rendered part (see the note at the top
 // of this file's block model: the block no longer exists).
+// Mid-page CTA → buy box (2026-11-29, build 9C): purchase-intent
+// buttons in content sections (stats CTA, eBook claim, final CTA)
+// ship with a dead "#" href in the clone — on the source they
+// take the shopper back to the buy box. The mechanism: dead CTAs
+// point at the buy-box anchor, the details column carries the
+// anchor at its top (same Y as the gallery in the pair layout),
+// and the page scrolls smoothly. A REAL checkout URL always wins
+// — only the dead "#" case is rewired.
+export const BUY_BOX_ANCHOR_ID = "csp-buy-box";
+export const REVIEWS_ANCHOR_ID = "csp-reviews";
+export const SMOOTH_SCROLL_STYLE = `<style>html{scroll-behavior:smooth}</style>`;
+export function buyBoxAnchorHtml(): string {
+  return `<span id="${BUY_BOX_ANCHOR_ID}" style="display:block;scroll-margin-top:30px"></span>`;
+}
+
 export function buyBoxColumnHtml(
   form: CloneForm,
   slotsHtml: string,
@@ -1055,7 +1104,7 @@ export function buyBoxColumnHtml(
   const parts = detailsBlockOrder(form)
     .filter((k) => detailsBlockPresent(form, k))
     .map((k) => detailsBlockHtml(form, k));
-  let html = parts.join("");
+  let html = buyBoxAnchorHtml() + parts.join("");
   html += slotsHtml;
   return html;
 }
@@ -1261,14 +1310,42 @@ export function absorbGenericBlocks(form: CloneForm): {
 // ---------------------------------------------------------------------
 
 const GENERIC_CAROUSEL_CSS = `<style>
-.csp-snap-row{display:flex;gap:16px;overflow-x:auto;scroll-snap-type:x mandatory;padding:4px 2px 12px;-webkit-overflow-scrolling:touch}
-.csp-snap-item{flex:0 0 min(78%,320px);scroll-snap-align:start;min-width:0}
-.csp-snap-item img{max-width:100%;height:auto}
+.cspc{position:relative}
+.cspc-view{overflow:hidden}
+.cspc-track{display:flex;gap:16px;transition:transform .45s ease}
+.cspc-slide{flex:0 0 calc((100% - (var(--per,1) - 1) * 16px) / var(--per,1));min-width:0}
+.cspc-slide img{max-width:100%;height:auto}
+.cspc-nav{position:absolute;top:38%;width:40px;height:40px;min-height:0;border-radius:50%;border:1px solid #d5dbe1;background:#fff;color:#1c1c1e;font-size:22px;line-height:1;display:flex;align-items:center;justify-content:center;cursor:pointer;z-index:2;box-shadow:0 2px 8px rgba(16,24,40,.15);padding:0}
+.cspc-nav.prev{left:-4px}
+.cspc-nav.next{right:-4px}
+.cspc-dots{display:flex;gap:6px;justify-content:center;margin-top:10px}
+.cspc-dots button{width:10px;height:10px;min-height:0;border-radius:50%;border:0;padding:0;background:#d5dbe1;cursor:pointer}
+.cspc-dots button[aria-current="true"]{background:var(--cspc-accent,#E4571D)}
 .csp-vid{position:relative;display:block}
 .csp-vid video{width:100%;height:auto;display:block;border-radius:12px;background:#000}
 .csp-play{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:56px;height:56px;border-radius:50%;pointer-events:none}
 .csp-play::after{content:"";position:absolute;left:23px;top:17px;border-left:16px solid #fff;border-top:11px solid transparent;border-bottom:11px solid transparent}
 </style>`;
+
+// A surviving theme carousel maps to the clone's shared slider
+// with the source's measured behaviour (Stepprs inventory
+// 2026-11-29): arrows on both edges + dots + LOOP (Next on the
+// last page returns to the first) and NO autoplay, slides-per-
+// view from the component's own data attributes. (The buy-box
+// gallery's dots-only standard is separate and does not apply
+// to body carousels.)
+const GENERIC_CAROUSEL_SCRIPT = `<script>(function(){var w=document.currentScript.parentElement;if(!w)return;var track=w.querySelector('.cspc-track');var slides=w.querySelectorAll('.cspc-slide');var dots=w.querySelector('.cspc-dots');var prev=w.querySelector('.cspc-nav.prev');var next=w.querySelector('.cspc-nav.next');if(!track||slides.length===0)return;var i=0;function per(){return window.matchMedia('(max-width:749px)').matches?parseFloat(w.getAttribute('data-per-mobile'))||1:parseFloat(w.getAttribute('data-per-desktop'))||1;}function maxI(){return Math.max(0,Math.ceil(slides.length-per()));}function paint(){var p=per();w.style.setProperty('--per',p);track.style.transform='translateX(-'+(i*(100/p))+'%)';var m=maxI();dots.innerHTML='';for(var k=0;k<=m;k++){(function(k){var b=document.createElement('button');b.type='button';b.setAttribute('aria-label','Go to page '+(k+1));if(k===i)b.setAttribute('aria-current','true');b.addEventListener('click',function(){go(k);});dots.appendChild(b);})(k);}var hide=m===0;prev.style.display=hide?'none':'';next.style.display=hide?'none':'';dots.style.display=hide?'none':'';}function go(n){var m=maxI();i=n>m?0:(n<0?m:n);paint();}prev.addEventListener('click',function(){go(i-1);});next.addEventListener('click',function(){go(i+1);});window.addEventListener('resize',function(){if(i>maxI())i=maxI();paint();});paint();})();</script>`;
+
+function genericCarouselHtml(slides: string[], compTag: string, accent: string): string {
+  const perOf = (name: string, dflt: number): number => {
+    const m = compTag.match(new RegExp(`${name}=["']([0-9.]+)["']`));
+    const v = m ? parseFloat(m[1]!) : NaN;
+    return Number.isFinite(v) && v > 0 ? v : dflt;
+  };
+  const perDesktop = perOf("data-slides-desktop", 1);
+  const perMobile = perOf("data-slides-mobile", perDesktop);
+  return `<div class="cspc" data-per-desktop="${perDesktop}" data-per-mobile="${perMobile}" style="--cspc-accent:${accent}"><div class="cspc-view"><div class="cspc-track">${slides.map((s) => `<div class="cspc-slide">${s}</div>`).join("")}</div></div><button type="button" class="cspc-nav prev" aria-label="Previous slide">‹</button><button type="button" class="cspc-nav next" aria-label="Next slide">›</button><div class="cspc-dots"></div>${GENERIC_CAROUSEL_SCRIPT}</div>`;
+}
 
 function cleanGenericSlide(slideHtml: string, accent: string): string {
   let s = slideHtml;
@@ -1301,8 +1378,13 @@ export function transformGenericCarousel(html: string, accent: string): { html: 
   let m: RegExpExecArray | null;
   while ((m = slideRe.exec(comp[0]))) slides.push(m[1]!);
   if (slides.length === 0) return { html, transformed: false };
-  const row = `<div class="csp-snap-row">${slides.map((s) => `<div class="csp-snap-item">${cleanGenericSlide(s, accent)}</div>`).join("")}</div>`;
-  return { html: html.replace(compRe, row), transformed: true };
+  const tagM = comp[0].match(/<splide-component\b[^>]*>/i);
+  const slider = genericCarouselHtml(
+    slides.map((s) => cleanGenericSlide(s, accent)),
+    tagM ? tagM[0] : "",
+    accent,
+  );
+  return { html: html.replace(compRe, slider), transformed: true };
 }
 
 export function genericBlocksHtml(form: CloneForm): string {
@@ -1581,8 +1663,14 @@ export function sectionHtml(
       // The profession-reviews carousel directly under UGC. No
       // heading (the sample has none — a previous build rendered a
       // mangled duplicate of the UGC heading here) and no summary
-      // block: just the sample's carousel.
-      return sectionWrap(form, "reviews", reviewsCarouselHtml(form, accent));
+      // block: just the sample's carousel. It carries the reviews
+      // anchor only when no testimonials section renders above it
+      // (one #csp-reviews target per page).
+      const anchor =
+        testimonialsInnerHtml(form, accent) === null
+          ? `<span id="${REVIEWS_ANCHOR_ID}" style="display:block;scroll-margin-top:30px"></span>`
+          : "";
+      return sectionWrap(form, "reviews", `${anchor}${reviewsCarouselHtml(form, accent)}`);
     }
     case "stats": {
       const stats = form.stats.filter((s) => s.value.trim());
@@ -1721,7 +1809,7 @@ export function sectionHtml(
       return sectionWrap(
         form,
         "cta",
-        `<div style="text-align:center">${h2s(form, "cta", form.ctaHeadline)}${form.ctaSubtext.trim() ? `<p style="color:#444;margin:0 0 16px">${esc(form.ctaSubtext)}</p>` : ""}<a href="${esc((form.checkoutUrl ?? "").trim() || "#")}" style="${btn}">Get yours — ${esc(money(form, form.price))}</a></div>`,
+        `${SMOOTH_SCROLL_STYLE}<div style="text-align:center">${h2s(form, "cta", form.ctaHeadline)}${form.ctaSubtext.trim() ? `<p style="color:#444;margin:0 0 16px">${esc(form.ctaSubtext)}</p>` : ""}<a href="${esc((form.checkoutUrl ?? "").trim() || `#${BUY_BOX_ANCHOR_ID}`)}" style="${btn}">Get yours — ${esc(money(form, form.price))}</a></div>`,
       );
     }
     default:

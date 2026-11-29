@@ -304,6 +304,7 @@ export const SCHEMA_LOCALE: Record<string, Record<string, string>> = {
     corner_radius: "Corner radius",
     aspect_ratio: "Aspect ratio",
     limit_media_to_screen_height: "Constrain to screen height",
+    sticky_gallery: "Sticky gallery (desktop)",
     media_fit: "Media fit",
     extend_media_to_screen_edge: "Extend media to screen edge",
     enable_zoom: "Enable zoom",
@@ -664,6 +665,7 @@ export const PRODUCT_MEDIA_GALLERY_SCHEMA = defineSchema(
       ],
     },
     { type: "checkbox", id: "constrain_to_viewport", label: "t:settings.limit_media_to_screen_height", default: false },
+    { type: "checkbox", id: "sticky_gallery", label: "t:settings.sticky_gallery", default: true },
     {
       type: "select", id: "media_fit", label: "t:settings.media_fit", default: "cover",
       options: [
