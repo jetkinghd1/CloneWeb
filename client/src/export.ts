@@ -239,7 +239,10 @@ function videoEmbedHtml(form: CloneForm): string | null {
 function sectionWrap(form: CloneForm, id: string, inner: string): string {
   const st = moduleStyleFor(form, id);
   const bg = st.bg.trim() ? `background:${esc(st.bg.trim())};` : "";
-  return `<div style="${bg}padding:${st.padTop}px 16px ${st.padBottom}px;text-align:${st.align}"><div style="max-width:1100px;margin:0 auto;font-family:system-ui,sans-serif;color:#1c1c1e;font-size:16px;line-height:1.55">${inner}</div></div>`;
+  // data-csp-module stamps the section so layout verification
+  // (verify:layout) can name the module a defect belongs to
+  // instead of describing page regions in prose.
+  return `<div data-csp-module="${esc(id)}" style="${bg}padding:${st.padTop}px 16px ${st.padBottom}px;text-align:${st.align}"><div style="max-width:1100px;margin:0 auto;font-family:system-ui,sans-serif;color:#1c1c1e;font-size:16px;line-height:1.55">${inner}</div></div>`;
 }
 // Section heading at the module's configured desktop title size,
 // weight and line-height (defaults reproduce the measured sample

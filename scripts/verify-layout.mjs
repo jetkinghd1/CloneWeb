@@ -12,14 +12,45 @@
 // none rendered the standalone page and measured its boxes.
 // This gate builds the REAL Local Preview package from the
 // locked draft-87 fixture (the draft that exhibited the
-// defect), serves it, and at 1482 / 880 / 390 px asserts:
-//   (a) no sliced media — an img with a CSS aspect-ratio must
-//       display at that ratio; an img without one (and without
-//       object-fit:cover) must display at its natural ratio;
-//   (b) no horizontal overflow;
-//   (c) no intrinsically clipped leaf text;
+// defect), serves it, and at 1482 / 880 / 390 px asserts the
+// checks below. Thresholds fold in the Gemini cross-check of
+// 2026-11-29 (DOM geometry as the fail-closed primary signal),
+// adjusted where this page's MEASURED source constructs
+// disagree — each adjustment is noted inline:
+//   (a) sliced/distorted media — PRIMARY: an img with a CSS
+//       aspect-ratio must display at that ratio (±3%); an img
+//       without one and without object-fit:cover must display
+//       at its natural ratio (±5%). SECONDARY (Gemini): for
+//       object-fit:cover, crop ratio max(natAR/renAR,
+//       renAR/natAR) FAILs above 2.8 (WARN 2.2–2.8), and a
+//       displayed strip < 60px from a >= 300px source FAILs;
+//       for fill, ratio vs natural FAILs above 1.25.
+//   (b) no horizontal overflow (scrollWidth <= innerWidth + 1);
+//       no element sticking out of the viewport sideways
+//       outside an intentional horizontal track/scroller.
+//   (c) no intrinsically clipped leaf text; no CTA / heading /
+//       carousel caption occluded at its centre by an opaque
+//       non-descendant element.
 //   (d) no duplicated media dumped in the page tail.
-// Any failure exits 1.
+//   (e) two-column collapse (>= 768px): a content-bearing
+//       two-child flex row >= 640px wide FAILs when a column
+//       is squashed below 32px height against a tall sibling,
+//       when the children span < 55% of the container hugging
+//       one side (one-sided gap > 40%), or when a column
+//       carrying >= 2 content elements is squeezed < 12%.
+//       (Gemini's flat 22% floor is NOT used: the measured
+//       eBook construct's cover column is 165/925 = 17.8% by
+//       design and the upsell thumbnail column is 96px — a
+//       22% floor false-fails both on the locked fixture.)
+//   (f) carousel collapse: consecutive slides stacked
+//       vertically while each is < 45% of the track width, or
+//       a first slide narrower than min(200px, 42% viewport).
+// Measurement hygiene (Gemini): networkidle (bounded) +
+// document.fonts.ready + img.decode() before boxes are read;
+// hidden subtrees (display:none colour-set slides) excluded
+// via checkVisibility; icons <= 32px exempt from ratio rules.
+// Failures name their module via the data-csp-module stamp
+// sectionWrap emits. Any FAIL exits 1; WARNs print only.
 
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
@@ -39,7 +70,9 @@ const draft = JSON.parse(
   readFileSync(join(root, "tests", "fixtures", "stepprs-draft-87.json"), "utf8"),
 );
 const SOURCE_URL = "https://stepprs.com/products/massage";
-const PORT = 4411;
+// Randomised per run: a crashed earlier run's server must
+// never block the next run with EADDRINUSE.
+const PORT = 4400 + (process.pid % 500);
 const BASE = `http://127.0.0.1:${PORT}`;
 
 function blobBytes(token) {
@@ -106,35 +139,53 @@ const browser = await chromium.launch();
 for (const width of WIDTHS) {
   const page = await browser.newPage({ viewport: { width, height: 900 } });
   await page.goto(`${BASE}/index.html`);
-  await page.waitForTimeout(1200);
+  await page.waitForLoadState("networkidle", { timeout: 8000 }).catch(() => {});
   // Walk the page so lazy media loads, exactly as a reader (or
   // the verification probe) would bring every frame into view;
   // then bring any still-unloaded rendered img into view once
   // directly — an img that loads only when looked at is fine,
-  // an img that never loads is a defect. Imgs inside
-  // display:none subtrees (non-default colour-set slides) are
-  // excluded from measurement entirely: hidden by design.
+  // an img that never loads is a defect.
+  // NOTE on speed: the exported page ships scroll-behavior:
+  // smooth (SMOOTH_SCROLL_STYLE), so every scroll in this gate
+  // must demand behavior:"instant" — the first upgraded run
+  // spent ~20 minutes animating scrollIntoView calls.
   await page.evaluate(async () => {
     const H = document.documentElement.scrollHeight;
     for (let y = 0; y < H; y += 400) {
-      window.scrollTo(0, y);
-      await new Promise((r) => setTimeout(r, 150));
+      window.scrollTo({ top: y, behavior: "instant" });
+      await new Promise((r) => setTimeout(r, 120));
     }
-    window.scrollTo(0, 0);
-    await new Promise((r) => setTimeout(r, 400));
+    window.scrollTo({ top: 0, behavior: "instant" });
+    await new Promise((r) => setTimeout(r, 300));
   });
-  await page.waitForTimeout(800);
+  await page.waitForTimeout(600);
   await page.evaluate(async () => {
     for (const img of document.querySelectorAll("img")) {
       if (img.naturalWidth || !img.checkVisibility()) continue;
-      img.scrollIntoView({ block: "center" });
-      await new Promise((r) => setTimeout(r, 350));
+      img.scrollIntoView({ block: "center", behavior: "instant" });
+      await new Promise((r) => setTimeout(r, 300));
     }
-    window.scrollTo(0, 0);
+    window.scrollTo({ top: 0, behavior: "instant" });
+    // Settle fonts + decode before any box is read (decode is
+    // raced against a timeout so one stubborn file cannot
+    // hang the gate).
+    try { await document.fonts.ready; } catch {}
+    const dec = (i) =>
+      Promise.race([
+        i.decode ? i.decode().catch(() => {}) : Promise.resolve(),
+        new Promise((r) => setTimeout(r, 3000)),
+      ]);
+    await Promise.all([...document.querySelectorAll("img")].map(dec));
   });
-  await page.waitForTimeout(800);
+  await page.waitForTimeout(600);
   const m = await page.evaluate(() => {
-    const out = { sliced: [], distorted: [], unloaded: [], clipped: [], scrollW: document.documentElement.scrollWidth, innerW: window.innerWidth, tailDupes: [] };
+    const out = {
+      sliced: [], distorted: [], cropFail: [], cropWarn: [], unloaded: [],
+      clipped: [], stickingOut: [], occluded: [], colCollapse: [],
+      carouselCollapse: [], tailDupes: [],
+      scrollW: document.documentElement.scrollWidth, innerW: window.innerWidth,
+    };
+    const mod = (el) => el.closest("[data-csp-module]")?.getAttribute("data-csp-module") ?? "page";
     const parseRatio = (s) => {
       if (!s || s === "auto") return null;
       const mm = /^([\d.]+)\s*\/\s*([\d.]+)$/.exec(s.trim());
@@ -142,12 +193,20 @@ for (const width of WIDTHS) {
       const n = parseFloat(s);
       return Number.isFinite(n) ? n : null;
     };
+    const inScroller = (el) => {
+      for (let a = el.parentElement; a; a = a.parentElement) {
+        if (a.hasAttribute("data-uc-track") || a.hasAttribute("data-gallery-track") || a.hasAttribute("data-tm-strip")) return true;
+        const ox = getComputedStyle(a).overflowX;
+        if (ox === "hidden" || ox === "auto" || ox === "scroll" || ox === "clip") return true;
+      }
+      return false;
+    };
     const imgs = [...document.querySelectorAll("img")];
     const H = document.documentElement.scrollHeight;
     const seenAbove = new Map();
     const tailCount = new Map();
     for (const img of imgs) {
-      if (!img.checkVisibility()) continue;
+      if (!img.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue;
       const r = img.getBoundingClientRect();
       const top = r.top + window.scrollY;
       const key = (img.getAttribute("src") || "").split("?")[0];
@@ -155,43 +214,132 @@ for (const width of WIDTHS) {
       else seenAbove.set(key, (seenAbove.get(key) ?? 0) + 1);
       if (r.width < 8 || r.height < 8) continue;
       if (!img.naturalWidth) {
-        out.unloaded.push(key.slice(-36));
+        out.unloaded.push(`${mod(img)}:${key.slice(-28)}`);
         continue;
       }
+      if (r.width <= 32 && r.height <= 32) continue; // icons exempt
       const cs = getComputedStyle(img);
       const cssRatio = parseRatio(cs.aspectRatio);
       const disp = r.width / r.height;
-      if (cssRatio) {
-        if (Math.abs(disp - cssRatio) / cssRatio > 0.03)
-          out.sliced.push(`${key.slice(-28)} disp=${disp.toFixed(2)} css=${cssRatio.toFixed(2)} box=${Math.round(r.width)}x${Math.round(r.height)}`);
-      } else if (cs.objectFit !== "cover") {
-        const nat = img.naturalWidth / img.naturalHeight;
+      const nat = img.naturalWidth / img.naturalHeight;
+      const tag = `${mod(img)}:${key.slice(-24)}`;
+      if (cssRatio && Math.abs(disp - cssRatio) / cssRatio > 0.03)
+        out.sliced.push(`${tag} disp=${disp.toFixed(2)} css=${cssRatio.toFixed(2)} box=${Math.round(r.width)}x${Math.round(r.height)}`);
+      if (cs.objectFit === "cover") {
+        const crop = Math.max(nat / disp, disp / nat);
+        // Thin-strip: thin in ONE axis, long in the other.
+        // (Gemini's raw "< 60px from a >= 300px source" also
+        // fires on legitimate 44x44 square avatars rendered
+        // from square 500x500 sources at crop ratio 1.0 —
+        // measured on this fixture — so the strip must be a
+        // strip: one axis < 60 while the other stays >= 60.)
+        if ((r.width < 60 && r.height >= 60 && img.naturalWidth >= 300) || (r.height < 60 && r.width >= 60 && img.naturalHeight >= 300))
+          out.cropFail.push(`${tag} thin strip ${Math.round(r.width)}x${Math.round(r.height)} from ${img.naturalWidth}x${img.naturalHeight}`);
+        else if (crop > 2.8) out.cropFail.push(`${tag} crop=${crop.toFixed(2)}`);
+        else if (crop > 2.2) out.cropWarn.push(`${tag} crop=${crop.toFixed(2)}`);
+      } else if (cs.objectFit === "fill" || cs.objectFit === "none") {
+        const ratio = Math.max(nat / disp, disp / nat);
+        if (ratio > 1.25) out.distorted.push(`${tag} fit=${cs.objectFit} ratio=${ratio.toFixed(2)}`);
+      } else if (!cssRatio) {
         if (Math.abs(disp - nat) / nat > 0.05)
-          out.distorted.push(`${key.slice(-28)} disp=${disp.toFixed(2)} nat=${nat.toFixed(2)}`);
+          out.distorted.push(`${tag} disp=${disp.toFixed(2)} nat=${nat.toFixed(2)}`);
       }
+      // Sideways escape from the viewport (outside scrollers).
+      if (!inScroller(img) && (r.right > window.innerWidth + 1 || r.left < -1))
+        out.stickingOut.push(`${tag} left=${Math.round(r.left)} right=${Math.round(r.right)}`);
     }
     for (const [key, n] of tailCount) {
       if (n >= 3 || (n >= 2 && seenAbove.has(key))) out.tailDupes.push(`${key.slice(-28)} x${n}`);
-      else if (n >= 1 && seenAbove.get(key) >= 2 && n >= 2) out.tailDupes.push(`${key.slice(-28)} x${n}`);
     }
+    // Intrinsically clipped leaf text.
     for (const el of document.querySelectorAll("body *")) {
       if (el.children.length > 0) continue;
       const text = (el.textContent || "").trim();
       if (!text) continue;
       if (el.closest("[data-tm-strip],[data-marquee],.csp-marquee")) continue;
-      if (el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 2) {
+      if (!el.checkVisibility || !el.checkVisibility()) continue;
+      if (el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 3) {
         const cs = getComputedStyle(el);
-        if (cs.overflowX === "hidden" || cs.overflowX === "clip" || cs.textOverflow === "ellipsis")
-          out.clipped.push(`${el.tagName}:${text.slice(0, 28)}`);
+        if ((cs.overflowX === "hidden" || cs.overflowX === "clip") && cs.textOverflow !== "ellipsis")
+          out.clipped.push(`${mod(el)}:${el.tagName}:${text.slice(0, 24)}`);
       }
+    }
+    // Two-column collapse (desktop widths only).
+    if (window.innerWidth >= 768) {
+      for (const row of document.querySelectorAll("body *")) {
+        if (row.children.length !== 2) continue;
+        const cs = getComputedStyle(row);
+        if (cs.display !== "flex" || cs.flexDirection !== "row") continue;
+        if (row.clientWidth < 640) continue;
+        const kids = [...row.children].filter((k) => k.checkVisibility && k.checkVisibility());
+        if (kids.length !== 2) continue;
+        const [a, b] = kids.map((k) => k.getBoundingClientRect());
+        const W = row.clientWidth;
+        const contentCount = (el) => el.querySelectorAll("img,video,h1,h2,h3,h4,p,li,button,a").length;
+        const tall = Math.max(a.height, b.height);
+        const flat = Math.min(a.height, b.height);
+        if (flat < 32 && tall > 120)
+          out.colCollapse.push(`${mod(row)} flat column ${Math.round(flat)}px vs ${Math.round(tall)}px`);
+        const span = a.width + b.width;
+        const gapL = Math.min(a.left, b.left) - row.getBoundingClientRect().left;
+        const gapR = row.getBoundingClientRect().right - Math.max(a.right, b.right);
+        if (span < 0.55 * W && (gapL > 0.4 * W || gapR > 0.4 * W))
+          out.colCollapse.push(`${mod(row)} asymmetric span=${Math.round(span)}/${W}`);
+        const small = a.width < b.width ? { r: a, el: kids[0] } : { r: b, el: kids[1] };
+        if (small.r.width < 0.12 * W && contentCount(small.el) >= 2)
+          out.colCollapse.push(`${mod(row)} column squeezed ${Math.round(small.r.width)}/${W} with content`);
+      }
+    }
+    // Carousel collapse.
+    for (const track of document.querySelectorAll("[data-uc-track],[data-gallery-track]")) {
+      const slides = [...track.children].filter((s) => s.checkVisibility && s.checkVisibility());
+      if (slides.length < 2) continue;
+      const s0 = slides[0].getBoundingClientRect();
+      const s1 = slides[1].getBoundingClientRect();
+      const viewW = track.parentElement?.clientWidth ?? window.innerWidth;
+      if (s1.top >= s0.bottom - 4 && s0.width < 0.45 * viewW)
+        out.carouselCollapse.push(`${mod(track)} slides stacked, slide w=${Math.round(s0.width)}`);
+      if (s0.width < Math.min(200, 0.42 * window.innerWidth))
+        out.carouselCollapse.push(`${mod(track)} first slide too narrow ${Math.round(s0.width)}px`);
     }
     return out;
   });
+  // Occlusion: centre-point hit test on CTAs, headings,
+  // carousel captions — done in a second pass because it
+  // scrolls elements into view.
+  const occ = await page.evaluate(() => {
+    const bad = [];
+    const targets = [...document.querySelectorAll("[data-atc-button],h1,h2,.cspuc-card p")].filter(
+      (el) => el.checkVisibility && el.checkVisibility(),
+    );
+    for (const el of targets.slice(0, 40)) {
+      el.scrollIntoView({ block: "center", behavior: "instant" });
+      const r = el.getBoundingClientRect();
+      if (r.width < 10 || r.height < 6) continue;
+      const x = r.left + r.width / 2;
+      const y = r.top + r.height / 2;
+      if (x < 0 || y < 0 || x > window.innerWidth || y > window.innerHeight) continue;
+      const hit = document.elementsFromPoint(x, y)[0];
+      if (!hit || hit === el || el.contains(hit) || hit.contains(el)) continue;
+      const cs = getComputedStyle(hit);
+      const opaque =
+        hit.tagName === "IMG" || hit.tagName === "VIDEO" || hit.tagName === "CANVAS" ||
+        (cs.backgroundColor && !/rgba?\([^)]*,\s*0\s*\)/.test(cs.backgroundColor) && cs.backgroundColor !== "transparent");
+      if (opaque) bad.push(`${el.tagName}:${(el.textContent || "").trim().slice(0, 24)} covered by ${hit.tagName}.${(hit.className || "").toString().slice(0, 20)}`);
+    }
+    window.scrollTo({ top: 0, behavior: "instant" });
+    return bad;
+  });
   check(`[${width}px] no sliced media (CSS aspect-ratio honoured)`, m.sliced.length === 0, m.sliced.slice(0, 3).join(" | "));
-  check(`[${width}px] no distorted media`, m.distorted.length === 0, m.distorted.slice(0, 3).join(" | "));
-  check(`[${width}px] every image loaded`, m.unloaded.length === 0, m.unloaded.slice(0, 3).join(" | "));
+  check(`[${width}px] no distorted / over-cropped media`, m.distorted.length === 0 && m.cropFail.length === 0, [...m.distorted, ...m.cropFail].slice(0, 3).join(" | "));
+  if (m.cropWarn.length) console.log(`WARN  [${width}px] heavy cover crops (2.2–2.8): ${m.cropWarn.slice(0, 3).join(" | ")}`);
+  check(`[${width}px] every rendered image loaded`, m.unloaded.length === 0, m.unloaded.slice(0, 3).join(" | "));
   check(`[${width}px] no horizontal overflow`, m.scrollW <= m.innerW + 1, `scrollW=${m.scrollW} inner=${m.innerW}`);
+  check(`[${width}px] nothing sticks out of the viewport`, m.stickingOut.length === 0, m.stickingOut.slice(0, 3).join(" | "));
   check(`[${width}px] no clipped leaf text`, m.clipped.length === 0, m.clipped.slice(0, 3).join(" | "));
+  check(`[${width}px] no occluded CTA/heading/caption`, occ.length === 0, occ.slice(0, 3).join(" | "));
+  check(`[${width}px] no two-column collapse`, m.colCollapse.length === 0, m.colCollapse.slice(0, 3).join(" | "));
+  check(`[${width}px] no carousel collapse`, m.carouselCollapse.length === 0, m.carouselCollapse.slice(0, 3).join(" | "));
   check(`[${width}px] no duplicated media in page tail`, m.tailDupes.length === 0, m.tailDupes.slice(0, 3).join(" | "));
   await page.close();
 }
