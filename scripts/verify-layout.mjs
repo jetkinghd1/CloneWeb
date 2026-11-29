@@ -51,6 +51,19 @@
 // via checkVisibility; icons <= 32px exempt from ratio rules.
 // Failures name their module via the data-csp-module stamp
 // sectionWrap emits. Any FAIL exits 1; WARNs print only.
+//
+// NEXT HARDENING (Gemini diagnosis via main, 2026-11-30 —
+// fold in the next time this gate is touched; the two failed
+// main-side runs that night were RAM/cgroup OOM + the 64MB
+// /dev/shm default, not gate logic): (1) launch Chromium
+// with --disable-dev-shm-usage and --disable-gpu; (2) no
+// full-page screenshots on PASS — on FAIL, screenshot only
+// the failing module's locator (data-csp-module); (3)
+// single-instance lockfile + try/finally that always closes
+// browser and server (no orphan Chromium holding RAM);
+// (4) page.route-abort video payloads (mp4/webm/mov) — a
+// layout gate never needs the bytes — and log each phase
+// unbuffered with RSS so the next failure self-diagnoses.
 
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
