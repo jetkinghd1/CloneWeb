@@ -128,6 +128,20 @@ export const privileged = definePrivilegedContracts({
     capabilities: [],
     timeoutMs: 180000,
   },
+  // Stored-object variant of the transcode (Stage-3 fix,
+  // 2026-11-29): the base64 contract above fails on real UGC
+  // clips in production — every clip whose base64 body passed
+  // ~5MB came back as a thrown contract error while the 0.8MB
+  // ambient clip passed, i.e. the bridge rejects large request
+  // bodies even though large RESPONSES (fetchHttp downloads of
+  // the same files) cross fine. This contract moves NO video
+  // bytes: the caller stores the original in the blob store
+  // first and passes its token (same addressing as
+  // readBlobChunk: object_id = sha256(key)); the handler reads
+  // the object from disk, transcodes it, writes the result as
+  // an UNREGISTERED derived object (<key>-720p), and the caller
+  // reads it back via readBlobChunk and stores it under the
+  // final key through the platform's own blob writer.
   transcodeStoredVideo: {
     request: z.object({
       token: z.string().min(1).max(4096),
