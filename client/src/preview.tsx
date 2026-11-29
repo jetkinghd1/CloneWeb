@@ -3584,32 +3584,61 @@ export function Preview({
         break;
       }
       case "sticky_bar": {
+        // Synced with the real sticky-ATC module (build 10
+        // Round 2/3): the same full-width strip — square thumb,
+        // name line, price + compare-at + badge line, constant-
+        // label buy button with the shared hooks. The canvas
+        // keeps the bar visible and sticky at the preview's
+        // bottom edge (an editing surface must be able to select
+        // it); the scroll show/hide behaviour lives on the
+        // standalone surfaces (export.ts IntersectionObserver).
         const thumb = galleryImages(form)[0];
+        const compare = (form.compareAtPrice ?? "").trim();
+        const badge = (form.priceBadge ?? "").trim();
         blocks.push(
           <div
             key="sticky_bar"
             data-sticky-bar
-            className="sticky bottom-2 z-30 mx-2 flex items-center gap-3 rounded-full border border-[#d5dbe1] bg-white/95 py-2 pl-2 pr-2 shadow-lg backdrop-blur"
+            data-sticky-atc
+            className="sticky bottom-0 z-30 flex items-center gap-3 border-t border-[#d5dbe1] bg-white/95 px-4 py-2.5 shadow-[0_-6px_24px_rgba(0,0,0,0.14)]"
           >
             {thumb && (
               <img
                 src={thumb.url}
                 alt=""
-                className="h-10 w-10 shrink-0 rounded-full object-cover"
+                className="h-11 w-11 shrink-0 rounded-lg object-cover"
                 loading="lazy"
               />
             )}
-            <span className="min-w-0 flex-1 truncate text-[14px] font-bold">
-              {form.productName}
-              {form.price && (
-                <span className="ml-2 font-extrabold" style={{ color: accent }}>
-                  {money(form, form.price)}
-                </span>
-              )}
-            </span>
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-[14px] font-bold">
+                {form.productName}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {form.price && (
+                  <span className="font-extrabold" style={{ color: accent }}>
+                    {money(form, form.price)}
+                  </span>
+                )}
+                {compare && (
+                  <span className="text-[13px] text-[#8a94a0] line-through">
+                    {money(form, compare)}
+                  </span>
+                )}
+                {badge && (
+                  <span
+                    className="rounded-full px-2 py-0.5 text-[11px] font-extrabold text-white"
+                    style={{ background: accent }}
+                  >
+                    {badge}
+                  </span>
+                )}
+              </div>
+            </div>
             <button
               type="button"
-              className="shrink-0 rounded-full px-4 py-2 text-[14px] font-bold text-white"
+              data-sticky-atc-button
+              className="shrink-0 rounded-full px-5 py-2.5 text-[14px] font-bold text-white"
               style={{ background: accent }}
             >
               {pageLabels(form).addToCart}
