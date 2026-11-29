@@ -405,6 +405,18 @@ export const formDraftSchema = z.object({
     .nullable()
     .default(null),
   colors: z.array(draftColor).max(12),
+  // Per-color gallery sets (build 10 swatch sync): image URLs per
+  // color value, from the product's variant ↔ media mapping.
+  // Empty = no proven per-color sets; the gallery stays shared.
+  colorGallery: z
+    .array(
+      z.object({
+        color: z.string().max(80),
+        images: z.array(z.string().max(2048)).max(30),
+      }),
+    )
+    .max(12)
+    .default([]),
   // The variant picker's options as a LIST — one entry per size,
   // never a comma-joined string (the consolidated editor round: the
   // SIZE block is a variant-picker construct, edited row by row).
@@ -1197,6 +1209,12 @@ interface ShopifyFacts {
   // when the option split above maps none of them to color/size.
   variantsCount: number;
   imagesCount: number;
+  /** Variant ↔ media mapping (build 10 swatch sync): per-color
+   *  gallery image sets derived from the product's own variant
+   *  data (media variant_ids, or contiguous runs partitioned at
+   *  each color's featured image). Empty when the data does not
+   *  prove per-color sets — the gallery then stays shared. */
+  colorMedia: Record<string, string[]>;
 }
 
 function normalizeMediaUrl(u: string): string {
@@ -4770,17 +4788,19 @@ export function parseShopifyJson(raw: string): ShopifyFacts | null {
     let sizeValues: string[] = [];
     let colorOptionName = "";
     let sizeOptionName = "";
-    for (const opt of options) {
+    let colorOptionIndex = -1;
+    options.forEach((opt, idx) => {
       const values = (opt.values ?? []).map((v) => String(v));
       const name = (opt.name ?? "").toLowerCase();
       if (name.includes("color") || name.includes("colour")) {
         colorValues = values;
         colorOptionName = (opt.name ?? "").trim();
+        colorOptionIndex = idx;
       } else if (name.includes("size")) {
         sizeValues = values;
         sizeOptionName = (opt.name ?? "").trim();
       }
-    }
+    });
     const imageUrls: string[] = [];
     if (Array.isArray(j.images)) {
       for (const im of j.images as unknown[]) {
@@ -4826,6 +4846,90 @@ export function parseShopifyJson(raw: string): ShopifyFacts | null {
         }
       }
     }
+    // Variant ↔ media mapping (build 10): per-color gallery sets
+    // from the product's own structured data. Two proofs, in
+    // order: (1) media items carrying variant_ids; (2) the
+    // classic contiguous gallery runs, partitioned at each
+    // color's featured image. Anything less stays unproven and
+    // the mapping is empty (the gallery remains shared).
+    let colorMedia: Record<string, string[]> = {};
+    if (colorOptionIndex >= 0 && Array.isArray(j.variants)) {
+      const variants = j.variants as Record<string, unknown>[];
+      const colorOf = (v: Record<string, unknown>): string => {
+        const val = v[`option${colorOptionIndex + 1}`];
+        return typeof val === "string" ? val : "";
+      };
+      const colorByVariantId = new Map<number, string>();
+      const featuredByColor = new Map<string, string>();
+      for (const v of variants) {
+        const c = colorOf(v);
+        if (!c) continue;
+        if (typeof v.id === "number") colorByVariantId.set(v.id, c);
+        const fi = v.featured_image as { src?: unknown } | undefined;
+        const fm = v.featured_media as
+          | { src?: unknown; preview_image?: { src?: unknown } }
+          | undefined;
+        const fsrc =
+          (typeof fi?.src === "string" && fi.src) ||
+          (typeof fm?.preview_image?.src === "string" &&
+            fm.preview_image.src) ||
+          (typeof fm?.src === "string" && fm.src) ||
+          "";
+        if (fsrc && !featuredByColor.has(c)) {
+          featuredByColor.set(c, normalizeMediaUrl(fsrc));
+        }
+      }
+      const byVariantIds = new Map<string, string[]>();
+      if (Array.isArray(j.media)) {
+        for (const m of j.media as Record<string, unknown>[]) {
+          const vids = Array.isArray(m?.variant_ids)
+            ? (m.variant_ids as unknown[])
+            : [];
+          if (vids.length === 0) continue;
+          const pi = m?.preview_image as { src?: unknown } | undefined;
+          const src =
+            (typeof pi?.src === "string" && pi.src) ||
+            (typeof m?.src === "string" && (m.src as string)) ||
+            "";
+          if (!src) continue;
+          for (const id of vids) {
+            const c = colorByVariantId.get(Number(id));
+            if (!c) continue;
+            const arr = byVariantIds.get(c) ?? [];
+            const u = normalizeMediaUrl(src);
+            if (!arr.includes(u)) arr.push(u);
+            byVariantIds.set(c, arr);
+          }
+        }
+      }
+      if (byVariantIds.size >= 2) {
+        colorMedia = Object.fromEntries(byVariantIds);
+      } else if (featuredByColor.size >= 2) {
+        const posByKey = new Map<string, number>();
+        imageUrls.forEach((u, i) => {
+          const k = mediaFileKey(u);
+          if (k && !posByKey.has(k)) posByKey.set(k, i);
+        });
+        const cuts = [...featuredByColor.entries()]
+          .map(([c, u]) => ({ c, i: posByKey.get(mediaFileKey(u) ?? "") }))
+          .filter(
+            (x): x is { c: string; i: number } => typeof x.i === "number",
+          )
+          .sort((a, b) => a.i - b.i);
+        if (cuts.length >= 2 && cuts[0]?.i === 0) {
+          const sets: Record<string, string[]> = {};
+          cuts.forEach((cut, idx) => {
+            sets[cut.c] = imageUrls.slice(
+              cut.i,
+              cuts[idx + 1]?.i ?? imageUrls.length,
+            );
+          });
+          if (Object.values(sets).some((s) => s.length >= 2)) {
+            colorMedia = sets;
+          }
+        }
+      }
+    }
     return {
       title: j.title,
       vendor: typeof j.vendor === "string" ? j.vendor : "",
@@ -4841,6 +4945,7 @@ export function parseShopifyJson(raw: string): ShopifyFacts | null {
       videos: dedupeVideos(videos).slice(0, 5),
       variantsCount: Array.isArray(j.variants) ? j.variants.length : 0,
       imagesCount: imageUrls.length,
+      colorMedia,
     };
   } catch {
     return null;
@@ -4933,6 +5038,10 @@ function basicDraft(facts: ShopifyFacts): FormDraft {
       name,
       hex: hexForColor(name, ""),
       swatch: swatchTypeForColorName(name),
+    })),
+    colorGallery: Object.entries(facts.colorMedia).map(([color, images]) => ({
+      color,
+      images,
     })),
     sizes: [...facts.sizeValues],
     colorLabel: facts.colorOptionName,
@@ -7499,6 +7608,9 @@ export function buildDeterministicDraft(
       hex: hexForColor(name, ""),
       swatch: swatchTypeForColorName(name),
     }));
+    draft.colorGallery = Object.entries(facts.colorMedia).map(
+      ([color, images]) => ({ color, images }),
+    );
     draft.sizes = [...facts.sizeValues];
     draft.colorLabel = facts.colorOptionName;
     draft.sizeLabel = facts.sizeOptionName;
@@ -8229,6 +8341,10 @@ export function applyMediaMirror(
     }
     return u;
   };
+  draft.colorGallery = (draft.colorGallery ?? []).map((set) => ({
+    ...set,
+    images: set.images.map((u) => rw(u)),
+  }));
   draft.images = draft.images.map((im) => {
     const m = results.get(im.url);
     if (typeof m === "string" && m) {
@@ -9085,6 +9201,11 @@ export const Actions = {
         // verbatim read of the rendered page wins when it has one,
         // since themes may restyle the option name, e.g. "Size" →
         // "SHOE SIZE").
+        if (Object.keys(facts.colorMedia).length > 0) {
+          draft.colorGallery = Object.entries(facts.colorMedia).map(
+            ([color, images]) => ({ color, images }),
+          );
+        }
         if (!draft.colorLabel.trim() && facts.colorOptionName) {
           draft.colorLabel = facts.colorOptionName;
         }

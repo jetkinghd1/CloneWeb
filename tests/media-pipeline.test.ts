@@ -29,6 +29,7 @@ import {
   IMAGE_CEILING,
   imagePassThrough,
   imageQualityFor,
+  parseShopifyJson,
   planMediaMirror,
   variantWidthsForCeiling,
   type FormDraft,
@@ -246,6 +247,7 @@ describe("media policy v2 — mirror rules", () => {
     expect(actions).toContain("transcoded: vid?.transcoded");
     const plan = planMediaMirror({
       ...blankForm(),
+      useCases: [],
       videoPlayers: [
         { src: "https://cdn.example.com/intro-clip.mp4", poster: "https://cdn.example.com/intro-poster.jpg" },
       ],
@@ -317,6 +319,91 @@ describe("media policy v2 — render facts + export budget", () => {
     const project = buildShopifyProject(form, [{ id: "gallery", enabled: true } as never], {} as never);
     expect(project.assets.some((a) => a.fetchUrl === VID)).toBe(false);
     expect(project.mediaBudgetNotes.length).toBe(1);
+  });
+});
+
+describe("swatch → gallery sync (build 10)", () => {
+  const productJson = JSON.stringify({
+    title: "Insoles",
+    vendor: "X",
+    price: 2200,
+    compare_at_price: 4400,
+    options: [
+      { name: "Color", values: ["Orange", "Black"] },
+      { name: "Shoe Size", values: ["M 7"] },
+    ],
+    images: [
+      "https://cdn.example.com/o1.jpg",
+      "https://cdn.example.com/o2.jpg",
+      "https://cdn.example.com/b1.jpg",
+      "https://cdn.example.com/b2.jpg",
+      "https://cdn.example.com/b3.jpg",
+    ],
+    variants: [
+      { id: 11, option1: "Orange", option2: "M 7", featured_image: { src: "https://cdn.example.com/o1.jpg" } },
+      { id: 12, option1: "Black", option2: "M 7", featured_image: { src: "https://cdn.example.com/b1.jpg" } },
+    ],
+  });
+
+  test("contiguous runs partition at each color's featured image", () => {
+    const facts = parseShopifyJson(productJson);
+    expect(facts?.colorMedia.Orange).toEqual([
+      "https://cdn.example.com/o1.jpg",
+      "https://cdn.example.com/o2.jpg",
+    ]);
+    expect(facts?.colorMedia.Black).toEqual([
+      "https://cdn.example.com/b1.jpg",
+      "https://cdn.example.com/b2.jpg",
+      "https://cdn.example.com/b3.jpg",
+    ]);
+  });
+
+  test("no featured images and no variant_ids → no mapping (shared gallery)", () => {
+    const bare = JSON.stringify({
+      title: "T",
+      price: 100,
+      options: [{ name: "Color", values: ["A", "B"] }],
+      images: ["https://cdn.example.com/1.jpg"],
+      variants: [
+        { id: 1, option1: "A" },
+        { id: 2, option1: "B" },
+      ],
+    });
+    expect(parseShopifyJson(bare)?.colorMedia).toEqual({});
+  });
+
+  test("render: slides carry their set, non-default slides start hidden, swatches broadcast", () => {
+    const form = formWith({
+      colors: [
+        { name: "Orange", hex: "#E4571D" } as never,
+        { name: "Black", hex: "#111111" } as never,
+      ],
+      images: ["o1", "o2", "b1", "b2", "b3"].map((n) => ({
+        url: `https://cdn.example.com/${n}.jpg`,
+        sourceUrl: `https://cdn.example.com/${n}.jpg`,
+        alt: "",
+        included: true,
+        origin: "gallery",
+      })) as never,
+      colorGallery: [
+        { color: "Orange", images: ["https://cdn.example.com/o1.jpg", "https://cdn.example.com/o2.jpg"] },
+        { color: "Black", images: ["https://cdn.example.com/b1.jpg", "https://cdn.example.com/b2.jpg", "https://cdn.example.com/b3.jpg"] },
+      ] as never,
+    });
+    const html = buildPreviewHtml(
+      form,
+      [
+        { id: "gallery", enabled: true } as never,
+        { id: "product_details", enabled: true } as never,
+      ],
+      {} as never,
+    );
+    expect(html).toContain('data-cset="0"');
+    expect(html).toContain('data-cset="1"');
+    expect(html).toContain('data-color-option="Black"');
+    expect(html).toContain("csp:color-change");
+    // Black slides start hidden; the default (Orange) set shows 2 dots.
+    expect((html.match(/data-gallery-dot=/g) ?? []).length).toBe(2);
   });
 });
 

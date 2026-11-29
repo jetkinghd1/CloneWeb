@@ -447,6 +447,12 @@ export interface CloneForm {
     // render correctly.
     swatch?: "color" | "image";
   }[];
+  // Per-color gallery sets (build 10 swatch sync): when the
+  // analysis proved variant ↔ media mapping, each color carries
+  // its own gallery image list (mirrored URLs); picking that
+  // color's swatch switches the buy-box gallery to its set.
+  // Empty/absent = the gallery is one shared set for all colors.
+  colorGallery?: { color: string; images: string[] }[];
   // The variant picker's options as a LIST (one entry per size) —
   // the SIZE block is a variant-picker construct: the panel edits
   // one row per option (add / remove / reorder), the canvas renders
@@ -3117,6 +3123,11 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
         swatch: c.swatch ?? swatchTypeForColorName(c.name),
       })),
       base.colors,
+      emptyArr,
+    ),
+    colorGallery: keep(
+      draft.colorGallery ?? [],
+      base.colorGallery ?? [],
       emptyArr,
     ),
     sizes: keep(

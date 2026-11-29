@@ -334,6 +334,37 @@ function headerHtml(form: CloneForm): string {
 // standalone HTML file.
 // ---------------------------------------------------------------------
 
+/** Per-color gallery sets resolved against the gallery's own
+ *  image list (build 10 swatch sync). Returns null unless at
+ *  least two DISTINCT sets resolve onto real slides — anything
+ *  less and the gallery stays one shared set. A slide in no set
+ *  is shared (visible under every color). */
+export function galleryColorSets(
+  form: CloneForm,
+  imgs: { url: string; sourceUrl?: string }[],
+): { names: string[]; perSlide: number[][]; defaultSet: number } | null {
+  const sets = (form.colorGallery ?? []).filter(
+    (s) => s.color.trim() && s.images.length > 0,
+  );
+  if (sets.length < 2) return null;
+  const perSlide: number[][] = imgs.map(() => []);
+  sets.forEach((set, si) => {
+    const setIds = new Set(set.images.flatMap((u) => mediaIdentitiesOf(u)));
+    imgs.forEach((im, ii) => {
+      const ids = mediaIdentitiesOf(im.url);
+      if (im.sourceUrl) ids.push(...mediaIdentitiesOf(im.sourceUrl));
+      if (ids.some((id) => setIds.has(id))) perSlide[ii]?.push(si);
+    });
+  });
+  const resolved = new Set(perSlide.flat());
+  if (resolved.size < 2) return null;
+  return {
+    names: sets.map((s) => s.color),
+    perSlide,
+    defaultSet: perSlide[0]?.[0] ?? 0,
+  };
+}
+
 function galleryCarouselHtml(form: CloneForm, opts: ExportOptions): string {
   const accent = normalizeHex(form.accentHex, "#E4571D");
   // Only the product's own gallery images — page graphics extracted
@@ -402,16 +433,25 @@ function galleryCarouselHtml(form: CloneForm, opts: ExportOptions): string {
     if (!im) return "";
     return `${stickyCss}<div class="cspg-wrap" style="${wrapPad}"><img src="${esc(im.url)}"${mediaAttrsFor(form, im.url, GALLERY_SIZES)} alt="${esc(im.alt || form.productName)}" style="width:100%;aspect-ratio:${aspect};object-fit:${fit};border-radius:${radius}px;display:block"></div>`;
   }
+  const colorSets = galleryColorSets(form, imgs);
+  const inDefaultSet = (k: number): boolean =>
+    !colorSets ||
+    (colorSets.perSlide[k]?.length ?? 0) === 0 ||
+    (colorSets.perSlide[k]?.includes(colorSets.defaultSet) ?? false);
   const slides = imgs
     .map(
-      (im) =>
-        `<div class="cspg-slide"><img src="${esc(im.url)}"${mediaAttrsFor(form, im.url, GALLERY_SIZES)} alt="${esc(im.alt || form.productName)}" loading="lazy" draggable="false"></div>`,
+      (im, k) =>
+        `<div class="cspg-slide"${colorSets ? ` data-cset="${(colorSets.perSlide[k] ?? []).join(",")}"` : ""}${colorSets && !inDefaultSet(k) ? ` style="display:none"` : ""}><img src="${esc(im.url)}"${mediaAttrsFor(form, im.url, GALLERY_SIZES)} alt="${esc(im.alt || form.productName)}" loading="lazy" draggable="false"></div>`,
     )
     .join("");
   const showThumbs = pagination === "thumbnails";
+  const visibleCount = colorSets
+    ? imgs.filter((_, k) => inDefaultSet(k)).length
+    : imgs.length;
   const dots =
     pagination === "dots"
       ? `<div class="cspg-dots">${imgs
+          .slice(0, visibleCount)
           .map(
             (_, i) =>
               `<button type="button" class="cspg-dot${i === 0 ? " on" : ""}" data-gallery-dot="${i}" aria-label="Go to slide ${i + 1}"></button>`,
@@ -420,7 +460,7 @@ function galleryCarouselHtml(form: CloneForm, opts: ExportOptions): string {
       : "";
   const counter =
     pagination === "counter"
-      ? `<div class="cspg-counter" data-gallery-counter>1 / ${imgs.length}</div>`
+      ? `<div class="cspg-counter" data-gallery-counter>1 / ${visibleCount}</div>`
       : "";
   const thumbs = showThumbs
     ? `<div class="cspg-thumbs">${imgs
@@ -441,15 +481,37 @@ function galleryCarouselHtml(form: CloneForm, opts: ExportOptions): string {
     ? `var thumbs=w.querySelectorAll('[data-gallery-thumb]');`
     : "";
   const thumbsJsGo = showThumbs
-    ? `thumbs.forEach(function(d,k){d.classList.toggle('on',k===i)});`
+    ? colorSets
+      ? `thumbs.forEach(function(d,k){d.classList.toggle('on',allSlides.indexOf(visible[i])===k)});`
+      : `thumbs.forEach(function(d,k){d.classList.toggle('on',k===i)});`
     : "";
   const thumbsJsClick = showThumbs
-    ? `thumbs.forEach(function(d,k){d.addEventListener('click',function(){go(k)})});`
+    ? colorSets
+      ? `thumbs.forEach(function(d,k){d.addEventListener('click',function(){var vi=visible.indexOf(allSlides[k]);if(vi>=0)go(vi)});});`
+      : `thumbs.forEach(function(d,k){d.addEventListener('click',function(){go(k)})});`
     : "";
   const counterJsGo =
     pagination === "counter"
-      ? `var c=w.querySelector('[data-gallery-counter]');if(c)c.textContent=(i+1)+' / '+slides.length;`
+      ? colorSets
+        ? `var c=w.querySelector('[data-gallery-counter]');if(c)c.textContent=(i+1)+' / '+visible.length;`
+        : `var c=w.querySelector('[data-gallery-counter]');if(c)c.textContent=(i+1)+' / '+slides.length;`
       : "";
+  // Swatch → gallery set switching (build 10): the carousel's
+  // slide list becomes the VISIBLE subset of the active color
+  // set; dots are rebuilt per set; a csp:color-change event from
+  // the buy box's swatches switches the set and resets to its
+  // first slide. Without sets the script is byte-identical to
+  // the pre-sync gallery.
+  const setsDecl = colorSets
+    ? `var allSlides=[].slice.call(slides);var visible=allSlides.filter(function(s){return s.style.display!=='none'});var curSet=${colorSets.defaultSet};var SETNAMES=${JSON.stringify(colorSets.names)};function applySet(){visible=allSlides.filter(function(s){var cs=s.getAttribute('data-cset');if(!cs)return true;return cs.split(',').indexOf(String(curSet))>=0;});allSlides.forEach(function(s){s.style.display=visible.indexOf(s)>=0?'':'none';});${showThumbs ? "thumbs.forEach(function(d,k){d.style.display=visible.indexOf(allSlides[k])>=0?'':'none';});" : ""}}function markDots(){var ds=w.querySelectorAll('[data-gallery-dot]');ds.forEach(function(d,k){d.classList.toggle('on',k===i)});}function renderDots(){var wrap=w.querySelector('.cspg-dots');if(!wrap)return;wrap.innerHTML='';visible.forEach(function(_,k){var b=document.createElement('button');b.type='button';b.className='cspg-dot'+(k===i?' on':'');b.setAttribute('aria-label','Go to slide '+(k+1));b.addEventListener('click',function(){go(k)});wrap.appendChild(b);});}document.addEventListener('csp:color-change',function(e){var name=e&&e.detail&&e.detail.name;var si=SETNAMES.indexOf(name);if(si<0||si===curSet)return;curSet=si;i=0;applySet();renderDots();go(0);});`
+    : "";
+  const goLen = colorSets ? "visible.length" : "slides.length";
+  const dotsToggle = colorSets
+    ? "markDots();"
+    : "dots.forEach(function(d,k){d.classList.toggle('on',k===i)});";
+  const dotsBind = colorSets
+    ? "renderDots();"
+    : "dots.forEach(function(d,k){d.addEventListener('click',function(){go(k)})});";
   const navSize = largeIcons ? 44 : 34;
   const navFont = largeIcons ? 26 : 19;
   return `${stickyCss}<div class="cspg-wrap" style="${wrapPad}">
@@ -473,7 +535,7 @@ ${iconsStyle === "none" ? "" : `<button type="button" class="cspg-nav prev" data
 ${dots}${counter}
 </div>${thumbs}
 <script>
-(function(){var w=document.currentScript.parentElement;if(!w)return;var track=w.querySelector('[data-gallery-track]');var view=w.querySelector('.cspg-view');var slides=w.querySelectorAll('.cspg-slide');var dots=w.querySelectorAll('[data-gallery-dot]');${thumbsJsDecl}var i=0;function go(n){i=((n%slides.length)+slides.length)%slides.length;track.style.transform='translateX(-'+(i*100)+'%)';dots.forEach(function(d,k){d.classList.toggle('on',k===i)});${thumbsJsGo}${counterJsGo}}dots.forEach(function(d,k){d.addEventListener('click',function(){go(k)})});${thumbsJsClick}var pv=w.querySelector('[data-gallery-prev]');var nx=w.querySelector('[data-gallery-next]');if(pv)pv.addEventListener('click',function(){go(i-1)});if(nx)nx.addEventListener('click',function(){go(i+1)});var sx=null,dx=0;view.addEventListener('pointerdown',function(e){if(e.target.closest('button'))return;e.preventDefault();try{view.setPointerCapture(e.pointerId);}catch(_){}sx=e.clientX;dx=0;track.style.transition='none';});view.addEventListener('pointermove',function(e){if(sx===null)return;dx=e.clientX-sx;track.style.transform='translateX(calc(-'+(i*100)+'% + '+dx+'px))';});function endDrag(){if(sx===null)return;track.style.transition='';if(dx<=-48)go(i+1);else if(dx>=48)go(i-1);else go(i);sx=null;dx=0;}view.addEventListener('pointerup',endDrag);view.addEventListener('pointercancel',endDrag);})();
+(function(){var w=document.currentScript.parentElement;if(!w)return;var track=w.querySelector('[data-gallery-track]');var view=w.querySelector('.cspg-view');var slides=w.querySelectorAll('.cspg-slide');var dots=w.querySelectorAll('[data-gallery-dot]');${thumbsJsDecl}${setsDecl}var i=0;function go(n){i=((${goLen})===0?0:((n%(${goLen}))+(${goLen}))%(${goLen}));track.style.transform='translateX(-'+(i*100)+'%)';${dotsToggle}${thumbsJsGo}${counterJsGo}}${dotsBind}${thumbsJsClick}var pv=w.querySelector('[data-gallery-prev]');var nx=w.querySelector('[data-gallery-next]');if(pv)pv.addEventListener('click',function(){go(i-1)});if(nx)nx.addEventListener('click',function(){go(i+1)});var sx=null,dx=0;view.addEventListener('pointerdown',function(e){if(e.target.closest('button'))return;e.preventDefault();try{view.setPointerCapture(e.pointerId);}catch(_){}sx=e.clientX;dx=0;track.style.transition='none';});view.addEventListener('pointermove',function(e){if(sx===null)return;dx=e.clientX-sx;track.style.transform='translateX(calc(-'+(i*100)+'% + '+dx+'px))';});function endDrag(){if(sx===null)return;track.style.transition='';if(dx<=-48)go(i+1);else if(dx>=48)go(i-1);else go(i);sx=null;dx=0;}view.addEventListener('pointerup',endDrag);view.addEventListener('pointercancel',endDrag);})();
 </script>
 </div>`;
 }
@@ -1003,6 +1065,14 @@ export function detailsBlockHtml(
       const colors = form.colors.filter((c) => c.name.trim());
       if (colors.length === 0) return "";
       const gImgs = galleryImages(form);
+      // Swatch → gallery sync (build 10): when the analysis
+      // proved per-color gallery sets, swatches become real
+      // pickers — a click paints the ring and broadcasts
+      // csp:color-change; the gallery script switches its set.
+      const hasSets =
+        (form.colorGallery ?? []).filter(
+          (s) => s.color.trim() && s.images.length > 0,
+        ).length >= 2;
       const swatchHtml = colors
         .map((c) => {
           const mi =
@@ -1010,12 +1080,19 @@ export function detailsBlockHtml(
               ? imageIndexForColor(form, c.name)
               : -1;
           const img = mi >= 0 ? gImgs[mi] : undefined;
+          const attrs = hasSets
+            ? ` data-color-option="${esc(c.name)}"`
+            : "";
+          const cursor = hasSets ? "cursor:pointer;" : "";
           return img
-            ? `<span title="${esc(c.name)}" style="width:30px;height:30px;border-radius:50%;background:${normalizeHex(c.hex)};border:2px solid #ddd;display:inline-block;overflow:hidden;vertical-align:middle"><img src="${esc(img.url)}" alt="" loading="lazy" style="width:100%;height:100%;object-fit:cover;display:block"></span>`
-            : `<span title="${esc(c.name)}" style="width:30px;height:30px;border-radius:50%;background:${normalizeHex(c.hex)};border:2px solid #ddd;display:inline-block"></span>`;
+            ? `<span title="${esc(c.name)}"${attrs} style="${cursor}width:30px;height:30px;border-radius:50%;background:${normalizeHex(c.hex)};border:2px solid #ddd;display:inline-block;overflow:hidden;vertical-align:middle"><img src="${esc(img.url)}" alt="" loading="lazy" style="width:100%;height:100%;object-fit:cover;display:block"></span>`
+            : `<span title="${esc(c.name)}"${attrs} style="${cursor}width:30px;height:30px;border-radius:50%;background:${normalizeHex(c.hex)};border:2px solid #ddd;display:inline-block"></span>`;
         })
         .join("");
-      return `<p style="margin:10px 0 4px;font-weight:700">${esc(labels.color)}</p><div style="display:flex;gap:8px">${swatchHtml}</div>`;
+      const syncScript = hasSets
+        ? `<script>(function(){var w=document.currentScript.parentElement;if(!w)return;var opts=w.querySelectorAll('[data-color-option]');function paint(sel){opts.forEach(function(o){o.style.outline=o===sel?'2px solid ${accent}':'';o.style.outlineOffset='2px';});}opts.forEach(function(o){o.addEventListener('click',function(){paint(o);document.dispatchEvent(new CustomEvent('csp:color-change',{detail:{name:o.getAttribute('data-color-option')}}));});});})();</script>`
+        : "";
+      return `<p style="margin:10px 0 4px;font-weight:700">${esc(labels.color)}</p><div style="display:flex;gap:8px">${swatchHtml}</div>${syncScript}`;
     }
     case "sizes": {
       // Variant picker construct: the option list as an EVEN pill
