@@ -405,6 +405,12 @@ export const formDraftSchema = z.object({
     .nullable()
     .default(null),
   colors: z.array(draftColor).max(12),
+  // Sticky-gallery detection verdict (build 10): true/false when
+  // the analysis found structural evidence for/against a sticky
+  // buy-box media column on the source page; null = never
+  // evaluated (drafts saved before the field existed — the
+  // renderer's legacy default then applies, untouched).
+  stickyGalleryDetected: z.boolean().nullable().default(null),
   // Per-color gallery sets (build 10 swatch sync): image URLs per
   // color value, from the product's variant ↔ media mapping.
   // Empty = no proven per-color sets; the gallery stays shared.
@@ -4638,6 +4644,54 @@ export function extractTitleStyle(
 // propose hints too; computeLayoutHints merges both (page-derived facts
 // win for the gallery/difference modules, where the HTML is unambiguous
 // about sliders and carousels).
+/** Sticky buy-box gallery detection (build 10): structural
+ *  evidence that the source page pins its product media column.
+ *  Signals, strongest first: an inline position:sticky style on
+ *  an ancestor of the first gallery image; a class from a CSS
+ *  rule that sets position:sticky on such an ancestor; or a
+ *  class token literally naming "sticky" there. No signal →
+ *  false (the caller records the verdict either way, so a fresh
+ *  analysis always carries an explicit decision). */
+export function detectStickyGallery(
+  html: string,
+  stylesheets: { css: string }[],
+  firstGalleryUrl: string,
+): boolean {
+  if (!html || !firstGalleryUrl) return false;
+  const imgAt = html.indexOf(firstGalleryUrl.split("?")[0] ?? firstGalleryUrl);
+  if (imgAt < 0) return false;
+  const stickyClasses = new Set<string>();
+  for (const sh of stylesheets) {
+    const css = sh?.css ?? "";
+    const ruleRe = /([^{}]+)\{([^{}]*)\}/g;
+    let m: RegExpExecArray | null;
+    while ((m = ruleRe.exec(css))) {
+      if (/position\s*:\s*sticky/i.test(m[2] ?? "")) {
+        for (const cm of (m[1] ?? "").matchAll(/\.([a-zA-Z0-9_-]+)/g)) {
+          if (cm[1]) stickyClasses.add(cm[1]);
+        }
+      }
+    }
+  }
+  // The ~80 opening tags right before the first gallery image
+  // include its ancestor chain (media wrapper, column, section).
+  const before = html.slice(Math.max(0, imgAt - 30000), imgAt);
+  const tags = before.match(/<[a-zA-Z][^>]*>/g) ?? [];
+  const ancestors = tags.slice(-80);
+  for (const tag of ancestors) {
+    if (/style\s*=\s*"[^"]*position\s*:\s*sticky/i.test(tag)) return true;
+    if (/style\s*=\s*'[^']*position\s*:\s*sticky/i.test(tag)) return true;
+    const cls = /class\s*=\s*"([^"]*)"/i.exec(tag)?.[1] ?? "";
+    if (!cls) continue;
+    for (const tok of cls.split(/\s+/)) {
+      if (!tok) continue;
+      if (stickyClasses.has(tok)) return true;
+      if (/sticky/i.test(tok)) return true;
+    }
+  }
+  return false;
+}
+
 export function computeLayoutHints(
   html: string,
   detected: readonly string[],
@@ -5043,6 +5097,7 @@ function basicDraft(facts: ShopifyFacts): FormDraft {
       color,
       images,
     })),
+    stickyGalleryDetected: null,
     sizes: [...facts.sizeValues],
     colorLabel: facts.colorOptionName,
     sizeLabel: facts.sizeOptionName,
@@ -9722,6 +9777,20 @@ export const Actions = {
           stats: draft.stats.length,
         },
         draft.layoutHints ?? [],
+      );
+      // Sticky gallery verdict (build 10): every fresh analysis
+      // records the detection result explicitly — the renderer
+      // bridges it into the Media block's sticky_gallery setting,
+      // so detection decides and the schema default only ever
+      // serves drafts that predate the field.
+      draft.stickyGalleryDetected = detectStickyGallery(
+        pageHtml,
+        fetchedStylesheets ?? [],
+        draft.images.find((im) => (im.origin ?? "gallery") === "gallery")
+          ?.sourceUrl ||
+          draft.images[0]?.sourceUrl ||
+          draft.images[0]?.url ||
+          "",
       );
       if (!draft.detectedSections.includes("product_details")) {
         draft.detectedSections = [

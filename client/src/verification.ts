@@ -130,7 +130,14 @@ export interface SourceBehaviorManifest {
     /** "MM:SS" | "HH:MM:SS" | null — the printed unit pattern. */
     format: string | null;
   };
-  gallery: { present: boolean; slideCount: number; clickChangesMedia: boolean };
+  gallery: {
+    present: boolean;
+    slideCount: number;
+    clickChangesMedia: boolean;
+    /** Source media column pinned (position:sticky ancestor),
+     *  recorded by Companion 1.3.1+; absent on older manifests. */
+    sticky?: boolean;
+  };
   accordions: { itemCount: number; initiallyOpenCount: number };
   priceSamples: string[];
   currencySymbol: string;

@@ -27,6 +27,7 @@ import {
 } from "../client/src/export";
 import {
   IMAGE_CEILING,
+  detectStickyGallery,
   imagePassThrough,
   imageQualityFor,
   parseShopifyJson,
@@ -404,6 +405,59 @@ describe("swatch → gallery sync (build 10)", () => {
     expect(html).toContain("csp:color-change");
     // Black slides start hidden; the default (Orange) set shows 2 dots.
     expect((html.match(/data-gallery-dot=/g) ?? []).length).toBe(2);
+  });
+});
+
+describe("sticky gallery by detection (build 10)", () => {
+  test("detector: CSS sticky class on a media ancestor counts; plain pages do not", () => {
+    const css = [
+      { css: ".product__media-wrapper{position:sticky;top:30px}.x{color:red}" },
+    ];
+    const htmlSticky =
+      `<section><div class="product__media-wrapper"><img src="https://cdn.example.com/hero.jpg"></div></section>`;
+    expect(
+      detectStickyGallery(htmlSticky, css, "https://cdn.example.com/hero.jpg"),
+    ).toBe(true);
+    const htmlPlain =
+      `<section><div class="media-col"><img src="https://cdn.example.com/hero.jpg"></div></section>`;
+    expect(
+      detectStickyGallery(htmlPlain, css, "https://cdn.example.com/hero.jpg"),
+    ).toBe(false);
+    const htmlInline =
+      `<section><div style="position:sticky;top:24px"><img src="https://cdn.example.com/hero.jpg"></div></section>`;
+    expect(
+      detectStickyGallery(htmlInline, [], "https://cdn.example.com/hero.jpg"),
+    ).toBe(true);
+  });
+
+  test("renderer: detected=false turns the pin off; an Inspector value wins; legacy drafts keep the default", () => {
+    const off = buildPreviewHtml(
+      formWith({ stickyGalleryDetected: false } as never),
+      [{ id: "gallery", enabled: true } as never],
+      {} as never,
+    );
+    expect(off).not.toContain("position:sticky");
+    const on = buildPreviewHtml(
+      formWith({ stickyGalleryDetected: true } as never),
+      [{ id: "gallery", enabled: true } as never],
+      {} as never,
+    );
+    expect(on).toContain("position:sticky");
+    const inspectorWins = buildPreviewHtml(
+      formWith({
+        stickyGalleryDetected: true,
+        schemaValues: { gallery: { sticky_gallery: false } },
+      } as never),
+      [{ id: "gallery", enabled: true } as never],
+      {} as never,
+    );
+    expect(inspectorWins).not.toContain("position:sticky");
+  });
+
+  test("companion records the sticky measurement (1.3.1)", () => {
+    const cap = readFileSync("tools/chrome-companion/capture.js", "utf8");
+    expect(cap).toContain("result.sticky = true");
+    expect(cap).toContain("getComputedStyle(anc).position");
   });
 });
 

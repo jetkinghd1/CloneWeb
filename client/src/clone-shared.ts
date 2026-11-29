@@ -453,6 +453,11 @@ export interface CloneForm {
   // color's swatch switches the buy-box gallery to its set.
   // Empty/absent = the gallery is one shared set for all colors.
   colorGallery?: { color: string; images: string[] }[];
+  // Sticky-gallery detection verdict from the analysis (build
+  // 10): true/false = the source page's media column was / was
+  // not pinned; null/absent = never evaluated (older drafts —
+  // the Media block's schema default applies, untouched).
+  stickyGalleryDetected?: boolean | null;
   // The variant picker's options as a LIST (one entry per size) —
   // the SIZE block is a variant-picker construct: the panel edits
   // one row per option (add / remove / reorder), the canvas renders
@@ -1939,6 +1944,18 @@ export function galleryValues(form: CloneForm): SchemaValues {
       bridged.slideshow_mobile_controls_style = "thumbnails";
     }
   }
+  // Sticky gallery by detection (build 10): a fresh analysis
+  // records the verdict on the draft; it seeds the setting until
+  // the user overrides it in the Inspector (a stored schema
+  // value always wins). Drafts that predate the field keep the
+  // schema default exactly as saved.
+  if (
+    stored.sticky_gallery === undefined &&
+    form.stickyGalleryDetected !== undefined &&
+    form.stickyGalleryDetected !== null
+  ) {
+    bridged.sticky_gallery = form.stickyGalleryDetected;
+  }
   return {
     ...(schema ? schemaDefaultValues(schema) : {}),
     ...GALLERY_CLONE_DEFAULTS,
@@ -3130,6 +3147,11 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
       base.colorGallery ?? [],
       emptyArr,
     ),
+    stickyGalleryDetected:
+      draft.stickyGalleryDetected !== undefined &&
+      draft.stickyGalleryDetected !== null
+        ? draft.stickyGalleryDetected
+        : (base.stickyGalleryDetected ?? null),
     sizes: keep(
       // Drafts saved before the variant-picker round carry sizes as
       // one comma-joined string; split those into the option list.

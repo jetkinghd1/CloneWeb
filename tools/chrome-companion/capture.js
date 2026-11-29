@@ -147,7 +147,12 @@
   }
 
   function captureGallery() {
-    var result = { present: false, slideCount: 0, clickChangesMedia: false };
+    var result = {
+      present: false,
+      slideCount: 0,
+      clickChangesMedia: false,
+      sticky: false,
+    };
     try {
       var DOT_SEL =
         "[data-gallery-dot], [class*='dot' i] > button, [class*='dots' i] button, [class*='pagination' i] button";
@@ -182,6 +187,24 @@
           ) {
             scope = up;
             break;
+          }
+        }
+      }
+      // Sticky gallery (build 10 evidence): the media column is
+      // pinned when any ancestor of the main image (up to the
+      // buy-box section) computes to position:sticky.
+      if (main) {
+        var anc = main;
+        for (var si = 0; si < 12 && anc; si++) {
+          anc = anc.parentElement;
+          if (!anc) break;
+          try {
+            if (window.getComputedStyle(anc).position === "sticky") {
+              result.sticky = true;
+              break;
+            }
+          } catch (e2) {
+            /* unreadable style — leave sticky false */
           }
         }
       }
@@ -298,7 +321,12 @@
           source: "chrome-companion",
           videos: [],
           countdown: { present: false, textAt0: null, textAt1200: null, format: null },
-          gallery: { present: false, slideCount: 0, clickChangesMedia: false },
+          gallery: {
+            present: false,
+            slideCount: 0,
+            clickChangesMedia: false,
+            sticky: false,
+          },
           accordions: { itemCount: 0, initiallyOpenCount: 0 },
           priceSamples: [],
           currencySymbol: "",
