@@ -180,41 +180,48 @@ describe("splide mapping for kept blocks", () => {
   });
 });
 
-describe("buy-box size state + reviews link (9C final list)", () => {
-  test("with sizes, the buy button starts gated (Select SHOE SIZE) and the picker script flips it on selection", () => {
+describe("buy-box button label + reviews link (user ruling 2026-11-29 21:37)", () => {
+  // The 9C "Select SHOE SIZE" label gate was REMOVED by the
+  // user's ruling: the buy button's label is a constant
+  // "Add to Cart" on every surface — picking a size is the
+  // shopper's behaviour on the picker, not a button state.
+  test("with sizes, the buy button is a constant Add to Cart (no gate, no label-add machinery)", () => {
     const html = buildPreviewHtml(
       formWith({ sizes: ["Men 7", "Men 8"], ratingText: "4.8 (1,234 reviews)", testimonials: [{ name: "A", role: "", text: "Great", stars: 5, avatar: "" } as never] } as never),
       [{ id: "gallery", enabled: true } as never, { id: "testimonials", enabled: true } as never],
       {} as never,
     );
     expect(html).toContain("data-atc-button");
-    expect(html).toContain("Select SHOE SIZE");
-    expect(html).toContain("data-label-add=");
+    expect(html).not.toContain("Select SHOE SIZE");
+    expect(html).not.toContain("data-label-add");
     expect(html).toContain("data-size-option");
     // no size starts pre-selected
     expect(html).not.toContain("background:#fff1e8\"");
+    // the button fills the buy column (Part 9 width fix)
+    expect(html).toContain("display:block;text-align:center");
     // See all reviews link + exactly one reviews anchor target
     expect(html).toContain('href="#csp-reviews"');
     expect(html.split('id="csp-reviews"').length - 1).toBe(1);
   });
 
-  test("deleting the size block lifts the gate (nothing left to pick)", () => {
+  test("deleting the size block changes nothing about the button", () => {
     const html = buildPreviewHtml(
       formWith({ sizes: ["Men 7"], deletedBlocks: ["details:sizes"] } as never),
       [{ id: "gallery", enabled: true } as never],
       {} as never,
     );
-    expect(html).not.toContain("data-atc-button");
+    expect(html).toContain("data-atc-button");
     expect(html).not.toContain("SHOE SIZE");
   });
 
-  test("without sizes, the buy button is a plain Add to Cart (no gate)", () => {
+  test("without sizes, the buy button is the same constant Add to Cart", () => {
     const html = buildPreviewHtml(
       formWith({ sizes: [] } as never),
       [{ id: "gallery", enabled: true } as never],
       {} as never,
     );
-    expect(html).not.toContain("data-atc-button");
+    expect(html).toContain("data-atc-button");
+    expect(html).not.toContain("Select SHOE SIZE");
   });
 });
 
@@ -498,12 +505,13 @@ describe("sticky ATC bar + zoom (build 10)", () => {
     { id: "sticky_bar", enabled: true } as never,
   ];
 
-  test("the bar carries name, prices, badge and the size-gated button; it observes the main button", () => {
+  test("the bar carries name, prices, badge and a constant-label button; it observes the main button", () => {
     const html = buildPreviewHtml(barForm(), mods, {} as never);
     expect(html).toContain("data-sticky-atc");
     expect(html).toContain("SAVE 50%");
     expect(html).toContain('data-sticky-atc-button');
-    expect(html).toContain("Select SHOE SIZE");
+    // Constant label (user ruling 2026-11-29 21:37): no size gate.
+    expect(html).not.toContain("Select SHOE SIZE");
     expect(html).toContain("IntersectionObserver");
     expect(html).toContain("translateY(110%)");
   });
@@ -525,12 +533,10 @@ describe("sticky ATC bar + zoom (build 10)", () => {
     expect(sec?.content).toContain('"id": "enable_sticky_atc"');
     const entry = (project.template as { sections?: Record<string, { settings?: Record<string, unknown> }> }).sections?.clone_sticky_bar;
     expect(entry?.settings?.enable_sticky_atc).toBe(true);
-    // No checkout URL + sizes present: the bar button rides the
-    // native product form but starts non-submit (scrolls to the
-    // buy box) until a size is picked.
+    // No checkout URL: the bar button rides the native product
+    // form as a plain submit (constant label, no size gate).
     expect(sec?.content).toContain("{% form 'product', product %}");
-    expect(sec?.content).toContain('type="button"');
-    expect(sec?.content).toContain("csp-buy-box");
+    expect(sec?.content).toContain('type="submit"');
   });
 
   test("zoom is an opt-in gallery setting: off by default, lightbox markup only when enabled", () => {

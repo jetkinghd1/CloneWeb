@@ -2285,7 +2285,12 @@ function MainBlock({
             className="mt-4 w-full rounded-full py-3 font-bold text-white"
             style={{ background: accent }}
           >
-            {labels.addToCart} — {displayPrice ? money(form, displayPrice) : ""}
+            {/* Constant label on every surface (user ruling
+                2026-11-29 21:37): always the draft's Add to Cart
+                text — no size gate, no "— price" suffix (the old
+                canvas render appended the price; the standalone
+                surfaces never did). */}
+            {labels.addToCart}
           </button>
           {/* No payment-icons row: payment icons are Shopify-native
               (the theme renders them from the shop's enabled providers),

@@ -1107,15 +1107,16 @@ export function detailsBlockHtml(
     }
     case "sizes": {
       // Variant picker construct: the option list as an EVEN pill
-      // grid (two equal columns in the buy column). Measured
-      // source behaviour (Stepprs inventory 2026-11-29): NO size
-      // starts selected — the buy button reads "SELECT SHOE SIZE"
-      // until the shopper picks one, then flips to "ADD TO CART".
-      // The script paints the picked option and flips the label
-      // on the buy box's [data-atc-button].
+      // grid (two equal columns in the buy column). Picking a
+      // size is the shopper's behaviour on the picker itself —
+      // per the user's ruling (2026-11-29 21:37) the buy button
+      // does NOT gate on it: its label stays a constant
+      // "ADD TO CART" (the 9C "SELECT SHOE SIZE" label gate was
+      // removed by that ruling). The script only paints the
+      // picked option.
       const sizes = form.sizes.map((x) => x.trim()).filter(Boolean);
       if (sizes.length === 0) return "";
-      return `<p style="margin:10px 0 4px;font-weight:700">${esc(labels.size)}</p><div data-variant-picker style="display:grid;grid-template-columns:1fr 1fr;gap:6px">${sizes.map((sz) => `<span data-size-option="${esc(sz)}" style="border:2px solid #c9d1d9;border-radius:8px;padding:7px 10px;font-size:13px;text-align:center;cursor:pointer">${esc(sz)}</span>`).join("")}</div><script>(function(){var w=document.currentScript.parentElement;if(!w)return;var opts=w.querySelectorAll('[data-size-option]');function paint(sel){opts.forEach(function(o){var on=o===sel;o.style.borderColor=on?'${accent}':'#c9d1d9';o.style.fontWeight=on?'700':'';o.style.background=on?'#fff1e8':'';});var atc=document.querySelector('[data-atc-button]');if(atc)atc.textContent=atc.getAttribute('data-label-add')||atc.textContent;var sb=document.querySelector('[data-sticky-atc-button]');if(sb){sb.textContent=sb.getAttribute('data-label-add')||sb.textContent;if(sb.tagName==='BUTTON')sb.type='submit';}}opts.forEach(function(o){o.addEventListener('click',function(){paint(o);});});})();</script>`;
+      return `<p style="margin:10px 0 4px;font-weight:700">${esc(labels.size)}</p><div data-variant-picker style="display:grid;grid-template-columns:1fr 1fr;gap:6px">${sizes.map((sz) => `<span data-size-option="${esc(sz)}" style="border:2px solid #c9d1d9;border-radius:8px;padding:7px 10px;font-size:13px;text-align:center;cursor:pointer">${esc(sz)}</span>`).join("")}</div><script>(function(){var w=document.currentScript.parentElement;if(!w)return;var opts=w.querySelectorAll('[data-size-option]');function paint(sel){opts.forEach(function(o){var on=o===sel;o.style.borderColor=on?'${accent}':'#c9d1d9';o.style.fontWeight=on?'700':'';o.style.background=on?'#fff1e8':'';});}opts.forEach(function(o){o.addEventListener('click',function(){paint(o);});});})();</script>`;
     }
     case "sizechart": {
       // The size-chart popup construct: an underlined trigger
@@ -1144,19 +1145,16 @@ export function detailsBlockHtml(
       return bundleStandaloneHtml(bundleDataFromForm(form));
     }
     case "cta": {
-      // With a size picker RENDERED, the button starts gated:
-      // "Select SHOE SIZE" (uppercased like the source) until a
-      // size is picked — the picker's script swaps in the
-      // data-label-add text. A deleted / hidden / code-overridden
-      // size block lifts the gate (the shopper has nothing to
-      // pick), as does a form without sizes: plain ATC.
-      const hasSizes =
-        !form.codeOverrides?.["details:sizes"] &&
-        !blockHidden(form, "details:sizes") &&
-        form.sizes.some((s) => s.trim());
-      if (!hasSizes)
-        return `<a href="${esc((form.checkoutUrl ?? "").trim() || "#")}" style="display:inline-block;background:${accent};color:#fff;padding:13px 26px;border-radius:999px;font-weight:700;text-decoration:none">${esc(labels.addToCart)}</a><!-- payment icons are Shopify-native: not rendered -->${form.hsaNote?.trim() ? `<p style="margin:8px 0 0;text-align:center;color:#5b6672;font-size:13px">${esc(form.hsaNote.trim())}</p>` : ""}`;
-      return `<a data-atc-button data-label-add="${esc(labels.addToCart)}" href="${esc((form.checkoutUrl ?? "").trim() || "#")}" style="display:inline-block;background:${accent};color:#fff;padding:13px 26px;border-radius:999px;font-weight:700;text-decoration:none;text-transform:uppercase">Select ${esc(labels.size)}</a><!-- payment icons are Shopify-native: not rendered -->${form.hsaNote?.trim() ? `<p style="margin:8px 0 0;text-align:center;color:#5b6672;font-size:13px">${esc(form.hsaNote.trim())}</p>` : ""}`;
+      // The buy button's label is a CONSTANT (user ruling
+      // 2026-11-29 21:37, superseding the 9C label gate): always
+      // the draft's Add to Cart text — no "Select SHOE SIZE"
+      // state, no price suffix. Picking a size happens on the
+      // picker, not on this button. The button fills the buy
+      // column edge to edge (Part 9: the shrink-to-fit
+      // inline-block measured only ~35–48% of the tier cards'
+      // width on the user's 380px screen). data-atc-button stays
+      // as the sticky bar's IntersectionObserver target.
+      return `<a data-atc-button href="${esc((form.checkoutUrl ?? "").trim() || "#")}" style="display:block;text-align:center;background:${accent};color:#fff;padding:13px 26px;border-radius:999px;font-weight:700;text-decoration:none">${esc(labels.addToCart)}</a><!-- payment icons are Shopify-native: not rendered -->${form.hsaNote?.trim() ? `<p style="margin:8px 0 0;text-align:center;color:#5b6672;font-size:13px">${esc(form.hsaNote.trim())}</p>` : ""}`;
     }
     case "trust":
       return trustRowHtml(form);
@@ -1620,25 +1618,19 @@ export function sectionHtml(
       // that stays hidden while the buy box's own button is on
       // screen and slides in once it scrolls away, carrying the
       // product name, price, compare-at price, the promo badge
-      // and a buy button that mirrors the main button's size
-      // state (gated "Select SHOE SIZE" → scrolls back to the
-      // buy box; a picked size flips it to "Add to Cart" via the
-      // size picker's own script).
+      // and a buy button whose label is the same constant as the
+      // main button's (user ruling 2026-11-29 21:37 — no size
+      // gate on either button).
       const thumb = galleryImages(form)[0];
       const labels = pageLabels(form);
-      const sizesRendered =
-        !form.codeOverrides?.["details:sizes"] &&
-        !blockHidden(form, "details:sizes") &&
-        form.sizes.some((s) => s.trim());
-      const gated = sizesRendered;
-      const btnLabel = gated ? `Select ${labels.size}` : labels.addToCart;
+      const btnLabel = labels.addToCart;
       const href = (form.checkoutUrl ?? "").trim() || "#csp-buy-box";
       const compare = (form.compareAtPrice ?? "").trim();
       const badge = (form.priceBadge ?? "").trim();
       return sectionWrap(
         form,
         "sticky_bar",
-        `<div data-sticky-bar data-sticky-atc style="position:fixed;left:0;right:0;bottom:0;z-index:80;background:rgba(255,255,255,.98);border-top:1px solid #d5dbe1;box-shadow:0 -6px 24px rgba(0,0,0,.14);padding:10px 16px;transform:translateY(110%);transition:transform .3s ease">${SMOOTH_SCROLL_STYLE}<div style="max-width:1100px;margin:0 auto;display:flex;align-items:center;gap:12px">${thumb ? `<img src="${esc(thumb.url)}" alt="" loading="lazy" style="width:44px;height:44px;border-radius:8px;object-fit:cover;flex:none">` : ""}<div style="flex:1;min-width:0"><div style="font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(form.productName)}</div><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span style="color:${accent};font-weight:800">${esc(money(form, form.price))}</span>${compare ? `<span style="color:#8a94a0;text-decoration:line-through;font-size:13px">${esc(money(form, compare))}</span>` : ""}${badge ? `<span style="background:${accent};color:#fff;font-size:11px;font-weight:800;padding:2px 8px;border-radius:999px">${esc(badge)}</span>` : ""}</div></div><a data-sticky-atc-button data-label-add="${esc(labels.addToCart)}" href="${esc(href)}" style="background:${accent};color:#fff;padding:11px 20px;border-radius:999px;font-weight:700;text-decoration:none;flex:none${gated ? ";text-transform:uppercase" : ""}">${esc(btnLabel)}</a></div></div><script>(function(){var bar=document.querySelector('[data-sticky-atc]');if(!bar)return;var main=document.querySelector('[data-atc-button]');function show(v){bar.style.transform=v?'translateY(0)':'translateY(110%)';}if(main&&'IntersectionObserver' in window){var io=new IntersectionObserver(function(es){es.forEach(function(e){show(!e.isIntersecting&&window.scrollY>120);});},{threshold:0});io.observe(main);}else{window.addEventListener('scroll',function(){show(window.scrollY>600);},{passive:true});}})();</script>`,
+        `<div data-sticky-bar data-sticky-atc style="position:fixed;left:0;right:0;bottom:0;z-index:80;background:rgba(255,255,255,.98);border-top:1px solid #d5dbe1;box-shadow:0 -6px 24px rgba(0,0,0,.14);padding:10px 16px;transform:translateY(110%);transition:transform .3s ease">${SMOOTH_SCROLL_STYLE}<div style="max-width:1100px;margin:0 auto;display:flex;align-items:center;gap:12px">${thumb ? `<img src="${esc(thumb.url)}" alt="" loading="lazy" style="width:44px;height:44px;border-radius:8px;object-fit:cover;flex:none">` : ""}<div style="flex:1;min-width:0"><div style="font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(form.productName)}</div><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span style="color:${accent};font-weight:800">${esc(money(form, form.price))}</span>${compare ? `<span style="color:#8a94a0;text-decoration:line-through;font-size:13px">${esc(money(form, compare))}</span>` : ""}${badge ? `<span style="background:${accent};color:#fff;font-size:11px;font-weight:800;padding:2px 8px;border-radius:999px">${esc(badge)}</span>` : ""}</div></div><a data-sticky-atc-button href="${esc(href)}" style="background:${accent};color:#fff;padding:11px 20px;border-radius:999px;font-weight:700;text-decoration:none;flex:none">${esc(btnLabel)}</a></div></div><script>(function(){var bar=document.querySelector('[data-sticky-atc]');if(!bar)return;var main=document.querySelector('[data-atc-button]');function show(v){bar.style.transform=v?'translateY(0)':'translateY(110%)';}if(main&&'IntersectionObserver' in window){var io=new IntersectionObserver(function(es){es.forEach(function(e){show(!e.isIntersecting&&window.scrollY>120);});},{threshold:0});io.observe(main);}else{window.addEventListener('scroll',function(){show(window.scrollY>600);},{passive:true});}})();</script>`,
       );
     }
     case "footer": {

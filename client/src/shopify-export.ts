@@ -442,12 +442,12 @@ export function checkoutCtaLiquid(form: CloneForm): string {
   const label = esc(pageLabels(form).addToCart);
   const url = (form.checkoutUrl ?? "").trim();
   if (url) {
-    return `<a href="${esc(url)}" style="display:inline-block;background:${accent};color:#fff;padding:13px 26px;border-radius:999px;font-weight:700;text-decoration:none">${label}</a>`;
+    return `<a href="${esc(url)}" style="display:block;text-align:center;background:${accent};color:#fff;padding:13px 26px;border-radius:999px;font-weight:700;text-decoration:none">${label}</a>`;
   }
   return [
     `{% form 'product', product %}`,
     `<input type="hidden" name="id" value="{{ product.selected_or_first_available_variant.id }}">`,
-    `<button type="submit" name="add" style="display:inline-block;background:${accent};color:#fff;padding:13px 26px;border-radius:999px;font-weight:700;border:0;cursor:pointer;font-size:16px">${label}</button>`,
+    `<button type="submit" name="add" style="display:block;width:100%;background:${accent};color:#fff;padding:13px 26px;border-radius:999px;font-weight:700;border:0;cursor:pointer;font-size:16px">${label}</button>`,
     `{% endform %}`,
   ].join("\n");
 }
@@ -458,22 +458,14 @@ export function stickyBarLiquid(form: CloneForm, opts: ExportOptions): string {
   const body = generatedCodeForNode(form, opts, "sticky_bar");
   if ((form.checkoutUrl ?? "").trim()) return body;
   // No checkout URL: the bar button buys through the native
-  // product form (the pinned buy-wiring contract). When the
-  // clone is size-gated the button starts as type="button" and
-  // scrolls back to the buy box; the size picker's script flips
-  // it to type="submit" once a size is picked.
-  const gated =
-    !form.codeOverrides?.["details:sizes"] &&
-    !blockHidden(form, "details:sizes") &&
-    form.sizes.some((s) => s.trim());
+  // product form (the pinned buy-wiring contract) — always a
+  // plain submit; the button's label is constant (user ruling
+  // 2026-11-29 21:37), so there is no size gate to honour here.
   return body.replace(
     /<a data-sticky-atc-button([^>]*)>([\s\S]*?)<\/a>/,
     (_m, attrs: string, label: string) => {
       const kept = attrs.replace(/\s+href="[^"]*"/, "");
-      const type = gated
-        ? `type="button" onclick="var t=document.getElementById('csp-buy-box');if(t)t.scrollIntoView({behavior:'smooth'})"`
-        : `type="submit"`;
-      return `{% form 'product', product %}<input type="hidden" name="id" value="{{ product.selected_or_first_available_variant.id }}"><button ${type} name="add" data-sticky-atc-button${kept}>${label}</button>{% endform %}`;
+      return `{% form 'product', product %}<input type="hidden" name="id" value="{{ product.selected_or_first_available_variant.id }}"><button type="submit" name="add" data-sticky-atc-button${kept}>${label}</button>{% endform %}`;
     },
   );
 }

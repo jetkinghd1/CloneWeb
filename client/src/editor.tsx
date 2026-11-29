@@ -5007,9 +5007,11 @@ export function EditorView({
                 onChange={(v) => onPatch({ addToCartText: v })}
               />
               <p className="text-sm leading-relaxed text-[var(--dim)]">
-                Nút hiện chữ nút ở trên kèm giá bán (“
-                {pageLabels(form).addToCart} — {form.price || "…"}”). Đổi
-                giá ở block Giá; màu nút là màu nhấn của thương hiệu:
+                Nút luôn hiện đúng chữ ở trên (“
+                {pageLabels(form).addToCart}”) ở mọi trạng thái —
+                không đổi theo size, không kèm giá bán (giá nằm ở
+                block Giá). Khách chọn size ở block Size phía trên.
+                Màu nút là màu nhấn của thương hiệu:
               </p>
               <PField label="Màu nút (màu nhấn)">
                 <div className="flex items-center gap-2">
