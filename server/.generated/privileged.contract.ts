@@ -75,6 +75,10 @@ export const privileged = definePrivilegedContracts({
       bodyBase64: z.string().min(1).max(12_000_000),
       maxEdge: z.number().int().min(64).max(4096),
       quality: z.number().int().min(1).max(100),
+      // Responsive variant widths (build 10 media policy v2):
+      // extra WebP encodes of the same image at these widths,
+      // kept only when each saves ≥25% against the base output.
+      variantWidths: z.array(z.number().int().min(64).max(4096)).max(3).default([]),
     }),
     response: z.object({
       optimized: z.boolean(),
@@ -82,8 +86,46 @@ export const privileged = definePrivilegedContracts({
       width: z.number(),
       height: z.number(),
       reason: z.string(),
+      // Dominant colour (average hex) for the frame background
+      // while the image loads; "" when it cannot be read.
+      dominantColor: z.string().default(""),
+      variants: z
+        .array(
+          z.object({
+            width: z.number(),
+            height: z.number(),
+            bodyBase64: z.string(),
+          }),
+        )
+        .default([]),
     }),
     capabilities: [],
     timeoutMs: 30000,
+  },
+  // Mirror-time video transcode (2026-11-29, build 10 feasibility
+  // gate): H.264 720p-cap re-encode via the bundled ffmpeg-static
+  // binary, spawned from the host. Fail-closed exactly like
+  // optimizeImage: a missing binary, a failed spawn, or a larger
+  // output returns transcoded=false with a reason and the mirror
+  // keeps the original bytes (or, past the export budget, the
+  // poster + external URL fallback). Ambient clips lose their
+  // audio track; UGC keeps it. A WebP poster is extracted from
+  // frame ~0.1s at the requested width either way it can.
+  transcodeVideo: {
+    request: z.object({
+      bodyBase64: z.string().min(1).max(30_000_000),
+      kind: z.enum(["ambient", "ugc"]),
+      posterWidth: z.number().int().min(64).max(2048),
+    }),
+    response: z.object({
+      transcoded: z.boolean(),
+      bodyBase64: z.string(),
+      posterBase64: z.string(),
+      width: z.number(),
+      height: z.number(),
+      reason: z.string(),
+    }),
+    capabilities: [],
+    timeoutMs: 180000,
   },
 });

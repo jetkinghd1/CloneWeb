@@ -27,9 +27,19 @@ import {
   gunzipSync,
   inflateSync,
 } from "node:zlib";
-import { appendFile, mkdir, open } from "node:fs/promises";
+import {
+  appendFile,
+  mkdir,
+  mkdtemp,
+  open,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
+import { execFile } from "node:child_process";
+import { tmpdir } from "node:os";
 
 export const privileged = definePrivilegedContracts({
   fetchHttp: {
@@ -105,6 +115,10 @@ export const privileged = definePrivilegedContracts({
       bodyBase64: z.string().min(1).max(12_000_000),
       maxEdge: z.number().int().min(64).max(4096),
       quality: z.number().int().min(1).max(100),
+      // Responsive variant widths (build 10 media policy v2):
+      // extra WebP encodes of the same image at these widths,
+      // kept only when each saves ≥25% against the base output.
+      variantWidths: z.array(z.number().int().min(64).max(4096)).max(3).default([]),
     }),
     response: z.object({
       optimized: z.boolean(),
@@ -112,9 +126,47 @@ export const privileged = definePrivilegedContracts({
       width: z.number(),
       height: z.number(),
       reason: z.string(),
+      // Dominant colour (average hex) for the frame background
+      // while the image loads; "" when it cannot be read.
+      dominantColor: z.string().default(""),
+      variants: z
+        .array(
+          z.object({
+            width: z.number(),
+            height: z.number(),
+            bodyBase64: z.string(),
+          }),
+        )
+        .default([]),
     }),
     capabilities: [],
     timeoutMs: 30000,
+  },
+  // Mirror-time video transcode (2026-11-29, build 10 feasibility
+  // gate): H.264 720p-cap re-encode via the bundled ffmpeg-static
+  // binary, spawned from the host. Fail-closed exactly like
+  // optimizeImage: a missing binary, a failed spawn, or a larger
+  // output returns transcoded=false with a reason and the mirror
+  // keeps the original bytes (or, past the export budget, the
+  // poster + external URL fallback). Ambient clips lose their
+  // audio track; UGC keeps it. A WebP poster is extracted from
+  // frame ~0.1s at the requested width either way it can.
+  transcodeVideo: {
+    request: z.object({
+      bodyBase64: z.string().min(1).max(30_000_000),
+      kind: z.enum(["ambient", "ugc"]),
+      posterWidth: z.number().int().min(64).max(2048),
+    }),
+    response: z.object({
+      transcoded: z.boolean(),
+      bodyBase64: z.string(),
+      posterBase64: z.string(),
+      width: z.number(),
+      height: z.number(),
+      reason: z.string(),
+    }),
+    capabilities: [],
+    timeoutMs: 180000,
   },
 });
 
@@ -329,6 +381,8 @@ export const privilegedHandlers = definePrivilegedHandlers(privileged, {
       width,
       height,
       reason,
+      dominantColor: "",
+      variants: [] as { width: number; height: number; bodyBase64: string }[],
     });
     // Minimal structural typing for the engine (its own type
     // exports don't survive a dynamic import cleanly).
@@ -347,7 +401,10 @@ export const privilegedHandlers = definePrivilegedHandlers(privileged, {
         fit: string;
         withoutEnlargement: boolean;
       }): SharpPipe;
-      webp(opts: { quality: number }): SharpPipe;
+      webp(opts: { quality: number; smartSubsample?: boolean }): SharpPipe;
+      stats(): Promise<{
+        dominant?: { r: number; g: number; b: number };
+      }>;
       toBuffer(): Promise<Buffer>;
     }
     type SharpFactory = (
@@ -388,7 +445,13 @@ export const privilegedHandlers = definePrivilegedHandlers(privileged, {
           withoutEnlargement: true,
         });
       }
-      const out = await pipe.webp({ quality: args.quality }).toBuffer();
+      // smartSubsample everywhere (media policy v2): 4:2:0
+      // chroma sampling is the classic blur trap for text and
+      // red/orange edges on white — the encoder keeps chroma
+      // resolution where it matters.
+      const out = await pipe
+        .webp({ quality: args.quality, smartSubsample: true })
+        .toBuffer();
       // Never ship a LARGER file than the source when nothing was
       // resized away (a tiny already-optimal PNG can grow as WebP
       // at q80 in pathological cases) — resizing is the one case
@@ -397,15 +460,210 @@ export const privilegedHandlers = definePrivilegedHandlers(privileged, {
         return passthrough("no_gain", width, height);
       }
       const outMeta = await sharp(out).metadata();
+      const outW = outMeta.width ?? 0;
+      const outH = outMeta.height ?? 0;
+      // Dominant colour for the loading frame background.
+      let dominantColor = "";
+      try {
+        const st = await sharp(out).stats();
+        const d = st.dominant;
+        if (d) {
+          const hex = (n: number) =>
+            Math.max(0, Math.min(255, Math.round(n)))
+              .toString(16)
+              .padStart(2, "0");
+          dominantColor = `#${hex(d.r)}${hex(d.g)}${hex(d.b)}`;
+        }
+      } catch {
+        dominantColor = "";
+      }
+      // Responsive variants (v2): only from a base output big
+      // enough to matter (>80KB), each variant strictly narrower
+      // than the base output and saving ≥25% of its bytes.
+      const variants: { width: number; height: number; bodyBase64: string }[] =
+        [];
+      if (out.length > 80_000) {
+        for (const vw of args.variantWidths ?? []) {
+          if (vw >= outW) continue;
+          try {
+            const vbuf = await sharp(original, { failOn: "none" })
+              .rotate()
+              .resize({
+                width: vw,
+                height: vw,
+                fit: "inside",
+                withoutEnlargement: true,
+              })
+              .webp({ quality: args.quality, smartSubsample: true })
+              .toBuffer();
+            if (vbuf.length <= out.length * 0.75) {
+              const vm = await sharp(vbuf).metadata();
+              variants.push({
+                width: vm.width ?? vw,
+                height: vm.height ?? 0,
+                bodyBase64: vbuf.toString("base64"),
+              });
+            }
+          } catch {
+            // A failed variant is skipped, never fatal.
+          }
+        }
+      }
       return {
         optimized: true,
         bodyBase64: out.toString("base64"),
-        width: outMeta.width ?? 0,
-        height: outMeta.height ?? 0,
+        width: outW,
+        height: outH,
         reason: needsResize ? "resized_to_ceiling" : "reencoded_webp",
+        dominantColor,
+        variants,
       };
     } catch {
       return passthrough("optimize_failed");
+    }
+  },
+  async transcodeVideo(args) {
+    const fail = (reason: string, posterBase64 = "") => ({
+      transcoded: false,
+      bodyBase64: "",
+      posterBase64,
+      width: 0,
+      height: 0,
+      reason,
+    });
+    let ffmpegPath: string;
+    try {
+      const mod = await import("ffmpeg-static");
+      ffmpegPath = (mod as unknown as { default: string }).default;
+      if (!ffmpegPath) return fail("ffmpeg_unavailable");
+    } catch {
+      return fail("ffmpeg_unavailable");
+    }
+    const run = (argv: string[], timeoutMs: number) =>
+      new Promise<void>((resolve, reject) => {
+        execFile(
+          ffmpegPath,
+          argv,
+          { timeout: timeoutMs, maxBuffer: 4_000_000 },
+          (err) => (err ? reject(err) : resolve()),
+        );
+      });
+    const original = Buffer.from(args.bodyBase64, "base64");
+    let dir = "";
+    try {
+      dir = await mkdtemp(join(tmpdir(), "csp-ffmpeg-"));
+      const inPath = join(dir, "in.mp4");
+      const outPath = join(dir, "out.mp4");
+      const posterPng = join(dir, "poster.png");
+      await writeFile(inPath, original);
+      // 720p cap on both axes, aspect preserved, even dimensions
+      // for yuv420p. CRF by kind; ambient drops audio entirely,
+      // UGC keeps it (optional map — clips without audio pass).
+      const scale =
+        "scale=min(1280\\,iw):min(1280\\,ih):force_original_aspect_ratio=decrease:force_divisible_by=2";
+      const argv = [
+        "-y",
+        "-i",
+        inPath,
+        "-vf",
+        scale,
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-crf",
+        args.kind === "ambient" ? "26" : "28",
+        "-maxrate",
+        "1500k",
+        "-bufsize",
+        "3000k",
+        "-pix_fmt",
+        "yuv420p",
+        ...(args.kind === "ambient"
+          ? ["-an"]
+          : ["-c:a", "aac", "-b:a", "96k"]),
+        "-movflags",
+        "+faststart",
+        outPath,
+      ];
+      await run(argv, 150_000);
+      const out = await readFile(outPath);
+      // Poster from ~0.1s, converted to WebP via sharp (same
+      // guarded engine load as optimizeImage).
+      let posterBase64 = "";
+      let width = 0;
+      let height = 0;
+      try {
+        await run(
+          [
+            "-y",
+            "-ss",
+            "0.1",
+            "-i",
+            inPath,
+            "-frames:v",
+            "1",
+            "-vf",
+            `scale=${args.posterWidth}:-2`,
+            posterPng,
+          ],
+          30_000,
+        );
+        const png = await readFile(posterPng);
+        const sharpMod = await import("sharp");
+        const sharp = sharpMod.default as unknown as (
+          input: Buffer,
+          opts?: { failOn?: string },
+        ) => {
+          metadata(): Promise<{ width?: number; height?: number }>;
+          webp(opts: { quality: number }): {
+            toBuffer(): Promise<Buffer>;
+          };
+          resize(opts: {
+            width: number;
+            height: number;
+            fit: string;
+            withoutEnlargement: boolean;
+          }): {
+            webp(opts: { quality: number }): {
+              toBuffer(): Promise<Buffer>;
+            };
+          };
+        };
+        const meta = await sharp(png, { failOn: "none" }).metadata();
+        width = meta.width ?? 0;
+        height = meta.height ?? 0;
+        const webp = await sharp(png, { failOn: "none" })
+          .webp({ quality: 80 })
+          .toBuffer();
+        posterBase64 = webp.toString("base64");
+      } catch {
+        posterBase64 = "";
+      }
+      if (out.length >= original.length) {
+        // No gain: keep the original video; the poster is still
+        // a win and travels back on its own.
+        return {
+          transcoded: false,
+          bodyBase64: "",
+          posterBase64,
+          width,
+          height,
+          reason: "no_gain",
+        };
+      }
+      return {
+        transcoded: true,
+        bodyBase64: out.toString("base64"),
+        posterBase64,
+        width,
+        height,
+        reason: "transcoded_720p",
+      };
+    } catch {
+      return fail("transcode_failed");
+    } finally {
+      if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});
     }
   },
 });

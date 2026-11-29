@@ -7,7 +7,16 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { blankForm, type CloneForm } from "../client/src/clone-shared";
+import {
+  applyDraft,
+  blankForm,
+  type CloneForm,
+} from "../client/src/clone-shared";
+import {
+  buildShopifyProject,
+  collectShopifyAssets,
+  mediaBudgetExclusions,
+} from "../client/src/shopify-export";
 import {
   absorbGenericBlocks,
   applyMediaLoadingPolicy,
@@ -19,7 +28,9 @@ import {
 import {
   IMAGE_CEILING,
   imagePassThrough,
+  imageQualityFor,
   planMediaMirror,
+  variantWidthsForCeiling,
   type FormDraft,
 } from "../server/src/actions";
 
@@ -202,6 +213,110 @@ describe("buy-box size state + reviews link (9C final list)", () => {
       {} as never,
     );
     expect(html).not.toContain("data-atc-button");
+  });
+});
+
+describe("media policy v2 — mirror rules", () => {
+  test("variant widths follow the role table; small roles get none", () => {
+    expect(variantWidthsForCeiling(2048)).toEqual([800, 1400, 2048]);
+    expect(variantWidthsForCeiling(1920)).toEqual([800, 1400, 1920]);
+    expect(variantWidthsForCeiling(1500)).toEqual([768, 1500]);
+    expect(variantWidthsForCeiling(1200)).toEqual([640, 1200]);
+    expect(variantWidthsForCeiling(600)).toEqual([]);
+  });
+
+  test("quality: PNG graphics 86, JPEG photos floored at 78, avatar 76", () => {
+    expect(imageQualityFor(1200, "png")).toBe(86);
+    expect(imageQualityFor(600, "jpg")).toBe(78);
+    expect(imageQualityFor(600, "webp")).toBe(76);
+    expect(imageQualityFor(2048, "jpg")).toBe(82);
+    expect(imageQualityFor(1920, "png")).toBe(86);
+  });
+
+  test("transcode wiring: contract, allowlist, plan pairing, provenance", () => {
+    const priv = readFileSync("server/src/privileged.ts", "utf8");
+    expect(priv).toContain("transcodeVideo");
+    expect(priv).toContain("ffmpeg-static");
+    expect(priv).toContain("ffmpeg_unavailable");
+    const gen = readFileSync("server/.generated/privileged.contract.ts", "utf8");
+    expect(gen).toContain("transcodeVideo");
+    const actions = readFileSync("server/src/actions.ts", "utf8");
+    expect(actions).toContain("privileged.transcodeVideo");
+    expect(actions).toContain('videoKind: "ambient"');
+    expect(actions).toContain("transcoded: vid?.transcoded");
+    const plan = planMediaMirror({
+      ...blankForm(),
+      videoPlayers: [
+        { src: "https://cdn.example.com/intro-clip.mp4", poster: "https://cdn.example.com/intro-poster.jpg" },
+      ],
+      ugcImages: [
+        { url: "https://cdn.example.com/ugc-thumb.jpg", video: "https://cdn.example.com/ugc-clip.mp4" },
+      ],
+    } as never);
+    const intro = plan.find((t) => t.url.includes("intro-clip"));
+    expect(intro?.videoKind).toBe("ambient");
+    expect(intro?.posterUrl).toContain("intro-poster.jpg");
+    const ugc = plan.find((t) => t.url.includes("ugc-clip"));
+    expect(ugc?.videoKind).toBe("ugc");
+    expect(ugc?.posterUrl).toContain("ugc-thumb.jpg");
+  });
+});
+
+describe("media policy v2 — render facts + export budget", () => {
+  const tok = (key: string) =>
+    "./blobs/" + Buffer.from(key, "utf8").toString("base64url");
+  const HERO = tok("analysis-media/h1/hero-photo.webp");
+  const HERO800 = tok("analysis-media/h1/hero-photo-800w.webp");
+  const HERO1400 = tok("analysis-media/h1/hero-photo-1400w.webp");
+  const SIDE = tok("analysis-media/h1/side-photo.webp");
+  const provForm = () =>
+    formWith({
+      images: [
+        { url: HERO, sourceUrl: "https://cdn.example.com/x/hero-photo.jpg", alt: "", included: true, origin: "gallery" } as never,
+        { url: SIDE, sourceUrl: "https://cdn.example.com/x/side-photo.jpg", alt: "", included: true, origin: "gallery" } as never,
+      ],
+      mediaProvenance: [
+        {
+          sourceUrl: "https://cdn.example.com/x/hero-photo.jpg",
+          mirroredUrl: HERO,
+          ok: true,
+          width: 2048,
+          height: 2048,
+          dominantColor: "#a84b2a",
+          variants: [
+            { width: 800, url: HERO800, bytes: 50000 },
+            { width: 1400, url: HERO1400, bytes: 120000 },
+          ],
+        } as never,
+      ],
+    } as never);
+
+  test("gallery slide carries srcset + sizes + width/height; the page preloads exactly the LCP image", () => {
+    const html = buildPreviewHtml(provForm(), [{ id: "gallery", enabled: true } as never], {} as never);
+    expect(html).toContain(`srcset="${HERO800} 800w, ${HERO1400} 1400w, ${HERO} 2048w"`);
+    expect(html).toContain('sizes="(max-width: 749px) 100vw, 50vw"');
+    expect(html).toContain('width="2048" height="2048"');
+    expect(html).toContain('rel="preload" as="image" imagesrcset=');
+    expect(html).toContain("background:#a84b2a");
+    expect(html).toContain('decoding="async"');
+  });
+
+  test("export budget: a >8MB video is excluded and its refs point back outside; notes name it", () => {
+    const VID = tok("analysis-media/v1/big-movie.mp4");
+    const form = formWith({
+      videos: [{ kind: "file", url: VID, included: true } as never],
+      mediaProvenance: [
+        { sourceUrl: "https://cdn.example.com/big-movie.mp4", mirroredUrl: VID, ok: true, finalBytes: 12_500_000 } as never,
+      ],
+    } as never);
+    const assets = collectShopifyAssets(form);
+    const { excluded, notes } = mediaBudgetExclusions(form, assets);
+    expect(excluded.get(VID)).toBe("https://cdn.example.com/big-movie.mp4");
+    expect(notes.length).toBe(1);
+    expect(notes[0]).toContain("Shopify Files");
+    const project = buildShopifyProject(form, [{ id: "gallery", enabled: true } as never], {} as never);
+    expect(project.assets.some((a) => a.fetchUrl === VID)).toBe(false);
+    expect(project.mediaBudgetNotes.length).toBe(1);
   });
 });
 

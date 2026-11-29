@@ -79,6 +79,21 @@ export interface GenericBlockForm {
   provenance: string;
 }
 
+export interface MediaProvenanceEntry {
+  sourceUrl: string;
+  mirroredUrl: string;
+  ok: boolean;
+  optimized?: boolean;
+  origBytes?: number;
+  finalBytes?: number;
+  transcoded?: boolean;
+  videoReason?: string;
+  width?: number;
+  height?: number;
+  dominantColor?: string;
+  variants?: { width: number; url: string; bytes: number }[];
+}
+
 export interface MediaImage {
   url: string;
   alt: string;
@@ -681,6 +696,13 @@ export interface CloneForm {
   // Promo/giveaway banner image above the buy box.
   promoImage?: string;
   promoAlt?: string;
+  // Mirror provenance carried from the analysis (media policy
+  // v2): per-file pixel size, dominant colour and responsive
+  // variants, keyed by the source URL with the mirrored copy it
+  // produced. The render layer reads it for width/height,
+  // srcset and loading-frame colours; absent on hand-made or
+  // pre-v2 drafts (every lookup then simply misses).
+  mediaProvenance?: MediaProvenanceEntry[];
   // Short testimonial carousel (heading + quote cards with dots).
   testimonialsHeading?: string;
   testimonials?: { name: string; text: string; avatar: string }[];
@@ -3456,6 +3478,11 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
     ),
     promoImage: keep(draft.promoImage ?? "", base.promoImage ?? "", emptyStr),
     promoAlt: keep(draft.promoAlt ?? "", base.promoAlt ?? "", emptyStr),
+    mediaProvenance: keep(
+      draft.mediaProvenance ?? [],
+      base.mediaProvenance ?? [],
+      emptyArr,
+    ),
     testimonialsHeading: keep(
       draft.testimonialsHeading ?? "",
       base.testimonialsHeading ?? "",

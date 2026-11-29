@@ -913,6 +913,64 @@ export interface ShopifyProject {
   template: Record<string, unknown>;
   files: { path: string; content: string }[];
   assets: ShopifyAsset[];
+  /** Media budget notes (build 10): videos left out of the
+   *  package by the size guard, named for the seller. */
+  mediaBudgetNotes: string[];
+}
+
+/** Export media budgets (media policy v2, hard guards): a video
+ *  ships inside the theme package only at ≤8MB; the packaged
+ *  media total stays ≤40MB. Over-budget videos keep their poster
+ *  asset and point at the external source URL instead, with a
+ *  note telling the seller to upload them to Shopify Files. */
+export const VIDEO_PACKAGE_MAX_BYTES = 8_000_000;
+export const PACKAGE_MEDIA_MAX_BYTES = 40_000_000;
+
+export function mediaBudgetExclusions(
+  form: CloneForm,
+  assets: ShopifyAsset[],
+): { excluded: Map<string, string>; notes: string[] } {
+  const prov = form.mediaProvenance ?? [];
+  const bytesOf = (a: ShopifyAsset): number => {
+    for (const p of prov) {
+      if (p.mirroredUrl === a.fetchUrl || p.sourceUrl === a.fetchUrl) {
+        return p.finalBytes || p.origBytes || 0;
+      }
+    }
+    return 0;
+  };
+  const sourceOf = (a: ShopifyAsset): string => {
+    for (const p of prov) {
+      if (p.mirroredUrl === a.fetchUrl) return p.sourceUrl;
+    }
+    return a.fetchUrl;
+  };
+  const excluded = new Map<string, string>();
+  const notes: string[] = [];
+  const videos = assets
+    .filter((a) => a.kind === "video")
+    .map((a) => ({ a, bytes: bytesOf(a) }))
+    .sort((x, y) => y.bytes - x.bytes);
+  let total = assets.reduce((n, a) => n + bytesOf(a), 0);
+  for (const { a, bytes } of videos) {
+    if (bytes > VIDEO_PACKAGE_MAX_BYTES) {
+      excluded.set(a.fetchUrl, sourceOf(a));
+      total -= bytes;
+      notes.push(
+        `Video ${a.fileName} (${(bytes / 1_000_000).toFixed(1)} MB) vượt ngân sách 8 MB/file — gói chỉ đóng poster, video trỏ về URL ngoài. Hãy tải video lên Shopify Files rồi thay link trong Theme Editor.`,
+      );
+    }
+  }
+  for (const { a, bytes } of videos) {
+    if (total <= PACKAGE_MEDIA_MAX_BYTES) break;
+    if (excluded.has(a.fetchUrl) || bytes === 0) continue;
+    excluded.set(a.fetchUrl, sourceOf(a));
+    total -= bytes;
+    notes.push(
+      `Video ${a.fileName} (${(bytes / 1_000_000).toFixed(1)} MB) bị loại để tổng gói media ≤40 MB — gói chỉ đóng poster, video trỏ về URL ngoài. Hãy tải video lên Shopify Files rồi thay link trong Theme Editor.`,
+    );
+  }
+  return { excluded, notes };
 }
 
 export function buildShopifyProject(
@@ -920,13 +978,22 @@ export function buildShopifyProject(
   modules: ModuleState[],
   opts: ExportOptions,
 ): ShopifyProject {
-  const assets = collectShopifyAssets(form);
+  const allAssets = collectShopifyAssets(form);
+  const budget = mediaBudgetExclusions(form, allAssets);
+  const assets = allAssets.filter((a) => !budget.excluded.has(a.fetchUrl));
   const assetNameByUrl = new Map(assets.map((a) => [a.fetchUrl, a.fileName]));
-  const toAssetRefs = (text: string): string =>
-    [...assetNameByUrl.entries()].reduce(
+  const toAssetRefs = (text: string): string => {
+    // Over-budget videos point back at their external source URL
+    // first; the packaged assets then become asset_url refs.
+    let out = text;
+    for (const [url, source] of budget.excluded) {
+      if (source !== url) out = out.split(url).join(source);
+    }
+    return [...assetNameByUrl.entries()].reduce(
       (acc, [url, name]) => acc.split(url).join(`{{ '${name}' | asset_url }}`),
-      text,
+      out,
     );
+  };
 
   const built: BuiltSection[] = [];
   const order: string[] = [];
@@ -1038,7 +1105,13 @@ export function buildShopifyProject(
       content: toAssetRefs(s.liquid),
     })),
   ];
-  return { templateFile: shopifyTemplateFileName(form), template, files, assets };
+  return {
+    templateFile: shopifyTemplateFileName(form),
+    template,
+    files,
+    assets,
+    mediaBudgetNotes: budget.notes,
+  };
 }
 
 // ---------------------------------------------------------------------
@@ -2551,6 +2624,6 @@ export async function exportShopifyZip(
     ok: true,
     fileName,
     assetCount: project.assets.length,
-    warnings: pre.warnings,
+    warnings: [...pre.warnings, ...project.mediaBudgetNotes],
   };
 }

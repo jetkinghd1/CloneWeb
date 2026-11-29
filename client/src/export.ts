@@ -392,7 +392,7 @@ function galleryCarouselHtml(form: CloneForm, opts: ExportOptions): string {
     const cells = imgs
       .map(
         (im, i) =>
-          `<img src="${esc(im.url)}" alt="${esc(im.alt || form.productName)}" loading="lazy" draggable="false" style="width:100%;aspect-ratio:${aspect};object-fit:${fit};border-radius:${radius}px;display:block${two && gv.large_first_image === true && i === 0 ? ";grid-column:span 2" : ""}">`,
+          `<img src="${esc(im.url)}"${mediaAttrsFor(form, im.url, GALLERY_SIZES)} alt="${esc(im.alt || form.productName)}" loading="lazy" draggable="false" style="width:100%;aspect-ratio:${aspect};object-fit:${fit};border-radius:${radius}px;display:block${two && gv.large_first_image === true && i === 0 ? ";grid-column:span 2" : ""}">`,
       )
       .join("");
     return `${stickyCss}<div class="cspg-wrap" style="${wrapPad}"><div data-gallery data-gallery-mode="grid" style="display:grid;grid-template-columns:${two ? "1fr 1fr" : "1fr"};gap:${gap}px">${cells}</div></div>`;
@@ -400,12 +400,12 @@ function galleryCarouselHtml(form: CloneForm, opts: ExportOptions): string {
   if (imgs.length === 1) {
     const im = imgs[0];
     if (!im) return "";
-    return `${stickyCss}<div class="cspg-wrap" style="${wrapPad}"><img src="${esc(im.url)}" alt="${esc(im.alt || form.productName)}" style="width:100%;aspect-ratio:${aspect};object-fit:${fit};border-radius:${radius}px;display:block"></div>`;
+    return `${stickyCss}<div class="cspg-wrap" style="${wrapPad}"><img src="${esc(im.url)}"${mediaAttrsFor(form, im.url, GALLERY_SIZES)} alt="${esc(im.alt || form.productName)}" style="width:100%;aspect-ratio:${aspect};object-fit:${fit};border-radius:${radius}px;display:block"></div>`;
   }
   const slides = imgs
     .map(
       (im) =>
-        `<div class="cspg-slide"><img src="${esc(im.url)}" alt="${esc(im.alt || form.productName)}" loading="lazy" draggable="false"></div>`,
+        `<div class="cspg-slide"><img src="${esc(im.url)}"${mediaAttrsFor(form, im.url, GALLERY_SIZES)} alt="${esc(im.alt || form.productName)}" loading="lazy" draggable="false"></div>`,
     )
     .join("");
   const showThumbs = pagination === "thumbnails";
@@ -1474,7 +1474,7 @@ export function sectionHtml(
       return sectionWrap(
         form,
         "promo_banner",
-        `<img src="${esc(promo)}" alt="${esc(form.promoAlt ?? "")}" loading="lazy" style="width:100%;aspect-ratio:5/1;object-fit:cover;border-radius:12px;display:block">`,
+        `<img src="${esc(promo)}"${mediaAttrsFor(form, promo, "100vw")} alt="${esc(form.promoAlt ?? "")}" loading="lazy" style="width:100%;aspect-ratio:5/1;object-fit:cover;border-radius:12px;display:block">`,
       );
     }
     case "testimonials": {
@@ -2338,18 +2338,130 @@ function buildPreviewParts(
  *  videos carry preload="none" so only their poster ships until
  *  the user presses play. The verification probe force-eageres
  *  lazy images before judging them, so measurement is unaffected. */
-export function applyMediaLoadingPolicy(html: string): string {
+// --- Media policy v2 render facts (2026-11-29) ----------------
+// The mirror records each stored file's pixel size, dominant
+// colour and responsive variants in the draft's provenance; the
+// render layer resolves them back by media identity (the same
+// identity machinery the de-duplication uses), so hand-made or
+// pre-v2 drafts simply miss and render as before.
+export interface MediaFacts {
+  width: number;
+  height: number;
+  dominantColor: string;
+  variants: { width: number; url: string; bytes: number }[];
+}
+
+export function mediaFactsFor(
+  form: CloneForm,
+  url: string,
+): MediaFacts | undefined {
+  const prov = form.mediaProvenance ?? [];
+  if (prov.length === 0 || !url) return undefined;
+  for (const p of prov) {
+    if (!p.ok) continue;
+    if (p.mirroredUrl === url || p.sourceUrl === url) {
+      return {
+        width: p.width ?? 0,
+        height: p.height ?? 0,
+        dominantColor: p.dominantColor ?? "",
+        variants: p.variants ?? [],
+      };
+    }
+  }
+  const ids = new Set(mediaIdentitiesOf(url));
+  for (const p of prov) {
+    if (!p.ok) continue;
+    for (const c of [p.mirroredUrl, p.sourceUrl]) {
+      if (!c) continue;
+      for (const id of mediaIdentitiesOf(c)) {
+        if (ids.has(id)) {
+          return {
+            width: p.width ?? 0,
+            height: p.height ?? 0,
+            dominantColor: p.dominantColor ?? "",
+            variants: p.variants ?? [],
+          };
+        }
+      }
+    }
+  }
+  return undefined;
+}
+
+export function srcsetFor(facts: MediaFacts, baseUrl: string): string {
+  const byWidth = new Map<number, string>();
+  for (const v of facts.variants) {
+    if (v.width > 0 && v.url) byWidth.set(v.width, v.url);
+  }
+  if (facts.width > 0) byWidth.set(facts.width, baseUrl);
+  return [...byWidth.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([w, u]) => `${u} ${w}w`)
+    .join(", ");
+}
+
+const GALLERY_SIZES = "(max-width: 749px) 100vw, 50vw";
+
+function mediaAttrsFor(
+  form: CloneForm,
+  url: string,
+  sizes: string,
+): string {
+  const f = mediaFactsFor(form, url);
+  if (!f) return "";
+  const ss = srcsetFor(f, url);
+  return `${ss ? ` srcset="${esc(ss)}" sizes="${sizes}"` : ""}${f.width > 0 && f.height > 0 ? ` width="${f.width}" height="${f.height}"` : ""}`;
+}
+
+/** Preload for exactly ONE LCP image (the first gallery slide),
+ *  with its responsive set when variants were stored. */
+export function lcpPreloadLink(form: CloneForm): string {
+  const first = galleryImages(form)[0];
+  if (!first) return "";
+  const f = mediaFactsFor(form, first.url);
+  if (f && f.variants.length > 0) {
+    return `\n<link rel="preload" as="image" imagesrcset="${esc(srcsetFor(f, first.url))}" imagesizes="${GALLERY_SIZES}">`;
+  }
+  return `\n<link rel="preload" as="image" href="${esc(first.url)}">`;
+}
+
+export function applyMediaLoadingPolicy(html: string, form?: CloneForm): string {
   let firstImgSeen = false;
   let out = html.replace(/<img\b[^>]*>/gi, (tag) => {
+    let t = tag;
     if (!firstImgSeen) {
       firstImgSeen = true;
-      let t = tag;
       if (!/\bloading\s*=/i.test(t)) t = t.replace(/<img\b/i, '<img loading="eager"');
       if (!/\bfetchpriority\s*=/i.test(t)) t = t.replace(/<img\b/i, '<img fetchpriority="high"');
-      return t;
+    } else if (!/\bloading\s*=/i.test(t)) {
+      t = t.replace(/<img\b/i, '<img loading="lazy"');
     }
-    if (/\bloading\s*=/i.test(tag)) return tag;
-    return tag.replace(/<img\b/i, '<img loading="lazy"');
+    // Media policy v2 enrichment: real pixel dimensions (no
+    // layout shift), async decoding under the fold, and the
+    // dominant colour as the loading frame's background.
+    if (form) {
+      const src = /\bsrc="([^"]+)"/i.exec(t)?.[1];
+      const facts = src ? mediaFactsFor(form, src) : undefined;
+      if (facts) {
+        if (facts.width > 0 && facts.height > 0 && !/\bwidth\s*=/i.test(t)) {
+          t = t.replace(/<img\b/i, `<img width="${facts.width}" height="${facts.height}"`);
+        }
+        if (
+          facts.dominantColor &&
+          !/background/i.test(t)
+        ) {
+          if (/\bstyle="[^"]*"/i.test(t)) {
+            t = t.replace(/\bstyle="([^"]*)"/i, (_m, s: string) => `style="${s};background:${facts.dominantColor}"`);
+          } else {
+            t = t.replace(/<img\b/i, `<img style="background:${facts.dominantColor}"`);
+          }
+        }
+      }
+      if (/\bloading="lazy"/i.test(t) && !/\bdecoding\s*=/i.test(t)) {
+        t = t.replace(/<img\b/i, '<img decoding="async"');
+      }
+    }
+    return t;
   });
   out = out.replace(/<video\b[^>]*>/gi, (tag) => {
     if (/\bautoplay\b/i.test(tag)) return tag;
@@ -2372,10 +2484,10 @@ export function buildPreviewHtml(
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(form.brand)} — ${esc(form.productName)}</title>${form.customCss?.trim() ? `\n<style>\n${form.customCss.trim()}\n</style>` : ""}
+<title>${esc(form.brand)} — ${esc(form.productName)}</title>${lcpPreloadLink(form)}${form.customCss?.trim() ? `\n<style>\n${form.customCss.trim()}\n</style>` : ""}
 </head>
 <body style="margin:0;background:#fff">
-${applyMediaLoadingPolicy(parts.join("\n"))}
+${applyMediaLoadingPolicy(parts.join("\n"), form)}
 </body>
 </html>`;
 }
@@ -2532,11 +2644,11 @@ export function buildEditorPreviewHtml(
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(form.brand)} — ${esc(form.productName)}</title>${form.customCss?.trim() ? `\n<style>\n${form.customCss.trim()}\n</style>` : ""}
+<title>${esc(form.brand)} — ${esc(form.productName)}</title>${lcpPreloadLink(form)}${form.customCss?.trim() ? `\n<style>\n${form.customCss.trim()}\n</style>` : ""}
 <style>${EDITOR_BRIDGE_CSS}</style>
 </head>
 <body style="margin:0;background:#fff">
-${applyMediaLoadingPolicy(wrapped.join("\n"))}
+${applyMediaLoadingPolicy(wrapped.join("\n"), form)}
 ${EDITOR_BRIDGE_SCRIPT}
 </body>
 </html>`;
