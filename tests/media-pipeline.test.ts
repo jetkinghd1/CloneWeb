@@ -304,6 +304,22 @@ describe("media policy v2 — render facts + export budget", () => {
     expect(html).toContain('decoding="async"');
   });
 
+  test("export: srcset variant files ship as assets and their refs resolve to asset_url", () => {
+    const project = buildShopifyProject(
+      provForm(),
+      [{ id: "gallery", enabled: true } as never],
+      {} as never,
+    );
+    const fetchUrls = project.assets.map((a) => a.fetchUrl);
+    expect(fetchUrls).toContain(HERO800);
+    expect(fetchUrls).toContain(HERO1400);
+    const allContent = project.files.map((f) => f.content).join("\n");
+    expect(allContent).not.toContain(HERO800);
+    expect(allContent).not.toContain(HERO1400);
+    expect(allContent).toContain("hero-photo-800w.webp");
+    expect(allContent).toContain("hero-photo-1400w.webp");
+  });
+
   test("export budget: a >8MB video is excluded and its refs point back outside; notes name it", () => {
     const VID = tok("analysis-media/v1/big-movie.mp4");
     const form = formWith({
@@ -509,6 +525,12 @@ describe("sticky ATC bar + zoom (build 10)", () => {
     expect(sec?.content).toContain('"id": "enable_sticky_atc"');
     const entry = (project.template as { sections?: Record<string, { settings?: Record<string, unknown> }> }).sections?.clone_sticky_bar;
     expect(entry?.settings?.enable_sticky_atc).toBe(true);
+    // No checkout URL + sizes present: the bar button rides the
+    // native product form but starts non-submit (scrolls to the
+    // buy box) until a size is picked.
+    expect(sec?.content).toContain("{% form 'product', product %}");
+    expect(sec?.content).toContain('type="button"');
+    expect(sec?.content).toContain("csp-buy-box");
   });
 
   test("zoom is an opt-in gallery setting: off by default, lightbox markup only when enabled", () => {

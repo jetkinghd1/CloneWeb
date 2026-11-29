@@ -56,6 +56,7 @@ import {
 } from "./schema-library";
 import {
   buildPreviewHtml,
+  buyBoxAnchorHtml,
   countdownTier3Html,
   detailsBlockHtml,
   esc,
@@ -246,6 +247,17 @@ export function collectShopifyAssets(form: CloneForm): ShopifyAsset[] {
     }
   };
   walk(form, "");
+  // Srcset variants (media policy v2): the variant files live
+  // only on the provenance entries (under a "url" key the walk
+  // above deliberately skips), but the generated sections
+  // reference them in srcset attributes — collect them as
+  // first-class assets so the package actually ships them and
+  // the asset_url rewrite can resolve them.
+  for (const p of form.mediaProvenance ?? []) {
+    for (const v of p.variants ?? []) {
+      if (v.url) add(v.url, v.url, "image");
+    }
+  }
   return [...byFetch.values()];
 }
 
@@ -445,9 +457,24 @@ export function checkoutCtaLiquid(form: CloneForm): string {
 export function stickyBarLiquid(form: CloneForm, opts: ExportOptions): string {
   const body = generatedCodeForNode(form, opts, "sticky_bar");
   if ((form.checkoutUrl ?? "").trim()) return body;
+  // No checkout URL: the bar button buys through the native
+  // product form (the pinned buy-wiring contract). When the
+  // clone is size-gated the button starts as type="button" and
+  // scrolls back to the buy box; the size picker's script flips
+  // it to type="submit" once a size is picked.
+  const gated =
+    !form.codeOverrides?.["details:sizes"] &&
+    !blockHidden(form, "details:sizes") &&
+    form.sizes.some((s) => s.trim());
   return body.replace(
-    /<a href="#"([^>]*)>([\s\S]*?)<\/a>/,
-    `{% form 'product', product %}<input type="hidden" name="id" value="{{ product.selected_or_first_available_variant.id }}"><button type="submit" name="add"$1>$2</button>{% endform %}`,
+    /<a data-sticky-atc-button([^>]*)>([\s\S]*?)<\/a>/,
+    (_m, attrs: string, label: string) => {
+      const kept = attrs.replace(/\s+href="[^"]*"/, "");
+      const type = gated
+        ? `type="button" onclick="var t=document.getElementById('csp-buy-box');if(t)t.scrollIntoView({behavior:'smooth'})"`
+        : `type="submit"`;
+      return `{% form 'product', product %}<input type="hidden" name="id" value="{{ product.selected_or_first_available_variant.id }}"><button ${type} name="add" data-sticky-atc-button${kept}>${label}</button>{% endform %}`;
+    },
   );
 }
 
@@ -515,7 +542,11 @@ function productDetailsSection(form: CloneForm): BuiltSection {
             })
           : detailsBlockHtml(form, k),
     );
-    body = parts.join("");
+    // The buy-box anchor the page's CTAs (and the sticky bar's
+    // gated button) scroll to — the preview surfaces get it from
+    // buyBoxColumnHtml; the exported details section needs it
+    // too or every #csp-buy-box link in the package is dead.
+    body = buyBoxAnchorHtml() + parts.join("");
   }
   const blocks: BuiltSection["blocks"] = {};
   const blockOrder: string[] = [];
@@ -963,6 +994,9 @@ export function mediaBudgetExclusions(
   const prov = form.mediaProvenance ?? [];
   const bytesOf = (a: ShopifyAsset): number => {
     for (const p of prov) {
+      for (const v of p.variants ?? []) {
+        if (v.url === a.fetchUrl) return v.bytes || 0;
+      }
       if (p.mirroredUrl === a.fetchUrl || p.sourceUrl === a.fetchUrl) {
         return p.finalBytes || p.origBytes || 0;
       }
