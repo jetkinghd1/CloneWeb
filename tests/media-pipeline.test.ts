@@ -312,14 +312,39 @@ describe("media policy v2 — render facts + export budget", () => {
       ],
     } as never);
 
-  test("gallery slide carries srcset + sizes + width/height; the page preloads exactly the LCP image", () => {
+  test("gallery slide carries srcset + sizes and NO dimension attributes; the page preloads exactly the LCP image", () => {
     const html = buildPreviewHtml(provForm(), [{ id: "gallery", enabled: true } as never], {} as never);
     expect(html).toContain(`srcset="${HERO800} 800w, ${HERO1400} 1400w, ${HERO} 2048w"`);
     expect(html).toContain('sizes="(max-width: 749px) 100vw, 50vw"');
-    expect(html).toContain('width="2048" height="2048"');
+    // Layout round (2026-11-29): dimension attributes on an
+    // aspect-ratio-sized img defeat the CSS ratio (the height
+    // hint becomes the used height) and slice the media — the
+    // slide img must carry none. The CSS aspect-ratio reserves
+    // the space instead.
+    expect(html).not.toContain('width="2048" height="2048"');
     expect(html).toContain('rel="preload" as="image" imagesrcset=');
     expect(html).toContain("background:#a84b2a");
     expect(html).toContain('decoding="async"');
+  });
+
+  test("media policy: dimension attributes land only on CSS-unsized imgs (layout round, 2026-11-29)", () => {
+    // Regression for the sliced-media defect on bản 87: the
+    // enrichment pass stamped width/height on EVERY img; on
+    // aspect-ratio-sized frames (eBook cover, upsell, use-case
+    // cards) the height hint broke the box to width × natural
+    // height and object-fit:cover showed a centre slice.
+    const form = provForm();
+    const policy = applyMediaLoadingPolicy(
+      `<img src="${HERO}" style="width:100%;aspect-ratio:5/8;object-fit:cover">` +
+        `<img src="${HERO}" style="width:96px;aspect-ratio:2/3;object-fit:cover">` +
+        `<img src="${HERO}">`,
+      form,
+    );
+    const tags = policy.match(/<img\b[^>]*>/g) ?? [];
+    expect(tags.length).toBe(3);
+    expect(tags[0]).not.toContain('width="2048"');
+    expect(tags[1]).not.toContain('width="2048"');
+    expect(tags[2]).toContain('width="2048" height="2048"');
   });
 
   test("export: srcset variant files ship as assets and their refs resolve to asset_url", () => {

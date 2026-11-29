@@ -441,7 +441,7 @@ function galleryCarouselHtml(form: CloneForm, opts: ExportOptions): string {
   const slides = imgs
     .map(
       (im, k) =>
-        `<div class="cspg-slide"${colorSets ? ` data-cset="${(colorSets.perSlide[k] ?? []).join(",")}"` : ""}${colorSets && !inDefaultSet(k) ? ` style="display:none"` : ""}><img src="${esc(im.url)}"${mediaAttrsFor(form, im.url, GALLERY_SIZES)} alt="${esc(im.alt || form.productName)}" loading="lazy" draggable="false"></div>`,
+        `<div class="cspg-slide"${colorSets ? ` data-cset="${(colorSets.perSlide[k] ?? []).join(",")}"` : ""}${colorSets && !inDefaultSet(k) ? ` style="display:none"` : ""}><img src="${esc(im.url)}"${mediaAttrsFor(form, im.url, GALLERY_SIZES)} alt="${esc(im.alt || form.productName)}" loading="lazy" draggable="false" style="aspect-ratio:${aspect}"></div>`,
     )
     .join("");
   const showThumbs = pagination === "thumbnails";
@@ -2509,7 +2509,17 @@ function mediaAttrsFor(
   const f = mediaFactsFor(form, url);
   if (!f) return "";
   const ss = srcsetFor(f, url);
-  return `${ss ? ` srcset="${esc(ss)}" sizes="${sizes}"` : ""}${f.width > 0 && f.height > 0 ? ` width="${f.width}" height="${f.height}"` : ""}`;
+  // NO width/height attributes here (layout round, 2026-11-29):
+  // every caller sizes its img with a CSS aspect-ratio, and a
+  // height attribute is a presentational hint that survives as
+  // the USED height when the CSS sets only the width — it
+  // defeats the aspect-ratio, the box becomes width × natural
+  // height, and object-fit:cover shows only a centre slice of
+  // the image (bản 87's eBook cover / Kids card / use-case
+  // cards on the standalone page, while the attribute-free
+  // canvas rendered correctly). The CSS ratio already reserves
+  // the layout space, so the attributes bought nothing.
+  return ss ? ` srcset="${esc(ss)}" sizes="${sizes}"` : "";
 }
 
 /** Preload for exactly ONE LCP image (the first gallery slide),
@@ -2535,14 +2545,29 @@ export function applyMediaLoadingPolicy(html: string, form?: CloneForm): string 
     } else if (!/\bloading\s*=/i.test(t)) {
       t = t.replace(/<img\b/i, '<img loading="lazy"');
     }
-    // Media policy v2 enrichment: real pixel dimensions (no
-    // layout shift), async decoding under the fold, and the
-    // dominant colour as the loading frame's background.
+    // Media policy v2 enrichment: real pixel dimensions for
+    // CSS-unsized imgs (no layout shift), async decoding under
+    // the fold, and the dominant colour as the loading frame's
+    // background.
     if (form) {
       const src = /\bsrc="([^"]+)"/i.exec(t)?.[1];
       const facts = src ? mediaFactsFor(form, src) : undefined;
       if (facts) {
-        if (facts.width > 0 && facts.height > 0 && !/\bwidth\s*=/i.test(t)) {
+        // Dimension attributes only for imgs the CSS leaves
+        // unsized. When the inline style declares width, height
+        // or aspect-ratio, the height attribute would survive
+        // as the used height and defeat the CSS sizing — the
+        // sliced-media defect of the 2026-11-29 layout round
+        // (see mediaAttrsFor). Those boxes are already reserved
+        // by their CSS, so skipping costs no layout shift.
+        const styleAttr = /\bstyle="([^"]*)"/i.exec(t)?.[1] ?? "";
+        const cssSized = /\b(?:width|height|aspect-ratio)\s*:/i.test(styleAttr);
+        if (
+          !cssSized &&
+          facts.width > 0 &&
+          facts.height > 0 &&
+          !/\bwidth\s*=/i.test(t)
+        ) {
           t = t.replace(/<img\b/i, `<img width="${facts.width}" height="${facts.height}"`);
         }
         if (

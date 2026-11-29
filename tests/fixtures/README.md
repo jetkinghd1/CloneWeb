@@ -23,6 +23,14 @@ Draft fixtures (saved analyzer output, not page captures):
 - `stepprs-draft-48.json` — production analysis id 48 of the
   Stepprs page (2026-11-27): the production-shaped draft the
   ambient-surface proof (`verify:ambient`) renders.
+- `stepprs-draft-87.json` — production analysis id 87 of the same
+  page (2026-11-29, saved from `app.db` unedited): the first
+  draft carrying a proven `colorGallery` (swatch → gallery sync)
+  and the media-policy-v2 provenance set. The layout matrix gate
+  (`verify:layout`) builds its standalone page and asserts
+  layout at 1482/880/390px — the draft whose verify page showed
+  the sliced-media defect (dimension attributes defeating CSS
+  aspect-ratio) fixed the same evening.
 - `stepprs-draft-77.json` — production analysis id 77 of the same
   page (2026-11-28, saved from `app.db` unedited): the first
   draft carrying the extracted `priceFormat`, the full Tier 1
