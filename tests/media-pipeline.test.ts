@@ -162,3 +162,79 @@ describe("splide mapping for kept blocks", () => {
   });
 });
 
+describe("render loading policy", () => {
+  test("first image is LCP (eager + fetchpriority), later images lazy, videos preload=none", () => {
+    const out = applyMediaLoadingPolicy(
+      `<img src="a.jpg"><img src="b.jpg"><video src="v.mp4" poster="p.jpg"></video><video autoplay src="w.mp4"></video>`,
+    );
+    expect(out).toContain('<img fetchpriority="high" loading="eager" src="a.jpg">');
+    expect(out).toContain('<img loading="lazy" src="b.jpg">');
+    expect(out).toContain('<video preload="none" src="v.mp4"');
+    expect(out).toContain('<video autoplay src="w.mp4">');
+  });
+});
+
+describe("mirror-time optimization policy", () => {
+  test("pass-through formats: svg and gif only", () => {
+    expect(imagePassThrough("svg")).toBe(true);
+    expect(imagePassThrough("gif")).toBe(true);
+    expect(imagePassThrough("jpg")).toBe(false);
+    expect(imagePassThrough("png")).toBe(false);
+    expect(imagePassThrough("webp")).toBe(false);
+  });
+
+  test("plan assigns role ceilings; a multi-role file takes the highest", () => {
+    const draft = {
+      promoImage: "",
+      expertImage: "",
+      ebookImage: "",
+      sizeChartImage: "",
+      introImage: "",
+      beforeImage: "",
+      afterImage: "",
+      upsellImage: "",
+      features: [{ image: "https://cdn.example.com/f/feature-photo-1.jpg" }],
+      reviews: [{ avatar: "https://cdn.example.com/f/feature-photo-1.jpg" }],
+      testimonials: [],
+      videoPlayers: [],
+      ugcImages: [],
+      genericBlocks: [],
+      bundleFallbackHtml: "",
+      images: [
+        { url: "https://cdn.example.com/g/hero-main-1.jpg", origin: "gallery", sourceUrl: "" },
+        { url: "https://cdn.example.com/g/avatar-tiny-1.jpg", origin: "page", sourceUrl: "" },
+      ],
+      videos: [],
+      useCases: [],
+    } as unknown as FormDraft;
+    const plan = planMediaMirror(draft);
+    const byUrl = new Map(plan.map((t) => [t.url, t]));
+    expect(byUrl.get("https://cdn.example.com/g/hero-main-1.jpg")?.ceiling).toBe(
+      IMAGE_CEILING.hero,
+    );
+    // Same file as a feature (1200) and a review avatar (600) → 1200.
+    expect(byUrl.get("https://cdn.example.com/f/feature-photo-1.jpg")?.ceiling).toBe(
+      IMAGE_CEILING.content,
+    );
+  });
+
+  test("wiring pins: contract, handler guards, mirror call, generated copy in sync", () => {
+    const priv = read("server/src/privileged.ts");
+    const gen = read("server/.generated/privileged.contract.ts");
+    const actions = read("server/src/actions.ts");
+    expect(priv).toContain("optimizeImage: {");
+    expect(gen).toContain("optimizeImage: {");
+    // Fail-closed guards in the handler.
+    expect(priv).toContain('passthrough("animated"');
+    expect(priv).toContain('passthrough("engine_unavailable")');
+    expect(priv).toContain('passthrough("already_webp_within_ceiling"');
+    // EXIF orientation applied before re-encode.
+    expect(priv).toContain(".rotate()");
+    // The mirror uses it, for images only, never for pass-throughs.
+    expect(actions).toContain("privileged.optimizeImage");
+    expect(actions).toContain("privileged.optimizeImage,");
+    expect(actions).toContain("!imagePassThrough(ext)");
+    // Provenance records the optimization facts.
+    expect(actions).toContain("optInfo");
+  });
+});

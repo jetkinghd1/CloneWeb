@@ -2243,6 +2243,35 @@ function buildPreviewParts(
   return { parts, partIds, headerAt };
 }
 
+/** Page-level media loading policy (2026-11-29, per the CWV
+ *  guide): the first image in document order is the LCP
+ *  candidate — eager + fetchpriority="high"; every later image
+ *  without an explicit loading attribute lazy-loads; non-autoplay
+ *  videos carry preload="none" so only their poster ships until
+ *  the user presses play. The verification probe force-eageres
+ *  lazy images before judging them, so measurement is unaffected. */
+export function applyMediaLoadingPolicy(html: string): string {
+  let firstImgSeen = false;
+  let out = html.replace(/<img\b[^>]*>/gi, (tag) => {
+    if (!firstImgSeen) {
+      firstImgSeen = true;
+      let t = tag;
+      if (!/\bloading\s*=/i.test(t)) t = t.replace(/<img\b/i, '<img loading="eager"');
+      if (!/\bfetchpriority\s*=/i.test(t)) t = t.replace(/<img\b/i, '<img fetchpriority="high"');
+      return t;
+    }
+    if (/\bloading\s*=/i.test(tag)) return tag;
+    return tag.replace(/<img\b/i, '<img loading="lazy"');
+  });
+  out = out.replace(/<video\b[^>]*>/gi, (tag) => {
+    if (/\bautoplay\b/i.test(tag)) return tag;
+    if (/preload\s*=\s*["']none["']/i.test(tag)) return tag;
+    if (/preload\s*=/i.test(tag)) return tag.replace(/preload\s*=\s*["'][^"']*["']/i, 'preload="none"');
+    return tag.replace(/<video\b/i, '<video preload="none"');
+  });
+  return out;
+}
+
 export function buildPreviewHtml(
   form: CloneForm,
   modules: ModuleState[],
@@ -2258,7 +2287,7 @@ export function buildPreviewHtml(
 <title>${esc(form.brand)} — ${esc(form.productName)}</title>${form.customCss?.trim() ? `\n<style>\n${form.customCss.trim()}\n</style>` : ""}
 </head>
 <body style="margin:0;background:#fff">
-${parts.join("\n")}
+${applyMediaLoadingPolicy(parts.join("\n"))}
 </body>
 </html>`;
 }
@@ -2419,7 +2448,7 @@ export function buildEditorPreviewHtml(
 <style>${EDITOR_BRIDGE_CSS}</style>
 </head>
 <body style="margin:0;background:#fff">
-${wrapped.join("\n")}
+${applyMediaLoadingPolicy(wrapped.join("\n"))}
 ${EDITOR_BRIDGE_SCRIPT}
 </body>
 </html>`;

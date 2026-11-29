@@ -956,9 +956,15 @@ export const formDraftSchema = z.object({
         sourceUrl: z.string().max(2048),
         mirroredUrl: z.string().max(2048).default(""),
         ok: z.boolean(),
+        // Mirror-time optimization facts (2026-11-29): whether the
+        // stored copy was resized/re-encoded to WebP, and the byte
+        // counts before/after. Defaults keep older drafts valid.
+        optimized: z.boolean().default(false),
+        origBytes: z.number().default(0),
+        finalBytes: z.number().default(0),
       }),
     )
-    .max(60)
+    .max(120)
     .default([]),
   // Per-step health of THIS analysis run (pipeline hardening,
   // 2026-11-26): one entry per pipeline step — fetch, extract,
@@ -7884,6 +7890,25 @@ export function buildStepStatuses(
 export interface MirrorTarget {
   url: string;
   kind: "image" | "video";
+  /** Longest-edge ceiling (px) for mirror-time image optimization
+   *  (2026-11-29 policy): gallery/hero 2048, content/card/slide
+   *  1200, small avatar/icon 600, unclassified 1500. A file used
+   *  in several roles takes the HIGHEST ceiling. 0 for videos. */
+  ceiling: number;
+}
+
+export const IMAGE_CEILING = {
+  hero: 2048,
+  content: 1200,
+  small: 600,
+  fallback: 1500,
+} as const;
+
+/** Extensions/formats that NEVER enter the optimizer: SVG stays
+ *  vector, GIF may be animated (the optimizer also refuses
+ *  animated WebP itself, on the host side). */
+export function imagePassThrough(ext: string): boolean {
+  return ext === "svg" || ext === "gif";
 }
 
 const MIRROR_SKIP = /^(data:|blob:|\.\/blobs\/|\/blobs\/)/i;
@@ -7968,7 +7993,11 @@ export function planMediaMirror(draft: FormDraft): MirrorTarget[] {
   // is the one downloaded (every field referencing the file then
   // re-attaches to that single copy in applyMediaMirror).
   const byKey = new Map<string, MirrorTarget & { width: number }>();
-  const add = (url: string | undefined, kind: "image" | "video") => {
+  const add = (
+    url: string | undefined,
+    kind: "image" | "video",
+    ceiling: number = kind === "image" ? IMAGE_CEILING.fallback : 0,
+  ) => {
     // Normalize at ingestion: a protocol-relative value
     // ("//host/file.png") is the same file as its https form and
     // must be planned, not silently dropped by the scheme test.
@@ -7980,9 +8009,15 @@ export function planMediaMirror(draft: FormDraft): MirrorTarget[] {
     const width = widthParamOf(u);
     const cur = byKey.get(key);
     if (!cur) {
-      byKey.set(key, { url: u, kind, width });
-    } else if (width > cur.width) {
-      byKey.set(key, { url: u, kind: cur.kind, width });
+      byKey.set(key, { url: u, kind, width, ceiling });
+    } else {
+      // One file, several roles → the HIGHEST ceiling wins.
+      const merged = Math.max(cur.ceiling, ceiling);
+      if (width > cur.width) {
+        byKey.set(key, { url: u, kind: cur.kind, width, ceiling: merged });
+      } else if (merged !== cur.ceiling) {
+        byKey.set(key, { ...cur, ceiling: merged });
+      }
     }
   };
   // Per-frame fields FIRST: each one backs a single visible frame
@@ -7991,12 +8026,12 @@ export function planMediaMirror(draft: FormDraft): MirrorTarget[] {
   // after up to 30 gallery/page images + videos, and the cap cut
   // the plan before the expert photo and eBook cover were ever
   // downloaded).
-  add(draft.promoImage, "image");
-  add(draft.expertImage, "image");
-  add(draft.ebookImage, "image");
+  add(draft.promoImage, "image", IMAGE_CEILING.content);
+  add(draft.expertImage, "image", IMAGE_CEILING.content);
+  add(draft.ebookImage, "image", IMAGE_CEILING.content);
   // An image-based size chart renders inside the buy box's dialog:
   // frame media too, mirrored with the same priority.
-  add(draft.sizeChartImage, "image");
+  add(draft.sizeChartImage, "image", IMAGE_CEILING.content);
   // The intro frame's assigned media can be the section's VIDEO
   // file (an image-with-text section whose media column is a
   // <video>): mirror it under the video cap, not the image cap,
@@ -8005,30 +8040,35 @@ export function planMediaMirror(draft: FormDraft): MirrorTarget[] {
   add(
     draft.introImage,
     /\.(?:mp4|webm|mov)(?:\?|#|$)/i.test(draft.introImage) ? "video" : "image",
+    IMAGE_CEILING.hero,
   );
-  add(draft.beforeImage, "image");
-  add(draft.afterImage, "image");
-  add(draft.upsellImage, "image");
+  add(draft.beforeImage, "image", IMAGE_CEILING.content);
+  add(draft.afterImage, "image", IMAGE_CEILING.content);
+  add(draft.upsellImage, "image", IMAGE_CEILING.content);
   // Feature-card photos (extracted card grids) are frame media.
-  for (const f of draft.features) add(f.image, "image");
-  for (const r of draft.reviews) add(r.avatar, "image");
-  for (const t of draft.testimonials) add(t.avatar, "image");
+  for (const f of draft.features) add(f.image, "image", IMAGE_CEILING.content);
+  for (const r of draft.reviews) add(r.avatar, "image", IMAGE_CEILING.small);
+  for (const t of draft.testimonials) add(t.avatar, "image", IMAGE_CEILING.small);
   for (const p of draft.videoPlayers) {
     add(p.src, "video");
-    add(p.poster, "image");
+    add(p.poster, "image", IMAGE_CEILING.content);
   }
   for (const u of draft.ugcImages) {
-    add(u.url, "image");
+    add(u.url, "image", IMAGE_CEILING.content);
     if (u.video) add(u.video, "video");
   }
   // HTML-blob media (generic blocks + the Tier 2 bundle fallback)
   // renders verbatim, so it is planned with the frame media —
   // before the bulk image list competes for the cap.
   for (const b of draft.genericBlocks ?? []) {
-    for (const u of htmlMediaUrls(b.html)) add(u, htmlMediaKind(u));
+    for (const u of htmlMediaUrls(b.html)) {
+      const kind = htmlMediaKind(u);
+      add(u, kind, kind === "image" ? IMAGE_CEILING.content : 0);
+    }
   }
   for (const u of htmlMediaUrls(draft.bundleFallbackHtml ?? "")) {
-    add(u, htmlMediaKind(u));
+    const kind = htmlMediaKind(u);
+    add(u, kind, kind === "image" ? IMAGE_CEILING.content : 0);
   }
   // The image list itself: gallery files (they render as slides)
   // first, then page files a use-case slide resolves to (they
@@ -8036,7 +8076,7 @@ export function planMediaMirror(draft: FormDraft): MirrorTarget[] {
   // candidates) — so the cap, when it cuts, cuts only media no
   // frame displays.
   for (const im of draft.images) {
-    if ((im.origin ?? "gallery") === "gallery") add(im.url, "image");
+    if ((im.origin ?? "gallery") === "gallery") add(im.url, "image", IMAGE_CEILING.hero);
   }
   const usedKeys = draftUseCaseImageKeys(draft);
   for (const im of draft.images) {
@@ -8044,11 +8084,11 @@ export function planMediaMirror(draft: FormDraft): MirrorTarget[] {
       (im.origin ?? "gallery") !== "gallery" &&
       usedKeys.has(mediaFileKey(im.sourceUrl || im.url))
     ) {
-      add(im.url, "image");
+      add(im.url, "image", IMAGE_CEILING.content);
     }
   }
   for (const im of draft.images) {
-    if ((im.origin ?? "gallery") !== "gallery") add(im.url, "image");
+    if ((im.origin ?? "gallery") !== "gallery") add(im.url, "image", IMAGE_CEILING.content);
   }
   for (const v of draft.videos) {
     if (v.kind === "file") add(v.url, "video");
@@ -8061,7 +8101,7 @@ export function planMediaMirror(draft: FormDraft): MirrorTarget[] {
   // and what it cannot fit still surfaces via mediaGaps/partial).
   return [...byKey.values()]
     .slice(0, 80)
-    .map(({ url, kind }) => ({ url, kind }));
+    .map(({ url, kind, ceiling }) => ({ url, kind, ceiling }));
 }
 
 // Applies mirror results (original URL → the app's stored copy, or
@@ -8072,6 +8112,10 @@ export function planMediaMirror(draft: FormDraft): MirrorTarget[] {
 export function applyMediaMirror(
   draft: FormDraft,
   results: ReadonlyMap<string, string | null>,
+  optInfo?: ReadonlyMap<
+    string,
+    { optimized: boolean; origBytes: number; finalBytes: number }
+  >,
 ): FormDraft {
   // Successful downloads indexed by FILE key as well as by exact
   // URL: a field referencing the same file under another host
@@ -8198,11 +8242,17 @@ export function applyMediaMirror(
     html: rwHtml(b.html),
   }));
   draft.bundleFallbackHtml = rwHtml(draft.bundleFallbackHtml ?? "");
-  draft.mediaProvenance = [...results.entries()].map(([sourceUrl, m]) => ({
-    sourceUrl,
-    mirroredUrl: typeof m === "string" && m ? m : "",
-    ok: typeof m === "string" && !!m,
-  }));
+  draft.mediaProvenance = [...results.entries()].map(([sourceUrl, m]) => {
+    const opt = optInfo?.get(sourceUrl);
+    return {
+      sourceUrl,
+      mirroredUrl: typeof m === "string" && m ? m : "",
+      ok: typeof m === "string" && !!m,
+      optimized: opt?.optimized ?? false,
+      origBytes: opt?.origBytes ?? 0,
+      finalBytes: opt?.finalBytes ?? 0,
+    };
+  });
   return draft;
 }
 
@@ -8572,7 +8622,11 @@ export const Actions = {
       source: z.enum(["shopify-json", "html"]),
       draft: formDraftSchema,
     }),
-    privileged: [privileged.fetchHttp, privileged.appendTextFile],
+    privileged: [
+      privileged.fetchHttp,
+      privileged.appendTextFile,
+      privileged.optimizeImage,
+    ],
     async handler(ctx, args): Promise<{
       id: number;
       url: string;
@@ -10242,6 +10296,10 @@ export const Actions = {
         const targets = planMediaMirror(draft);
         if (targets.length > 0) {
           const results = new Map<string, string | null>();
+          const optInfo = new Map<
+            string,
+            { optimized: boolean; origBytes: number; finalBytes: number }
+          >();
           const hashOf = (s: string): string => {
             let h = 5381;
             for (let i = 0; i < s.length; i++) {
@@ -10260,7 +10318,7 @@ export const Actions = {
                     return;
                   }
                   const ct = res.contentType;
-                  const buf = new Uint8Array(res.body);
+                  let buf = new Uint8Array(res.body);
                   const maxBytes =
                     t.kind === "video" ? 20_000_000 : 8_000_000;
                   if (buf.byteLength === 0 || buf.byteLength > maxBytes) {
@@ -10273,10 +10331,47 @@ export const Actions = {
                   const fromUrl = /\.((?:png|jpe?g|webp|gif|svg|mp4|webm|mov))(?:\?|#|$)/i.exec(
                     t.url,
                   )?.[1];
-                  const ext = (fromCt ?? fromUrl ?? (t.kind === "video" ? "mp4" : "jpg"))
+                  let ext = (fromCt ?? fromUrl ?? (t.kind === "video" ? "mp4" : "jpg"))
                     .toLowerCase()
                     .replace("svg+xml", "svg")
                     .replace("jpeg", "jpg");
+                  let storeContentType = ct || undefined;
+                  // Mirror-time optimization (2026-11-29): images
+                  // shrink to their role ceiling and re-encode as
+                  // WebP on the host. SVG/GIF pass through; the
+                  // optimizer itself is fail-closed (animated,
+                  // no-gain, or engine trouble returns the
+                  // original bytes and the mirror proceeds).
+                  if (t.kind === "image" && !imagePassThrough(ext)) {
+                    const origBytes = buf.byteLength;
+                    try {
+                      const opt = await ctx.executePrivileged(
+                        privileged.optimizeImage,
+                        {
+                          bodyBase64: bytesToBase64(buf),
+                          maxEdge: t.ceiling || IMAGE_CEILING.fallback,
+                          quality:
+                            (t.ceiling || 0) >= IMAGE_CEILING.hero ? 82 : 80,
+                        },
+                      );
+                      if (opt.optimized && opt.bodyBase64) {
+                        buf = base64ToBytes(opt.bodyBase64);
+                        ext = "webp";
+                        storeContentType = "image/webp";
+                      }
+                      optInfo.set(t.url, {
+                        optimized: !!opt.optimized,
+                        origBytes,
+                        finalBytes: buf.byteLength,
+                      });
+                    } catch {
+                      optInfo.set(t.url, {
+                        optimized: false,
+                        origBytes,
+                        finalBytes: origBytes,
+                      });
+                    }
+                  }
                   const file =
                     (t.url.split("?")[0] ?? "").split("/").pop() ?? "file";
                   const stem =
@@ -10284,7 +10379,7 @@ export const Actions = {
                     "file";
                   const key = `analysis-media/${hashOf(t.url)}/${stem}.${ext}`;
                   await ctx.blobs.put(key, buf, {
-                    contentType: ct || undefined,
+                    contentType: storeContentType,
                   });
                   results.set(t.url, await ctx.blobs.getUrl(key));
                 } catch {
@@ -10309,7 +10404,7 @@ export const Actions = {
           for (const t of videoTargets) {
             await mirrorOne(t);
           }
-          applyMediaMirror(draft, results);
+          applyMediaMirror(draft, results, optInfo);
         }
       } catch (e) {
         // Mirroring is best-effort: on any unexpected failure the

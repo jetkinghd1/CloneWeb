@@ -92,6 +92,30 @@ export const privileged = definePrivilegedContracts({
     capabilities: ["filesystem.read"],
     timeoutMs: 30000,
   },
+  // Mirror-time image optimization (2026-11-29): resize an image
+  // DOWN to a role ceiling (longest edge) and re-encode as WebP,
+  // on the host — the action sandbox has no image engine. The
+  // handler is fail-closed: animated images, already-fitting
+  // WebP, a missing engine, or any error return the ORIGINAL
+  // bytes with optimized=false and a reason, so mirroring never
+  // depends on the optimizer existing. SVG/GIF never reach this
+  // contract (the caller passes them through untouched).
+  optimizeImage: {
+    request: z.object({
+      bodyBase64: z.string().min(1).max(12_000_000),
+      maxEdge: z.number().int().min(64).max(4096),
+      quality: z.number().int().min(1).max(100),
+    }),
+    response: z.object({
+      optimized: z.boolean(),
+      bodyBase64: z.string(),
+      width: z.number(),
+      height: z.number(),
+      reason: z.string(),
+    }),
+    capabilities: [],
+    timeoutMs: 30000,
+  },
 });
 
 const BLOB_CONTENT_TYPES: Record<string, string> = {
@@ -296,5 +320,92 @@ export const privilegedHandlers = definePrivilegedHandlers(privileged, {
       contentType: r.contentType,
       bodyBase64: r.body.toString("base64"),
     };
+  },
+  async optimizeImage(args) {
+    const original = Buffer.from(args.bodyBase64, "base64");
+    const passthrough = (reason: string, width = 0, height = 0) => ({
+      optimized: false,
+      bodyBase64: args.bodyBase64,
+      width,
+      height,
+      reason,
+    });
+    // Minimal structural typing for the engine (its own type
+    // exports don't survive a dynamic import cleanly).
+    interface SharpMeta {
+      width?: number;
+      height?: number;
+      format?: string;
+      pages?: number;
+    }
+    interface SharpPipe {
+      metadata(): Promise<SharpMeta>;
+      rotate(): SharpPipe;
+      resize(opts: {
+        width: number;
+        height: number;
+        fit: string;
+        withoutEnlargement: boolean;
+      }): SharpPipe;
+      webp(opts: { quality: number }): SharpPipe;
+      toBuffer(): Promise<Buffer>;
+    }
+    type SharpFactory = (
+      input: Buffer,
+      opts?: { failOn?: string },
+    ) => SharpPipe;
+    let sharp: SharpFactory;
+    try {
+      sharp = (await import("sharp")).default as unknown as SharpFactory;
+    } catch {
+      // Engine unavailable in this host build: mirroring keeps
+      // the original bytes — visibly, via the reason, never
+      // silently pretending optimization happened.
+      return passthrough("engine_unavailable");
+    }
+    try {
+      const input = sharp(original, { failOn: "none" });
+      const meta = await input.metadata();
+      const width = meta.width ?? 0;
+      const height = meta.height ?? 0;
+      // Animated images (GIF/WebP with frames) pass through —
+      // flattening them would destroy the animation.
+      if ((meta.pages ?? 1) > 1) return passthrough("animated", width, height);
+      if (!width || !height) return passthrough("unreadable", width, height);
+      const longest = Math.max(width, height);
+      const needsResize = longest > args.maxEdge;
+      if (!needsResize && meta.format === "webp") {
+        return passthrough("already_webp_within_ceiling", width, height);
+      }
+      // .rotate() first: EXIF orientation is applied to the
+      // pixels before metadata is stripped by the re-encode.
+      let pipe = sharp(original, { failOn: "none" }).rotate();
+      if (needsResize) {
+        pipe = pipe.resize({
+          width: args.maxEdge,
+          height: args.maxEdge,
+          fit: "inside",
+          withoutEnlargement: true,
+        });
+      }
+      const out = await pipe.webp({ quality: args.quality }).toBuffer();
+      // Never ship a LARGER file than the source when nothing was
+      // resized away (a tiny already-optimal PNG can grow as WebP
+      // at q80 in pathological cases) — resizing is the one case
+      // where a bigger byte count is impossible in practice.
+      if (!needsResize && out.length >= original.length) {
+        return passthrough("no_gain", width, height);
+      }
+      const outMeta = await sharp(out).metadata();
+      return {
+        optimized: true,
+        bodyBase64: out.toString("base64"),
+        width: outMeta.width ?? 0,
+        height: outMeta.height ?? 0,
+        reason: needsResize ? "resized_to_ceiling" : "reencoded_webp",
+      };
+    } catch {
+      return passthrough("optimize_failed");
+    }
   },
 });

@@ -62,4 +62,28 @@ export const privileged = definePrivilegedContracts({
     capabilities: ["filesystem.read"],
     timeoutMs: 30000,
   },
+  // Mirror-time image optimization (2026-11-29): resize an image
+  // DOWN to a role ceiling (longest edge) and re-encode as WebP,
+  // on the host — the action sandbox has no image engine. The
+  // handler is fail-closed: animated images, already-fitting
+  // WebP, a missing engine, or any error return the ORIGINAL
+  // bytes with optimized=false and a reason, so mirroring never
+  // depends on the optimizer existing. SVG/GIF never reach this
+  // contract (the caller passes them through untouched).
+  optimizeImage: {
+    request: z.object({
+      bodyBase64: z.string().min(1).max(12_000_000),
+      maxEdge: z.number().int().min(64).max(4096),
+      quality: z.number().int().min(1).max(100),
+    }),
+    response: z.object({
+      optimized: z.boolean(),
+      bodyBase64: z.string(),
+      width: z.number(),
+      height: z.number(),
+      reason: z.string(),
+    }),
+    capabilities: [],
+    timeoutMs: 30000,
+  },
 });
