@@ -512,6 +512,17 @@ function galleryCarouselHtml(form: CloneForm, opts: ExportOptions): string {
   const dotsBind = colorSets
     ? "renderDots();"
     : "dots.forEach(function(d,k){d.addEventListener('click',function(){go(k)})});";
+  // Zoom / lightbox (build 10): an opt-in Media setting, OFF by
+  // default — the source is only cloned with it when the page
+  // proved zoom exists or the seller enables it. A tap (not a
+  // drag) on the current slide opens the overlay at full size.
+  const zoomOn = gv.enable_zoom === true;
+  const lightboxHtml = zoomOn
+    ? `<div class="cspg-lightbox" data-gallery-lightbox style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:200;align-items:center;justify-content:center;cursor:zoom-out"><img data-gallery-lightbox-img alt="" style="max-width:94vw;max-height:92vh;border-radius:8px"><span style="position:absolute;top:14px;right:18px;color:#fff;font-size:30px;line-height:1" aria-hidden="true">×</span></div>`
+    : "";
+  const zoomJs = zoomOn
+    ? `var lb=w.querySelector('[data-gallery-lightbox]');var lbImg=w.querySelector('[data-gallery-lightbox-img]');var zx=null,zm=0;view.addEventListener('pointerdown',function(e){zx=e.clientX;zm=0;});view.addEventListener('pointermove',function(e){if(zx!==null)zm=Math.max(zm,Math.abs(e.clientX-zx));});view.addEventListener('click',function(){if(zm>=8||!lb||!lbImg)return;var cur=(typeof visible!=='undefined'?visible[i]:slides[i]);if(!cur)return;var im=cur.querySelector('img');if(!im)return;lbImg.src=im.currentSrc||im.src;lb.style.display='flex';});if(lb)lb.addEventListener('click',function(){lb.style.display='none';});`
+    : "";
   const navSize = largeIcons ? 44 : 34;
   const navFont = largeIcons ? 26 : 19;
   return `${stickyCss}<div class="cspg-wrap" style="${wrapPad}">
@@ -533,9 +544,9 @@ function galleryCarouselHtml(form: CloneForm, opts: ExportOptions): string {
 ${iconsStyle === "none" ? "" : `<button type="button" class="cspg-nav prev" data-gallery-prev data-icon-style="${esc(iconsStyle)}" aria-label="Previous slide">${gPrev}</button>
 <button type="button" class="cspg-nav next" data-gallery-next data-icon-style="${esc(iconsStyle)}" aria-label="Next slide">${gNext}</button>`}
 ${dots}${counter}
-</div>${thumbs}
+</div>${thumbs}${lightboxHtml}
 <script>
-(function(){var w=document.currentScript.parentElement;if(!w)return;var track=w.querySelector('[data-gallery-track]');var view=w.querySelector('.cspg-view');var slides=w.querySelectorAll('.cspg-slide');var dots=w.querySelectorAll('[data-gallery-dot]');${thumbsJsDecl}${setsDecl}var i=0;function go(n){i=((${goLen})===0?0:((n%(${goLen}))+(${goLen}))%(${goLen}));track.style.transform='translateX(-'+(i*100)+'%)';${dotsToggle}${thumbsJsGo}${counterJsGo}}${dotsBind}${thumbsJsClick}var pv=w.querySelector('[data-gallery-prev]');var nx=w.querySelector('[data-gallery-next]');if(pv)pv.addEventListener('click',function(){go(i-1)});if(nx)nx.addEventListener('click',function(){go(i+1)});var sx=null,dx=0;view.addEventListener('pointerdown',function(e){if(e.target.closest('button'))return;e.preventDefault();try{view.setPointerCapture(e.pointerId);}catch(_){}sx=e.clientX;dx=0;track.style.transition='none';});view.addEventListener('pointermove',function(e){if(sx===null)return;dx=e.clientX-sx;track.style.transform='translateX(calc(-'+(i*100)+'% + '+dx+'px))';});function endDrag(){if(sx===null)return;track.style.transition='';if(dx<=-48)go(i+1);else if(dx>=48)go(i-1);else go(i);sx=null;dx=0;}view.addEventListener('pointerup',endDrag);view.addEventListener('pointercancel',endDrag);})();
+(function(){var w=document.currentScript.parentElement;if(!w)return;var track=w.querySelector('[data-gallery-track]');var view=w.querySelector('.cspg-view');var slides=w.querySelectorAll('.cspg-slide');var dots=w.querySelectorAll('[data-gallery-dot]');${thumbsJsDecl}${setsDecl}var i=0;function go(n){i=((${goLen})===0?0:((n%(${goLen}))+(${goLen}))%(${goLen}));track.style.transform='translateX(-'+(i*100)+'%)';${dotsToggle}${thumbsJsGo}${counterJsGo}}${dotsBind}${thumbsJsClick}var pv=w.querySelector('[data-gallery-prev]');var nx=w.querySelector('[data-gallery-next]');if(pv)pv.addEventListener('click',function(){go(i-1)});if(nx)nx.addEventListener('click',function(){go(i+1)});var sx=null,dx=0;view.addEventListener('pointerdown',function(e){if(e.target.closest('button'))return;e.preventDefault();try{view.setPointerCapture(e.pointerId);}catch(_){}sx=e.clientX;dx=0;track.style.transition='none';});view.addEventListener('pointermove',function(e){if(sx===null)return;dx=e.clientX-sx;track.style.transform='translateX(calc(-'+(i*100)+'% + '+dx+'px))';});function endDrag(){if(sx===null)return;track.style.transition='';if(dx<=-48)go(i+1);else if(dx>=48)go(i-1);else go(i);sx=null;dx=0;}view.addEventListener('pointerup',endDrag);view.addEventListener('pointercancel',endDrag);${zoomJs}})();
 </script>
 </div>`;
 }
@@ -1104,7 +1115,7 @@ export function detailsBlockHtml(
       // on the buy box's [data-atc-button].
       const sizes = form.sizes.map((x) => x.trim()).filter(Boolean);
       if (sizes.length === 0) return "";
-      return `<p style="margin:10px 0 4px;font-weight:700">${esc(labels.size)}</p><div data-variant-picker style="display:grid;grid-template-columns:1fr 1fr;gap:6px">${sizes.map((sz) => `<span data-size-option="${esc(sz)}" style="border:2px solid #c9d1d9;border-radius:8px;padding:7px 10px;font-size:13px;text-align:center;cursor:pointer">${esc(sz)}</span>`).join("")}</div><script>(function(){var w=document.currentScript.parentElement;if(!w)return;var opts=w.querySelectorAll('[data-size-option]');function paint(sel){opts.forEach(function(o){var on=o===sel;o.style.borderColor=on?'${accent}':'#c9d1d9';o.style.fontWeight=on?'700':'';o.style.background=on?'#fff1e8':'';});var atc=document.querySelector('[data-atc-button]');if(atc)atc.textContent=atc.getAttribute('data-label-add')||atc.textContent;}opts.forEach(function(o){o.addEventListener('click',function(){paint(o);});});})();</script>`;
+      return `<p style="margin:10px 0 4px;font-weight:700">${esc(labels.size)}</p><div data-variant-picker style="display:grid;grid-template-columns:1fr 1fr;gap:6px">${sizes.map((sz) => `<span data-size-option="${esc(sz)}" style="border:2px solid #c9d1d9;border-radius:8px;padding:7px 10px;font-size:13px;text-align:center;cursor:pointer">${esc(sz)}</span>`).join("")}</div><script>(function(){var w=document.currentScript.parentElement;if(!w)return;var opts=w.querySelectorAll('[data-size-option]');function paint(sel){opts.forEach(function(o){var on=o===sel;o.style.borderColor=on?'${accent}':'#c9d1d9';o.style.fontWeight=on?'700':'';o.style.background=on?'#fff1e8':'';});var atc=document.querySelector('[data-atc-button]');if(atc)atc.textContent=atc.getAttribute('data-label-add')||atc.textContent;var sb=document.querySelector('[data-sticky-atc-button]');if(sb)sb.textContent=sb.getAttribute('data-label-add')||sb.textContent;}opts.forEach(function(o){o.addEventListener('click',function(){paint(o);});});})();</script>`;
     }
     case "sizechart": {
       // The size-chart popup construct: an underlined trigger
@@ -1604,11 +1615,30 @@ export function sectionHtml(
       );
     }
     case "sticky_bar": {
+      // Sticky add-to-cart bar (build 10, measured source
+      // behaviour): a full-width strip fixed to the page bottom
+      // that stays hidden while the buy box's own button is on
+      // screen and slides in once it scrolls away, carrying the
+      // product name, price, compare-at price, the promo badge
+      // and a buy button that mirrors the main button's size
+      // state (gated "Select SHOE SIZE" → scrolls back to the
+      // buy box; a picked size flips it to "Add to Cart" via the
+      // size picker's own script).
       const thumb = galleryImages(form)[0];
+      const labels = pageLabels(form);
+      const sizesRendered =
+        !form.codeOverrides?.["details:sizes"] &&
+        !blockHidden(form, "details:sizes") &&
+        form.sizes.some((s) => s.trim());
+      const gated = sizesRendered;
+      const btnLabel = gated ? `Select ${labels.size}` : labels.addToCart;
+      const href = (form.checkoutUrl ?? "").trim() || "#csp-buy-box";
+      const compare = (form.compareAtPrice ?? "").trim();
+      const badge = (form.priceBadge ?? "").trim();
       return sectionWrap(
         form,
         "sticky_bar",
-        `<div data-sticky-bar style="position:sticky;bottom:8px;z-index:30;display:flex;align-items:center;gap:12px;background:rgba(255,255,255,.97);border:1px solid #d5dbe1;border-radius:999px;padding:6px 6px 6px 6px;box-shadow:0 6px 24px rgba(0,0,0,.18)">${thumb ? `<img src="${esc(thumb.url)}" alt="" loading="lazy" style="width:40px;height:40px;border-radius:50%;object-fit:cover;flex:none">` : ""}<span style="flex:1;min-width:0;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(form.productName)} <span style="color:${accent};font-weight:800">${esc(money(form, form.price))}</span></span><a href="${esc((form.checkoutUrl ?? "").trim() || "#")}" style="background:${accent};color:#fff;padding:10px 18px;border-radius:999px;font-weight:700;text-decoration:none;flex:none">${esc(pageLabels(form).addToCart)}</a></div>`,
+        `<div data-sticky-atc style="position:fixed;left:0;right:0;bottom:0;z-index:80;background:rgba(255,255,255,.98);border-top:1px solid #d5dbe1;box-shadow:0 -6px 24px rgba(0,0,0,.14);padding:10px 16px;transform:translateY(110%);transition:transform .3s ease">${SMOOTH_SCROLL_STYLE}<div style="max-width:1100px;margin:0 auto;display:flex;align-items:center;gap:12px">${thumb ? `<img src="${esc(thumb.url)}" alt="" loading="lazy" style="width:44px;height:44px;border-radius:8px;object-fit:cover;flex:none">` : ""}<div style="flex:1;min-width:0"><div style="font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(form.productName)}</div><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span style="color:${accent};font-weight:800">${esc(money(form, form.price))}</span>${compare ? `<span style="color:#8a94a0;text-decoration:line-through;font-size:13px">${esc(money(form, compare))}</span>` : ""}${badge ? `<span style="background:${accent};color:#fff;font-size:11px;font-weight:800;padding:2px 8px;border-radius:999px">${esc(badge)}</span>` : ""}</div></div><a data-sticky-atc-button data-label-add="${esc(labels.addToCart)}" href="${esc(href)}" style="background:${accent};color:#fff;padding:11px 20px;border-radius:999px;font-weight:700;text-decoration:none;flex:none${gated ? ";text-transform:uppercase" : ""}">${esc(btnLabel)}</a></div></div><script>(function(){var bar=document.querySelector('[data-sticky-atc]');if(!bar)return;var main=document.querySelector('[data-atc-button]');function show(v){bar.style.transform=v?'translateY(0)':'translateY(110%)';}if(main&&'IntersectionObserver' in window){var io=new IntersectionObserver(function(es){es.forEach(function(e){show(!e.isIntersecting&&window.scrollY>120);});},{threshold:0});io.observe(main);}else{window.addEventListener('scroll',function(){show(window.scrollY>600);},{passive:true});}})();</script>`,
       );
     }
     case "footer": {

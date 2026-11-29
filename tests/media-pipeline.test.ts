@@ -431,14 +431,18 @@ describe("sticky gallery by detection (build 10)", () => {
   });
 
   test("renderer: detected=false turns the pin off; an Inspector value wins; legacy drafts keep the default", () => {
+    const twoImgs = [
+      { url: "https://cdn.example.com/a.jpg", alt: "", included: true, origin: "gallery" } as never,
+      { url: "https://cdn.example.com/b.jpg", alt: "", included: true, origin: "gallery" } as never,
+    ];
     const off = buildPreviewHtml(
-      formWith({ stickyGalleryDetected: false } as never),
+      formWith({ stickyGalleryDetected: false, images: twoImgs } as never),
       [{ id: "gallery", enabled: true } as never],
       {} as never,
     );
     expect(off).not.toContain("position:sticky");
     const on = buildPreviewHtml(
-      formWith({ stickyGalleryDetected: true } as never),
+      formWith({ stickyGalleryDetected: true, images: twoImgs } as never),
       [{ id: "gallery", enabled: true } as never],
       {} as never,
     );
@@ -446,6 +450,7 @@ describe("sticky gallery by detection (build 10)", () => {
     const inspectorWins = buildPreviewHtml(
       formWith({
         stickyGalleryDetected: true,
+        images: twoImgs,
         schemaValues: { gallery: { sticky_gallery: false } },
       } as never),
       [{ id: "gallery", enabled: true } as never],
@@ -458,6 +463,70 @@ describe("sticky gallery by detection (build 10)", () => {
     const cap = readFileSync("tools/chrome-companion/capture.js", "utf8");
     expect(cap).toContain("result.sticky = true");
     expect(cap).toContain("getComputedStyle(anc).position");
+  });
+});
+
+describe("sticky ATC bar + zoom (build 10)", () => {
+  const barForm = () =>
+    formWith({
+      productName: "Massage Insoles",
+      price: "22.00",
+      compareAtPrice: "44.00",
+      priceBadge: "SAVE 50%",
+      sizes: ["Men 7", "Men 8"],
+      sizeLabel: "SHOE SIZE",
+    } as never);
+  const mods = [
+    { id: "gallery", enabled: true } as never,
+    { id: "product_details", enabled: true } as never,
+    { id: "sticky_bar", enabled: true } as never,
+  ];
+
+  test("the bar carries name, prices, badge and the size-gated button; it observes the main button", () => {
+    const html = buildPreviewHtml(barForm(), mods, {} as never);
+    expect(html).toContain("data-sticky-atc");
+    expect(html).toContain("SAVE 50%");
+    expect(html).toContain('data-sticky-atc-button');
+    expect(html).toContain("Select SHOE SIZE");
+    expect(html).toContain("IntersectionObserver");
+    expect(html).toContain("translateY(110%)");
+  });
+
+  test("without sizes the bar button is a plain Add to Cart", () => {
+    const html = buildPreviewHtml(
+      formWith({ productName: "X", price: "10.00" } as never),
+      mods,
+      {} as never,
+    );
+    expect(html).toContain("data-sticky-atc-button");
+    expect(html).not.toContain("Select SHOE SIZE");
+  });
+
+  test("export: the sticky bar section is gated by its own enable_sticky_atc setting", () => {
+    const project = buildShopifyProject(barForm(), mods, {} as never);
+    const sec = project.files.find((f) => f.path.includes("sticky"));
+    expect(sec?.content).toContain("{% if section.settings.enable_sticky_atc %}");
+    expect(sec?.content).toContain('"id": "enable_sticky_atc"');
+    const entry = (project.template as { sections?: Record<string, { settings?: Record<string, unknown> }> }).sections?.clone_sticky_bar;
+    expect(entry?.settings?.enable_sticky_atc).toBe(true);
+  });
+
+  test("zoom is an opt-in gallery setting: off by default, lightbox markup only when enabled", () => {
+    const off = buildPreviewHtml(barForm(), mods, {} as never);
+    expect(off).not.toContain("data-gallery-lightbox");
+    const on = buildPreviewHtml(
+      formWith({
+        images: [
+          { url: "https://cdn.example.com/a.jpg", alt: "", included: true, origin: "gallery" } as never,
+          { url: "https://cdn.example.com/b.jpg", alt: "", included: true, origin: "gallery" } as never,
+        ],
+        schemaValues: { gallery: { enable_zoom: true } },
+      } as never),
+      [{ id: "gallery", enabled: true } as never],
+      {} as never,
+    );
+    expect(on).toContain("data-gallery-lightbox");
+    expect(on).toContain("data-gallery-lightbox-img");
   });
 });
 

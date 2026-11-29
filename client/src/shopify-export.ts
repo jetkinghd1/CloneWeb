@@ -864,17 +864,47 @@ function genericSection(
   }
   if (!body.trim()) return null;
   const name = moduleLabelEnTree(moduleId);
+  // Sticky ATC export gate (build 10): the bar's own section
+  // carries an enable_sticky_atc setting so a destination theme
+  // that already ships its own sticky bar can switch the
+  // clone's off in the Theme Editor. The value comes from the
+  // product-information library setting when the seller set it.
+  const isStickyBar = moduleId === "sticky_bar";
+  const stickySetting = isStickyBar
+    ? {
+        type: "checkbox",
+        id: "enable_sticky_atc",
+        label: "Enable sticky add-to-cart bar",
+        default: true,
+      }
+    : null;
   const schema: Record<string, unknown> = {
     name,
-    settings: hs ? [hs] : [],
+    settings: [
+      ...(hs ? [hs] : []),
+      ...(stickySetting ? [stickySetting] : []),
+    ],
     presets: [{ name }],
   };
+  const gatedBody =
+    isStickyBar && body.trim()
+      ? `{% if section.settings.enable_sticky_atc %}\n${body}\n{% endif %}`
+      : body;
   return {
     key: sectionKeyFor(moduleId),
     type: sectionTypeFor(moduleId),
     moduleId,
-    liquid: `${body}\n${schemaJson(schema)}`,
-    settings: hs ? { heading: hs.default } : {},
+    liquid: `${gatedBody}\n${schemaJson(schema)}`,
+    settings: {
+      ...(hs ? { heading: hs.default } : {}),
+      ...(isStickyBar
+        ? {
+            enable_sticky_atc:
+              libraryValuesFor(form, "product_information")
+                .enable_sticky_add_to_cart !== false,
+          }
+        : {}),
+    },
   };
 }
 
