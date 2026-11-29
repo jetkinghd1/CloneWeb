@@ -2761,16 +2761,26 @@ export function EditorView({
     }
     return null;
   }
-  function finishVerificationReport(report: VerificationReport) {
+  async function finishVerificationReport(
+    report: VerificationReport,
+  ): Promise<number | null> {
     setVerifyReport(report);
-    if (analysisId) {
-      api
-        .saveVerificationReport({
-          analysisId,
-          runId: report.runId,
-          reportJson: JSON.stringify(report),
-        })
-        .catch(() => {});
+    if (!analysisId) return null;
+    try {
+      // Awaited (Stage-3 fix, 2026-11-29): the auto-job settle
+      // used to race this fire-and-forget save — job 5 read the
+      // report back before the save landed and settled
+      // "failed report_missing" although report 95 was stored
+      // 237ms before the settle write. The saved id now travels
+      // to the settle directly.
+      const saved = await api.saveVerificationReport({
+        analysisId,
+        runId: report.runId,
+        reportJson: JSON.stringify(report),
+      });
+      return saved.id;
+    } catch {
+      return null;
     }
   }
   async function runVerification(
@@ -2778,6 +2788,7 @@ export function EditorView({
     onSettled?: (outcome: {
       measured: boolean;
       reason?: string;
+      reportId?: number | null;
     }) => void,
   ) {
     if (verifyBusy) return;
@@ -2813,7 +2824,7 @@ export function EditorView({
           manifest,
           expected,
         });
-        finishVerificationReport(report);
+        void finishVerificationReport(report);
         onSettled?.({
           measured: false,
           reason:
@@ -2860,7 +2871,7 @@ export function EditorView({
           manifest,
           expected,
         });
-        finishVerificationReport(report);
+        void finishVerificationReport(report);
         onSettled?.({
           measured: false,
           reason:
@@ -2931,10 +2942,10 @@ export function EditorView({
           setShowVerifyPanel(true);
         }
       }
-      finishVerificationReport(report);
+      const savedReportId = await finishVerificationReport(report);
       onSettled?.(
         telemetry
-          ? { measured: true }
+          ? { measured: true, reportId: savedReportId }
           : { measured: false, reason: "telemetry_timeout" },
       );
     } catch (err) {
@@ -2988,11 +2999,18 @@ export function EditorView({
       void (async () => {
         try {
           if (outcome.measured) {
-            const r = await api.getVerificationReport({ analysisId });
-            if (r.report) {
+            // Prefer the id the run itself just saved (awaited);
+            // the read-back is only the fallback for a run whose
+            // save failed — then report_missing stays honest.
+            let reportId = outcome.reportId ?? null;
+            if (reportId == null) {
+              const r = await api.getVerificationReport({ analysisId });
+              reportId = r.report?.id ?? null;
+            }
+            if (reportId != null) {
               await api.completeVerificationJob({
                 jobId,
-                reportId: r.report.id,
+                reportId,
               });
             } else {
               await api.failVerificationJob({

@@ -128,4 +128,22 @@ export const privileged = definePrivilegedContracts({
     capabilities: [],
     timeoutMs: 180000,
   },
+  transcodeStoredVideo: {
+    request: z.object({
+      token: z.string().min(1).max(4096),
+      kind: z.enum(["ambient", "ugc"]),
+      posterWidth: z.number().int().min(64).max(2048),
+    }),
+    response: z.object({
+      transcoded: z.boolean(),
+      reason: z.string(),
+      outputKey: z.string(),
+      outputBytes: z.number(),
+      posterBase64: z.string(),
+      width: z.number(),
+      height: z.number(),
+    }),
+    capabilities: ["filesystem.read", "filesystem.write"],
+    timeoutMs: 180000,
+  },
 });

@@ -251,6 +251,17 @@ describe("media policy v2 — mirror rules", () => {
     expect(gen).toContain("transcodeVideo");
     const actions = readFileSync("server/src/actions.ts", "utf8");
     expect(actions).toContain("privileged.transcodeVideo");
+    // Stage-3 fix (bản 86): the mirror transcodes the STORED
+    // object by token — no video bytes cross the bridge as a
+    // base64 argument (large request bodies throw
+    // contract_error in production) — and the provenance
+    // baseline is recorded before the attempt so a failure
+    // still carries true byte counts.
+    expect(priv).toContain("transcodeStoredVideo");
+    expect(gen).toContain("transcodeStoredVideo");
+    expect(actions).toContain("privileged.transcodeStoredVideo");
+    expect(actions).toContain("privileged.readBlobChunk");
+    expect(actions).toContain("readback_incomplete");
     expect(actions).toContain('videoKind: "ambient"');
     expect(actions).toContain("transcoded: vid?.transcoded");
     const plan = planMediaMirror({
@@ -428,6 +439,42 @@ describe("swatch → gallery sync (build 10)", () => {
     expect(html).toContain("csp:color-change");
     // Black slides start hidden; the default (Orange) set shows 2 dots.
     expect((html.match(/data-gallery-dot=/g) ?? []).length).toBe(2);
+  });
+
+  test("rebuilt dots keep the data-gallery-dot contract (Stage-3 fix, bản 86)", () => {
+    // Regression: renderDots() wiped the dots container and
+    // rebuilt the buttons WITHOUT data-gallery-dot, so the
+    // live DOM had zero probe targets and the verification
+    // gallery check reported probe_target_not_present on a
+    // draft whose gallery worked. The runtime rebuild must
+    // re-emit every attribute the server render contracts on.
+    const form = formWith({
+      colors: [
+        { name: "Orange", hex: "#e4571d", swatch: "color" },
+        { name: "Black", hex: "#111111", swatch: "color" },
+      ],
+      images: ["o1", "o2", "b1"].map((n) => ({
+        url: `https://cdn.example.com/${n}.jpg`,
+        sourceUrl: `https://cdn.example.com/${n}.jpg`,
+        alt: "",
+        included: true,
+        origin: "gallery",
+      })) as never,
+      colorGallery: [
+        { color: "Orange", images: ["https://cdn.example.com/o1.jpg", "https://cdn.example.com/o2.jpg"] },
+        { color: "Black", images: ["https://cdn.example.com/b1.jpg"] },
+      ] as never,
+    });
+    const html = buildPreviewHtml(
+      form,
+      [
+        { id: "gallery", enabled: true } as never,
+        { id: "product_details", enabled: true } as never,
+      ],
+      {} as never,
+    );
+    expect(html).toContain("setAttribute('data-gallery-dot',k)");
+    expect(html).toContain("querySelectorAll('[data-gallery-dot]')");
   });
 });
 

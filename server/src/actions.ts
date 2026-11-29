@@ -8896,6 +8896,8 @@ export const Actions = {
       privileged.appendTextFile,
       privileged.optimizeImage,
       privileged.transcodeVideo,
+      privileged.transcodeStoredVideo,
+      privileged.readBlobChunk,
     ],
     async handler(ctx, args): Promise<{
       id: number;
@@ -10705,31 +10707,111 @@ export const Actions = {
                   let transcodedPosterBase64 = "";
                   if (t.kind === "video") {
                     const origBytes = buf.byteLength;
+                    // Provenance baseline FIRST (Stage-3 fix,
+                    // 2026-11-29): whatever happens downstream,
+                    // the entry carries the true byte counts —
+                    // on bản 86 a contract failure left
+                    // origBytes/finalBytes at 0 and the export
+                    // budget guard went blind for those files.
+                    optInfo.set(t.url, {
+                      optimized: false,
+                      origBytes,
+                      finalBytes: origBytes,
+                    });
                     try {
+                      // Transcode the STORED object by token
+                      // (transcodeStoredVideo): the base64
+                      // contract threw contract_error for every
+                      // UGC clip over ~4MB in production while
+                      // the 0.8MB ambient clip passed — the
+                      // bridge rejects large request bodies, so
+                      // no video bytes cross as arguments. The
+                      // original is stored first (under the same
+                      // key the put below will use), the handler
+                      // writes a derived -720p object, and the
+                      // bytes come back via readBlobChunk so the
+                      // final put stays the platform's own write.
+                      const vFile =
+                        (t.url.split("?")[0] ?? "").split("/").pop() ??
+                        "file";
+                      const vStem =
+                        vFile
+                          .replace(/\.[a-z0-9]+$/i, "")
+                          .replace(/[^a-z0-9-_]+/gi, "-")
+                          .slice(0, 40) || "file";
+                      const vKey = `analysis-media/${hashOf(t.url)}/${vStem}.mp4`;
+                      await ctx.blobs.put(vKey, buf, {
+                        contentType: "video/mp4",
+                      });
+                      const storedUrl = await ctx.blobs.getUrl(vKey);
+                      const token = storedUrl.split("/").pop() ?? "";
                       const tr = await ctx.executePrivileged(
-                        privileged.transcodeVideo,
+                        privileged.transcodeStoredVideo,
                         {
-                          bodyBase64: bytesToBase64(buf),
+                          token,
                           kind: t.videoKind ?? "ugc",
                           posterWidth:
                             (t.videoKind ?? "ugc") === "ambient" ? 1200 : 800,
                         },
                       );
-                      if (tr.transcoded && tr.bodyBase64) {
-                        buf = base64ToBytes(tr.bodyBase64);
-                        ext = "mp4";
-                        storeContentType = "video/mp4";
-                      }
                       transcodedPosterBase64 = tr.posterBase64 || "";
-                      videoInfo.set(t.url, {
-                        transcoded: !!tr.transcoded,
-                        reason: tr.reason || "",
-                      });
-                      optInfo.set(t.url, {
-                        optimized: !!tr.transcoded,
-                        origBytes,
-                        finalBytes: buf.byteLength,
-                      });
+                      if (tr.transcoded && tr.outputKey && tr.outputBytes > 0) {
+                        const outToken = bytesToBase64(
+                          new TextEncoder().encode(tr.outputKey),
+                        )
+                          .replace(/\+/g, "-")
+                          .replace(/\//g, "_")
+                          .replace(/=+$/, "");
+                        const chunks: Uint8Array[] = [];
+                        let off = 0;
+                        while (off < tr.outputBytes) {
+                          const part = await ctx.executePrivileged(
+                            privileged.readBlobChunk,
+                            {
+                              token: outToken,
+                              offset: off,
+                              length: 2_000_000,
+                            },
+                          );
+                          if (!part.found || part.chunkBytes === 0) break;
+                          chunks.push(base64ToBytes(part.chunkBase64));
+                          off += part.chunkBytes;
+                        }
+                        const total = chunks.reduce(
+                          (s, c) => s + c.byteLength,
+                          0,
+                        );
+                        if (total === tr.outputBytes) {
+                          const joined = new Uint8Array(total);
+                          let p = 0;
+                          for (const c of chunks) {
+                            joined.set(c, p);
+                            p += c.byteLength;
+                          }
+                          buf = joined;
+                          ext = "mp4";
+                          storeContentType = "video/mp4";
+                          optInfo.set(t.url, {
+                            optimized: true,
+                            origBytes,
+                            finalBytes: total,
+                          });
+                          videoInfo.set(t.url, {
+                            transcoded: true,
+                            reason: tr.reason || "transcoded_720p",
+                          });
+                        } else {
+                          videoInfo.set(t.url, {
+                            transcoded: false,
+                            reason: "readback_incomplete",
+                          });
+                        }
+                      } else {
+                        videoInfo.set(t.url, {
+                          transcoded: false,
+                          reason: tr.reason || "",
+                        });
+                      }
                     } catch {
                       videoInfo.set(t.url, {
                         transcoded: false,

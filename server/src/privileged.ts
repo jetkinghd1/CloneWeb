@@ -168,6 +168,38 @@ export const privileged = definePrivilegedContracts({
     capabilities: [],
     timeoutMs: 180000,
   },
+  // Stored-object variant of the transcode (Stage-3 fix,
+  // 2026-11-29): the base64 contract above fails on real UGC
+  // clips in production — every clip whose base64 body passed
+  // ~5MB came back as a thrown contract error while the 0.8MB
+  // ambient clip passed, i.e. the bridge rejects large request
+  // bodies even though large RESPONSES (fetchHttp downloads of
+  // the same files) cross fine. This contract moves NO video
+  // bytes: the caller stores the original in the blob store
+  // first and passes its token (same addressing as
+  // readBlobChunk: object_id = sha256(key)); the handler reads
+  // the object from disk, transcodes it, writes the result as
+  // an UNREGISTERED derived object (<key>-720p), and the caller
+  // reads it back via readBlobChunk and stores it under the
+  // final key through the platform's own blob writer.
+  transcodeStoredVideo: {
+    request: z.object({
+      token: z.string().min(1).max(4096),
+      kind: z.enum(["ambient", "ugc"]),
+      posterWidth: z.number().int().min(64).max(2048),
+    }),
+    response: z.object({
+      transcoded: z.boolean(),
+      reason: z.string(),
+      outputKey: z.string(),
+      outputBytes: z.number(),
+      posterBase64: z.string(),
+      width: z.number(),
+      height: z.number(),
+    }),
+    capabilities: ["filesystem.read", "filesystem.write"],
+    timeoutMs: 180000,
+  },
 });
 
 const BLOB_CONTENT_TYPES: Record<string, string> = {
@@ -659,6 +691,160 @@ export const privilegedHandlers = definePrivilegedHandlers(privileged, {
         width,
         height,
         reason: "transcoded_720p",
+      };
+    } catch {
+      return fail("transcode_failed");
+    } finally {
+      if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});
+    }
+  },
+
+  async transcodeStoredVideo(args) {
+    const fail = (reason: string) => ({
+      transcoded: false,
+      reason,
+      outputKey: "",
+      outputBytes: 0,
+      posterBase64: "",
+      width: 0,
+      height: 0,
+    });
+    let key: string;
+    try {
+      key = Buffer.from(args.token, "base64url").toString("utf8");
+    } catch {
+      return fail("bad_token");
+    }
+    if (!key || key.includes("\0")) return fail("bad_token");
+    const objectId = createHash("sha256").update(key).digest("hex");
+    const inFile = join("blobs", "objects", objectId.slice(0, 2), objectId);
+    let original: Buffer;
+    try {
+      original = await readFile(inFile);
+    } catch {
+      return fail("source_missing");
+    }
+    let ffmpegPath: string;
+    try {
+      const mod = await import("ffmpeg-static");
+      ffmpegPath = (mod as unknown as { default: string }).default;
+      if (!ffmpegPath) return fail("ffmpeg_unavailable");
+    } catch {
+      return fail("ffmpeg_unavailable");
+    }
+    const run = (argv: string[], timeoutMs: number) =>
+      new Promise<void>((resolve, reject) => {
+        execFile(
+          ffmpegPath,
+          argv,
+          { timeout: timeoutMs, maxBuffer: 4_000_000 },
+          (err) => (err ? reject(err) : resolve()),
+        );
+      });
+    let dir = "";
+    try {
+      dir = await mkdtemp(join(tmpdir(), "csp-ffmpeg-"));
+      const outPath = join(dir, "out.mp4");
+      const posterPng = join(dir, "poster.png");
+      // Same encode policy as transcodeVideo (720p cap, CRF by
+      // kind, ambient drops audio, UGC keeps it).
+      const scale =
+        "scale=min(1280\\,iw):min(1280\\,ih):force_original_aspect_ratio=decrease:force_divisible_by=2";
+      await run(
+        [
+          "-y",
+          "-i",
+          inFile,
+          "-vf",
+          scale,
+          "-c:v",
+          "libx264",
+          "-preset",
+          "veryfast",
+          "-crf",
+          args.kind === "ambient" ? "26" : "28",
+          "-maxrate",
+          "1500k",
+          "-bufsize",
+          "3000k",
+          "-pix_fmt",
+          "yuv420p",
+          ...(args.kind === "ambient"
+            ? ["-an"]
+            : ["-c:a", "aac", "-b:a", "96k"]),
+          "-movflags",
+          "+faststart",
+          outPath,
+        ],
+        150_000,
+      );
+      const out = await readFile(outPath);
+      let posterBase64 = "";
+      let width = 0;
+      let height = 0;
+      try {
+        await run(
+          [
+            "-y",
+            "-ss",
+            "0.1",
+            "-i",
+            inFile,
+            "-frames:v",
+            "1",
+            "-vf",
+            `scale=${args.posterWidth}:-2`,
+            posterPng,
+          ],
+          30_000,
+        );
+        const png = await readFile(posterPng);
+        const sharpMod = await import("sharp");
+        const sharp = sharpMod.default as unknown as (
+          input: Buffer,
+          opts?: { failOn?: string },
+        ) => {
+          metadata(): Promise<{ width?: number; height?: number }>;
+          webp(opts: { quality: number }): {
+            toBuffer(): Promise<Buffer>;
+          };
+        };
+        const meta = await sharp(png, { failOn: "none" }).metadata();
+        width = meta.width ?? 0;
+        height = meta.height ?? 0;
+        const webp = await sharp(png, { failOn: "none" })
+          .webp({ quality: 80 })
+          .toBuffer();
+        posterBase64 = webp.toString("base64");
+      } catch {
+        posterBase64 = "";
+      }
+      if (out.length >= original.length) {
+        return {
+          transcoded: false,
+          reason: "no_gain",
+          outputKey: "",
+          outputBytes: 0,
+          posterBase64,
+          width,
+          height,
+        };
+      }
+      const outputKey = key.toLowerCase().endsWith(".mp4")
+        ? `${key.slice(0, -4)}-720p.mp4`
+        : `${key}-720p`;
+      const outId = createHash("sha256").update(outputKey).digest("hex");
+      const outFile = join("blobs", "objects", outId.slice(0, 2), outId);
+      await mkdir(dirname(outFile), { recursive: true });
+      await writeFile(outFile, out);
+      return {
+        transcoded: true,
+        reason: "transcoded_720p",
+        outputKey,
+        outputBytes: out.length,
+        posterBase64,
+        width,
+        height,
       };
     } catch {
       return fail("transcode_failed");
