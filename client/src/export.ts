@@ -16,6 +16,7 @@ detailsBlockPresent,
 focusPosition,
 galleryImages,
 genericBlocksFor,
+type GenericBlockForm,
 headingHighlightFor,
 headingPxFor,
 headingRecordFor,
@@ -1080,13 +1081,256 @@ export function countdownTier3Html(form: CloneForm): string {
 /** Wave 0 generic captures as scoped, purified HTML (the bundle
  *  Tier 2 rule: capture-time sanitize + DOMPurify before export,
  *  never raw). One scoped wrapper per captured region. */
+
+// ---------------------------------------------------------------------
+// Generic-block de-duplication + carousel mapping (2026-11-29).
+//
+// The source page itself often renders the same content TWICE —
+// once in a region the analyzer maps to a native module and once
+// inside a theme component (a Splide use-case rail, an ambient
+// video band, a UGC rail) that lands in genericBlocks. Rendering
+// both copies stacked a duplicated tail longer than half the page
+// (draft 83: three generic blocks repeating the intro video, the
+// use-case carousel and the UGC rail verbatim). The FeetyFirst-era
+// subsumption only covered Tier-2 captures NESTED inside another
+// rendering region; these blocks are INDEPENDENT captures, so the
+// absorption lives here, at the one render entry every surface
+// shares (canvas, previews, packages, Shopify export).
+//
+// A block is absorbed only on PROOF of duplication: it carries at
+// least one media file, EVERY media identity in it is already
+// rendered by a native module, and its visible-text signature is
+// covered by the native text corpus. Absorbed blocks stay in the
+// draft (data untouched) and are DECLARED in the output as an
+// HTML comment — accounted, never a silent drop.
+// ---------------------------------------------------------------------
+
+/** Media identities for one URL: the last-two-segments file key,
+ *  the bare filename stem (≥10 chars — unifies a CDN original with
+ *  its mirrored copy, whose folder/extension differ), and a
+ *  24-char stem prefix for hash-named files (a video's poster,
+ *  mp4 and .m3u8 playlist share the hash prefix). Blob tokens are
+ *  decoded first — the real path lives inside the token. */
+export function mediaIdentitiesOf(url: string): string[] {
+  let s = String(url ?? "").trim();
+  if (!s) return [];
+  if (s.startsWith("./blobs/") || s.startsWith("/blobs/")) {
+    const tok = s.slice(s.indexOf("/blobs/") + 7);
+    try {
+      s = atob(tok.replace(/-/g, "+").replace(/_/g, "/"));
+    } catch {
+      s = tok;
+    }
+  }
+  const path = s.split(/[?#]/)[0]!.replace(/\/+$/, "").toLowerCase();
+  const segs = path.split("/").filter(Boolean);
+  if (segs.length === 0) return [];
+  const out: string[] = [];
+  if (segs.length >= 2) out.push(`k:${segs.slice(-2).join("/")}`);
+  const file = segs[segs.length - 1]!;
+  const stem = file.replace(/\.[a-z0-9]+$/, "");
+  if (stem.length >= 10) out.push(`n:${stem}`);
+  if (stem.length >= 24) out.push(`p:${stem.slice(0, 24)}`);
+  return out;
+}
+
+function addMediaIdentities(set: Set<string>, url: string): void {
+  for (const id of mediaIdentitiesOf(url)) set.add(id);
+}
+
+/** Every media identity the page's NATIVE modules render, taken
+ *  from the form's media-bearing fields (stored copy + source URL
+ *  forms alike). */
+export function nativeMediaIdentities(form: CloneForm): Set<string> {
+  const set = new Set<string>();
+  const f = form as unknown as Record<string, unknown>;
+  const walk = (v: unknown): void => {
+    if (typeof v === "string") {
+      if (/^(https?:)?\/\/|\.\/blobs\/|\/blobs\//.test(v)) addMediaIdentities(set, v);
+      return;
+    }
+    if (Array.isArray(v)) return v.forEach(walk);
+    if (v && typeof v === "object") Object.values(v).forEach(walk);
+  };
+  for (const [k, v] of Object.entries(f)) {
+    if (k === "genericBlocks" || k === "codeOverrides") continue;
+    walk(v);
+  }
+  return set;
+}
+
+/** Word-token corpus of everything the native modules render
+ *  (all form strings except the generic captures themselves). */
+export function nativeTextCorpus(form: CloneForm): Set<string> {
+  const words = new Set<string>();
+  const f = form as unknown as Record<string, unknown>;
+  const walk = (v: unknown): void => {
+    if (typeof v === "string") {
+      for (const w of v.toLowerCase().split(/[^a-z0-9à-ỹ]+/i)) {
+        if (w.length >= 3) words.add(w);
+      }
+      return;
+    }
+    if (Array.isArray(v)) return v.forEach(walk);
+    if (v && typeof v === "object") Object.values(v).forEach(walk);
+  };
+  for (const [k, v] of Object.entries(f)) {
+    if (k === "genericBlocks" || k === "codeOverrides" || k === "customCss") continue;
+    walk(v);
+  }
+  return words;
+}
+
+function genericBlockMedia(html: string): string[] {
+  const urls: string[] = [];
+  const re = /(?:src|data-src|poster)\s*=\s*["']([^"']+)["']|srcset\s*=\s*["']([^"']+)["']/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(html))) {
+    if (m[1]) urls.push(m[1]);
+    if (m[2]) {
+      for (const part of m[2].split(",")) {
+        const u = part.trim().split(/\s+/)[0];
+        if (u) urls.push(u);
+      }
+    }
+  }
+  return urls;
+}
+
+export interface AbsorbedGenericBlock {
+  id: string;
+  mediaCount: number;
+}
+
+export function absorbGenericBlocks(form: CloneForm): {
+  kept: GenericBlockForm[];
+  absorbed: AbsorbedGenericBlock[];
+} {
+  const blocks = genericBlocksFor(form);
+  const nativeMedia = nativeMediaIdentities(form);
+  const corpus = nativeTextCorpus(form);
+  const kept: GenericBlockForm[] = [];
+  const absorbed: AbsorbedGenericBlock[] = [];
+  for (const g of blocks) {
+    const urls = genericBlockMedia(g.html ?? "");
+    const identities = new Set<string>();
+    for (const u of urls) for (const id of mediaIdentitiesOf(u)) identities.add(id);
+    // Group identities per FILE (any one of a file's identity
+    // forms matching natively covers that file).
+    const files = new Map<string, string[]>();
+    for (const u of urls) {
+      const ids = mediaIdentitiesOf(u);
+      if (ids.length) files.set(ids[0]!, ids);
+    }
+    let duplicate = files.size > 0;
+    if (duplicate) {
+      for (const ids of files.values()) {
+        if (!ids.some((id) => nativeMedia.has(id))) {
+          duplicate = false;
+          break;
+        }
+      }
+    }
+    if (duplicate) {
+      // Content signature: the block's visible words must be
+      // covered by the native corpus (short/absent text passes —
+      // the media proof already carries the block).
+      const text = (g.html ?? "")
+        .replace(/<[^>]+>/g, " ")
+        .toLowerCase();
+      const words = [...new Set(text.split(/[^a-z0-9à-ỹ]+/i).filter((w) => w.length >= 3))];
+      if (words.length >= 5) {
+        const covered = words.filter((w) => corpus.has(w)).length;
+        if (covered / words.length < 0.7) duplicate = false;
+      }
+    }
+    if (duplicate) absorbed.push({ id: g.id || "", mediaCount: files.size });
+    else kept.push(g);
+  }
+  return { kept, absorbed };
+}
+
+// ---------------------------------------------------------------------
+// Splide / custom-element carousel mapping for KEPT generic blocks:
+// a surviving <splide-component> (or sibling theme carousel element)
+// has no runtime in the clone, so its slides render as raw stacked
+// <li> with bullets and empty buttons. The slides are rebuilt as a
+// scroll-snap row (the accepted minimum mapping); video slides get
+// a poster + a CSS-recreated play badge, and the theme's empty
+// play <button> artifacts are removed.
+// ---------------------------------------------------------------------
+
+const GENERIC_CAROUSEL_CSS = `<style>
+.csp-snap-row{display:flex;gap:16px;overflow-x:auto;scroll-snap-type:x mandatory;padding:4px 2px 12px;-webkit-overflow-scrolling:touch}
+.csp-snap-item{flex:0 0 min(78%,320px);scroll-snap-align:start;min-width:0}
+.csp-snap-item img{max-width:100%;height:auto}
+.csp-vid{position:relative;display:block}
+.csp-vid video{width:100%;height:auto;display:block;border-radius:12px;background:#000}
+.csp-play{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:56px;height:56px;border-radius:50%;pointer-events:none}
+.csp-play::after{content:"";position:absolute;left:23px;top:17px;border-left:16px solid #fff;border-top:11px solid transparent;border-bottom:11px solid transparent}
+</style>`;
+
+function cleanGenericSlide(slideHtml: string, accent: string): string {
+  let s = slideHtml;
+  // Unwrap the theme's video custom element; keep its children.
+  s = s.replace(/<internal-video\b[^>]*>/gi, "").replace(/<\/internal-video>/gi, "");
+  // The theme's play button is dressed by its own JS; without the
+  // runtime it is an empty square — remove it and, when the slide
+  // holds a video, wrap the video with a CSS play badge instead.
+  s = s.replace(/<button\b[^>]*class="[^"]*internal-video__play[^"]*"[^>]*>[\s\S]*?<\/button>/gi, "");
+  if (/<video\b/i.test(s)) {
+    s = s.replace(/<video\b([^>]*)>/i, (_m, attrs: string) => {
+      let a = attrs;
+      a = /preload\s*=/i.test(a) ? a.replace(/preload\s*=\s*["'][^"']*["']/i, 'preload="none"') : `${a} preload="none"`;
+      if (!/controls/i.test(a)) a = `${a} controls`;
+      return `<video${a}>`;
+    });
+    s = s.replace(/(<video\b[\s\S]*?<\/video>)/i, `<span class="csp-vid">$1<span class="csp-play" style="background:${accent}"></span></span>`);
+  }
+  s = s.replace(/<img\b(?![^>]*\bloading=)/gi, '<img loading="lazy"');
+  return s;
+}
+
+export function transformGenericCarousel(html: string, accent: string): { html: string; transformed: boolean } {
+  if (!/splide/i.test(html)) return { html, transformed: false };
+  const compRe = /<splide-component\b[\s\S]*?<\/splide-component>/i;
+  const comp = html.match(compRe);
+  if (!comp) return { html, transformed: false };
+  const slideRe = /<li\b[^>]*class="[^"]*splide__slide[^"]*"[^>]*>([\s\S]*?)<\/li>/gi;
+  const slides: string[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = slideRe.exec(comp[0]))) slides.push(m[1]!);
+  if (slides.length === 0) return { html, transformed: false };
+  const row = `<div class="csp-snap-row">${slides.map((s) => `<div class="csp-snap-item">${cleanGenericSlide(s, accent)}</div>`).join("")}</div>`;
+  return { html: html.replace(compRe, row), transformed: true };
+}
+
 export function genericBlocksHtml(form: CloneForm): string {
-  return genericBlocksFor(form)
-    .map(
-      (g, i) =>
-        `<div class="csp-generic-scope" id="generic-${esc(g.id || `block-${i + 1}`)}" data-generic-block="${esc(g.id)}">${purifyBundleHtml(g.html)}</div>`,
-    )
+  const accent = normalizeHex(form.accentHex, "#E4571D");
+  const { kept, absorbed } = absorbGenericBlocks(form);
+  let usedCarouselCss = false;
+  const rendered = kept
+    .map((g, i) => {
+      const purified = purifyBundleHtml(g.html);
+      const t = transformGenericCarousel(purified, accent);
+      if (t.transformed) usedCarouselCss = true;
+      // Media loading policy inside generic captures: images
+      // lazy, non-autoplay videos poster-only until played.
+      let html = t.html.replace(/<video\b(?![^>]*\bautoplay)([^>]*)>/gi, (_m, attrs: string) =>
+        /preload\s*=/i.test(attrs)
+          ? `<video${attrs.replace(/preload\s*=\s*["'][^"']*["']/i, 'preload="none"')}>`
+          : `<video${attrs} preload="none">`,
+      );
+      if (!t.transformed) {
+        html = html.replace(/<img\b(?![^>]*\bloading=)/gi, '<img loading="lazy"');
+      }
+      return `<div class="csp-generic-scope" id="generic-${esc(g.id || `block-${i + 1}`)}" data-generic-block="${esc(g.id)}">${html}</div>`;
+    })
     .join("");
+  const declared = absorbed.length
+    ? `<!-- generic blocks absorbed — media already rendered by native modules (accounted, not dropped): ${absorbed.map((a) => `${a.id} (${a.mediaCount} media)`).join(", ")} -->`
+    : "";
+  return `${usedCarouselCss ? GENERIC_CAROUSEL_CSS : ""}${rendered}${declared}`;
 }
 
 export function sectionHtml(
