@@ -600,6 +600,36 @@ describe("probe injection", () => {
     }
   });
 
+  test("the verify page declares an inline icon first in <head> (favicon-404 class, 2026-11-30)", () => {
+    const out = injectVerificationProbe(html, "verify-abc", "http://127.0.0.1:4173");
+    // Report 102 failed its "requests" check on exactly one
+    // failed request: the bridge's 404 for /favicon.ico. Chrome
+    // requests /favicon.ico for any tab whose page declares no
+    // icon; the probe counts ANY >=400 resource, so a non-media
+    // 404 failed the whole check. The fix is at the source —
+    // an explicit inline icon link means the browser never
+    // issues the fallback request, on any bridge version (the
+    // bridge has served a 200 icon since 2026-11-28, but the
+    // running bridge predates it). It must sit first in <head>,
+    // before any script, so the browser resolves the icon while
+    // parsing the head.
+    const iconAt = out.indexOf('<link rel="icon" href="data:,">');
+    expect(iconAt).toBeGreaterThan(-1);
+    expect(out.indexOf("<script>", iconAt)).toBeGreaterThan(iconAt);
+    expect(out.indexOf("<script>")).toBeGreaterThan(iconAt);
+  });
+
+  test("a genuinely broken media request still FAILs the requests check", () => {
+    const t = goodTelemetry();
+    t.failedRequests = [
+      "http://127.0.0.1:4173/blobs/dead-image.jpg :: HTTP 404",
+    ];
+    const r = compute({ telemetry: t });
+    const c = r.checks.find((x) => x.id === "requests");
+    expect(c?.state).toBe("VERIFIED_FAIL");
+    expect(c?.evidence).toContain("dead-image.jpg");
+  });
+
   test("the probe carries the 2026-11-28 measurement fixes", () => {
     const out = injectVerificationProbe(html, "verify-abc", "http://127.0.0.1:4173");
     // Per-section step isolation + error recording.

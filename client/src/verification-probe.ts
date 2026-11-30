@@ -521,7 +521,18 @@ export function injectVerificationProbe(
     /</g,
     "\\u003c",
   );
-  const headSnippet = `<script>window.__CSP_VERIFY_CONFIG__=${configJson};</script><script>${PROBE_HEAD_HOOK}</script>`;
+  // Inline empty icon, FIRST in <head>: Chrome requests
+  // /favicon.ico for every tab whose page declares no icon, and
+  // the bridge 404s that request on stale copies (bridge.ps1
+  // has served a 200 icon since 2026-11-28, but the running
+  // bridge on the user's machine predates it — report 102's
+  // requests check failed on exactly that one non-media 404).
+  // The probe's failed-request collector counts ANY resource
+  // >=400, so the icon link is the fix AT THE SOURCE: with an
+  // explicit icon link the browser never issues the fallback
+  // request, on any bridge version. The gate itself is untouched
+  // — a genuinely broken media file still records and fails.
+  const headSnippet = `<link rel="icon" href="data:,"><script>window.__CSP_VERIFY_CONFIG__=${configJson};</script><script>${PROBE_HEAD_HOOK}</script>`;
   const bodySnippet = `<script>(${verificationProbeMain.toString()})();</script>`;
   let out = html;
   const headMatch = /<head[^>]*>/i.exec(out);

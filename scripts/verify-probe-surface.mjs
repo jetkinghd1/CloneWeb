@@ -207,6 +207,20 @@ check(
   samples.join(" · "),
 );
 
+// The favicon-404 class (2026-11-30, report 102): the verify
+// page carried no <link rel="icon">, so Chrome requested
+// /favicon.ico from the bridge origin; a stale bridge 404s it
+// and the probe's failed-request collector counts any >=400
+// resource — the "requests" check failed on a request that is
+// not media at all. This stub server 404s unknown paths just
+// like a stale bridge, so the assertion below bites exactly
+// when the page lets the favicon request happen.
+check(
+  "no failed requests (no favicon 404, no broken media)",
+  Array.isArray(t.failedRequests) && t.failedRequests.length === 0,
+  (t.failedRequests ?? []).join(" | "),
+);
+
 const report = computeVerificationReport({
   runId: "verify-probe-gate",
   analysisId: 77,
@@ -222,7 +236,7 @@ const report = computeVerificationReport({
     hydrationRequired: false,
   },
 });
-for (const id of ["videos", "countdown", "prices"]) {
+for (const id of ["videos", "countdown", "prices", "requests"]) {
   const c = report.checks.find((x) => x.id === id);
   check(
     `report check ${id} is VERIFIED_PASS`,
