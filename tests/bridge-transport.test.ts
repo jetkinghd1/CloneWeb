@@ -11,6 +11,7 @@ const base64ToBytes = (b64: string) =>
 import {
   bridgeCall,
   uploadFilesViaCompanion,
+  windowCompanionChannel,
   BRIDGE_CHUNK_BYTES,
   type CompanionChannel,
   type CompanionReply,
@@ -376,5 +377,79 @@ describe("verification flows ride the chain", () => {
   test("base64 helpers round-trip (fake companion sanity)", () => {
     const bytes = new Uint8Array([0, 1, 2, 250, 251, 252]);
     expect(base64ToBytes(bytesToBase64(bytes))).toEqual(bytes);
+  });
+});
+
+// Relay re-attachment (Companion 1.4.0): the window channel
+// retries a timed-out request ONCE when the relay's
+// CSP_RELAY_READY signal lands during the wait — the exact
+// shape of "user updated the extension while a verification
+// was trying to reach the bridge": the old relay never
+// answers, the fresh one announces itself, the call completes
+// without the user pressing anything.
+class FakeWindow {
+  listeners = new Set<(e: { source: unknown; data: unknown }) => void>();
+  posted: { ns?: string; kind?: string; id?: string }[] = [];
+  addEventListener(_t: string, fn: (e: { source: unknown; data: unknown }) => void) {
+    this.listeners.add(fn);
+  }
+  removeEventListener(_t: string, fn: (e: { source: unknown; data: unknown }) => void) {
+    this.listeners.delete(fn);
+  }
+  postMessage(data: { ns?: string; kind?: string; id?: string }) {
+    this.posted.push(data);
+  }
+  emit(data: unknown) {
+    const ev = { source: this, data };
+    for (const fn of [...this.listeners]) fn(ev);
+  }
+}
+
+describe("window companion channel — relay re-attachment retry", () => {
+  test("READY during the wait → one retry, answered by the fresh relay", async () => {
+    const fw = new FakeWindow();
+    (globalThis as { window?: unknown }).window = fw;
+    try {
+      const p = windowCompanionChannel.request("bridge:health", {}, 80);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(fw.posted.length).toBe(1);
+      fw.emit({
+        ns: "clone-studio-bridge-relay",
+        kind: "CSP_RELAY_READY",
+        version: "1.4.0",
+      });
+      await new Promise((r) => setTimeout(r, 130));
+      expect(fw.posted.length).toBe(2);
+      const second = fw.posted[1]!;
+      fw.emit({
+        ns: "clone-studio-bridge-relay",
+        kind: "response",
+        id: second.id,
+        result: { ok: true, status: 200, body: { ok: true } },
+      });
+      const res = await p;
+      expect(res.ok).toBe(true);
+      expect(res.status).toBe(200);
+    } finally {
+      delete (globalThis as { window?: unknown }).window;
+    }
+  });
+
+  test("no READY → a timed-out request is NOT retried", async () => {
+    const fw = new FakeWindow();
+    (globalThis as { window?: unknown }).window = fw;
+    try {
+      const res = await windowCompanionChannel.request(
+        "bridge:health",
+        {},
+        60,
+      );
+      expect(res.ok).toBe(false);
+      expect(res.error).toBe("timeout");
+      await new Promise((r) => setTimeout(r, 120));
+      expect(fw.posted.length).toBe(1);
+    } finally {
+      delete (globalThis as { window?: unknown }).window;
+    }
   });
 });

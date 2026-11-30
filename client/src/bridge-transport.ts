@@ -56,46 +56,110 @@ export interface CompanionChannel {
 const RELAY_NS = "clone-studio-bridge-relay";
 let relaySeq = 0;
 
-export const windowCompanionChannel: CompanionChannel = {
-  request(command, payload, timeoutMs = 6000) {
-    return new Promise<CompanionReply>((resolve) => {
-      if (typeof window === "undefined") {
-        resolve({ ok: false, error: "no_window" });
+// Relay (re)attachment signal (Companion 1.4.0): the relay
+// posts CSP_RELAY_READY every time it (re)injects into the tab
+// — first install, an extension update (the service worker
+// re-injects it into open tabs, no manual F5), or a manual
+// re-injection. The channel tracks the latest signal: a
+// request that times out while a READY arrived during its
+// wait was waiting on a dead or absent old relay, so it is
+// retried ONCE against the fresh relay instead of failing
+// with "no companion".
+let lastRelayReadyAt = 0;
+let relayReadyTracking = false;
+const relayReadyListeners = new Set<(version: string) => void>();
+
+function ensureRelayReadyTracking() {
+  if (relayReadyTracking || typeof window === "undefined") return;
+  relayReadyTracking = true;
+  window.addEventListener("message", (event) => {
+    if (event.source !== window) return;
+    const d = event.data as {
+      ns?: string;
+      kind?: string;
+      version?: string;
+    } | null;
+    if (!d || d.ns !== RELAY_NS || d.kind !== "CSP_RELAY_READY") return;
+    lastRelayReadyAt = Date.now();
+    for (const l of [...relayReadyListeners]) {
+      try {
+        l(d.version ?? "");
+      } catch {
+        // A listener's failure never breaks the channel.
+      }
+    }
+  });
+}
+
+/** Subscribe to the relay's (re)attachment signal. Returns the
+ *  unsubscribe function. */
+export function onCompanionRelayReady(
+  listener: (version: string) => void,
+): () => void {
+  ensureRelayReadyTracking();
+  relayReadyListeners.add(listener);
+  return () => {
+    relayReadyListeners.delete(listener);
+  };
+}
+
+function relayRequestOnce(
+  command: string,
+  payload: Record<string, unknown> | undefined,
+  timeoutMs: number,
+): Promise<CompanionReply> {
+  return new Promise<CompanionReply>((resolve) => {
+    if (typeof window === "undefined") {
+      resolve({ ok: false, error: "no_window" });
+      return;
+    }
+    relaySeq += 1;
+    const id = `relay-${Date.now().toString(36)}-${relaySeq}`;
+    let done = false;
+    const finish = (r: CompanionReply) => {
+      if (done) return;
+      done = true;
+      window.removeEventListener("message", onMsg);
+      clearTimeout(timer);
+      resolve(r);
+    };
+    const onMsg = (event: MessageEvent) => {
+      if (event.source !== window) return;
+      const d = event.data as {
+        ns?: string;
+        kind?: string;
+        id?: string;
+        result?: CompanionReply;
+      } | null;
+      if (!d || d.ns !== RELAY_NS || d.kind !== "response" || d.id !== id) {
         return;
       }
-      relaySeq += 1;
-      const id = `relay-${Date.now().toString(36)}-${relaySeq}`;
-      let done = false;
-      const finish = (r: CompanionReply) => {
-        if (done) return;
-        done = true;
-        window.removeEventListener("message", onMsg);
-        clearTimeout(timer);
-        resolve(r);
-      };
-      const onMsg = (event: MessageEvent) => {
-        if (event.source !== window) return;
-        const d = event.data as {
-          ns?: string;
-          kind?: string;
-          id?: string;
-          result?: CompanionReply;
-        } | null;
-        if (!d || d.ns !== RELAY_NS || d.kind !== "response" || d.id !== id) {
-          return;
-        }
-        finish(d.result ?? { ok: false, error: "empty_reply" });
-      };
-      const timer = setTimeout(
-        () => finish({ ok: false, error: "timeout" }),
-        timeoutMs,
-      );
-      window.addEventListener("message", onMsg);
-      window.postMessage(
-        { ns: RELAY_NS, kind: "request", id, command, payload: payload ?? {} },
-        "*",
-      );
-    });
+      finish(d.result ?? { ok: false, error: "empty_reply" });
+    };
+    const timer = setTimeout(
+      () => finish({ ok: false, error: "timeout" }),
+      timeoutMs,
+    );
+    window.addEventListener("message", onMsg);
+    window.postMessage(
+      { ns: RELAY_NS, kind: "request", id, command, payload: payload ?? {} },
+      "*",
+    );
+  });
+}
+
+export const windowCompanionChannel: CompanionChannel = {
+  async request(command, payload, timeoutMs = 6000) {
+    ensureRelayReadyTracking();
+    const startedAt = Date.now();
+    const first = await relayRequestOnce(command, payload, timeoutMs);
+    if (first.error === "timeout" && lastRelayReadyAt > startedAt) {
+      // The relay (re)attached while this request was waiting
+      // on its dead predecessor — one retry against the fresh
+      // instance, then the result stands either way.
+      return relayRequestOnce(command, payload, timeoutMs);
+    }
+    return first;
   },
 };
 

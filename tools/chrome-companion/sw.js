@@ -121,3 +121,47 @@ chrome.runtime.onConnect.addListener(function (port) {
   });
 });
 
+// TỰ GẮN LẠI RELAY SAU CÀI/CẬP NHẬT (1.4.0): content script
+// theo manifest chỉ chạy lúc tab được nạp, nên trước đây mỗi
+// lần cài/cập nhật tiện ích user phải F5 tab app bằng tay.
+// Ngay khi tiện ích được cài hoặc cập nhật, service worker
+// tìm các tab muse.ai đang mở và tiêm lại relay.js vào mọi
+// frame của chúng bằng chrome.scripting — relay tự bắt tay
+// teardown với instance cũ trong tab và phát CSP_RELAY_READY
+// cho app (xem relay.js), nên việc đang dở trong editor không
+// bị phá và user không phải thao tác gì. Tab nào tiêm không
+// được (đang đóng băng, trang đặc biệt) thì bỏ qua: lần nạp
+// trang tới của nó tự có relay theo manifest. KHÔNG dùng
+// chrome.tabs.reload ở đây — nạp lại tab chỉ được phép khi
+// app báo không có thay đổi chưa lưu, mà tiêm lại được thì
+// không cần tới nó.
+chrome.runtime.onInstalled.addListener(function (details) {
+  if (details.reason !== "install" && details.reason !== "update") {
+    return;
+  }
+  chrome.tabs.query(
+    { url: ["https://muse.ai/*", "https://*.muse.ai/*"] },
+    function (tabs) {
+      if (chrome.runtime.lastError || !tabs) return;
+      for (var i = 0; i < tabs.length; i++) {
+        var tabId = tabs[i].id;
+        if (typeof tabId !== "number") continue;
+        try {
+          chrome.scripting.executeScript(
+            {
+              target: { tabId: tabId, allFrames: true },
+              files: ["relay.js"],
+            },
+            function () {
+              // Tab không tiêm được — bỏ qua lặng lẽ (xem trên).
+              void chrome.runtime.lastError;
+            },
+          );
+        } catch (e) {
+          // Như trên — một tab hỏng không chặn các tab còn lại.
+        }
+      }
+    },
+  );
+});
+

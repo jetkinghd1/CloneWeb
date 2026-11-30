@@ -14,6 +14,7 @@ const manifest = JSON.parse(
   version: string;
   background?: { service_worker?: string };
   host_permissions?: string[];
+  permissions?: string[];
   content_scripts: {
     js: string[];
     matches: string[];
@@ -40,7 +41,18 @@ describe("companion manifest", () => {
   test("service worker registered; bridge host permission held", () => {
     expect(manifest.background?.service_worker).toBe("sw.js");
     expect(manifest.host_permissions).toContain("http://127.0.0.1:4173/*");
-    expect(manifest.version).toBe("1.3.1");
+    expect(manifest.version).toBe("1.4.0");
+  });
+
+  test("self-reattach permissions (1.4.0): scripting + shell hosts", () => {
+    // Re-injecting the relay into already-open shell tabs via
+    // chrome.scripting needs the scripting permission and host
+    // access to the shell origins (which also lets tabs.query
+    // filter by those URLs — no broad "tabs" permission).
+    expect(manifest.permissions).toContain("scripting");
+    expect(manifest.host_permissions).toContain("https://muse.ai/*");
+    expect(manifest.host_permissions).toContain("https://*.muse.ai/*");
+    expect(manifest.permissions).not.toContain("tabs");
   });
 
   test("relay reaches the shell's app frame (all_frames + origin fallback)", () => {
@@ -94,10 +106,41 @@ describe("service worker — fixed command set, no generic proxy", () => {
   });
 });
 
+describe("service worker — self-reattach on install/update (1.4.0)", () => {
+  test("onInstalled re-injects the relay into open shell tabs", () => {
+    expect(swSrc).toContain("chrome.runtime.onInstalled");
+    expect(swSrc).toContain("chrome.tabs.query");
+    expect(swSrc).toContain("chrome.scripting.executeScript");
+    expect(swSrc).toContain('"relay.js"');
+    expect(swSrc).toContain("allFrames: true");
+  });
+
+  test("never reloads a tab (reload is a conditional fallback, not this path)", () => {
+    const codeOnly = swSrc
+      .split("\n")
+      .filter((l) => !l.trimStart().startsWith("//"))
+      .join("\n");
+    expect(codeOnly).not.toContain("tabs.reload");
+  });
+});
+
 describe("relay content script — carries messages, never fetches", () => {
   test("no network calls of its own", () => {
     expect(relaySrc).not.toContain("fetch(");
     expect(relaySrc).not.toContain("XMLHttpRequest");
+  });
+
+  test("instance registry + teardown handshake + READY signal (1.4.0)", () => {
+    // A re-injected instance supersedes the previous one: the
+    // registry holds the current teardown, generations gate
+    // replies so a superseded (or orphaned post-update)
+    // instance stays silent, and the fresh instance announces
+    // itself so the app can re-connect without a manual F5.
+    expect(relaySrc).toContain("__cspBridgeRelay");
+    expect(relaySrc).toContain("teardown");
+    expect(relaySrc).toContain("registry.gen");
+    expect(relaySrc).toContain("CSP_RELAY_READY");
+    expect(relaySrc).toContain("removeEventListener");
   });
 
   test("namespace + source check + the same fixed command set", () => {

@@ -155,9 +155,15 @@ describe("page claim channel — contract pins (2026-11-28 redesign)", () => {
     expect(swSrc).not.toContain("claimVerificationJob");
     expect(swSrc).not.toContain("csp-job-poll");
     expect(relaySrc).not.toContain("auto_job");
-    expect(manifest.permissions).toEqual(["activeTab"]);
+    // Permissions pinned exactly: 1.4.0 added "scripting" +
+    // the shell hosts ONLY so the worker can re-inject the
+    // relay into open shell tabs after install/update — the
+    // job-claim ban above is unchanged (still no /actions use).
+    expect(manifest.permissions).toEqual(["activeTab", "scripting"]);
     expect(manifest.host_permissions).toEqual([
       "http://127.0.0.1:4173/*",
+      "https://muse.ai/*",
+      "https://*.muse.ai/*",
     ]);
   });
 
