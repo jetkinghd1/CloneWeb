@@ -160,4 +160,26 @@ export const privileged = definePrivilegedContracts({
     capabilities: ["filesystem.read", "filesystem.write"],
     timeoutMs: 180000,
   },
+  // Delete ONE derived transcode object (cleanup, 2026-11-30):
+  // transcodeStoredVideo writes its result as an unregistered
+  // <key>-720p object and the mirror reads it back into a
+  // registered put — the derived file itself is then garbage
+  // that would sit in the store forever. This contract removes
+  // it, FAIL-CLOSED on every doubt: the decoded key must carry
+  // the exact -720p derivation shape, and the blob registry
+  // (blobs/index.sqlite) must hold NO row for that key or that
+  // object_id — a registered blob is never deleted, and if the
+  // registry cannot be read nothing is deleted at all.
+  deleteDerivedBlob: {
+    request: z.object({
+      token: z.string().min(1).max(4096),
+    }),
+    response: z.object({
+      deleted: z.boolean(),
+      reason: z.string(),
+      bytes: z.number(),
+    }),
+    capabilities: ["filesystem.read", "filesystem.write"],
+    timeoutMs: 30000,
+  },
 });

@@ -34,6 +34,7 @@ import {
   open,
   readFile,
   rm,
+  stat,
   writeFile,
 } from "node:fs/promises";
 import { createHash } from "node:crypto";
@@ -199,6 +200,28 @@ export const privileged = definePrivilegedContracts({
     }),
     capabilities: ["filesystem.read", "filesystem.write"],
     timeoutMs: 180000,
+  },
+  // Delete ONE derived transcode object (cleanup, 2026-11-30):
+  // transcodeStoredVideo writes its result as an unregistered
+  // <key>-720p object and the mirror reads it back into a
+  // registered put — the derived file itself is then garbage
+  // that would sit in the store forever. This contract removes
+  // it, FAIL-CLOSED on every doubt: the decoded key must carry
+  // the exact -720p derivation shape, and the blob registry
+  // (blobs/index.sqlite) must hold NO row for that key or that
+  // object_id — a registered blob is never deleted, and if the
+  // registry cannot be read nothing is deleted at all.
+  deleteDerivedBlob: {
+    request: z.object({
+      token: z.string().min(1).max(4096),
+    }),
+    response: z.object({
+      deleted: z.boolean(),
+      reason: z.string(),
+      bytes: z.number(),
+    }),
+    capabilities: ["filesystem.read", "filesystem.write"],
+    timeoutMs: 30000,
   },
 });
 
@@ -851,5 +874,56 @@ export const privilegedHandlers = definePrivilegedHandlers(privileged, {
     } finally {
       if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});
     }
+  },
+
+  async deleteDerivedBlob(args) {
+    const fail = (reason: string) => ({ deleted: false, reason, bytes: 0 });
+    let key: string;
+    try {
+      key = Buffer.from(args.token, "base64url").toString("utf8");
+    } catch {
+      return fail("bad_token");
+    }
+    if (!key || key.includes("\0")) return fail("bad_token");
+    // Only the exact shapes transcodeStoredVideo produces:
+    // "<stem>-720p.mp4" or "<stem>-720p". Anything else is not
+    // a derived object and is never touched.
+    if (!/-720p(\.[a-z0-9]+)?$/i.test(key)) return fail("not_derived");
+    const objectId = createHash("sha256").update(key).digest("hex");
+    // Registry gate: a row for this key OR this object_id means
+    // the platform owns the object — refuse. If the registry
+    // cannot be read, refuse too (fail-closed).
+    try {
+      const { Database } = await import("bun:sqlite");
+      const db = new Database(join("blobs", "index.sqlite"), {
+        readonly: true,
+      });
+      try {
+        const byKey = db
+          .query("SELECT object_id FROM blobs WHERE key = ?")
+          .get(key);
+        const byId = db
+          .query("SELECT key FROM blobs WHERE object_id = ?")
+          .get(objectId);
+        if (byKey || byId) return fail("registered");
+      } finally {
+        db.close();
+      }
+    } catch {
+      return fail("registry_unavailable");
+    }
+    const file = join("blobs", "objects", objectId.slice(0, 2), objectId);
+    let size = 0;
+    try {
+      size = (await stat(file)).size;
+    } catch {
+      return fail("not_found");
+    }
+    try {
+      await rm(file);
+    } catch {
+      return fail("delete_failed");
+    }
+    return { deleted: true, reason: "deleted", bytes: size };
   },
 });

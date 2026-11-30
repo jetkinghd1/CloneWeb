@@ -10812,6 +10812,24 @@ export const Actions = {
                             reason: "readback_incomplete",
                           });
                         }
+                        // Cleanup (2026-11-30): the derived
+                        // -720p object's bytes are in memory now
+                        // (or the readback failed and a later
+                        // analysis re-creates it from the intact
+                        // original) — remove the unregistered
+                        // file so the store does not accumulate
+                        // one orphan per transcoded video. The
+                        // handler is fail-closed (a registered
+                        // key is refused); a cleanup failure
+                        // never fails the mirror.
+                        try {
+                          await ctx.executePrivileged(
+                            privileged.deleteDerivedBlob,
+                            { token: outToken },
+                          );
+                        } catch {
+                          // Orphan stays for the sweep script.
+                        }
                       } else {
                         videoInfo.set(t.url, {
                           transcoded: false,
