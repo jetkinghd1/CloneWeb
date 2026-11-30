@@ -98,11 +98,189 @@ export interface CloneProbeTelemetry {
   failedRequests: string[];
   priceSamples: string[];
   marqueePresent: boolean;
+  /** Layout section (đợt 2 vòng 3): geometry of the two
+   *  constructs whose production layout the sandbox could not
+   *  reproduce (eBook flex, Before/After), measured in the
+   *  verify tab itself so the numbers travel back with the
+   *  report — no manual console probing by the user. */
+  layout?: ProbeLayoutSection | null;
   probeError?: string;
   /** Per-section measurement failures from the probe (2026-11-28):
    *  when a section's measurement threw, its check is UNVERIFIED
    *  probe_error — never "not present", never a FAIL. */
   stepErrors?: Record<string, string>;
+}
+
+/** Geometry snapshot from the standalone probe (đợt 2 vòng 3). */
+export interface ProbeLayoutRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface ProbeLayoutSection {
+  dpr: number;
+  innerWidth: number;
+  pageW: number | null;
+  ebook: {
+    display: string;
+    block: ProbeLayoutRect | null;
+    cover: ProbeLayoutRect | null;
+    coverImg: ProbeLayoutRect | null;
+    head: ProbeLayoutRect | null;
+  } | null;
+  ba: {
+    wrap: ProbeLayoutRect | null;
+    box: ProbeLayoutRect | null;
+    labels: ProbeLayoutRect | null;
+  } | null;
+}
+
+/** App-document diagnostics (đợt 2 vòng 3): measured by the job
+ *  runner INSIDE the app tab that claimed the verification job
+ *  and carried back in the report, so the production canvas
+ *  failure mode identifies itself — the user never has to paste
+ *  console probes again. `testImg` is the discriminator: a FRESH
+ *  <img> created in the app document with the same stored src as
+ *  the canvas sample — its currentSrc shows where ./blobs
+ *  actually resolves in the shell, and its naturalWidth shows
+ *  whether a correctly-resolved load succeeds there at all. */
+export interface AppCanvasDiagnostics {
+  buildId: string;
+  baseURI: string;
+  origin: string;
+  href: string;
+  chip: { total: number; broken: number; pending: number } | null;
+  canvas: {
+    total: number;
+    loaded: number;
+    broken: number;
+    pending: number;
+  } | null;
+  sampleImg: {
+    src: string;
+    currentSrc: string;
+    complete: boolean;
+    naturalWidth: number;
+  } | null;
+  blobResources: {
+    name: string;
+    responseStatus: number | null;
+    transferSize: number | null;
+  }[];
+  testImg: {
+    src: string;
+    currentSrc: string;
+    complete: boolean;
+    naturalWidth: number;
+  } | null;
+}
+
+/** Capture the app-canvas diagnostics from the editor's own
+ *  document. Runs in the app bundle (NOT serialized — normal DOM
+ *  APIs are fine here). Never throws: a partial capture is still
+ *  evidence, a thrown one is none. */
+export async function captureAppCanvasDiagnostics(input: {
+  buildId: string;
+  canvasRoot: ParentNode | null;
+  chip: { total: number; broken: number; pending: number } | null;
+}): Promise<AppCanvasDiagnostics> {
+  const out: AppCanvasDiagnostics = {
+    buildId: input.buildId,
+    baseURI: typeof document !== "undefined" ? document.baseURI : "",
+    origin: typeof location !== "undefined" ? location.origin : "",
+    href: typeof location !== "undefined" ? location.href : "",
+    chip: input.chip,
+    canvas: null,
+    sampleImg: null,
+    blobResources: [],
+    testImg: null,
+  };
+  try {
+    const root = input.canvasRoot;
+    if (root) {
+      const imgs = Array.from(
+        root.querySelectorAll("img"),
+      ) as HTMLImageElement[];
+      let loaded = 0;
+      let broken = 0;
+      let pending = 0;
+      for (const img of imgs) {
+        if (!img.complete) pending += 1;
+        else if (img.naturalWidth === 0) broken += 1;
+        else loaded += 1;
+      }
+      out.canvas = { total: imgs.length, loaded, broken, pending };
+      const sample = imgs[0] ?? null;
+      if (sample) {
+        out.sampleImg = {
+          src: (sample.getAttribute("src") ?? "").slice(0, 300),
+          currentSrc: (sample.currentSrc || "").slice(0, 300),
+          complete: sample.complete,
+          naturalWidth: sample.naturalWidth,
+        };
+      }
+    }
+    try {
+      const entries = performance.getEntriesByType("resource") as (
+        | PerformanceResourceTiming
+        | undefined
+      )[];
+      out.blobResources = entries
+        .filter((e) => e && e.name.includes("/blobs/"))
+        .slice(-5)
+        .map((e) => {
+          // responseStatus is a Chromium resource-timing
+          // extension not yet in the TS DOM lib — read it
+          // structurally, never assumed.
+          const status = (e as unknown as { responseStatus?: unknown })
+            ?.responseStatus;
+          return {
+            name: (e?.name ?? "").slice(0, 300),
+            responseStatus: typeof status === "number" ? status : null,
+            transferSize:
+              typeof e?.transferSize === "number" ? e.transferSize : null,
+          };
+        });
+    } catch {
+      /* resource timing is best-effort evidence */
+    }
+    const sampleSrc = out.sampleImg?.src ?? "";
+    if (sampleSrc.startsWith("./blobs/")) {
+      out.testImg = await new Promise((resolve) => {
+        const img = new Image();
+        const holder = document.createElement("div");
+        holder.style.cssText =
+          "position:absolute;left:-9999px;top:0;width:8px;height:8px;overflow:hidden;pointer-events:none";
+        holder.appendChild(img);
+        document.body.appendChild(holder);
+        const done = () => {
+          const rec = {
+            src: sampleSrc,
+            currentSrc: (img.currentSrc || "").slice(0, 300),
+            complete: img.complete,
+            naturalWidth: img.naturalWidth,
+          };
+          holder.remove();
+          resolve(rec);
+        };
+        const timer = setTimeout(done, 4000);
+        img.onload = () => {
+          clearTimeout(timer);
+          done();
+        };
+        img.onerror = () => {
+          clearTimeout(timer);
+          done();
+        };
+        img.src = sampleSrc;
+      });
+    }
+  } catch {
+    /* partial diagnostics still ride the report */
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------
@@ -209,6 +387,11 @@ export interface VerificationReport {
   parityChecks: VerificationCheck[];
   patchesApplied: { type: string; description: string }[];
   patchesRejected: { type: string; description: string; reason: string }[];
+  /** App-document diagnostics captured by the job runner in the
+   *  app tab (đợt 2 vòng 3) — see AppCanvasDiagnostics. */
+  appCanvas?: AppCanvasDiagnostics | null;
+  /** Standalone layout geometry from the probe's layout step. */
+  standaloneLayout?: ProbeLayoutSection | null;
 }
 
 export interface VerificationExpectation {
@@ -377,6 +560,9 @@ export function computeVerificationReport(input: {
   bridgeUnreachableReason?: UnverifiedReason;
   manifest: SourceBehaviorManifest | null;
   expected: VerificationExpectation;
+  /** App-document diagnostics (đợt 2 vòng 3) — carried verbatim
+   *  into the report on every path, including bridge-offline. */
+  appCanvas?: AppCanvasDiagnostics | null;
 }): VerificationReport {
   const base: VerificationReport = {
     runId: input.runId,
@@ -388,6 +574,8 @@ export function computeVerificationReport(input: {
     parityChecks: [],
     patchesApplied: [],
     patchesRejected: [],
+    appCanvas: input.appCanvas ?? null,
+    standaloneLayout: null,
   };
   const t = input.telemetry;
   if (!input.bridgeOnline || !t) {
@@ -400,6 +588,7 @@ export function computeVerificationReport(input: {
     );
     return base;
   }
+  base.standaloneLayout = t.layout ?? null;
   const exp = input.expected;
   // Currency of the source recording vs the draft: a manifest
   // recorded while the source store geo-displayed another

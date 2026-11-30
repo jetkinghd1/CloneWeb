@@ -158,6 +158,7 @@ function verificationProbeMain(): void {
     failedRequests: collected.failed,
     priceSamples: [],
     marqueePresent: false,
+    layout: null,
     // Per-section measurement failures (2026-11-28): a step that
     // throws records its error here instead of silently leaving
     // its section at the "absent" defaults — a probe failure must
@@ -334,6 +335,50 @@ function verificationProbeMain(): void {
           telemetry.marqueePresent = !!doc.querySelector(
             ".csp-marquee-track, [data-marquee], [class*='marquee' i]",
           );
+        });
+        // Layout section (đợt 2 vòng 3): geometry of the two
+        // constructs whose production layout the sandbox never
+        // reproduced (eBook flex + Before/After), measured HERE
+        // in the verify tab so the numbers ride the telemetry
+        // back — the user never pastes console probes again.
+        // Plain page APIs only (serialized-code discipline).
+        step("layout", function () {
+          function R(el: any): any {
+            if (!el) return null;
+            const r = el.getBoundingClientRect();
+            return {
+              x: Math.round(r.x),
+              y: Math.round(r.y),
+              w: Math.round(r.width),
+              h: Math.round(r.height),
+            };
+          }
+          const page = doc.querySelector(".csp-page");
+          const eb = doc.querySelector(".cspebook");
+          const baBox = doc.querySelector("[data-ba-slider]");
+          telemetry.layout = {
+            dpr: w.devicePixelRatio || 1,
+            innerWidth: w.innerWidth || 0,
+            pageW: page
+              ? Math.round(page.getBoundingClientRect().width)
+              : null,
+            ebook: eb
+              ? {
+                  display: w.getComputedStyle(eb).display,
+                  block: R(eb),
+                  cover: R(eb.querySelector(".cspebook-cover")),
+                  coverImg: R(eb.querySelector(".cspebook-cover img")),
+                  head: R(eb.querySelector("h2, h3")),
+                }
+              : null,
+            ba: baBox
+              ? {
+                  wrap: R(doc.querySelector(".cspba-wrap")),
+                  box: R(baBox),
+                  labels: R(doc.querySelector("[data-ba-labels]")),
+                }
+              : null,
+          };
         });
         return sleep(1300);
       })

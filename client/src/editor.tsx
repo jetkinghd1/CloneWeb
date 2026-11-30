@@ -131,6 +131,7 @@ import {
 } from "./shopify-export";
 import {
   applyVerificationPatch,
+  captureAppCanvasDiagnostics,
   checkBridgeCapabilities,
   computeVerificationReport,
   fetchBridgeManifest,
@@ -2833,6 +2834,16 @@ export function EditorView({
       hydrationRequired: form.hydrationRequired === true,
     };
     try {
+      // App-document diagnostics (đợt 2 vòng 3): measured HERE,
+      // in the app tab running the job, and carried into the
+      // report on every path — the production canvas failure
+      // mode must identify itself from server-readable evidence,
+      // never from the user pasting console probes.
+      const appCanvas = await captureAppCanvasDiagnostics({
+        buildId: BUILD_ID,
+        canvasRoot: previewRef.current?.rootNode() ?? null,
+        chip: mediaReport,
+      });
       const caps = await checkBridgeCapabilities();
       const manifest = sourceUrl
         ? await loadSourceManifest(sourceUrl)
@@ -2848,6 +2859,7 @@ export function EditorView({
           telemetry: null,
           manifest,
           expected,
+          appCanvas,
         });
         void finishVerificationReport(report);
         onSettled?.({
@@ -2895,6 +2907,7 @@ export function EditorView({
           telemetry: null,
           manifest,
           expected,
+          appCanvas,
         });
         void finishVerificationReport(report);
         onSettled?.({
@@ -2922,6 +2935,7 @@ export function EditorView({
         telemetryMissingReason: "telemetry_timeout",
         manifest,
         expected,
+        appCanvas,
       });
       if (telemetry) {
         // ONE patch round, allowlist only, guard-checked. The

@@ -309,6 +309,77 @@ describe("computeVerificationReport — clone-side checks", () => {
   });
 });
 
+describe("computeVerificationReport — đợt 2 vòng 3 diagnostics", () => {
+  const appCanvas = {
+    buildId: "18 · b1822ff",
+    baseURI: "https://shell.example/app/",
+    origin: "https://shell.example",
+    href: "https://shell.example/app/",
+    chip: { total: 43, broken: 40, pending: 0 },
+    canvas: { total: 43, loaded: 3, broken: 40, pending: 0 },
+    sampleImg: {
+      src: "./blobs/dGVzdA",
+      currentSrc: "https://shell.example/app/blobs/dGVzdA",
+      complete: true,
+      naturalWidth: 0,
+    },
+    blobResources: [
+      {
+        name: "https://shell.example/app/blobs/dGVzdA",
+        responseStatus: 404,
+        transferSize: 0,
+      },
+    ],
+    testImg: {
+      src: "./blobs/dGVzdA",
+      currentSrc: "https://shell.example/app/blobs/dGVzdA",
+      complete: true,
+      naturalWidth: 0,
+    },
+  };
+
+  test("appCanvas rides the report on the success path", () => {
+    const r = compute({ appCanvas });
+    expect(r.appCanvas).toEqual(appCanvas);
+  });
+
+  test("appCanvas rides the report on the bridge-offline path too", () => {
+    const r = compute({ bridgeOnline: false, telemetry: null, appCanvas });
+    expect(r.appCanvas).toEqual(appCanvas);
+    expect(r.standaloneLayout).toBeNull();
+  });
+
+  test("telemetry layout section lands as standaloneLayout", () => {
+    const layout = {
+      dpr: 1,
+      innerWidth: 1920,
+      pageW: 1920,
+      ebook: {
+        display: "flex",
+        block: { x: 498, y: 10, w: 925, h: 595 },
+        cover: { x: 498, y: 10, w: 165, h: 264 },
+        coverImg: { x: 498, y: 10, w: 165, h: 264 },
+        head: { x: 695, y: 10, w: 610, h: 55 },
+      },
+      ba: {
+        wrap: { x: 620, y: 20, w: 680, h: 700 },
+        box: { x: 620, y: 20, w: 680, h: 680 },
+        labels: { x: 620, y: 20, w: 680, h: 680 },
+      },
+    };
+    const t = { ...goodTelemetry(), layout };
+    const r = compute({ telemetry: t });
+    expect(r.standaloneLayout).toEqual(layout);
+  });
+
+  test("no diagnostics supplied → both fields null, checks unchanged", () => {
+    const r = compute();
+    expect(r.appCanvas).toBeNull();
+    expect(r.standaloneLayout).toBeNull();
+    expect(r.checks.every((c) => c.state === "VERIFIED_PASS")).toBe(true);
+  });
+});
+
 describe("computeVerificationReport — parity", () => {
   test("no manifest → parity UNVERIFIED no_source_runtime_snapshot", () => {
     const r = compute({ manifest: null });
@@ -598,6 +669,17 @@ describe("probe injection", () => {
     for (const s of scripts) {
       expect(() => new Function(s)).not.toThrow();
     }
+  });
+
+  test("the serialized probe carries the layout step (đợt 2 vòng 3)", () => {
+    const out = injectVerificationProbe(html, "verify-abc", "http://127.0.0.1:4173");
+    // eBook + Before/After geometry measured in the verify tab
+    // itself; the step uses plain page APIs only, like the rest
+    // of the serialized probe (the no-setAttribute pin below
+    // covers this step too).
+    expect(out).toContain("cspebook");
+    expect(out).toContain("data-ba-slider");
+    expect(out).toContain("telemetry.layout");
   });
 
   test("the verify page declares an inline icon first in <head> (favicon-404 class, 2026-11-30)", () => {
