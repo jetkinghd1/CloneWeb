@@ -574,6 +574,224 @@ async function main() {
   });
   check("canvas ebook: flex, cover 165, no overlap", !!eb && eb.display === "flex" && eb.overlap === 0 && Math.abs((eb.cover?.w ?? 0) - 165) <= 15, JSON.stringify(eb));
 
+  // 7b (Defect B paint-level round, 2026-11-30). Production
+  // report 112: DOM rects perfect on the user's tab while a
+  // screenshot of the same tab read as shrunk — rects alone
+  // do not settle PAINT. After scrolling each construct into
+  // view and WAITING for its images to complete, the painted
+  // pixels (real element screenshots, decoded in a scratch
+  // page) must fill the boxes, and rects must not shift
+  // after a scroll round-trip.
+  const samplePixels = async (pngBuf, points) => {
+    const b64 = pngBuf.toString("base64");
+    // Decode inside the canvas page itself (detached canvas —
+    // the page belongs to the default browser context, where
+    // context().newPage() is not available).
+    return await canvas.evaluate(async ([b64, points]) => {
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const url = URL.createObjectURL(new Blob([bytes], { type: "image/png" }));
+      const img = new Image();
+      await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = url; });
+      const c = document.createElement("canvas");
+      c.width = img.naturalWidth;
+      c.height = img.naturalHeight;
+      const ctx = c.getContext("2d");
+      ctx.drawImage(img, 0, 0);
+      return points.map(([fx, fy]) => {
+        const x = Math.min(c.width - 1, Math.max(0, Math.round(fx * c.width)));
+        const y = Math.min(c.height - 1, Math.max(0, Math.round(fy * c.height)));
+        const d = ctx.getImageData(x, y, 1, 1).data;
+        return [d[0], d[1], d[2]];
+      });
+    }, [b64, points]);
+  };
+  await canvas.locator(".cspebook").first().scrollIntoViewIfNeeded();
+  let ebSettled = null;
+  for (let i = 0; i < 15 && !ebSettled; i++) {
+    ebSettled = await canvas.evaluate(() => {
+      const img = document.querySelector(".cspebook-cover img");
+      if (!img || !img.complete || img.naturalWidth === 0) return null;
+      const R = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return { x: Math.round(r.x), w: Math.round(r.width), h: Math.round(r.height) }; };
+      return {
+        block: R(document.querySelector(".cspebook")),
+        cover: R(document.querySelector(".cspebook-cover")),
+        coverImg: R(img),
+      };
+    });
+    if (!ebSettled) await canvas.waitForTimeout(600);
+  }
+  check("paint-settle: ebook rects hold after scroll + cover complete",
+    !!ebSettled && Math.abs(ebSettled.block.w - 925) <= 25 && Math.abs(ebSettled.cover.w - 165) <= 15 && ebSettled.coverImg.w === ebSettled.cover.w,
+    JSON.stringify(ebSettled));
+  const coverShot = await canvas.locator(".cspebook-cover").first().screenshot();
+  const coverPx = await samplePixels(coverShot, [[0.1, 0.5], [0.9, 0.5], [0.5, 0.1], [0.5, 0.9], [0.5, 0.5]]);
+  const lumOf = ([r, g, b]) => (r + g + b) / 3;
+  const coverSpread = Math.max(...coverPx.map(lumOf)) - Math.min(...coverPx.map(lumOf));
+  check("paint-settle: ebook cover paints varied content (not blank/background)",
+    coverSpread > 25, `spread=${Math.round(coverSpread)} px=${JSON.stringify(coverPx)}`);
+  await canvas.locator(".cspba-wrap").first().scrollIntoViewIfNeeded();
+  let baSettled = null;
+  for (let i = 0; i < 15 && !baSettled; i++) {
+    baSettled = await canvas.evaluate(() => {
+      const box = document.querySelector("[data-ba-slider]");
+      if (!box) return null;
+      const imgs = [...box.querySelectorAll("img")];
+      if (imgs.length < 2 || !imgs.every((i) => i.complete && i.naturalWidth > 0)) return null;
+      const R = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return { x: Math.round(r.x), w: Math.round(r.width), h: Math.round(r.height) }; };
+      const divider = document.querySelector("[data-ba-divider]");
+      const dr = divider ? divider.getBoundingClientRect() : null;
+      return {
+        box: R(box),
+        labels: R(document.querySelector("[data-ba-labels]")),
+        dividerCx: dr ? Math.round(dr.x + dr.width / 2) : null,
+        pos: getComputedStyle(box).getPropertyValue("--pos").trim(),
+      };
+    });
+    if (!baSettled) await canvas.waitForTimeout(600);
+  }
+  check("paint-settle: BA rects hold after scroll + images complete, labels aligned, divider centered",
+    !!baSettled && Math.abs(baSettled.box.w - 680) <= 15 && baSettled.labels.x === baSettled.box.x && Math.abs(baSettled.dividerCx - (baSettled.box.x + baSettled.box.w / 2)) <= 4,
+    JSON.stringify(baSettled));
+  const baShot = await canvas.locator("[data-ba-slider]").first().screenshot();
+  // Per-half paint presence: a 4x3 grid in each half of the
+  // box must contain varied content. (Point-vs-point half
+  // comparison was draft-dependent — the source photos are
+  // white-background subjects whose bottom corners are white
+  // in BOTH halves; spread within each half is the honest,
+  // draft-agnostic paint claim.)
+  const gridFor = (fxs) => fys.flatMap((fy) => fxs.map((fx) => [fx, fy]));
+  const fys = [0.25, 0.5, 0.75];
+  const baLeftPx = await samplePixels(baShot, gridFor([0.08, 0.2, 0.32, 0.44]));
+  const baRightPx = await samplePixels(baShot, gridFor([0.56, 0.68, 0.8, 0.92]));
+  const spreadOf = (pxs) => Math.max(...pxs.map(lumOf)) - Math.min(...pxs.map(lumOf));
+  check("paint-settle: BA before/after layers both paint (varied content in each half)",
+    spreadOf(baLeftPx) > 20 && spreadOf(baRightPx) > 20,
+    `leftSpread=${Math.round(spreadOf(baLeftPx))} rightSpread=${Math.round(spreadOf(baRightPx))}`);
+  const ebBefore = ebSettled?.block ?? null;
+  await canvas.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await canvas.waitForTimeout(500);
+  await canvas.locator(".cspebook").first().scrollIntoViewIfNeeded();
+  await canvas.waitForTimeout(500);
+  const ebAfter = await canvas.evaluate(() => {
+    const el = document.querySelector(".cspebook");
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    return { w: Math.round(r.width), h: Math.round(r.height) };
+  });
+  check("paint-settle: ebook rects stable after a scroll round-trip (no reflow)",
+    !!ebBefore && !!ebAfter && Math.abs(ebAfter.w - ebBefore.w) <= 2 && Math.abs(ebAfter.h - ebBefore.h) <= 2,
+    `before=${JSON.stringify(ebBefore)} after=${JSON.stringify(ebAfter)}`);
+
+  // 7c (paint v2). Painted-content coverage: for the cover
+  // and both BA layers, the computed object-fit must be
+  // "cover" and the derived content rect must fill the box
+  // (>= 0.95). A raw rect can be perfect while the content
+  // letterboxes inside it — that is the Defect B class, so
+  // coverage is asserted directly, not inferred.
+  const coverage = await canvas.evaluate(() => {
+    const frac = (img) => {
+      if (!img) return null;
+      const br = img.getBoundingClientRect();
+      const iw = img.naturalWidth || 0;
+      const ih = img.naturalHeight || 0;
+      const fit = getComputedStyle(img).objectFit || null;
+      if (!iw || !ih || !br.width || !br.height) return { fit, frac: null };
+      let cw = br.width;
+      let ch = br.height;
+      if (fit === "contain") {
+        const s = Math.min(br.width / iw, br.height / ih);
+        cw = iw * s;
+        ch = ih * s;
+      } else if (fit === "none") {
+        cw = iw;
+        ch = ih;
+      } else if (fit === "scale-down") {
+        const s = Math.min(1, br.width / iw, br.height / ih);
+        cw = iw * s;
+        ch = ih * s;
+      }
+      return {
+        fit,
+        frac: (Math.min(cw, br.width) * Math.min(ch, br.height)) / (br.width * br.height),
+      };
+    };
+    const eb = document.querySelector(".cspebook-cover img");
+    const baImgs = document.querySelectorAll(".cspba-layer img");
+    return {
+      cover: frac(eb),
+      baAfter: frac(baImgs[0] || null),
+      baBefore: frac(baImgs[1] || null),
+    };
+  });
+  const covOk = (c) => !!c && c.fit === "cover" && typeof c.frac === "number" && c.frac >= 0.95;
+  check("paint-v2: ebook cover content fills its frame (object-fit cover, coverage >= 0.95)",
+    covOk(coverage.cover), JSON.stringify(coverage.cover));
+  check("paint-v2: BA layers' content fills the box (object-fit cover, coverage >= 0.95)",
+    covOk(coverage.baAfter) && covOk(coverage.baBefore),
+    `after=${JSON.stringify(coverage.baAfter)} before=${JSON.stringify(coverage.baBefore)}`);
+
+  // 7d (UGC behaviour, 2026-11-30 — user report on bản 96:
+  // videos silent, unpausable, "autoplaying"). The source
+  // construct: poster + centre toggle; click plays WITH
+  // sound; clicking the playing video pauses and the
+  // toggle returns; the toggle resumes. The drag handler
+  // must not steal the video's click (regression: pointer
+  // capture on pointerdown ate it — the video could never
+  // be paused), and nothing may create a video before the
+  // first click.
+  const ugcFrame = canvas.locator("[data-ugc-frame]").first();
+  await ugcFrame.scrollIntoViewIfNeeded();
+  await canvas.waitForTimeout(600);
+  const ugcPre = await canvas.evaluate(() => {
+    const f = document.querySelector("[data-ugc-frame]");
+    return { videos: f ? f.querySelectorAll("video").length : -1 };
+  });
+  check("ugc: no video exists before the first click (poster state, no autoplay)",
+    ugcPre.videos === 0, JSON.stringify(ugcPre));
+  await canvas.locator("[data-ugc-play]").first().click();
+  await canvas.waitForTimeout(1500);
+  const ugcPlaying = await canvas.evaluate(() => {
+    const f = document.querySelector("[data-ugc-frame]");
+    const v = f ? f.querySelector("video") : null;
+    return v ? { paused: v.paused, muted: v.muted, t: v.currentTime } : null;
+  });
+  check("ugc: play click starts the video unmuted (sound on)",
+    !!ugcPlaying && ugcPlaying.paused === false && ugcPlaying.muted === false && ugcPlaying.t > 0,
+    JSON.stringify(ugcPlaying));
+  const ugcBox = await ugcFrame.boundingBox();
+  if (ugcBox) {
+    await canvas.mouse.click(ugcBox.x + ugcBox.width / 2, ugcBox.y + ugcBox.height * 0.25);
+  }
+  await canvas.waitForTimeout(600);
+  const ugcPaused = await canvas.evaluate(() => {
+    const f = document.querySelector("[data-ugc-frame]");
+    const v = f ? f.querySelector("video") : null;
+    const tg = f ? f.querySelector("[data-ugc-toggle]") : null;
+    return {
+      paused: v ? v.paused : null,
+      toggle: tg ? getComputedStyle(tg).display : "none-el",
+    };
+  });
+  check("ugc: clicking the playing video pauses it and the centre toggle returns",
+    !!ugcPaused && ugcPaused.paused === true && ugcPaused.toggle === "flex",
+    JSON.stringify(ugcPaused));
+  await canvas.locator("[data-ugc-toggle]").first().click();
+  await canvas.waitForTimeout(800);
+  const ugcResumed = await canvas.evaluate(() => {
+    const f = document.querySelector("[data-ugc-frame]");
+    const v = f ? f.querySelector("video") : null;
+    const tg = f ? f.querySelector("[data-ugc-toggle]") : null;
+    return {
+      paused: v ? v.paused : null,
+      toggle: tg ? getComputedStyle(tg).display : "none-el",
+    };
+  });
+  check("ugc: the returned toggle resumes playback and hides again",
+    !!ugcResumed && ugcResumed.paused === false && ugcResumed.toggle === "none",
+    JSON.stringify(ugcResumed));
+
   // 6. Edit reload: v2 package + version bump → reload keeps
   // scroll + selection.
   await canvas.evaluate(() => window.scrollTo(0, 900));

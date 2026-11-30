@@ -104,6 +104,12 @@ export interface CloneProbeTelemetry {
    *  verify tab itself so the numbers travel back with the
    *  report — no manual console probing by the user. */
   layout?: ProbeLayoutSection | null;
+  /** Paint section (Defect B paint-level round, 2026-11-30):
+   *  decoded-image paint sampling for the eBook cover and
+   *  both BA layers — report 112 showed DOM rects perfect on
+   *  the user's tab while a screenshot of the same tab read
+   *  as shrunk, so rects alone cannot settle paint. */
+  paint?: ProbePaintSection | null;
   probeError?: string;
   /** Per-section measurement failures from the probe (2026-11-28):
    *  when a section's measurement threw, its check is UNVERIFIED
@@ -135,6 +141,40 @@ export interface ProbeLayoutSection {
     box: ProbeLayoutRect | null;
     labels: ProbeLayoutRect | null;
   } | null;
+}
+
+/** Paint sampling from the standalone probe (Defect B
+ *  paint-level round): whether the decoded image actually
+ *  paints non-uniform content, per construct image. */
+export interface ProbePaintImg {
+  complete: boolean;
+  naturalWidth: number;
+  naturalHeight: number;
+  /** drawImage sampling produced non-uniform pixels. Null
+   *  when the sample could not be taken at all. */
+  painted: boolean | null;
+  /** The sampling canvas was tainted (cross-origin), so the
+   *  paint state is unreadable — recorded, never guessed. */
+  tainted?: boolean;
+  /** Computed object-fit of the element (paint v2). */
+  fit?: string | null;
+  /** The element's own box at measurement time (paint v2). */
+  box?: { w: number; h: number } | null;
+  /** Fraction of the box covered by the painted content
+   *  rect, derived from fit + intrinsic size + box (paint
+   *  v2): 1 for cover/fill by construction. The artwork's
+   *  own margins inside the file are not part of this
+   *  measure. Null when it cannot be derived. */
+  contentFrac?: number | null;
+}
+
+export interface ProbePaintSection {
+  ebookCover: ProbePaintImg | null;
+  baBefore: ProbePaintImg | null;
+  baAfter: ProbePaintImg | null;
+  /** Computed --pos of the BA slider at measurement time. */
+  baPos: string | null;
+  divider: ProbeLayoutRect | null;
 }
 
 /** App-document diagnostics (đợt 2 vòng 3): measured by the job
@@ -392,6 +432,8 @@ export interface VerificationReport {
   appCanvas?: AppCanvasDiagnostics | null;
   /** Standalone layout geometry from the probe's layout step. */
   standaloneLayout?: ProbeLayoutSection | null;
+  /** Standalone paint sampling from the probe's layout step. */
+  standalonePaint?: ProbePaintSection | null;
 }
 
 export interface VerificationExpectation {
@@ -576,6 +618,7 @@ export function computeVerificationReport(input: {
     patchesRejected: [],
     appCanvas: input.appCanvas ?? null,
     standaloneLayout: null,
+    standalonePaint: null,
   };
   const t = input.telemetry;
   if (!input.bridgeOnline || !t) {
@@ -589,6 +632,7 @@ export function computeVerificationReport(input: {
     return base;
   }
   base.standaloneLayout = t.layout ?? null;
+  base.standalonePaint = t.paint ?? null;
   const exp = input.expected;
   // Currency of the source recording vs the draft: a manifest
   // recorded while the source store geo-displayed another

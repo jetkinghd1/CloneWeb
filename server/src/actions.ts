@@ -8269,7 +8269,21 @@ export function planMediaMirror(draft: FormDraft): MirrorTarget[] {
       const enriched = {
         ...cur,
         ceiling: merged,
-        videoKind: cur.videoKind ?? extra?.videoKind,
+        // Role conflict on ONE stored file: a file that
+        // serves as a UGC video must KEEP its audio. The
+        // videoPlayers loop stamps every entry "ambient"
+        // (the intro's class) and runs BEFORE the ugcImages
+        // loop, so first-registration-wins stripped the
+        // audio (transcode -an) from every UGC clip the
+        // analyzer also collected as a generic player —
+        // bản 96 lost audio on all 4 UGC clips this way.
+        // "ugc" winning is safe for the ambient role too:
+        // the ambient element is muted by markup regardless
+        // of the stored track.
+        videoKind:
+          extra?.videoKind === "ugc" || cur.videoKind === "ugc"
+            ? ("ugc" as const)
+            : (cur.videoKind ?? extra?.videoKind),
         posterUrl:
           cur.posterUrl ??
           (extra?.posterUrl ? normalizeMediaUrl(extra.posterUrl.trim()) || undefined : undefined),

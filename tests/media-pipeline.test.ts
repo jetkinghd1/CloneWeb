@@ -282,6 +282,36 @@ describe("media policy v2 — mirror rules", () => {
     expect(ugc?.videoKind).toBe("ugc");
     expect(ugc?.posterUrl).toContain("ugc-thumb.jpg");
   });
+
+  test("transcode kind: a file that is also a UGC video keeps the ugc class", () => {
+    // Regression (bản 96): the analyzer collects UGC <video>
+    // elements BOTH as ugcImages entries and as generic
+    // videoPlayers. The planner's videoPlayers loop stamps
+    // "ambient" and runs first; the merge kept the first
+    // kind, so all 4 UGC clips were transcoded with -an
+    // and lost their audio. A ugc registration must win
+    // the merge — ambient rendering mutes its element
+    // regardless of the stored track, so this is safe for
+    // the ambient role too.
+    const plan = planMediaMirror({
+      ...blankForm(),
+      useCases: [],
+      videoPlayers: [
+        {
+          src: "https://cdn.example.com/shared-clip.mp4",
+          poster: "https://cdn.example.com/shared-poster.jpg",
+        },
+      ],
+      ugcImages: [
+        {
+          url: "https://cdn.example.com/shared-poster.jpg",
+          video: "https://cdn.example.com/shared-clip.mp4",
+        },
+      ],
+    } as never);
+    const shared = plan.find((t) => t.url.includes("shared-clip"));
+    expect(shared?.videoKind).toBe("ugc");
+  });
 });
 
 describe("media policy v2 — render facts + export budget", () => {

@@ -159,6 +159,7 @@ function verificationProbeMain(): void {
     priceSamples: [],
     marqueePresent: false,
     layout: null,
+    paint: null,
     // Per-section measurement failures (2026-11-28): a step that
     // throws records its error here instead of silently leaving
     // its section at the "absent" defaults — a probe failure must
@@ -379,6 +380,111 @@ function verificationProbeMain(): void {
                 }
               : null,
           };
+          // Paint section (Defect B paint-level round,
+          // 2026-11-30): report 112 showed DOM rects perfect
+          // on the user's tab while a screenshot of the SAME
+          // tab read as shrunk — rects alone cannot settle
+          // paint. For the eBook cover and both BA layers,
+          // sample the DECODED image through a 2d canvas: a
+          // genuinely painted image yields non-uniform
+          // pixels. Bridge-served files are same-origin (not
+          // tainted); a tainted canvas is recorded as such,
+          // never guessed. Plain page APIs only.
+          try {
+            function paintOf(img: any): any {
+              if (!img) return null;
+              const out: any = {
+                complete: !!img.complete,
+                naturalWidth: img.naturalWidth || 0,
+                naturalHeight: img.naturalHeight || 0,
+                painted: null,
+              };
+              // Painted-content coverage: the content rect is
+              // a deterministic function of the computed
+              // object-fit, the intrinsic size and the box —
+              // recorded so a report proves the media fills
+              // its locked frame (cover/fill = 1) instead of
+              // only proving the box is the right size. The
+              // artwork's own margins inside the file are NOT
+              // part of this measure.
+              try {
+                const br = img.getBoundingClientRect();
+                const iw = img.naturalWidth || 0;
+                const ih = img.naturalHeight || 0;
+                out.fit = w.getComputedStyle(img).objectFit || null;
+                out.box = {
+                  w: Math.round(br.width),
+                  h: Math.round(br.height),
+                };
+                out.contentFrac = null;
+                if (iw > 0 && ih > 0 && br.width > 0 && br.height > 0) {
+                  let cw = br.width;
+                  let ch = br.height;
+                  if (out.fit === "contain") {
+                    const s = Math.min(br.width / iw, br.height / ih);
+                    cw = iw * s;
+                    ch = ih * s;
+                  } else if (out.fit === "none") {
+                    cw = iw;
+                    ch = ih;
+                  } else if (out.fit === "scale-down") {
+                    const s = Math.min(1, br.width / iw, br.height / ih);
+                    cw = iw * s;
+                    ch = ih * s;
+                  }
+                  const vis =
+                    Math.min(cw, br.width) * Math.min(ch, br.height);
+                  out.contentFrac =
+                    Math.round((vis / (br.width * br.height)) * 1000) /
+                    1000;
+                }
+              } catch (e) {
+                /* coverage is best-effort evidence */
+              }
+              try {
+                if (img.complete && img.naturalWidth > 0) {
+                  const c = doc.createElement("canvas");
+                  c.width = 24;
+                  c.height = 24;
+                  const ctx = c.getContext("2d");
+                  if (ctx) {
+                    ctx.drawImage(img, 0, 0, 24, 24);
+                    const d = ctx.getImageData(0, 0, 24, 24).data;
+                    let mn = 255;
+                    let mx = 0;
+                    for (let i = 0; i < d.length; i += 4) {
+                      const lum = (d[i] + d[i + 1] + d[i + 2]) / 3;
+                      if (lum < mn) mn = lum;
+                      if (lum > mx) mx = lum;
+                    }
+                    out.painted = mx - mn > 12;
+                  }
+                } else {
+                  out.painted = false;
+                }
+              } catch (e) {
+                out.tainted = true;
+              }
+              return out;
+            }
+            const baImgs = baBox ? baBox.querySelectorAll("img") : [];
+            telemetry.paint = {
+              ebookCover: paintOf(
+                eb ? eb.querySelector(".cspebook-cover img") : null,
+              ),
+              baAfter: paintOf(baImgs[0] || null),
+              baBefore: paintOf(baImgs[1] || null),
+              baPos: baBox
+                ? w
+                    .getComputedStyle(baBox)
+                    .getPropertyValue("--pos")
+                    .trim()
+                : null,
+              divider: R(doc.querySelector("[data-ba-divider]")),
+            };
+          } catch (e) {
+            /* paint telemetry is best-effort evidence */
+          }
         });
         return sleep(1300);
       })
