@@ -1587,25 +1587,29 @@ export function EditorView({
   // Save-state chip (Blocky's Saving…/Saved cycle): edits land in the
   // in-app draft immediately; the chip cycles while edits stream in.
   const [saveState, setSaveState] = useState<"saving" | "saved">("saved");
-  // --- Canvas: the ONE renderer, in a Shadow DOM host ---------
+  // --- Canvas: the ONE renderer, in a light-DOM host ----------
   // Đợt 2 (2026-11-30, user: "không được thì gộp đi, giải quyết
   // dứt điểm"): the canvas renders the SAME HTML the standalone
   // exporter produces (buildPreviewBodyHtml), mounted by
-  // ShadowPreviewHost into an open Shadow DOM in THIS document.
-  // Still no iframe and no srcDoc (the four failed iframe media
-  // mechanisms stay retired): media keep their stored relative
-  // "./blobs/…" paths and resolve against this document exactly
-  // as they did on the old same-document canvas, while the
-  // shadow boundary isolates storefront styles from the editor
-  // shell. There is no second React render tree anymore, so the
-  // canvas cannot diverge from the exported page. Selection is
-  // event delegation over the renderer's data-csp-module /
-  // data-csp-unit / data-csp-block stamps, read through the
-  // event's composed path (shadow retargeting hides the real
-  // target from e.target).
+  // ShadowPreviewHost in THIS document. Still no iframe and no
+  // srcDoc (the four failed iframe media mechanisms stay
+  // retired): media keep their stored relative "./blobs/…"
+  // paths and resolve against this document exactly as they did
+  // on the old same-document canvas. There is no second React
+  // render tree anymore, so the canvas cannot diverge from the
+  // exported page. Selection is event delegation over the
+  // renderer's data-csp-module / data-csp-unit / data-csp-block
+  // stamps, read through the event's composed path.
+  //
+  // The host mounted into an open Shadow DOM for the first
+  // build-17 landing; Stage 3 on the user's machine proved the
+  // production shell refuses ./blobs <img> loads inside a
+  // shadow tree (chip 3/43) while light-DOM <img> in the same
+  // document loads them — since đợt 2 vòng 2 the host mounts
+  // in light DOM (see shadow-preview.tsx header).
   //
   // Verification gate (AGENTS.md): every <img> in the canvas must
-  // end with naturalWidth > 0 — counted inside the shadow tree
+  // end with naturalWidth > 0 — counted inside the canvas tree
   // and surfaced as the "Ảnh canvas" chip in the top bar.
   const previewRef = useRef<ShadowPreviewHandle>(null);
   const shadowHtml = useMemo(
@@ -1713,26 +1717,26 @@ export function EditorView({
         : { top: placed.top, left: placed.left },
     );
   }, [canvasElForSel]);
-  // --- Canvas event delegation (shadow tree) --------------------
+  // --- Canvas event delegation ----------------------------------
   // The innermost identifiable element under the event: a block
   // wins over its owning unit wins over the module section
   // (closest() returns the nearest ancestor matching any of the
-  // renderer's stamps). Events from inside the shadow tree are
-  // retargeted to the host element, so the real target comes
-  // from the event's composed path.
+  // renderer's stamps). The real target comes from the event's
+  // composed path (in light DOM that is simply the target; the
+  // composed path also covered the shadow-tree era).
   const composedTarget = (e: React.MouseEvent): HTMLElement | null => {
     const path = e.nativeEvent.composedPath?.() ?? [];
     return (path[0] as HTMLElement | null) ?? (e.target as HTMLElement);
   };
   const delegationTarget = useCallback(
     (target: EventTarget | null): string | null => {
-      const shadow = previewRef.current?.shadowRoot();
+      const root = previewRef.current?.rootNode();
       const t = target as HTMLElement | null;
-      if (!shadow || !t || typeof t.closest !== "function") return null;
+      if (!root || !t || typeof t.closest !== "function") return null;
       const el = t.closest<HTMLElement>(
         "[data-csp-block],[data-csp-unit],[data-csp-module]",
       );
-      if (!el || !shadow.contains(el)) return null;
+      if (!el || !root.contains(el)) return null;
       return (
         el.getAttribute("data-csp-block") ??
         el.getAttribute("data-csp-unit") ??
@@ -1747,8 +1751,8 @@ export function EditorView({
       // away; the click still selects the owning unit/block.
       const start = composedTarget(e);
       const anchor = start?.closest?.("a");
-      const shadow = previewRef.current?.shadowRoot();
-      if (anchor && shadow?.contains(anchor)) e.preventDefault();
+      const root = previewRef.current?.rootNode();
+      if (anchor && root?.contains(anchor)) e.preventDefault();
       const id = delegationTarget(start);
       // A click on page chrome / empty canvas clears the selection
       // (the tree and Esc remain the other ways to unselect).
@@ -1777,11 +1781,11 @@ export function EditorView({
   const onCanvasMouseMove = useCallback(
     (e: React.MouseEvent) => {
       const wrap = wrapRef.current;
-      const shadow = previewRef.current?.shadowRoot();
+      const root = previewRef.current?.rootNode();
       const t = composedTarget(e);
-      if (!wrap || !t || !shadow) return;
+      if (!wrap || !t || !root) return;
       const img = t.closest("img");
-      if (!img || !shadow.contains(img)) {
+      if (!img || !root.contains(img)) {
         setChip((c) => (c === null ? c : null));
         return;
       }
@@ -8141,15 +8145,17 @@ export function EditorView({
         </nav>
         )}
 
-        {/* Canvas — the ONE renderer in a Shadow DOM host (đợt 2,
-            2026-11-30): the cloned page is the exporter's own HTML
+        {/* Canvas — the ONE renderer in a light-DOM host (đợt 2,
+            2026-11-30; light DOM since vòng 2 — the production
+            shell refused ./blobs image loads inside a shadow
+            tree): the cloned page is the exporter's own HTML
             (buildPreviewBodyHtml) mounted by ShadowPreviewHost in
-            an open shadow root in this document — no iframe, no
-            srcDoc, media resolve exactly like the form preview,
-            and there is no second render tree that could diverge
-            from the exported page. The Desktop/Mobile toggle
-            resizes the CONTAINER (Mobile = 375px) and the
-            renderer's @container csp-page rules answer to that
+            this document — no iframe, no srcDoc, media resolve
+            exactly like the form preview, and there is no second
+            render tree that could diverge from the exported page.
+            The Desktop/Mobile toggle resizes the CONTAINER
+            (Mobile = 375px) and the renderer's @container
+            csp-page rules answer to that
             box; selection, hover and the floating toolbar are
             event delegation over the composed path + rect
             measurement (see the canvas section near the top of

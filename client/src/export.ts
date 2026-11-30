@@ -1981,7 +1981,15 @@ export function sectionHtml(
         : opts.showImageFrames
           ? frame("eBook: eBook cover", "5/8")
           : "";
-      const ebookStyle = `<style>.cspebook-cover{max-width:205px;margin:0 auto 18px}.cspebook-cardwrap{max-width:430px;margin:0 auto}@container csp-page (min-width:768px){.cspebook{display:flex;gap:32px;max-width:925px;margin:0 auto;align-items:flex-start}.cspebook-cover{flex:0 0 165px;max-width:165px;margin:0}.cspebook-main{flex:1;min-width:0;max-width:610px}.cspebook-cardwrap{max-width:290px;margin:0}}</style>`;
+      // Cover-column hardening (đợt 2 vòng 2, Stage 3 on build
+      // 17): on the user's machine the cover frame overlapped
+      // the heading column — the flex item must never grow past
+      // its basis on account of its content (a broken/loading
+      // image's min-content or alt text), so the cover item
+      // carries min-width:0 and the image is capped at the
+      // column width. Both are no-ops where the layout already
+      // renders correctly (freeze golden unchanged).
+      const ebookStyle = `<style>.cspebook-cover{max-width:205px;margin:0 auto 18px}.cspebook-cover img{max-width:100%}.cspebook-cardwrap{max-width:430px;margin:0 auto}@container csp-page (min-width:768px){.cspebook{display:flex;gap:32px;max-width:925px;margin:0 auto;align-items:flex-start}.cspebook-cover{flex:0 0 165px;max-width:165px;min-width:0;margin:0}.cspebook-main{flex:1;min-width:0;max-width:610px}.cspebook-cardwrap{max-width:290px;margin:0}}</style>`;
       const coverWrap = coverHtml
         ? `<div class="cspebook-cover">${coverHtml}</div>`
         : "";
@@ -2768,9 +2776,11 @@ export function buildPreviewBodyHtml(
   );
 }
 
-// The Shadow DOM host's input: the same body HTML the
-// standalone document carries, plus the module order so the
-// host can diff per module instead of rebuilding the world.
+// The in-app host's input (ShadowPreviewHost — light-DOM
+// mount since đợt 2 vòng 2; the name predates the mount
+// change): the same body HTML the standalone document
+// carries, plus the module order so the host can diff per
+// module instead of rebuilding the world.
 export function buildShadowPreview(
   form: CloneForm,
   modules: ModuleState[],

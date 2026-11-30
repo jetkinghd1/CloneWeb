@@ -1,14 +1,36 @@
-// ShadowPreviewHost (đợt 2, 2026-11-30): the ONE storefront
-// surface for the editor canvas and the in-app previews. It
-// mounts the renderer's own HTML (buildPreviewBodyHtml — the
-// exact string the standalone document carries) into an OPEN
-// Shadow DOM in the SAME document: not an iframe (the four
-// iframe media mechanisms that failed in production are not
-// involved — media keeps its relative ./blobs/ paths and
-// resolves against the app document, exactly as the old
-// same-document canvas did), while the shadow boundary keeps
-// the storefront's styles and the editor shell's styles from
-// ever leaking into each other.
+// In-app preview host (đợt 2, 2026-11-30; light-DOM mount since
+// đợt 2 vòng 2, 2026-11-30): the ONE storefront surface for the
+// editor canvas and the in-app previews. It mounts the
+// renderer's own HTML (buildPreviewBodyHtml — the exact string
+// the standalone document carries) into a plain container IN
+// THE APP DOCUMENT — no iframe (the four iframe media
+// mechanisms that failed in production stay retired) and, since
+// vòng 2, NO Shadow DOM either:
+//
+// Stage 3 on build 17 (draft 93) proved the production shell
+// refuses <img> loads of the stored ./blobs media inside a
+// shadow tree (editor chip: 3/43 loaded — only the 3 external
+// https review images painted; banner and gallery solid black)
+// while the SAME ./blobs tokens load fine from light-DOM <img>
+// elements in the very same document (dashboard card thumbnail,
+// the editor's own left-panel preview). The shadow boundary was
+// the only differing variable, so the mount moved to light DOM
+// — the architecture the user already confirmed working in
+// đợt 1 ("clone okie rồi", 2026-11-26). Media keeps its stored
+// relative ./blobs/ paths verbatim (AGENTS.md Canvas rule 2:
+// no absolutizing, no data: inlining, no blob: minting).
+//
+// The component/handle names (ShadowPreviewHost,
+// data-csp-shadow-host) are kept from the đợt 2 landing because
+// importers, gates and source-pinning tests key on them; only
+// the mount changed. Style isolation is now by convention,
+// audited 2026-11-30: the renderer's CSS is class/attribute
+// scoped throughout (105 selectors on a real draft; the single
+// bare-element rule, html{scroll-behavior:smooth}, duplicates
+// the app shell's own rule), and the shell's Tailwind v4
+// preflight lives in cascade layers, which unlayered storefront
+// rules always beat; the selection chrome below is scoped
+// under [data-csp-content] so it cannot leak out either.
 //
 // Updates are per-module: the host diffs the incoming HTML
 // against the last APPLIED fresh HTML per [data-csp-module]
@@ -17,7 +39,7 @@
 // video) of untouched modules. Swapped subtrees get their
 // scoped scripts re-executed and their behaviours re-wired
 // (storefront-behaviors.ts); document-level behaviours live in
-// one session per shadow root.
+// one session per content root.
 
 import {
   forwardRef,
@@ -32,7 +54,9 @@ import {
 } from "./storefront-behaviors";
 
 export interface ShadowPreviewHandle {
-  shadowRoot(): ShadowRoot | null;
+  // The root the storefront tree lives under (a light-DOM
+  // container element since vòng 2; a ShadowRoot before).
+  rootNode(): HTMLElement | null;
   query(selector: string): Element | null;
   queryAll(selector: string): Element[];
 }
@@ -48,18 +72,51 @@ interface ShadowPreviewProps {
   hostAttrs?: Record<string, string>;
 }
 
+// Environment parity (đợt 2 vòng 2): the renderer was authored
+// against a bare UA-default environment — that is what the
+// standalone document runs in. Inside the app document the
+// shell's LAYERED styles (Tailwind v4 preflight + theme.css's
+// @layer base tap-target rule: button min-height 2rem,
+// h1–h6/p margin 0, img height auto, controls font inherit…)
+// reach every canvas element the renderer leaves unstyled, and
+// the freeze gate measured the drift exactly (buy box +68px of
+// min-height floors, carousel navs 9px → 32px, feature cells
+// −26px where an unstyled h3 lost its UA size). These
+// zero-specificity REVERT rules restore the UA value for any
+// property the storefront does not set itself: unlayered beats
+// layered at any specificity, :where() keeps this rule at
+// specificity 0 so the renderer's own rules always win, and
+// `revert` discards the shell's author-origin value, leaving
+// the UA default — the standalone's environment.
+const HOST_CSS_ENV = `
+:where([data-csp-content]) :where(*,*::before,*::after){margin:revert;padding:revert;box-sizing:revert;border-width:revert;border-style:revert;border-color:revert}
+:where([data-csp-content]) :where(h1,h2,h3,h4,h5,h6){font-size:revert;font-weight:revert}
+:where([data-csp-content]) :where(button,[role="button"],select,summary,input,textarea){min-height:revert}
+:where([data-csp-content]) :where(button,input,select,textarea,optgroup){font-family:revert;font-size:revert;font-weight:revert;color:revert;background-color:revert;letter-spacing:revert}
+:where([data-csp-content]) :where(img,svg,video,canvas,audio,iframe,embed,object){display:revert;vertical-align:revert}
+:where([data-csp-content]) :where(img,video){max-width:revert;height:revert}
+:where([data-csp-content]) :where(ol,ul,menu){list-style:revert}
+:where([data-csp-content]) :where(a){color:revert;text-decoration:revert}
+:where([data-csp-content]) :where(table){border-collapse:revert}
+:where([data-csp-content]) :where(hr){height:revert}
+`;
+
 // Selection chrome follows the shopify-theme-editor-ui spec the
 // old same-document canvas used (theme.css): hover = 1px dashed
 // guide, selected unit AND selected block = 2px solid #2563eb.
+// Scoped under [data-csp-content] — in light DOM an unscoped
+// rule would restyle the editor shell too.
 const HOST_CSS_EDIT = `
-:host{display:block;background:#fff}
-[data-csp-module],[data-csp-unit],[data-csp-block]{cursor:pointer}
-[data-csp-module]:hover,[data-csp-unit]:hover,[data-csp-block]:hover{outline:1px dashed rgba(37,99,235,.75);outline-offset:-1px}
-.csp-sel-unit,.csp-sel-block{outline:2px solid #2563eb!important;outline-offset:-2px}
+[data-csp-host]{display:block;background:#fff}
+${HOST_CSS_ENV}
+[data-csp-content] [data-csp-module],[data-csp-content] [data-csp-unit],[data-csp-content] [data-csp-block]{cursor:pointer}
+[data-csp-content] [data-csp-module]:hover,[data-csp-content] [data-csp-unit]:hover,[data-csp-content] [data-csp-block]:hover{outline:1px dashed rgba(37,99,235,.75);outline-offset:-1px}
+[data-csp-content] .csp-sel-unit,[data-csp-content] .csp-sel-block{outline:2px solid #2563eb!important;outline-offset:-2px}
 `;
 const HOST_CSS_PREVIEW = `
-:host{display:block;background:#fff}
-.csp-sel-unit,.csp-sel-block{outline:2px solid #2563eb!important;outline-offset:-2px}
+[data-csp-host]{display:block;background:#fff}
+${HOST_CSS_ENV}
+[data-csp-content] .csp-sel-unit,[data-csp-content] .csp-sel-block{outline:2px solid #2563eb!important;outline-offset:-2px}
 `;
 
 function childKey(el: Element, index: number): string {
@@ -74,7 +131,6 @@ export const ShadowPreviewHost = forwardRef<
   ShadowPreviewProps
 >(function ShadowPreviewHost(props, ref) {
   const hostRef = useRef<HTMLDivElement | null>(null);
-  const shadowRef = useRef<ShadowRoot | null>(null);
   const contentRef = useRef<HTMLElement | null>(null);
   const styleRef = useRef<HTMLStyleElement | null>(null);
   const sessionRef = useRef<BehaviorSession | null>(null);
@@ -87,51 +143,54 @@ export const ShadowPreviewHost = forwardRef<
   propsRef.current = props;
 
   useImperativeHandle(ref, () => ({
-    shadowRoot: () => shadowRef.current,
-    query: (sel) => shadowRef.current?.querySelector(sel) ?? null,
+    rootNode: () => contentRef.current,
+    query: (sel) => contentRef.current?.querySelector(sel) ?? null,
     queryAll: (sel) =>
-      shadowRef.current ? Array.from(shadowRef.current.querySelectorAll(sel)) : [],
+      contentRef.current
+        ? Array.from(contentRef.current.querySelectorAll(sel))
+        : [],
   }));
 
   function paintSelection(): void {
-    const shadow = shadowRef.current;
-    if (!shadow) return;
-    shadow
+    const root = contentRef.current;
+    if (!root) return;
+    root
       .querySelectorAll(".csp-sel-unit,.csp-sel-block")
       .forEach((e) => e.classList.remove("csp-sel-unit", "csp-sel-block"));
     const { selectedUnit, selectedBlock } = propsRef.current;
     const esc = (v: string) =>
       typeof CSS !== "undefined" && CSS.escape ? CSS.escape(v) : v;
     if (selectedBlock) {
-      const el = shadow.querySelector(
+      const el = root.querySelector(
         `[data-csp-block="${esc(selectedBlock)}"]`,
       );
       if (el) el.classList.add("csp-sel-block");
     }
     if (selectedUnit) {
       const el =
-        shadow.querySelector(`[data-csp-unit="${esc(selectedUnit)}"]`) ??
-        shadow.querySelector(`[data-csp-module="${esc(selectedUnit)}"]`);
+        root.querySelector(`[data-csp-unit="${esc(selectedUnit)}"]`) ??
+        root.querySelector(`[data-csp-module="${esc(selectedUnit)}"]`);
       if (el) el.classList.add("csp-sel-unit");
     }
   }
 
-  // Mount the shadow tree once.
+  // Mount the content container once (light DOM: a style
+  // element + a content div as children of the host element;
+  // the style element lives OUTSIDE the diffed content so
+  // applyHtml's innerHTML resets never wipe it).
   useEffect(() => {
     const host = hostRef.current;
-    if (!host || shadowRef.current) return;
-    const shadow = host.attachShadow({ mode: "open" });
-    shadowRef.current = shadow;
+    if (!host || contentRef.current) return;
     const style = document.createElement("style");
     style.setAttribute("data-csp-host-css", "");
     style.textContent =
       propsRef.current.mode === "edit" ? HOST_CSS_EDIT : HOST_CSS_PREVIEW;
     const content = document.createElement("div");
     content.setAttribute("data-csp-content", "");
-    shadow.append(style, content);
+    host.append(style, content);
     styleRef.current = style;
     contentRef.current = content;
-    sessionRef.current = createBehaviorSession(shadow, {
+    sessionRef.current = createBehaviorSession(content, {
       scrollEl: () => propsRef.current.getScrollEl?.() ?? null,
     });
     applyHtml(propsRef.current.html, true);
@@ -152,8 +211,7 @@ export const ShadowPreviewHost = forwardRef<
 
   function applyHtml(html: string, force = false): void {
     const content = contentRef.current;
-    const shadow = shadowRef.current;
-    if (!content || !shadow) return;
+    if (!content) return;
     const tpl = document.createElement("template");
     tpl.innerHTML = html;
     const nextKids = Array.from(tpl.content.children);
@@ -180,7 +238,7 @@ export const ShadowPreviewHost = forwardRef<
         .map((el) => el.outerHTML)
         .join("\n");
       executeScopedScripts(content);
-      sessionRef.current?.wireSubtree(shadow);
+      sessionRef.current?.wireSubtree(content);
       paintSelection();
       return;
     }
@@ -215,7 +273,7 @@ export const ShadowPreviewHost = forwardRef<
       swapped = true;
     }
     if (swapped) {
-      sessionRef.current?.wireSubtree(shadow);
+      sessionRef.current?.wireSubtree(content);
       paintSelection();
     }
   }
@@ -233,6 +291,7 @@ export const ShadowPreviewHost = forwardRef<
   return (
     <div
       ref={hostRef}
+      data-csp-host=""
       className={props.className}
       style={props.style}
       {...props.hostAttrs}

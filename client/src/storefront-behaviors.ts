@@ -1,22 +1,25 @@
-// Storefront behaviours for the Shadow DOM surfaces (đợt 2,
-// 2026-11-30). The standalone HTML carries its behaviour as
-// inline <script> blocks; inside a Shadow Root those scripts
-// are inert (innerHTML never executes scripts) and the
-// document-level ones would wire the wrong document anyway.
-// This module is the shadow-side counterpart:
+// Storefront behaviours for the in-app surfaces (đợt 2,
+// 2026-11-30; the host mounts in light DOM since đợt 2 vòng 2 —
+// the production shell refused ./blobs image loads inside a
+// shadow tree, Stage 3 build 17). The standalone HTML carries
+// its behaviour as inline <script> blocks; mounted via
+// innerHTML those scripts are inert (innerHTML never executes
+// scripts) and the document-level ones would wire the wrong
+// tree anyway. This module is the in-app counterpart:
 //
 // - executeScopedScripts re-runs the SECTION-scoped scripts in
 //   place (they anchor on document.currentScript.parentElement;
 //   the host rewrites that anchor — currentScript is null for
-//   scripts inside a shadow tree). The five
-//   document-level scripts are recognised by stable markers and
-//   REMOVED — the session below re-implements them scoped to
-//   the shadow root, mirroring their logic line for line.
+//   scripts re-inserted from an innerHTML-parsed tree). The
+//   five document-level scripts are recognised by stable
+//   markers and REMOVED — the session below re-implements them
+//   scoped to the content root, mirroring their logic line for
+//   line.
 // - createBehaviorSession wires the document-level behaviours
 //   (adapt frames, click-to-play video, ambient autoplay,
 //   size-chart modal, sticky ATC bar, in-page anchors) against
-//   one shadow root, idempotently, so a per-module DOM swap can
-//   re-wire just the swapped subtree.
+//   one content root, idempotently, so a per-module DOM swap
+//   can re-wire just the swapped subtree.
 
 const DOCUMENT_LEVEL_MARKERS = [
   "__cspAdapt",
@@ -36,15 +39,17 @@ export function isDocumentLevelScript(text: string): boolean {
 // level scripts are dropped instead — the session owns them.
 //
 // The section scripts anchor on
-// document.currentScript.parentElement — but inside a shadow
-// tree Chromium reports document.currentScript as null (the
-// script is not in the document tree proper; measured
-// 2026-11-30 in the verify:ui probe — every section script
-// threw "Cannot read properties of null"). The host therefore
-// rewrites that one anchor expression to a global it sets to
-// the script's parent element for the synchronous insertion
-// run, which is exactly what currentScript would have given
-// the script on the standalone surface.
+// document.currentScript.parentElement — but for scripts
+// re-inserted from an innerHTML-parsed tree Chromium reported
+// document.currentScript as null in the shadow-tree era
+// (measured 2026-11-30 in the verify:ui probe — every section
+// script threw "Cannot read properties of null"). The host
+// therefore rewrites that one anchor expression to a global it
+// sets to the script's parent element for the synchronous
+// insertion run, which is exactly what currentScript would
+// have given the script on the standalone surface. The rewrite
+// is kept in the light-DOM era: it is value-identical there
+// and keeps one code path for both.
 const ANCHOR_EXPR = "document.currentScript.parentElement";
 const ANCHOR_GLOBAL = "__cspScriptAnchor";
 
@@ -79,7 +84,7 @@ export interface BehaviorSession {
 }
 
 export function createBehaviorSession(
-  root: ShadowRoot,
+  root: Element,
   opts?: { scrollEl?: HTMLElement | null | (() => HTMLElement | null) },
 ): BehaviorSession {
   const getScrollEl = (): HTMLElement | null =>
@@ -119,9 +124,11 @@ export function createBehaviorSession(
   );
 
   // --- in-page anchors --------------------------------------
-  // Native anchor navigation resolves ids in the document and
-  // cannot see shadow content (and would rewrite the app URL's
-  // hash). Scroll the shadow target into view instead.
+  // Native anchor navigation would rewrite the app URL's hash
+  // (and the app document carries elements with colliding ids
+  // outside the canvas). Scroll the in-canvas target into view
+  // instead. (Element has no getElementById — that is a
+  // Document/ShadowRoot API — so this goes through a selector.)
   root.addEventListener(
     "click",
     (e) => {
@@ -130,7 +137,11 @@ export function createBehaviorSession(
       if (!a) return;
       const id = (a.getAttribute("href") ?? "").slice(1);
       if (!id) return;
-      const target = root.getElementById(id);
+      const escId =
+        typeof CSS !== "undefined" && CSS.escape
+          ? CSS.escape(id)
+          : id.replace(/["\\]/g, "\\$&");
+      const target = root.querySelector(`[id="${escId}"]`);
       if (!target) return;
       e.preventDefault();
       target.scrollIntoView({ behavior: "smooth", block: "start" });

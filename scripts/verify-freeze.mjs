@@ -122,8 +122,10 @@ await new Promise((r) => serverA.listen(PORT, r));
 
 // ---------- in-page fingerprint ----------
 // Runs in both surfaces. Đợt 2: ONE renderer — the canvas is
-// the exporter's HTML inside the editor's open Shadow DOM
-// host, so both surfaces fingerprint the same way: modules =
+// the exporter's HTML inside the editor's light-DOM host
+// (đợt 2 vòng 2 — the canvas no longer mounts in a Shadow
+// DOM; the production shell refused ./blobs image loads in
+// a shadow tree), so both surfaces fingerprint the same way: modules =
 // [data-csp-module] (first instance per id — the trust
 // marquee repeats its strip), container = the .csp-page box
 // whose width drives the @container csp-page rules. Returns
@@ -133,7 +135,7 @@ await new Promise((r) => serverA.listen(PORT, r));
 function fingerprintPage(kind) {
   const root = kind === "html"
     ? document
-    : document.querySelector('[data-csp-shadow-host="editor"]')?.shadowRoot;
+    : document.querySelector('[data-csp-shadow-host="editor"]')?.querySelector("[data-csp-content]");
   if (!root) return { containerW: 0, modules: [] };
   const seen = new Set();
   const els = [...root.querySelectorAll("[data-csp-module]")].filter((el) => {

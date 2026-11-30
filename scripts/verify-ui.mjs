@@ -445,7 +445,7 @@ try {
     if (await badgeInput.count()) {
       await badgeInput.fill("BEST DEAL");
       await page.waitForTimeout(400);
-      const canvasText = await page.locator(".csp-editor-canvas").evaluate((el) => el.querySelector("[data-csp-shadow-host]")?.shadowRoot?.textContent ?? "");
+      const canvasText = await page.locator(".csp-editor-canvas").evaluate((el) => el.querySelector("[data-csp-shadow-host]")?.querySelector("[data-csp-content]")?.textContent ?? "");
       check(
         "Highlight badge edit syncs to the canvas live",
         canvasText.includes("BEST DEAL"),
@@ -875,7 +875,7 @@ try {
     await page.waitForTimeout(600);
     const galleryKeys = await page.locator(".csp-editor-canvas").evaluate((el) => {
       const keys = [];
-      const root = el.querySelector("[data-csp-shadow-host]")?.shadowRoot ?? el;
+      const root = el.querySelector("[data-csp-shadow-host]")?.querySelector("[data-csp-content]") ?? el;
       root.querySelectorAll("img").forEach((img) => {
         const src = img.getAttribute("src") ?? "";
         const m = /blobs\/(\S+)$/.exec(src);
