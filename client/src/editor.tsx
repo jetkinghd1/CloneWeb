@@ -58,7 +58,6 @@ removeAt,
 stepStatusLabel,
 swatchTypeForColorName,
 TITLE_TEXT_MODULES,
-toolbarPlacement,
 treePathToNode,
 withUgcVideo,
 type BundleTierForm,
@@ -97,8 +96,15 @@ import {
   codeFileForNode,
   type CodePageFile,
 } from "./code-editor";
-import { buildShadowPreview, buildTemplate, downloadFile, formatLiquidCode, generatedCodeForNode, type ExportOptions } from "./export";
-import { ShadowPreviewHost, type ShadowPreviewHandle } from "./shadow-preview";
+import { buildTemplate, downloadFile, formatLiquidCode, generatedCodeForNode, type ExportOptions } from "./export";
+import {
+  buildCanvasFiles,
+  canvasIdForAnalysis,
+  canvasPackageVersion,
+  pollCanvasEvents,
+  postCanvasState,
+  pushCanvasPackage,
+} from "./canvas-bridge";
 import {
   BUNDLE_TIER_FIELDS,
   BUNDLE_WIDGET_FIELDS,
@@ -1574,13 +1580,9 @@ export function EditorView({
   const [fullscreen, setFullscreen] = useState(false);
   const [exportMsg, setExportMsg] = useState("");
   const canvasRef = useRef<HTMLDivElement>(null);
-  const wrapRef = useRef<HTMLDivElement>(null);
-  // Floating selection toolbar + hover image chip positions, measured
-  // against the canvas wrapper; and the insert picker anchor (set
-  // from the tree's right-click menu / Add section button — the
-  // canvas carries no "+" insert chips anymore).
-  const [floatPos, setFloatPos] = useState<{ top: number; left: number } | null>(null);
-  const [chip, setChip] = useState<{ top: number; left: number; target: string } | null>(null);
+  // The insert picker anchor (set from the tree's right-click
+  // menu / Add section button — the canvas carries no "+"
+  // insert chips anymore).
   const [insertAfter, setInsertAfter] = useState<{
     id: string;
     where: "before" | "after";
@@ -1588,228 +1590,186 @@ export function EditorView({
   // Save-state chip (Blocky's Saving…/Saved cycle): edits land in the
   // in-app draft immediately; the chip cycles while edits stream in.
   const [saveState, setSaveState] = useState<"saving" | "saved">("saved");
-  // --- Canvas: the ONE renderer, in a light-DOM host ----------
-  // Đợt 2 (2026-11-30, user: "không được thì gộp đi, giải quyết
-  // dứt điểm"): the canvas renders the SAME HTML the standalone
-  // exporter produces (buildPreviewBodyHtml), mounted by
-  // ShadowPreviewHost in THIS document. Still no iframe and no
-  // srcDoc (the four failed iframe media mechanisms stay
-  // retired): media keep their stored relative "./blobs/…"
-  // paths and resolve against this document exactly as they did
-  // on the old same-document canvas. There is no second React
-  // render tree anymore, so the canvas cannot diverge from the
-  // exported page. Selection is event delegation over the
-  // renderer's data-csp-module / data-csp-unit / data-csp-block
-  // stamps, read through the event's composed path.
-  //
-  // The host mounted into an open Shadow DOM for the first
-  // build-17 landing; Stage 3 on the user's machine proved the
-  // production shell refuses ./blobs <img> loads inside a
-  // shadow tree (chip 3/43) while light-DOM <img> in the same
-  // document loads them — since đợt 2 vòng 2 the host mounts
-  // in light DOM (see shadow-preview.tsx header).
-  //
-  // Verification gate (AGENTS.md): every <img> in the canvas must
-  // end with naturalWidth > 0 — counted inside the canvas tree
-  // and surfaced as the "Ảnh canvas" chip in the top bar.
-  const previewRef = useRef<ShadowPreviewHandle>(null);
-  const shadowHtml = useMemo(
-    () => buildShadowPreview(form, modules, { ...opts, editorCanvas: true }).html,
-    [form, modules, opts],
+  // --- Canvas: Lối A — the bridge page is the canvas -----------
+  // (User decision 2026-11-30, AGENTS.md Canvas Rule 1 rewritten:
+  // the in-shell canvas is retired — the production shell refuses
+  // ./blobs <img> loads in the app document under BOTH hosts tried
+  // (shadow 3/43, light DOM 3/43, build 17+18 Stage 3) while the
+  // bridge-served page passes 43/43 in the same minutes. The
+  // editor is now the control plane: it builds the ONE Local
+  // Preview package, injects the selection overlay
+  // (canvas-bridge.ts), pushes it to the bridge, publishes the
+  // control state (version / device / selection) and consumes
+  // the overlay's events (click → the same stamp string the old
+  // in-shell delegation produced → setSel). No clone media is
+  // rendered in this document anymore.
+  const canvasId = useMemo(
+    () => canvasIdForAnalysis(analysisId ?? null),
+    [analysisId],
   );
-  const [mediaReport, setMediaReport] = useState<{
-    total: number;
-    broken: number;
-    pending: number;
+  const [canvasPush, setCanvasPush] = useState<{
+    status: "idle" | "pushing" | "ok" | "error";
+    version: string | null;
+    at: number | null;
+    error?: string;
+  }>({ status: "idle", version: null, at: null });
+  const [canvasSeen, setCanvasSeen] = useState<{
+    version: string;
+    at: number;
   } | null>(null);
-  const scanCanvasMedia = useCallback(() => {
-    const host = previewRef.current;
-    if (!host) return;
-    const imgs = host.queryAll("img") as unknown as HTMLImageElement[];
-    let broken = 0;
-    let pending = 0;
-    imgs.forEach((img) => {
-      if (!img.complete) pending += 1;
-      else if (img.naturalWidth === 0) broken += 1;
-    });
-    const next = { total: imgs.length, broken, pending };
-    setMediaReport((prev) =>
-      prev &&
-      prev.total === next.total &&
-      prev.broken === next.broken &&
-      prev.pending === next.pending
-        ? prev
-        : next,
-    );
-  }, []);
-  // Re-scan after every commit (fresh <img> nodes land as the user
-  // edits) and keep polling briefly while any image is still
-  // loading, so the chip settles on the final count.
+  const canvasCounterRef = useRef(0);
+  const canvasVersionRef = useRef<string | null>(null);
+  const canvasSeqRef = useRef(0);
+  const canvasInFlightRef = useRef(false);
+  const canvasQueuedRef = useRef(false);
+  const canvasSelFromRemoteRef = useRef<string | null>(null);
+  const canvasFocusNonceRef = useRef(0);
+  const deviceRef = useRef(device);
   useEffect(() => {
-    scanCanvasMedia();
-    if (!mediaReport || mediaReport.pending === 0) return;
-    const t = setTimeout(scanCanvasMedia, 600);
-    return () => clearTimeout(t);
-  }, [scanCanvasMedia, mediaReport, form, modules, device]);
-  // The canvas unit a selection id lives in: block selections map
-  // to their owning module's unit (Preview paints the unit outline
-  // from its editorSelected prop; the block itself gets the
-  // .csp-block-selected class from the effect further down).
-  const unitIdForSel = useCallback((id: string | null): string | null => {
-    if (!id) return null;
-    if (!id.includes(":")) return id;
-    const head = id.split(":")[0] ?? "";
-    if (head === "details") return "product_details";
-    return head;
-  }, []);
-  // The canvas element carrying a selection: the block element for
-  // block ids, else the module's unit wrapper (or the module
-  // section itself when the renderer stamps no sub-unit).
-  const canvasElForSel = useCallback(
-    (id: string | null): HTMLElement | null => {
-      const host = previewRef.current;
-      if (!host || !id) return null;
-      if (id.includes(":")) {
-        const blockEl = host.query(
-          `[data-csp-block="${CSS.escape(id)}"]`,
-        ) as HTMLElement | null;
-        if (blockEl) return blockEl;
-        // Fallback: a block id with no matching canvas element
-        // (e.g. "<id>:content", whose region carries no
-        // data-csp-block) still outlines its owning module's
-        // unit instead of losing the selection chrome entirely.
-        const unit = unitIdForSel(id);
-        return unit
-          ? ((host.query(
-              `[data-csp-unit="${CSS.escape(unit)}"]`,
-            ) ??
-              host.query(
-                `[data-csp-module="${CSS.escape(unit)}"]`,
-              )) as HTMLElement | null)
-          : null;
-      }
-      return (host.query(`[data-csp-unit="${CSS.escape(id)}"]`) ??
-        host.query(
-          `[data-csp-module="${CSS.escape(id)}"]`,
-        )) as HTMLElement | null;
-    },
-    [unitIdForSel],
-  );
-  // Position the floating toolbar from the selected element's own
-  // rect, measured in this document against the canvas wrapper.
-  const updateFloatPos = useCallback(() => {
-    const wrap = wrapRef.current;
-    const root = canvasRef.current;
-    const el = canvasElForSel(selRef.current);
-    if (!wrap || !root || !el) {
-      setFloatPos((p) => (p === null ? p : null));
-      return;
-    }
-    const placed = toolbarPlacement(
-      el.getBoundingClientRect(),
-      wrap.getBoundingClientRect(),
-      root.getBoundingClientRect(),
-    );
-    setFloatPos((p) =>
-      p &&
-      Math.abs(p.top - placed.top) < 1 &&
-      Math.abs(p.left - placed.left) < 1
-        ? p
-        : { top: placed.top, left: placed.left },
-    );
-  }, [canvasElForSel]);
-  // --- Canvas event delegation ----------------------------------
-  // The innermost identifiable element under the event: a block
-  // wins over its owning unit wins over the module section
-  // (closest() returns the nearest ancestor matching any of the
-  // renderer's stamps). The real target comes from the event's
-  // composed path (in light DOM that is simply the target; the
-  // composed path also covered the shadow-tree era).
-  const composedTarget = (e: React.MouseEvent): HTMLElement | null => {
-    const path = e.nativeEvent.composedPath?.() ?? [];
-    return (path[0] as HTMLElement | null) ?? (e.target as HTMLElement);
-  };
-  const delegationTarget = useCallback(
-    (target: EventTarget | null): string | null => {
-      const root = previewRef.current?.rootNode();
-      const t = target as HTMLElement | null;
-      if (!root || !t || typeof t.closest !== "function") return null;
-      const el = t.closest<HTMLElement>(
-        "[data-csp-block],[data-csp-unit],[data-csp-module]",
-      );
-      if (!el || !root.contains(el)) return null;
-      return (
-        el.getAttribute("data-csp-block") ??
-        el.getAttribute("data-csp-unit") ??
-        el.getAttribute("data-csp-module")
-      );
-    },
-    [],
-  );
-  const onCanvasClick = useCallback(
-    (e: React.MouseEvent) => {
-      // Links inside the cloned page must never navigate the app
-      // away; the click still selects the owning unit/block.
-      const start = composedTarget(e);
-      const anchor = start?.closest?.("a");
-      const root = previewRef.current?.rootNode();
-      if (anchor && root?.contains(anchor)) e.preventDefault();
-      const id = delegationTarget(start);
-      // A click on page chrome / empty canvas clears the selection
-      // (the tree and Esc remain the other ways to unselect).
-      setSel(id);
-    },
-    [delegationTarget],
-  );
-  const onCanvasDoubleClick = useCallback(
-    (e: React.MouseEvent) => {
-      const id = delegationTarget(composedTarget(e));
-      if (id) setSel(id);
-      // No inline text box on the canvas: the inspector owns text
-      // editing — focus its first field so typing lands immediately.
-      setTimeout(() => {
-        document
-          .querySelector<HTMLElement>(
-            ".csp-panel input, .csp-panel textarea",
-          )
-          ?.focus();
-      }, 60);
-    },
-    [delegationTarget],
-  );
-  // Hover "Thay ảnh" chip: shown over the image under the cursor,
-  // positioned against the canvas wrapper like the toolbar.
-  const onCanvasMouseMove = useCallback(
-    (e: React.MouseEvent) => {
-      const wrap = wrapRef.current;
-      const root = previewRef.current?.rootNode();
-      const t = composedTarget(e);
-      if (!wrap || !t || !root) return;
-      const img = t.closest("img");
-      if (!img || !root.contains(img)) {
-        setChip((c) => (c === null ? c : null));
+    deviceRef.current = device;
+  }, [device]);
+
+  const pushCanvas = useCallback(
+    async (openTab: boolean): Promise<void> => {
+      if (canvasInFlightRef.current) {
+        canvasQueuedRef.current = true;
         return;
       }
-      const holder = img.closest<HTMLElement>(
-        "[data-csp-block],[data-csp-unit],[data-csp-module]",
-      );
-      const target =
-        holder?.getAttribute("data-csp-block") ??
-        holder?.getAttribute("data-csp-unit") ??
-        holder?.getAttribute("data-csp-module");
-      if (!target) return;
-      const wr = wrap.getBoundingClientRect();
-      const ir = img.getBoundingClientRect();
-      const top = ir.top - wr.top + 6;
-      const left = Math.max(2, ir.left - wr.left + ir.width - 86);
-      setChip((c) =>
-        c && c.target === target && Math.abs(c.top - top) < 2
-          ? c
-          : { top, left, target },
-      );
+      canvasInFlightRef.current = true;
+      setCanvasPush((p) => ({ ...p, status: "pushing" }));
+      try {
+        const built = await buildLocalPreviewFiles(
+          form,
+          modules,
+          opts,
+          localPreviewMeta(),
+        );
+        if (!built.ok) {
+          setCanvasPush({
+            status: "error",
+            version: canvasVersionRef.current,
+            at: Date.now(),
+            error: built.errors[0] ?? "Không đóng gói được bản clone.",
+          });
+          return;
+        }
+        canvasCounterRef.current += 1;
+        const version = canvasPackageVersion(
+          built.files,
+          canvasCounterRef.current,
+        );
+        const files = buildCanvasFiles(built.files, { canvasId, version });
+        const pushed = await pushCanvasPackage(files, { canvasId, openTab });
+        if (!pushed.ok) {
+          setCanvasPush({
+            status: "error",
+            version: canvasVersionRef.current,
+            at: Date.now(),
+            error: pushed.error,
+          });
+          return;
+        }
+        canvasVersionRef.current = version;
+        setCanvasPush({ status: "ok", version, at: Date.now() });
+        await postCanvasState(canvasId, {
+          version,
+          device: deviceRef.current,
+          selectedStamp: selRef.current,
+          focusNonce: canvasFocusNonceRef.current,
+        });
+      } catch (err) {
+        setCanvasPush({
+          status: "error",
+          version: canvasVersionRef.current,
+          at: Date.now(),
+          error: err instanceof Error ? err.message : "Lỗi đẩy canvas.",
+        });
+      } finally {
+        canvasInFlightRef.current = false;
+        if (canvasQueuedRef.current) {
+          canvasQueuedRef.current = false;
+          void pushCanvas(false);
+        }
+      }
     },
-    [],
+    [form, modules, opts, canvasId],
   );
+
+  // Auto-push: once on open, then debounced after edits settle.
+  // The in-flight guard + one trailing re-push keep a typing
+  // burst from uploading half a dozen packages.
+  useEffect(() => {
+    const t = setTimeout(() => {
+      void pushCanvas(false);
+    }, 1200);
+    return () => clearTimeout(t);
+  }, [pushCanvas]);
+
+  // Control state out: selection + device changes ride to the
+  // overlay. A selection that came FROM the canvas does not bump
+  // the focus nonce (the user is already looking at it); a local
+  // selection (tree, inspector, keyboard) does, so the canvas
+  // scrolls it into view.
+  useEffect(() => {
+    const version = canvasVersionRef.current;
+    if (!version) return;
+    const fromRemote =
+      sel !== null && canvasSelFromRemoteRef.current === sel;
+    if (!fromRemote) canvasFocusNonceRef.current += 1;
+    canvasSelFromRemoteRef.current = null;
+    void postCanvasState(canvasId, {
+      version,
+      device,
+      selectedStamp: sel,
+      focusNonce: canvasFocusNonceRef.current,
+    });
+  }, [sel, device, canvasId]);
+
+  // Overlay events in: ready/heartbeat mark the canvas tab as
+  // seen; select/focus drive the same selection state the old
+  // in-shell delegation drove.
+  useEffect(() => {
+    let stopped = false;
+    const tick = async () => {
+      const r = await pollCanvasEvents(canvasId, canvasSeqRef.current);
+      if (stopped || !r) return;
+      canvasSeqRef.current = r.lastSeq;
+      for (const rec of r.events) {
+        const ev = rec.event;
+        if (!ev) continue;
+        if (ev.type === "ready" || ev.type === "heartbeat") {
+          if (typeof ev.version === "string") {
+            setCanvasSeen({ version: ev.version, at: Date.now() });
+          }
+        } else if (ev.type === "select") {
+          const stamp = typeof ev.stamp === "string" ? ev.stamp : null;
+          if (stamp !== selRef.current) {
+            canvasSelFromRemoteRef.current = stamp;
+            setSel(stamp);
+          }
+        } else if (ev.type === "focus") {
+          const stamp = typeof ev.stamp === "string" ? ev.stamp : null;
+          if (stamp) {
+            canvasSelFromRemoteRef.current = stamp;
+            setSel(stamp);
+            setTimeout(() => {
+              document
+                .querySelector<HTMLElement>(
+                  ".csp-panel input, .csp-panel textarea",
+                )
+                ?.focus();
+            }, 60);
+          }
+        }
+      }
+    };
+    void tick();
+    const t = setInterval(() => void tick(), 2000);
+    return () => {
+      stopped = true;
+      clearInterval(t);
+    };
+  }, [canvasId]);
   // --- Shopify .zip export ------------------------------------------
   const [zipBusy, setZipBusy] = useState(false);
   const [mediaBusy, setMediaBusy] = useState(false);
@@ -2031,33 +1991,10 @@ export function EditorView({
     (selBlock === "title" || selBlock === "text") &&
     TITLE_TEXT_MODULES.includes(selModule);
 
-  // The floating toolbar follows the selected element's real rect
-  // in this document: re-measured after every commit (edits can
-  // move the element) and on canvas scroll (the canvas container's
-  // onScroll calls updateFloatPos too).
-  useEffect(() => {
-    updateFloatPos();
-  });
-
-  // Selection outlines are painted by the ShadowPreviewHost
-  // itself from its selectedUnit / selectedBlock props (đợt 2) —
-  // the host re-applies them after every per-module swap, so no
-  // class-painting effect is needed here anymore.
-
-  // Keep a fresh selection in view inside the canvas (only when
-  // the selection or the device changes — never while the user is
-  // typing in the panel): scroll only when the element actually
-  // sits outside the canvas's visible area.
-  useEffect(() => {
-    const root = canvasRef.current;
-    const el = canvasElForSel(sel);
-    if (!root || !el) return;
-    const rr = root.getBoundingClientRect();
-    const er = el.getBoundingClientRect();
-    if (er.bottom < rr.top || er.top > rr.bottom)
-      el.scrollIntoView({ block: "nearest" });
-    updateFloatPos();
-  }, [sel, device, canvasElForSel, updateFloatPos]);
+  // (Lối A: the floating canvas toolbar + in-canvas scroll-into-
+  // view retired with the in-shell canvas — the selection action
+  // bar now renders statically above the canvas panel, and the
+  // bridge-page overlay scrolls the selection into view there.)
 
   // Esc: unselects first, then leaves.
   useEffect(() => {
@@ -2841,8 +2778,11 @@ export function EditorView({
       // never from the user pasting console probes.
       const appCanvas = await captureAppCanvasDiagnostics({
         buildId: BUILD_ID,
-        canvasRoot: previewRef.current?.rootNode() ?? null,
-        chip: mediaReport,
+        // Lối A: the app document hosts no canvas anymore — the
+        // diagnostics keep the tab's build/baseURI/resource
+        // evidence; canvas census fields stay null by design.
+        canvasRoot: null,
+        chip: null,
       });
       const caps = await checkBridgeCapabilities();
       const manifest = sourceUrl
@@ -7245,25 +7185,9 @@ export function EditorView({
         >
           build {BUILD_ID}
         </span>
-        {mediaReport && (
-          <span
-            role="status"
-            title="Cổng kiểm tra ảnh trong khung Sửa trực quan: mọi thẻ <img> trong canvas (render cùng document với app) phải tải xong (naturalWidth > 0). Chip chỉ xanh khi mọi ảnh đã tải xong và không ảnh nào lỗi."
-            className={`hidden shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-bold lg:block ${
-              mediaReport.broken > 0
-                ? "border-[#f3b8ae] text-[#b42318]"
-                : mediaReport.pending > 0
-                  ? "border-[#d2d5d9] text-[#6d7175]"
-                  : "border-[#95d5b2] text-[#1d7a4f]"
-            }`}
-          >
-            {mediaReport.broken > 0
-              ? `Ảnh canvas: ${mediaReport.total - mediaReport.broken}/${mediaReport.total} — ${mediaReport.broken} lỗi`
-              : mediaReport.pending > 0
-                ? `Ảnh canvas: đang tải ${mediaReport.total - mediaReport.pending}/${mediaReport.total}…`
-                : `Ảnh canvas: ${mediaReport.total}/${mediaReport.total} ✓`}
-          </span>
-        )}
+        {/* (Lối A: the "Ảnh canvas" chip retired with the
+            in-shell canvas — image truth now lives on the
+            bridge canvas page and in the verification report.) */}
         {/* Local Preview quick button (user feedback 2026-11-27
             21:20: the "…" menu items were "khó tìm" — hard to find).
             Same 1-click bridge flow as the menu item (bridge down →
@@ -8159,28 +8083,17 @@ export function EditorView({
         </nav>
         )}
 
-        {/* Canvas — the ONE renderer in a light-DOM host (đợt 2,
-            2026-11-30; light DOM since vòng 2 — the production
-            shell refused ./blobs image loads inside a shadow
-            tree): the cloned page is the exporter's own HTML
-            (buildPreviewBodyHtml) mounted by ShadowPreviewHost in
-            this document — no iframe, no srcDoc, media resolve
-            exactly like the form preview, and there is no second
-            render tree that could diverge from the exported page.
-            The Desktop/Mobile toggle resizes the CONTAINER
-            (Mobile = 375px) and the renderer's @container
-            csp-page rules answer to that
-            box; selection, hover and the floating toolbar are
-            event delegation over the composed path + rect
-            measurement (see the canvas section near the top of
-            this component). */}
+        {/* Canvas panel — Lối A (2026-11-30): the clone renders
+            on the bridge-served tab, never in this document (the
+            shell refused ./blobs loads here under both in-shell
+            hosts, Stage 3 builds 17+18). This column is the
+            control plane: push status, canvas-tab status, the
+            selection action bar. The Desktop/Mobile toggle now
+            travels in the published control state — the overlay
+            squeezes the bridge page's .csp-page container to
+            375px (Canvas Rule 3 unchanged in spirit). */}
         <div
           ref={canvasRef}
-          onMouseLeave={() => setChip(null)}
-          onScroll={() => {
-            updateFloatPos();
-            setChip(null);
-          }}
           className="csp-editor-canvas csp-thin-scroll min-w-0 flex-1 overflow-y-auto bg-[#f1f1f1] p-3 sm:p-5"
         >
           {form.hydrationRequired === true && (
@@ -8196,120 +8109,159 @@ export function EditorView({
               </p>
             </div>
           )}
+          {/* Canvas control panel (Lối A): the clone itself lives
+              on the bridge-served tab; this panel is the control
+              plane — push state, tab state, open/push actions. */}
           <div
-            ref={wrapRef}
-            className={
-              device === "desktop"
-                ? "relative mx-auto w-full"
-                : "relative mx-auto w-[375px]"
-            }
+            data-canvas-panel
+            className="mx-auto max-w-[720px] rounded-xl border border-[#d2d5d9] bg-white p-4 shadow"
           >
-            <div
-              onClick={onCanvasClick}
-              onDoubleClick={onCanvasDoubleClick}
-              onMouseMove={onCanvasMouseMove}
-              className="shadow-2xl"
-            >
-              <ShadowPreviewHost
-                ref={previewRef}
-                html={shadowHtml}
-                mode="edit"
-                selectedUnit={unitIdForSel(sel)}
-                selectedBlock={sel && sel.includes(":") ? sel : null}
-                getScrollEl={() => canvasRef.current}
-                hostAttrs={{ "data-csp-shadow-host": "editor" }}
-              />
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-[15px] font-bold text-[#202223]">
+                Canvas — trang cầu nối
+              </h2>
+              <span
+                role="status"
+                className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
+                  canvasPush.status === "error"
+                    ? "border-[#f3b8ae] text-[#b42318]"
+                    : canvasPush.status === "ok"
+                      ? "border-[#95d5b2] text-[#1d7a4f]"
+                      : "border-[#d2d5d9] text-[#6d7175]"
+                }`}
+              >
+                {canvasPush.status === "pushing"
+                  ? "Đang đẩy bản clone…"
+                  : canvasPush.status === "ok"
+                    ? `Đã đẩy ${canvasPush.version ?? ""}`
+                    : canvasPush.status === "error"
+                      ? "Đẩy canvas lỗi"
+                      : "Chưa đẩy"}
+              </span>
             </div>
-            {chip && (
+            <p className="mt-1.5 text-[13px] leading-relaxed text-[#454f5b]">
+              Bản clone hiển thị trên tab canvas do cầu nối phục vụ —
+              bề mặt hiện ảnh đúng trên máy của bạn. Bấm vào module
+              trên tab canvas để chọn tại đây; sửa ở panel bên phải
+              thì bản mới tự được đẩy lên và tab canvas tự nạp lại.
+            </p>
+            <dl className="mt-3 space-y-1 text-[12.5px] leading-relaxed text-[#202223]">
+              <div className="flex gap-2">
+                <dt className="w-[110px] shrink-0 font-semibold text-[#6d7175]">Tab canvas</dt>
+                <dd>
+                  {canvasSeen
+                    ? canvasSeen.version === canvasPush.version
+                      ? "Đang mở · đúng bản mới nhất"
+                      : `Đang mở · bản ${canvasSeen.version}`
+                    : "Chưa thấy tab canvas — bấm “Mở canvas”"}
+                </dd>
+              </div>
+              <div className="flex gap-2">
+                <dt className="w-[110px] shrink-0 font-semibold text-[#6d7175]">Đang chọn</dt>
+                <dd>{sel ?? "— (bấm trên tab canvas hoặc chọn ở cây)"}</dd>
+              </div>
+              <div className="flex gap-2">
+                <dt className="w-[110px] shrink-0 font-semibold text-[#6d7175]">Chế độ xem</dt>
+                <dd>{device === "desktop" ? "Desktop" : "Mobile (trang bóp còn 375px)"}</dd>
+              </div>
+            </dl>
+            {canvasPush.status === "error" && canvasPush.error && (
+              <p role="alert" className="mt-2 text-[12.5px] font-medium text-[#b42318]">
+                {canvasPush.error} Kiểm tra cầu nối đang chạy và
+                Companion đã nối.
+              </p>
+            )}
+            <div className="mt-3 flex flex-wrap gap-2">
               <button
                 type="button"
-                aria-label="Thay ảnh của mục đang di chuột"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setSel(chip.target);
-                  setChip(null);
-                }}
-                className="absolute z-50 rounded-full bg-[#2563eb] px-2.5 py-1 text-[11px] font-bold text-white shadow-lg"
-                style={{ top: chip.top, left: chip.left }}
+                onClick={() => void pushCanvas(true)}
+                className="btn-primary px-3.5 py-2 text-sm font-bold text-white"
               >
-                ↻ Thay ảnh
+                Mở canvas trên cầu nối
               </button>
-            )}
-            {sel && floatPos && header && (
-              <div
-                role="toolbar"
-                aria-label={`Thanh công cụ nhanh cho ${header.title}`}
-                className="absolute z-[75] flex items-center gap-0.5 rounded-lg bg-[#1f2733] px-1.5 py-1 text-white shadow-xl"
-                style={{ top: floatPos.top, left: floatPos.left }}
+              <button
+                type="button"
+                onClick={() => void pushCanvas(false)}
+                className="rounded-lg border border-[#d2d5d9] bg-white px-3.5 py-2 text-sm font-semibold text-[#202223] hover:bg-[#f6f6f7]"
               >
-                <span className="max-w-[140px] truncate px-1 text-[11px] font-bold">
-                  {header.title}
-                </span>
-                <button
-                  type="button"
-                  aria-label={`Di chuyển ${header.title} lên`}
-                  onClick={() =>
-                    selModule === "details" && selBlock
-                      ? moveDetailsBlock(selBlock, -1)
-                      : moveModule(selModule, -1)
-                  }
-                  className="flex h-7 w-7 items-center justify-center rounded-md text-sm hover:bg-white/15"
-                >
-                  ↑
-                </button>
-                <button
-                  type="button"
-                  aria-label={`Di chuyển ${header.title} xuống`}
-                  onClick={() =>
-                    selModule === "details" && selBlock
-                      ? moveDetailsBlock(selBlock, 1)
-                      : moveModule(selModule, 1)
-                  }
-                  className="flex h-7 w-7 items-center justify-center rounded-md text-sm hover:bg-white/15"
-                >
-                  ↓
-                </button>
-                {!sel.includes(":") ? (
-                  <button
-                    type="button"
-                    aria-label={`Ẩn hoặc hiện ${header.title}`}
-                    onClick={() => toggleModule(sel)}
-                    className="flex h-7 w-7 items-center justify-center rounded-md text-sm hover:bg-white/15"
-                  >
-                    👁
-                  </button>
-                ) : selBlock !== "heading" && !isSplitTitleText ? (
-                  <button
-                    type="button"
-                    aria-label={`Ẩn hoặc hiện block ${header.title}`}
-                    aria-pressed={blockHidden(form, sel)}
-                    onClick={() => toggleBlockHidden(sel)}
-                    className="flex h-7 w-7 items-center justify-center rounded-md text-sm hover:bg-white/15"
-                  >
-                    👁
-                  </button>
-                ) : null}
-                {floatDelete && (
-                  <button
-                    type="button"
-                    aria-label={`Xoá ${header.title}`}
-                    onClick={floatDelete}
-                    className="flex h-7 w-7 items-center justify-center rounded-md text-sm hover:bg-white/15"
-                  >
-                    🗑
-                  </button>
-                )}
-              </div>
-            )}
+                Đẩy bản mới nhất
+              </button>
+            </div>
           </div>
+          {sel && header && (
+            <div
+              role="toolbar"
+              aria-label={`Thanh công cụ nhanh cho ${header.title}`}
+              className="mx-auto mt-3 flex max-w-[720px] items-center gap-0.5 rounded-lg bg-[#1f2733] px-1.5 py-1 text-white shadow-xl"
+            >
+              <span className="max-w-[200px] flex-1 truncate px-1 text-[11px] font-bold">
+                {header.title}
+              </span>
+              <button
+                type="button"
+                aria-label={`Di chuyển ${header.title} lên`}
+                onClick={() =>
+                  selModule === "details" && selBlock
+                    ? moveDetailsBlock(selBlock, -1)
+                    : moveModule(selModule, -1)
+                }
+                className="flex h-7 w-7 items-center justify-center rounded-md text-sm hover:bg-white/15"
+              >
+                ↑
+              </button>
+              <button
+                type="button"
+                aria-label={`Di chuyển ${header.title} xuống`}
+                onClick={() =>
+                  selModule === "details" && selBlock
+                    ? moveDetailsBlock(selBlock, 1)
+                    : moveModule(selModule, 1)
+                }
+                className="flex h-7 w-7 items-center justify-center rounded-md text-sm hover:bg-white/15"
+              >
+                ↓
+              </button>
+              {!sel.includes(":") ? (
+                <button
+                  type="button"
+                  aria-label={`Ẩn hoặc hiện ${header.title}`}
+                  onClick={() => toggleModule(sel)}
+                  className="flex h-7 w-7 items-center justify-center rounded-md text-sm hover:bg-white/15"
+                >
+                  👁
+                </button>
+              ) : selBlock !== "heading" && !isSplitTitleText ? (
+                <button
+                  type="button"
+                  aria-label={`Ẩn hoặc hiện block ${header.title}`}
+                  aria-pressed={blockHidden(form, sel)}
+                  onClick={() => toggleBlockHidden(sel)}
+                  className="flex h-7 w-7 items-center justify-center rounded-md text-sm hover:bg-white/15"
+                >
+                  👁
+                </button>
+              ) : null}
+              {floatDelete && (
+                <button
+                  type="button"
+                  aria-label={`Xoá ${header.title}`}
+                  onClick={floatDelete}
+                  className="flex h-7 w-7 items-center justify-center rounded-md text-sm hover:bg-white/15"
+                >
+                  🗑
+                </button>
+              )}
+            </div>
+          )}
           <p className="mx-auto mt-3 max-w-[560px] text-center text-xs leading-relaxed text-[#6d7175]">
-            Trang ở giữa là bản clone thật — bấm vào module hoặc block
-            để chọn, nhấp đúp để nhảy tới panel sửa của phần đó; thêm
-            section/block bằng các nút “Add section” / “Add block”
-            trong cây bên trái; panel bên phải (trên điện thoại: panel
-            trượt lên) hiện đúng các trường của phần đó.
+            Chọn module bằng cây bên trái hoặc bấm trực tiếp trên tab
+            canvas; nhấp đúp trên canvas để nhảy tới panel sửa của
+            phần đó. Thêm section/block bằng các nút “Add section” /
+            “Add block” trong cây bên trái; panel bên phải hiện đúng
+            các trường của phần đang chọn.
           </p>
         </div>
+
 
         {/* Mobile backdrop for the slide-over panel */}
         {sel && (

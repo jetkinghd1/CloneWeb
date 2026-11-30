@@ -417,18 +417,27 @@ describe("T8 — layout mode follows the page container's width (đợt 1 phần
   });
 
   test("editor canvas carries no JS-measured layout mode — the container answers", () => {
-    // Đợt 2: the canvas is the exporter's HTML in a shadow host;
-    // the đợt 1 canvasW/ResizeObserver derivation is deleted and
-    // layout follows the .csp-page container via @container.
-    expect(editorSrc).toContain("ShadowPreviewHost");
-    expect(editorSrc).toContain("buildShadowPreview");
+    // UPDATED 2026-11-30 (Lối A): the canvas left the app
+    // document entirely (bridge-served page + overlay); the
+    // invariant this test guards is unchanged — no JS-measured
+    // layout mode anywhere: layout follows the .csp-page
+    // container via @container, and the editor only publishes
+    // the Desktop/Mobile device in its canvas control state.
+    expect(editorSrc).toContain("buildCanvasFiles");
+    expect(editorSrc).toContain("pushCanvasPackage");
+    expect(editorSrc).not.toContain("ShadowPreviewHost");
     expect(editorSrc).not.toContain("canvasW");
     expect(editorSrc).not.toContain("full={device === \"desktop\"}");
   });
 
-  test("the form's previews render the same shadow surface, no measured mode", () => {
-    expect(appSrc).toContain("ShadowPreviewHost");
-    expect(appSrc).toContain("buildShadowPreview");
+  test("the form's preview is the same bridge canvas, no measured mode", () => {
+    // UPDATED 2026-11-30 (Lối A): the form's in-app preview
+    // mounts retired with the editor's; both surfaces push the
+    // same canvas package to the bridge.
+    expect(appSrc).toContain("openFormCanvas");
+    expect(appSrc).toContain("pushCanvasPackage");
+    expect(appSrc).not.toContain("ShadowPreviewHost");
+    expect(appSrc).not.toContain("buildShadowPreview");
     expect(appSrc).not.toContain("fullBoxW");
     expect(appSrc).not.toContain("opts={opts} full />");
   });

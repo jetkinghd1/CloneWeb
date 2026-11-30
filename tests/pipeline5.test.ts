@@ -465,10 +465,12 @@ describe("editor follow-ups — panel cleanup + skill-verbatim editor frame (202
   test("canvas selection outline + label follow the skill: 2px solid #2563eb", async () => {
     const themeCss = await Bun.file("client/src/theme.css").text();
     expect(themeCss).toContain("outline: 2px solid #2563eb");
-    // Đợt 2: the selection outline is painted by the
-    // ShadowPreviewHost's shadow CSS (same 2px #2563eb spec).
-    const hostSrc = await Bun.file("client/src/shadow-preview.tsx").text();
-    expect(hostSrc).toContain("#2563eb");
+    // Lối A (2026-11-30): the selection outline is painted by
+    // the bridge-page overlay (canvas-bridge.ts) — same
+    // 2px solid #2563eb spec, new painter (the in-shell
+    // ShadowPreviewHost retired with the in-shell canvas).
+    const overlaySrc = await Bun.file("client/src/canvas-bridge.ts").text();
+    expect(overlaySrc).toContain("2px solid #2563eb");
   });
 
   test("custom CSS from the inspector accordion applies live and ships in exports", () => {

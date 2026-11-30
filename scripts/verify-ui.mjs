@@ -33,6 +33,194 @@ function check(name, ok, detail = "") {
   if (!ok) failures.push(name);
 }
 
+// Shared stub bridge on 127.0.0.1:4173 (the exact contract of
+// tools/local-preview-bridge/bridge.ps1 incl. CORS + Private
+// Network Access headers). It serves the whole run: Flow 11's
+// /preview posts AND, since Lối A, the editor's canvas channel
+// (/canvas pushes, /canvas-state, /canvas-events) — the editor
+// auto-pushes its canvas package here, which is what lets the
+// checks below assert inspector→package sync against the real
+// pushed bytes instead of a canvas DOM that no longer exists
+// in the app document.
+const { createServer: createBridgeServer } = await import("node:http");
+const bridgePreviewPosts = [];
+const bridgeCanvasPushes = [];
+const bridgeCanvasStates = new Map();
+const bridgeCors = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type",
+  "Access-Control-Allow-Private-Network": "true",
+};
+const bridgeStub = createBridgeServer((req, res) => {
+  if (req.method === "OPTIONS") {
+    res.writeHead(204, bridgeCors);
+    res.end();
+    return;
+  }
+  const url = new URL(req.url, "http://x");
+  const readBody = (fn) => {
+    const chunks = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", () => {
+      let parsed = null;
+      try {
+        parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      } catch {
+        parsed = null;
+      }
+      fn(parsed);
+    });
+  };
+  if (req.method === "GET" && url.pathname === "/health") {
+    res.writeHead(200, { ...bridgeCors, "Content-Type": "application/json" });
+    res.end(JSON.stringify({ ok: true, app: "clone-studio-preview-bridge", version: 1 }));
+    return;
+  }
+  if (req.method === "POST" && url.pathname === "/preview") {
+    readBody((parsed) => {
+      bridgePreviewPosts.push(parsed);
+      res.writeHead(200, { ...bridgeCors, "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true, url: "http://127.0.0.1:4173/" }));
+    });
+    return;
+  }
+  if (req.method === "POST" && url.pathname === "/canvas") {
+    readBody((parsed) => {
+      bridgeCanvasPushes.push({ at: Date.now(), files: parsed?.files ?? [] });
+      res.writeHead(200, { ...bridgeCors, "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true, url: "http://127.0.0.1:4173/canvas/" }));
+    });
+    return;
+  }
+  if (req.method === "POST" && url.pathname === "/canvas-state") {
+    readBody((parsed) => {
+      if (parsed?.canvasId) bridgeCanvasStates.set(parsed.canvasId, parsed.state ?? null);
+      res.writeHead(200, { ...bridgeCors, "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true }));
+    });
+    return;
+  }
+  if (req.method === "GET" && url.pathname.startsWith("/canvas-state/")) {
+    const id = decodeURIComponent(url.pathname.slice("/canvas-state/".length));
+    res.writeHead(200, { ...bridgeCors, "Content-Type": "application/json" });
+    res.end(JSON.stringify({ ok: true, canvasId: id, state: bridgeCanvasStates.get(id) ?? null }));
+    return;
+  }
+  if (req.method === "GET" && url.pathname.startsWith("/canvas-events/")) {
+    res.writeHead(200, { ...bridgeCors, "Content-Type": "application/json" });
+    res.end(JSON.stringify({ ok: true, events: [], lastSeq: 0 }));
+    return;
+  }
+  res.writeHead(404, bridgeCors);
+  res.end();
+});
+await new Promise((resolve) => bridgeStub.listen(4173, "127.0.0.1", resolve));
+const canvasIndexHtml = (push) => {
+  const entry = (push?.files ?? []).find((f) => f.path === "index.html");
+  return entry ? Buffer.from(entry.base64, "base64").toString("utf8") : "";
+};
+const latestCanvasIndexHtml = () =>
+  canvasIndexHtml(bridgeCanvasPushes[bridgeCanvasPushes.length - 1]);
+
+// Lối A assertion surface: serve the LATEST pushed canvas
+// package from memory and open it in its own page — the same
+// bytes the bridge serves on the user's machine. All
+// inspector→canvas checks below run against this page (the
+// overlay's selection relay on the real bridge page is
+// covered end-to-end by verify:canvasbridge; this gate
+// asserts the rendered output of the app's own pushes).
+const { createServer: createPkgServer } = await import("node:http");
+const pkgServer = createPkgServer((req, res) => {
+  const push = bridgeCanvasPushes[bridgeCanvasPushes.length - 1];
+  const path = decodeURIComponent((req.url ?? "/").split("?")[0]);
+  const rel = path === "/" ? "index.html" : path.replace(/^\//, "");
+  const entry = (push?.files ?? []).find((f) => f.path === rel);
+  if (!entry) {
+    res.writeHead(404).end("not found");
+    return;
+  }
+  const data = Buffer.from(entry.base64, "base64");
+  let type = "application/octet-stream";
+  if (rel.endsWith(".html")) type = "text/html";
+  else if (data[0] === 0x89 && data[1] === 0x50) type = "image/png";
+  else if (data[0] === 0xff && data[1] === 0xd8) type = "image/jpeg";
+  else if (data.subarray(0, 4).toString("latin1") === "RIFF") type = "image/webp";
+  else if (data.subarray(4, 8).toString("latin1") === "ftyp") type = "video/mp4";
+  res.writeHead(200, { "Content-Type": type });
+  res.end(data);
+});
+await new Promise((r) => pkgServer.listen(0, "127.0.0.1", r));
+const PKG_BASE = `http://127.0.0.1:${pkgServer.address().port}`;
+let canvasPage = null;
+let canvasServedPushes = -1;
+async function openCanvasPage(width = 1280) {
+  // The editor auto-pushes ~1.2s after opening; wait for the
+  // first package so the page never serves a 404.
+  for (let i = 0; i < 40 && bridgeCanvasPushes.length === 0; i++) {
+    await new Promise((r) => setTimeout(r, 700));
+  }
+  if (!canvasPage || canvasPage.isClosed()) {
+    canvasPage = await browser.newPage({ viewport: { width, height: 900 } });
+  }
+  await canvasPage.setViewportSize({ width, height: 900 });
+  // The pushed package carries the canvas overlay, which
+  // reloads the page ONCE when the app posts a newer version
+  // than the one baked in (its production update mechanism —
+  // a push landing mid-load makes it fire right after our
+  // goto). Retry an interrupted goto, then let one overlay
+  // poll cycle pass so a self-reload settles before callers
+  // read the page.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      await canvasPage.goto(`${PKG_BASE}/index.html`, { waitUntil: "load" });
+      break;
+    } catch (e) {
+      if (attempt === 2 || !String(e).includes("interrupted")) throw e;
+      await canvasPage.waitForTimeout(600);
+    }
+  }
+  canvasServedPushes = bridgeCanvasPushes.length;
+  await canvasPage.waitForTimeout(1600);
+  return canvasPage;
+}
+// After an inspector edit the editor auto-pushes a new package
+// (an in-flight push may land first and queue one trailing
+// re-push). Poll: whenever a newer push than `since` exists,
+// reload the canvas page if it is stale and re-run `fn` until
+// it reports ok. The assertion inside `fn` stays exact — only
+// the convergence is awaited, like a user watching the canvas
+// tab reload onto the newest package.
+async function expectCanvas(name, since, width, fn) {
+  let detail = "";
+  for (let i = 0; i < 45; i++) {
+    if (bridgeCanvasPushes.length > since) {
+      if (!canvasPage || canvasPage.isClosed() || bridgeCanvasPushes.length !== canvasServedPushes) {
+        await openCanvasPage(width);
+      } else {
+        await canvasPage.setViewportSize({ width, height: 900 });
+      }
+      let r = null;
+      try {
+        r = await fn(canvasPage);
+      } catch (e) {
+        // The overlay's self-reload can destroy the execution
+        // context mid-read; that is convergence, not failure —
+        // keep polling and re-read the settled page.
+        detail = String(e).slice(0, 120);
+      }
+      if (r === true || (r && r.ok)) {
+        check(name, true, (r && r.detail) || "");
+        return true;
+      }
+      detail = (r && r.detail) || detail;
+    }
+    await page.waitForTimeout(700);
+  }
+  check(name, false, detail);
+  return false;
+}
+
 const browser = await chromium.launch({ headless: true });
 const page = await browser.newPage({ viewport: { width: 1600, height: 1000 } });
 page.on("pageerror", (e) => check("no page errors", false, String(e)));
@@ -239,23 +427,26 @@ try {
   });
   check("no inspector label overlaps its control", overlaps.length === 0, overlaps.join("; "));
 
-  // Flow 4: Alignment consumes live on the canvas.
-  const canvasTitle = page.locator(
-    '.csp-editor-canvas [data-csp-block="details:title"] h1',
-  );
-  await canvasTitle.first().waitFor({ state: "visible", timeout: 10000 });
-  const before = await canvasTitle.first().evaluate(
+  // Flow 4: Alignment consumes live on the canvas (Lối A: the
+  // pushed package page — see openCanvasPage).
+  const cp4 = await openCanvasPage(1280);
+  const titleSel = '[data-csp-block="details:title"] h1';
+  await cp4.locator(titleSel).first().waitFor({ state: "visible", timeout: 10000 });
+  const before = await cp4.locator(titleSel).first().evaluate(
     (el) => getComputedStyle(el).textAlign,
   );
+  const pushesBeforeCenter = bridgeCanvasPushes.length;
   await centerBtn.click();
-  await page.waitForTimeout(400);
-  const after = await canvasTitle.first().evaluate(
-    (el) => getComputedStyle(el).textAlign,
-  );
-  check(
+  await expectCanvas(
     "clicking Center centres the canvas title live",
-    after === "center",
-    `before=${before} after=${after}`,
+    pushesBeforeCenter,
+    1280,
+    async (cp) => {
+      const el = cp.locator(titleSel).first();
+      if (!(await el.count())) return { ok: false, detail: "title missing" };
+      const after = await el.evaluate((e) => getComputedStyle(e).textAlign);
+      return { ok: after === "center", detail: `before=${before} after=${after}` };
+    },
   );
   await page.screenshot({ path: join(OUT, "04-editor-title-centered.png") });
 
@@ -269,13 +460,21 @@ try {
   const pdGapInput = panel.getByLabel("Gap (px)");
   check("Product Details panel has a Gap control", (await pdGapInput.count()) > 0);
   if (await pdGapInput.count()) {
+    const pushesBeforeGap = bridgeCanvasPushes.length;
     await pdGapInput.first().fill("20");
-    await page.waitForTimeout(400);
-    const gapAttr = await page
-      .locator("[data-details-column]")
-      .first()
-      .getAttribute("data-details-gap");
-    check("Product Details Gap updates the canvas column live", gapAttr === "20", `gap=${gapAttr}`);
+    await expectCanvas(
+      "Product Details Gap updates the canvas column live",
+      pushesBeforeGap,
+      1280,
+      async (cp) => {
+        const attr = await cp
+          .locator("[data-details-column]")
+          .first()
+          .getAttribute("data-details-gap")
+          .catch(() => null);
+        return { ok: attr === "20", detail: `gap=${attr}` };
+      },
+    );
   }
 
   // Flow 5: the Text block carries the same frame.
@@ -347,74 +546,110 @@ try {
   );
   await panel.screenshot({ path: join(OUT, "07-panel-media-slider.png") });
 
-  // Desktop canvas first (the editor's Desktop/Mobile toggle picks
-  // which pagination style the canvas renders).
-  await page.getByRole("button", { name: "Desktop" }).first().click();
-  await page.waitForTimeout(400);
-  const canvasGallery = page.locator(".csp-editor-canvas [data-gallery]");
-  await canvasGallery.first().waitFor({ state: "visible", timeout: 10000 });
+  // Canvas = the pushed package page (Lối A). The container
+  // width drives the pagination mode, as on the real canvas
+  // tab (Rule 3): desktop checks run the page at 1280, the
+  // mobile-pagination checks at 375.
+  const cp6 = await openCanvasPage(1280);
+  const galSel = "[data-gallery]";
+  await cp6.locator(galSel).first().waitFor({ state: "visible", timeout: 10000 });
   check(
     "canvas gallery starts with dots pagination",
-    (await page.locator(".csp-editor-canvas [data-gallery-dots]:visible").count()) > 0,
+    (await cp6.locator("[data-gallery-dots]:visible").count()) > 0,
   );
 
   // Desktop pagination: Dots -> Counter must swap the canvas chrome.
+  let since6 = bridgeCanvasPushes.length;
   await panel.getByLabel("Desktop pagination").selectOption("counter");
-  await page.waitForTimeout(400);
-  check(
+  await expectCanvas(
     "Desktop pagination Counter renders a canvas counter",
-    (await page.locator(".csp-editor-canvas [data-gallery-counter]:visible").count()) > 0,
+    since6,
+    1280,
+    async (cp) => ({
+      ok: (await cp.locator("[data-gallery-counter]:visible").count()) > 0,
+    }),
   );
-  check(
+  await expectCanvas(
     "Desktop pagination Counter removes the canvas dots",
-    (await page.locator(".csp-editor-canvas [data-gallery-dots]:visible").count()) === 0,
+    since6,
+    1280,
+    async (cp) => ({
+      ok: (await cp.locator("[data-gallery-dots]:visible").count()) === 0,
+    }),
   );
 
   // Icons: Arrows -> Chevrons must change the canvas nav buttons.
+  since6 = bridgeCanvasPushes.length;
   await panel.getByLabel("Icons").selectOption("chevron");
-  await page.waitForTimeout(400);
-  const iconStyle = await canvasGallery.first().getAttribute("data-icon-style");
-  check("Icons Chevrons updates the canvas nav style", iconStyle === "chevron", `style=${iconStyle}`);
-  const nextGlyph = await page
-    .locator(".csp-editor-canvas [data-gallery-next]")
-    .first()
-    .innerText();
-  check("Icons Chevrons renders chevron glyphs", nextGlyph.includes("›"), `glyph=${nextGlyph}`);
+  await expectCanvas(
+    "Icons Chevrons updates the canvas nav style",
+    since6,
+    1280,
+    async (cp) => {
+      const s = await cp.locator(galSel).first().getAttribute("data-icon-style");
+      return { ok: s === "chevron", detail: `style=${s}` };
+    },
+  );
+  await expectCanvas(
+    "Icons Chevrons renders chevron glyphs",
+    since6,
+    1280,
+    async (cp) => {
+      const g = await cp.locator("[data-gallery-next]").first().innerText().catch(() => "");
+      return { ok: g.includes("›"), detail: `glyph=${g}` };
+    },
+  );
 
   // Corner radius: the media_radius slider's number box must reach
   // the canvas frame's border-radius.
+  since6 = bridgeCanvasPushes.length;
   await panel.getByLabel("Corner radius (px)").first().fill("24");
-  await page.waitForTimeout(400);
-  const radius = await page
-    .locator(".csp-editor-canvas .cspg-view")
-    .first()
-    .evaluate((el) => getComputedStyle(el).borderRadius);
-  check("Corner radius updates the canvas frame live", radius === "24px", `radius=${radius}`);
+  await expectCanvas(
+    "Corner radius updates the canvas frame live",
+    since6,
+    1280,
+    async (cp) => {
+      const r = await cp
+        .locator(".cspg-view")
+        .first()
+        .evaluate((el) => getComputedStyle(el).borderRadius)
+        .catch(() => "");
+      return { ok: r === "24px", detail: `radius=${r}` };
+    },
+  );
   await page.screenshot({ path: join(OUT, "08-editor-gallery-counter.png") });
 
-  // Mobile pagination: switch the canvas to Mobile, then the
-  // mobile style drives the (compact) canvas pagination.
-  await page.getByRole("button", { name: "Mobile" }).first().click();
-  await page.waitForTimeout(400);
+  // Mobile pagination: the mobile style drives the (compact,
+  // 375px container) canvas pagination.
+  since6 = bridgeCanvasPushes.length;
   await panel.getByLabel("Mobile pagination").selectOption("counter");
-  await page.waitForTimeout(400);
-  check(
+  await expectCanvas(
     "Mobile pagination Counter renders a canvas counter in Mobile mode",
-    (await page.locator(".csp-editor-canvas [data-gallery-counter]:visible").count()) > 0,
+    since6,
+    375,
+    async (cp) => ({
+      ok: (await cp.locator("[data-gallery-counter]:visible").count()) > 0,
+    }),
   );
-  const pagMode = await canvasGallery.first().getAttribute("data-pagination-mode");
-  check("canvas reports mobile pagination mode", pagMode === "mobile", `mode=${pagMode}`);
-  await page.getByRole("button", { name: "Desktop" }).first().click();
-  await page.waitForTimeout(300);
+  await expectCanvas(
+    "canvas reports mobile pagination mode",
+    since6,
+    375,
+    async (cp) => {
+      const m = await cp.locator(galSel).first().getAttribute("data-pagination-mode");
+      return { ok: m === "mobile", detail: `mode=${m}` };
+    },
+  );
 
   // ---------------------------------------------------------------
   // Flow 6c (Universal Bundle Cloning, 2026-11-27): the Bundle
   // block's Right Inspector renders from the bundle module's schema
   // (Accent color / Header text / per-tier Title, Subtitle, Price,
   // Compare-at price, Highlight badge — no legacy display-example
-  // note), a Highlight badge edit syncs to the canvas live, and
-  // clicking a tier card on the canvas genuinely switches the
-  // selected tier.
+  // note), a Highlight badge edit syncs into the pushed canvas
+  // package, and the package renders the tier cards (clicking a
+  // tier on the real canvas page is asserted in
+  // verify:canvasbridge).
   const bundleRow = page.locator('[data-rail-node="details:bundle"]');
   check("tree has a Bundle block", (await bundleRow.count()) > 0);
   if (await bundleRow.count()) {
@@ -439,54 +674,40 @@ try {
     );
     await panel.screenshot({ path: join(OUT, "13-panel-bundle.png") });
 
-    // Inspector → canvas live sync: set the first tier's
-    // Highlight badge; the canvas must show it.
+    // Inspector → canvas sync (Lối A): set the first tier's
+    // Highlight badge; the edit must ride the editor's
+    // auto-push into the canvas package the stub bridge
+    // received (the canvas itself lives on that bridge page —
+    // clicking tiers there is asserted in verify:canvasbridge).
     const badgeInput = panel.getByLabel("Highlight badge", { exact: true }).first();
     if (await badgeInput.count()) {
+      const pushesBefore = bridgeCanvasPushes.length;
       await badgeInput.fill("BEST DEAL");
-      await page.waitForTimeout(400);
-      const canvasText = await page.locator(".csp-editor-canvas").evaluate((el) => el.querySelector("[data-csp-shadow-host]")?.querySelector("[data-csp-content]")?.textContent ?? "");
+      let badgeHtml = "";
+      for (let i = 0; i < 40 && !badgeHtml.includes("BEST DEAL"); i++) {
+        if (bridgeCanvasPushes.length > pushesBefore) badgeHtml = latestCanvasIndexHtml();
+        if (!badgeHtml.includes("BEST DEAL")) await page.waitForTimeout(700);
+      }
       check(
-        "Highlight badge edit syncs to the canvas live",
-        canvasText.includes("BEST DEAL"),
+        "Highlight badge edit syncs into the pushed canvas package",
+        badgeHtml.includes("BEST DEAL"),
       );
     }
 
-    // Canvas tier switching: click an unselected tier card; it
-    // must become the pressed (selected) one.
-    const tierCards = page.locator(
-      '.csp-editor-canvas [data-csp-block^="details:tier-"]',
-    );
-    const tierCount = await tierCards.count();
-    check("canvas renders bundle tier cards", tierCount >= 2, `tiers=${tierCount}`);
-    if (tierCount >= 2) {
-      const unselected = page.locator(
-        '.csp-editor-canvas [data-csp-block^="details:tier-"][aria-pressed="false"]',
-      );
-      if (await unselected.count()) {
-        const target = unselected.first();
-        const blockId = await target.getAttribute("data-csp-block");
-        await target.click();
-        await page.waitForTimeout(300);
-        const pressed = await page
-          .locator(`.csp-editor-canvas [data-csp-block="${blockId}"]`)
-          .getAttribute("aria-pressed");
-        check(
-          "clicking a bundle tier selects it on the canvas",
-          pressed === "true",
-          `pressed=${pressed}`,
-        );
-      }
-    }
+    // The pushed canvas package renders the bundle tier cards
+    // (the click-to-select behaviour on the canvas page itself
+    // is covered by verify:canvasbridge).
+    const tierCount = (latestCanvasIndexHtml().match(/data-csp-block="details:tier-/g) ?? []).length;
+    check("canvas package renders bundle tier cards", tierCount >= 2, `tiers=${tierCount}`);
     await page.screenshot({ path: join(OUT, "14-editor-bundle-selected.png") });
 
     // -----------------------------------------------------------
-    // Flow 6d (Bundle Typography, 2026-11-27): the per-tier panel
-    // (open above, from the canvas tier click) carries the
-    // widget-wide Typography group the user asked for. Editing the
-    // Title's letter spacing / line height / Bold and the Price's
-    // Italic must move the canvas tier cards' COMPUTED styles
-    // live; Flow 7 then asserts the same values land in the
+    // Flow 6d (Bundle Typography, 2026-11-27): the bundle panel
+    // (open above) carries the widget-wide Typography group the
+    // user asked for. Editing the Title's letter spacing / line
+    // height / Bold and the Price's Italic must move the canvas
+    // tier cards' COMPUTED styles (read on the pushed package
+    // page); Flow 7 then asserts the same values land in the
     // exported .zip's scoped bundle CSS.
     const typoTitle = panel.locator('[data-bundle-typo="title"]');
     check(
@@ -495,67 +716,70 @@ try {
         .getByRole("button", { name: "Nhóm Typography" })
         .count()) > 0 && (await typoTitle.count()) > 0,
     );
-    const canvasTitle = page
-      .locator(
-        '.csp-editor-canvas [data-csp-block^="details:tier-"] [data-bundle-part="title"]',
-      )
-      .first();
-    const canvasPrice = page
-      .locator(
-        '.csp-editor-canvas [data-csp-block^="details:tier-"] [data-bundle-part="price"]',
-      )
-      .first();
+    const tierTitleSel = '[data-csp-block^="details:tier-"] [data-bundle-part="title"]';
+    const tierPriceSel = '[data-csp-block^="details:tier-"] [data-bundle-part="price"]';
+    const canvasComputed = async (cp, sel, prop) =>
+      cp
+        .locator(sel)
+        .first()
+        .evaluate((el, p) => getComputedStyle(el)[p], prop)
+        .catch(() => "");
     if (await typoTitle.count()) {
+      let since6d = bridgeCanvasPushes.length;
       await typoTitle.getByLabel("Letter spacing (px)").fill("3");
       await typoTitle.getByLabel("Line height (x)").fill("2");
-      await page.waitForTimeout(300);
-      const ls = await canvasTitle.evaluate(
-        (el) => getComputedStyle(el).letterSpacing,
-      );
-      check(
+      await expectCanvas(
         "Title letter spacing edit reaches the canvas tier title",
-        ls === "3px",
-        `letterSpacing=${ls}`,
+        since6d,
+        1280,
+        async (cp) => {
+          const v = await canvasComputed(cp, tierTitleSel, "letterSpacing");
+          return { ok: v === "3px", detail: `letterSpacing=${v}` };
+        },
       );
-      const lh = await canvasTitle.evaluate(
-        (el) => getComputedStyle(el).lineHeight,
-      );
-      check(
+      await expectCanvas(
         "Title line height edit reaches the canvas tier title (2 × 15px)",
-        lh === "30px",
-        `lineHeight=${lh}`,
+        since6d,
+        1280,
+        async (cp) => {
+          const v = await canvasComputed(cp, tierTitleSel, "lineHeight");
+          return { ok: v === "30px", detail: `lineHeight=${v}` };
+        },
       );
       const boldSwitch = typoTitle.getByRole("switch", { name: "Bold" });
+      since6d = bridgeCanvasPushes.length;
       await boldSwitch.click();
-      await page.waitForTimeout(300);
-      const fwOff = await canvasTitle.evaluate(
-        (el) => getComputedStyle(el).fontWeight,
-      );
-      check(
+      await expectCanvas(
         "Title Bold off drops the canvas title weight to 400",
-        fwOff === "400",
-        `fontWeight=${fwOff}`,
+        since6d,
+        1280,
+        async (cp) => {
+          const v = await canvasComputed(cp, tierTitleSel, "fontWeight");
+          return { ok: v === "400", detail: `fontWeight=${v}` };
+        },
       );
+      since6d = bridgeCanvasPushes.length;
       await boldSwitch.click();
-      await page.waitForTimeout(300);
-      const fwOn = await canvasTitle.evaluate(
-        (el) => getComputedStyle(el).fontWeight,
-      );
-      check(
+      await expectCanvas(
         "Title Bold back on restores the title's 600",
-        fwOn === "600",
-        `fontWeight=${fwOn}`,
+        since6d,
+        1280,
+        async (cp) => {
+          const v = await canvasComputed(cp, tierTitleSel, "fontWeight");
+          return { ok: v === "600", detail: `fontWeight=${v}` };
+        },
       );
       const typoPrice = panel.locator('[data-bundle-typo="price"]');
+      since6d = bridgeCanvasPushes.length;
       await typoPrice.getByRole("switch", { name: "Italic" }).click();
-      await page.waitForTimeout(300);
-      const fs = await canvasPrice.evaluate(
-        (el) => getComputedStyle(el).fontStyle,
-      );
-      check(
+      await expectCanvas(
         "Price Italic edit reaches the canvas tier price",
-        fs === "italic",
-        `fontStyle=${fs}`,
+        since6d,
+        1280,
+        async (cp) => {
+          const v = await canvasComputed(cp, tierPriceSel, "fontStyle");
+          return { ok: v === "italic", detail: `fontStyle=${v}` };
+        },
       );
       await panel.screenshot({
         path: join(OUT, "15-panel-bundle-typography.png"),
@@ -569,7 +793,11 @@ try {
   // Details children — carries the visibility eye; hiding removes
   // the block from the canvas, showing restores it.
   try {
-    const canvas = page.locator(".csp-editor-canvas");
+    // Lối A: "the canvas" in this flow = the pushed package
+    // page (openCanvasPage); eye toggles change the form state,
+    // the editor auto-pushes, and the package page must reflect
+    // each hide/show.
+    const canvas = await openCanvasPage(1280);
     // Expand FAQ if its children are not rendered yet.
     if (!(await page.locator('[data-rail-node="faq:heading"]').count())) {
       const expandFaq = page.getByRole("button", { name: "Expand FAQ" });
@@ -595,25 +823,33 @@ try {
       .evaluate((el) => getComputedStyle(el).fontSize);
     check("inspector control text is 15px", panelInputSize === "15px", panelInputSize);
     // Hide the FAQ heading via its eye.
+    let since8 = bridgeCanvasPushes.length;
     await faqHeadingRow
       .getByRole("button", { name: "Hide Heading" })
       .click();
-    await page.waitForTimeout(300);
-    check(
+    await expectCanvas(
       "hiding FAQ Heading removes the heading from the canvas",
-      (await canvas.locator('[data-csp-block="faq:title"]').count()) === 0,
+      since8,
+      1280,
+      async (cp) => ({
+        ok: (await cp.locator('[data-csp-block="faq:title"]').count()) === 0,
+      }),
     );
     check(
       "the Heading row now offers Show (eye-off state)",
       (await faqHeadingRow.getByRole("button", { name: "Show Heading" }).count()) === 1,
     );
+    since8 = bridgeCanvasPushes.length;
     await faqHeadingRow
       .getByRole("button", { name: "Show Heading" })
       .click();
-    await page.waitForTimeout(300);
-    check(
+    await expectCanvas(
       "showing FAQ Heading restores the heading on the canvas",
-      (await canvas.locator('[data-csp-block="faq:title"]').count()) === 1,
+      since8,
+      1280,
+      async (cp) => ({
+        ok: (await cp.locator('[data-csp-block="faq:title"]').count()) === 1,
+      }),
     );
     // FAQ Content eye: rows leave, heading stays.
     const faqContentRow = page.locator('[data-rail-node="faq:content"]');
@@ -622,22 +858,31 @@ try {
       .locator('[data-csp-block^="faq:row-"]')
       .count();
     check("FAQ rows are on the canvas before hiding Content", faqRowsBefore > 0, `rows=${faqRowsBefore}`);
+    since8 = bridgeCanvasPushes.length;
     await faqContentRow
       .getByRole("button", { name: "Hide Content" })
       .click();
-    await page.waitForTimeout(300);
-    check(
+    await expectCanvas(
       "hiding FAQ Content removes the rows but keeps the heading",
-      (await canvas.locator('[data-csp-block^="faq:row-"]').count()) === 0 &&
-        (await canvas.locator('[data-csp-block="faq:title"]').count()) === 1,
+      since8,
+      1280,
+      async (cp) => ({
+        ok:
+          (await cp.locator('[data-csp-block^="faq:row-"]').count()) === 0 &&
+          (await cp.locator('[data-csp-block="faq:title"]').count()) === 1,
+      }),
     );
+    since8 = bridgeCanvasPushes.length;
     await faqContentRow
       .getByRole("button", { name: "Show Content" })
       .click();
-    await page.waitForTimeout(300);
-    check(
+    await expectCanvas(
       "showing FAQ Content restores the rows",
-      (await canvas.locator('[data-csp-block^="faq:row-"]').count()) === faqRowsBefore,
+      since8,
+      1280,
+      async (cp) => ({
+        ok: (await cp.locator('[data-csp-block^="faq:row-"]').count()) === faqRowsBefore,
+      }),
     );
     // Spot-check a Product Details child: the Title block's eye.
     if (!(await page.locator('[data-rail-node="details:title"]').count())) {
@@ -657,17 +902,25 @@ try {
       "buy-box title is on the canvas before hiding",
       (await canvas.locator('[data-csp-block="details:title"]').count()) >= 1,
     );
+    since8 = bridgeCanvasPushes.length;
     await titleRow.getByRole("button", { name: "Hide Title" }).click();
-    await page.waitForTimeout(300);
-    check(
+    await expectCanvas(
       "hiding the Title block removes the buy-box title from the canvas",
-      (await canvas.locator('[data-csp-block="details:title"]').count()) === 0,
+      since8,
+      1280,
+      async (cp) => ({
+        ok: (await cp.locator('[data-csp-block="details:title"]').count()) === 0,
+      }),
     );
+    since8 = bridgeCanvasPushes.length;
     await titleRow.getByRole("button", { name: "Show Title" }).click();
-    await page.waitForTimeout(300);
-    check(
+    await expectCanvas(
       "showing the Title block restores the buy-box title",
-      (await canvas.locator('[data-csp-block="details:title"]').count()) >= 1,
+      since8,
+      1280,
+      async (cp) => ({
+        ok: (await cp.locator('[data-csp-block="details:title"]').count()) >= 1,
+      }),
     );
     await page.screenshot({ path: join(OUT, "16-eye-toggles.png") });
   } catch (e) {
@@ -873,23 +1126,28 @@ try {
     await page.getByRole("button", { name: /Sửa trực quan/ }).first().click();
     await page.waitForSelector("[data-rail-node]", { timeout: 20000 });
     await page.waitForTimeout(600);
-    const galleryKeys = await page.locator(".csp-editor-canvas").evaluate((el) => {
+    // Lối A: the gallery lives in the canvas package this
+    // editor auto-pushes — decode the blob tokens from the
+    // pushed index.html (same tokens the canvas gallery's
+    // <img> srcs carry).
+    const decodeKeys = (html) => {
       const keys = [];
-      const root = el.querySelector("[data-csp-shadow-host]")?.querySelector("[data-csp-content]") ?? el;
-      root.querySelectorAll("img").forEach((img) => {
-        const src = img.getAttribute("src") ?? "";
-        const m = /blobs\/(\S+)$/.exec(src);
-        if (m?.[1]) {
-          try {
-            const b64 = m[1].replace(/-/g, "+").replace(/_/g, "/");
-            keys.push(atob(b64.padEnd(Math.ceil(b64.length / 4) * 4, "=")));
-          } catch {
-            // not a stored-media token
-          }
+      for (const m of html.matchAll(/blobs\/([A-Za-z0-9_-]+)/g)) {
+        try {
+          keys.push(Buffer.from(m[1], "base64url").toString("utf8"));
+        } catch {
+          // not a stored-media token
         }
-      });
+      }
       return keys;
-    });
+    };
+    let galleryKeys = [];
+    for (let i = 0; i < 30 && !galleryKeys.some((k) => k.includes("upload-test")); i++) {
+      galleryKeys = decodeKeys(latestCanvasIndexHtml());
+      if (!galleryKeys.some((k) => k.includes("upload-test"))) {
+        await page.waitForTimeout(700);
+      }
+    }
     check(
       "uploaded image is a slide in the editor canvas gallery",
       galleryKeys.some((k) => k.includes("upload-test")),
@@ -1259,64 +1517,17 @@ try {
   // health-checks the bridge at http://127.0.0.1:4173, then POSTs
   // the SAME file list the .zip bundles (index.html carrying the
   // csp-snapshot-meta + blobs/ incl. the real video) as JSON
-  // base64. A stub bridge (node:http, the exact contract of
-  // tools/local-preview-bridge/bridge.ps1 incl. CORS + Private
-  // Network Access headers) stands in for the user's PC. With the
-  // stub down, the click must fall back to the .zip download and
-  // say so in the status banner.
+  // base64. The shared stub bridge at the top of this script
+  // (the exact contract of tools/local-preview-bridge/
+  // bridge.ps1 incl. CORS + Private Network Access headers)
+  // stands in for the user's PC. With the stub down, the click
+  // must fall back to the .zip download and say so in the
+  // status banner.
   try {
-    const { createServer } = await import("node:http");
-    const posts = [];
-    const corsHeaders = {
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type",
-      "Access-Control-Allow-Private-Network": "true",
-    };
-    const stub = createServer((req, res) => {
-      if (req.method === "OPTIONS") {
-        res.writeHead(204, corsHeaders);
-        res.end();
-        return;
-      }
-      if (req.method === "GET" && req.url === "/health") {
-        res.writeHead(200, {
-          ...corsHeaders,
-          "Content-Type": "application/json",
-        });
-        res.end(
-          JSON.stringify({
-            ok: true,
-            app: "clone-studio-preview-bridge",
-            version: 1,
-          }),
-        );
-        return;
-      }
-      if (req.method === "POST" && req.url === "/preview") {
-        const chunks = [];
-        req.on("data", (c) => chunks.push(c));
-        req.on("end", () => {
-          let parsed = null;
-          try {
-            parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-          } catch {
-            parsed = null;
-          }
-          posts.push(parsed);
-          res.writeHead(200, {
-            ...corsHeaders,
-            "Content-Type": "application/json",
-          });
-          res.end(JSON.stringify({ ok: true, url: "http://127.0.0.1:4173/" }));
-        });
-        return;
-      }
-      res.writeHead(404, corsHeaders);
-      res.end();
-    });
-    await new Promise((resolve) => stub.listen(4173, "127.0.0.1", resolve));
-
+    // The stub bridge is the shared one started at the top of
+    // this script (it also serves the editor's canvas channel);
+    // this flow counts only its own /preview posts.
+    const previewBaseline = bridgePreviewPosts.length;
     await page.getByRole("button", { name: "More actions" }).click();
     await page.waitForTimeout(200);
     check(
@@ -1332,10 +1543,10 @@ try {
     check("bridge push shows the success status", true);
     check(
       "stub bridge received exactly one POST /preview",
-      posts.length === 1,
-      `${posts.length} post(s)`,
+      bridgePreviewPosts.length - previewBaseline === 1,
+      `${bridgePreviewPosts.length - previewBaseline} post(s)`,
     );
-    const pushedFiles = posts[0]?.files ?? [];
+    const pushedFiles = bridgePreviewPosts[previewBaseline]?.files ?? [];
     const pushedPaths = pushedFiles.map((f) => f.path);
     check(
       "POST file list includes index.html",
@@ -1361,8 +1572,8 @@ try {
     // Stub down → the click falls back to the .zip download and
     // the banner carries the bridge-not-running notice.
     await new Promise((resolve) => {
-      stub.close(() => resolve());
-      stub.closeAllConnections?.();
+      bridgeStub.close(() => resolve());
+      bridgeStub.closeAllConnections?.();
     });
     const fallbackDl = page.waitForEvent("download", { timeout: 60000 });
     await page.getByRole("button", { name: "More actions" }).click();
@@ -1389,6 +1600,12 @@ try {
   await page.screenshot({ path: join(OUT, "error.png") }).catch(() => {});
 } finally {
   await browser.close();
+  // Gate-exit rule: the Lối A stub bridge + package server are
+  // listeners this script owns — left open they hold the event
+  // loop and the gate never exits (first hit 2026-11-30: the
+  // run printed "all checks passed" but the process hung).
+  try { pkgServer.close(); } catch { /* already closed */ }
+  try { bridgeStub.close(); } catch { /* already closed */ }
 }
 
 if (failures.length > 0) {
@@ -1396,3 +1613,4 @@ if (failures.length > 0) {
   process.exit(1);
 }
 console.log("\nverify-ui: all checks passed");
+process.exit(0);

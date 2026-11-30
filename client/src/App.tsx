@@ -1,6 +1,6 @@
 import {
+useCallback,
 useEffect,
-useMemo,
 useRef,
 useState,
 type ChangeEvent,
@@ -34,11 +34,18 @@ stepStatusLabel,
 type CloneForm,
 type Draft, type ModuleState
 } from "./clone-shared";
-import { buildShadowPreview, type ExportOptions } from "./export";
+import { type ExportOptions } from "./export";
 import { EditorView } from "./editor";
 import { type AutoVerificationJobRef } from "./bridge-transport";
 import { ImagePicker } from "./image-picker";
-import { ShadowPreviewHost } from "./shadow-preview";
+import { buildLocalPreviewFiles } from "./shopify-export";
+import {
+  buildCanvasFiles,
+  canvasIdForAnalysis,
+  canvasPackageVersion,
+  postCanvasState,
+  pushCanvasPackage,
+} from "./canvas-bridge";
 
 const FIELDS = actionFields<typeof Actions>();
 
@@ -1212,7 +1219,14 @@ export function App() {
     steps: { step: string; ok: boolean; message: string }[];
   } | null>(null);
   const [historyError, setHistoryError] = useState("");
-  const [showFullPreview, setShowFullPreview] = useState(false);
+  // Lối A: the form's live preview lives on the bridge canvas
+  // tab now (the in-app host retired — the shell refuses ./blobs
+  // loads in this document). This state reports the last
+  // open-canvas push from the form.
+  const [formCanvas, setFormCanvas] = useState<{
+    status: "idle" | "pushing" | "ok" | "error";
+    msg?: string;
+  }>({ status: "idle" });
   // Visual editor ("✎ Sửa trực quan"): the full-page preview as a
   // clickable canvas with a per-module settings panel — an additional
   // view over the same form + modules state, not a separate draft.
@@ -1773,24 +1787,55 @@ export function App() {
     });
   }
 
-  // Esc closes the full-page preview, like a dialog.
-  useEffect(() => {
-    if (!showFullPreview) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setShowFullPreview(false);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [showFullPreview]);
-
-  // Đợt 2 (2026-11-30): previews render the ONE renderer's HTML
-  // via ShadowPreviewHost; layout mode follows the box through
-  // the renderer's @container csp-page rules, so the đợt 1
-  // measured-width state is gone.
-  const shadowPreviewHtml = useMemo(
-    () => buildShadowPreview(form, modules, opts).html,
-    [form, modules, opts],
-  );
+  // Lối A (2026-11-30): the form preview IS the bridge canvas.
+  // Build the current form's Local Preview package, inject the
+  // selection overlay, push it to the bridge and let the bridge
+  // open the canvas tab. The editor keeps the same canvas fresh
+  // while it is open; this entry covers the form view.
+  const openFormCanvas = useCallback(async () => {
+    setFormCanvas({ status: "pushing" });
+    try {
+      const built = await buildLocalPreviewFiles(form, modules, opts, {
+        sourceUrl: form.sourceUrl ?? "",
+      });
+      if (!built.ok) {
+        setFormCanvas({
+          status: "error",
+          msg: built.errors[0] ?? "Không đóng gói được bản clone.",
+        });
+        return;
+      }
+      const cid = canvasIdForAnalysis(currentAnalysisId ?? null);
+      const version = canvasPackageVersion(built.files, Date.now() % 100000);
+      const files = buildCanvasFiles(built.files, {
+        canvasId: cid,
+        version,
+      });
+      const pushed = await pushCanvasPackage(files, {
+        canvasId: cid,
+        openTab: true,
+      });
+      if (!pushed.ok) {
+        setFormCanvas({ status: "error", msg: pushed.error });
+        return;
+      }
+      await postCanvasState(cid, {
+        version,
+        device: "desktop",
+        selectedStamp: null,
+        focusNonce: 0,
+      });
+      setFormCanvas({
+        status: "ok",
+        msg: `Đã mở tab canvas (bản ${version}) — bấm vào module trên canvas để chọn, sửa tiếp trong trình Sửa trực quan.`,
+      });
+    } catch (err) {
+      setFormCanvas({
+        status: "error",
+        msg: err instanceof Error ? err.message : "Lỗi mở canvas.",
+      });
+    }
+  }, [form, modules, opts, currentAnalysisId]);
 
   // Esc steps the wizard backwards: from step 3 back to step 2,
   // from step 2 out into the form (the pulled product stays loaded).
@@ -2364,16 +2409,14 @@ export function App() {
               content at some scroll positions — it covered this nav's
               own "02" chip in the mobile capture. In flow it can never
               sit on top of anything. */}
-          {!showFullPreview && (
-            <button
-              type="button"
-              onClick={() => setShowFullPreview(true)}
-              aria-label="Mở xem full trang"
-              className="btn-primary ml-auto flex min-h-10 items-center gap-1.5 px-3 py-1.5 text-[13px] font-bold text-white lg:hidden"
-            >
-              👁 Full trang
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => void openFormCanvas()}
+            aria-label="Mở canvas cầu nối"
+            className="btn-primary ml-auto flex min-h-10 items-center gap-1.5 px-3 py-1.5 text-[13px] font-bold text-white lg:hidden"
+          >
+            👁 Canvas
+          </button>
         </nav>
 
         <div className="mt-6 grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,470px)]">
@@ -2467,24 +2510,41 @@ export function App() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setShowFullPreview(true)}
+                    onClick={() => void openFormCanvas()}
                     className="btn-primary px-3 py-1.5 text-sm font-bold text-white"
                   >
-                    ⛶ Xem full trang
+                    ⛶ Mở canvas cầu nối
                   </button>
                 </span>
               </div>
               <p className="mb-3 text-xs leading-relaxed text-[var(--dim)]">
-                Xem trước bấm thử được như trang thật: chọn màu (ảnh chính
-                đổi theo màu, màu có ảnh riêng thì hiện ảnh ngay trong ô
-                tròn), chọn size, chuyển ảnh carousel, kéo slider
-                Before/After và lướt carousel “Dùng cho ai”. Thẻ combo
-                clone theo widget gốc: bấm đổi gói đổi trạng thái chọn
-                thật — nhưng không đổi giá sản phẩm; logic giá &amp;
-                checkout của bundle được nối sau trên Shopify.
+                Bản clone mở trên tab canvas do cầu nối phục vụ — bề
+                mặt hiện ảnh đúng trên máy của bạn, bấm thử được như
+                trang thật (chọn màu/size, chuyển carousel, kéo
+                slider Before/After). Bấm vào module trên canvas để
+                chọn; sửa chi tiết trong trình Sửa trực quan, bản mới
+                tự đẩy lên canvas. Logic giá &amp; checkout của
+                bundle được nối sau trên Shopify.
               </p>
               <div ref={previewRef}>
-                <ShadowPreviewHost html={shadowPreviewHtml} mode="preview" hostAttrs={{ "data-csp-shadow-host": "inline" }} />
+                <div className="rounded-lg border border-dashed border-[var(--border)] p-4 text-center">
+                  <p className="text-sm text-[var(--dim)]">
+                    {formCanvas.status === "pushing"
+                      ? "Đang đóng gói và đẩy bản clone lên cầu nối…"
+                      : formCanvas.status === "ok"
+                        ? formCanvas.msg
+                        : formCanvas.status === "error"
+                          ? `Mở canvas lỗi: ${formCanvas.msg ?? ""} — kiểm tra cầu nối đang chạy và Companion đã nối.`
+                          : "Canvas không còn hiển thị trong app — bấm “Mở canvas cầu nối” để xem bản clone trên tab riêng."}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void openFormCanvas()}
+                    className="btn-primary mt-3 px-4 py-2 text-sm font-bold text-white"
+                  >
+                    Mở canvas trên cầu nối
+                  </button>
+                </div>
               </div>
             </section>
 
@@ -2561,41 +2621,8 @@ export function App() {
         />
       )}
 
-      {/* Full-page preview: the whole cloned page at realistic width,
-          top to bottom, in a scrollable overlay. Same interactive
-          Preview (colours/sizes/bundles/carousel/slider all live). */}
-      {showFullPreview && (
-        <div
-          className="fixed inset-0 z-50 flex flex-col bg-black/75"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Xem trước toàn trang"
-        >
-          <div className="flex items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--surface)] px-4 py-3">
-            <p className="font-display text-base font-extrabold sm:text-lg">
-              Xem trước toàn trang — {form.productName || "bản clone"}
-            </p>
-            <button
-              type="button"
-              onClick={() => setShowFullPreview(false)}
-              aria-label="Đóng xem full trang"
-              className="btn-primary shrink-0 px-4 py-2 font-display font-extrabold text-white"
-            >
-              ✕ Đóng
-            </button>
-          </div>
-          <div
-            className="flex-1 overflow-y-auto p-3 sm:p-6"
-            onClick={(e) => {
-              if (e.target === e.currentTarget) setShowFullPreview(false);
-            }}
-          >
-            <div className="mx-auto max-w-[1080px] shadow-2xl">
-              <ShadowPreviewHost html={shadowPreviewHtml} mode="preview" hostAttrs={{ "data-csp-shadow-host": "fullscreen" }} />
-            </div>
-          </div>
-        </div>
-      )}
+      {/* (Lối A: the in-app full-page preview overlay retired —
+          the bridge canvas tab is the full-page preview now.) */}
     </div>
   );
 }

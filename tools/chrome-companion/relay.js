@@ -37,7 +37,7 @@
   "use strict";
 
   var NS = "clone-studio-bridge-relay";
-  var VERSION = "1.4.0";
+  var VERSION = "1.5.0";
   var COMMANDS = {
     "bridge:health": true,
     "bridge:manifest_get": true,
@@ -48,6 +48,9 @@
     "bridge:upload_chunk": true,
     "bridge:session_commit": true,
     "bridge:ping": true,
+    "bridge:canvas_state_post": true,
+    "bridge:canvas_state_get": true,
+    "bridge:canvas_events_get": true,
   };
 
   // --- Sổ đăng ký instance + bắt tay teardown -----------------

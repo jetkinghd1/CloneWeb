@@ -32,6 +32,28 @@
 #   GET  / , /<path>        -> phuc vu file trong current\
 #   GET  /verify/ , /verify/<path> -> phuc vu file trong verify\
 #
+# v2.2 (2026-11-30) them CANVAS (Loi A — canvas song tren trang
+# cau noi, app chi la control plane):
+#   POST /canvas   -> nhu /preview nhung ghi vao canvas\ va mo
+#                     tab /canvas/ chi khi payload co openTab=true.
+#   Session kind "canvas" -> commit ghi vao canvas\, mo tab chi
+#                     khi session start co openTab=true (day lai
+#                     khi sua KHONG spam tab — trang canvas dang
+#                     mo tu poll state va nap lai ban moi).
+#   GET  /canvas/ , /canvas/<path> -> phuc vu file trong canvas\
+#   POST /canvas-event {canvasId, event} -> day su kien cua
+#                     overlay (ready / select / heartbeat) vao
+#                     vong dem trong bo nho, tra {ok, seq}.
+#   GET  /canvas-events/<canvasId>?since=<seq> -> cac su kien
+#                     sau seq (tab app poll qua relay Companion).
+#   POST /canvas-state {canvasId, state} -> tab app cong bo
+#                     trang thai dieu khien (version goi canvas,
+#                     device, module dang chon, focusNonce).
+#   GET  /canvas-state/<canvasId> -> trang thai moi nhat hoac
+#                     404; overlay tren trang canvas poll truc
+#                     tiep (cung origin) de nap lai khi version
+#                     doi va to outline theo lua chon cua app.
+#
 # Tuong thich Windows PowerShell 5.1 (khong dung cu phap pwsh 7).
 # =====================================================================
 
@@ -41,12 +63,21 @@ $Port    = 4173
 $BaseUrl = "http://127.0.0.1:$Port/"
 $Root    = Join-Path $env:LOCALAPPDATA 'CloneStudioPreview\current'
 $VerifyRoot = Join-Path $env:LOCALAPPDATA 'CloneStudioPreview\verify'
+$CanvasRoot = Join-Path $env:LOCALAPPDATA 'CloneStudioPreview\canvas'
 $ManifestFile = Join-Path $env:LOCALAPPDATA 'CloneStudioPreview\manifests.json'
 $MaxPostBytes = 200MB
 
 # Telemetry cua cac luot kiem chung, giu trong bo nho (mat khi tat
 # cau noi — app luon lay ve ngay sau khi chay nen khong can luu dia).
 $TelemetryStore = @{}
+
+# Kenh canvas (v2.2): su kien overlay + trang thai dieu khien,
+# giu trong bo nho nhu telemetry. Moi canvasId co mot vong dem
+# su kien rieng danh so seq tang dan; chi giu 200 su kien gan
+# nhat (tab app poll lien tuc nen khong can dai hon).
+$CanvasEventStore = @{}
+$CanvasEventSeq = @{}
+$CanvasStateStore = @{}
 
 # Upload theo SESSION (2026-11-28): app trong vo muse.ai bi CSP
 # chan fetch truc tiep, nen goi lon (verify/preview) di qua
@@ -234,9 +265,10 @@ try {
     exit 1
 }
 
-Write-Host "Cau noi Local Preview v2.1 dang chay o http://127.0.0.1:4173 — de nguyen cua so nay khi dung. Dong cua so de tat."
+Write-Host "Cau noi Local Preview v2.2 dang chay o http://127.0.0.1:4173 — de nguyen cua so nay khi dung. Dong cua so de tat."
 Write-Host "Thu muc luu ban xem: $Root"
 Write-Host "Thu muc luu ban kiem chung: $VerifyRoot"
+Write-Host "Thu muc luu canvas: $CanvasRoot"
 
 while ($listener.IsListening) {
     $ctx = $listener.GetContext()
@@ -258,7 +290,7 @@ while ($listener.IsListening) {
         }
 
         if ($method -eq 'GET' -and $path -eq '/health') {
-            Send-Json $res $req 200 '{"ok":true,"app":"clone-studio-preview-bridge","version":2,"release":"2.1","capabilities":["preview","verify","telemetry","manifest"]}'
+            Send-Json $res $req 200 '{"ok":true,"app":"clone-studio-preview-bridge","version":2,"release":"2.2","capabilities":["preview","verify","telemetry","manifest","canvas"]}'
             continue
         }
 
@@ -334,6 +366,112 @@ while ($listener.IsListening) {
             continue
         }
 
+        if ($method -eq 'POST' -and $path -eq '/canvas') {
+            if ($req.ContentLength64 -gt $MaxPostBytes) {
+                Send-Json $res $req 413 '{"ok":false,"error":"payload_too_large"}'
+                continue
+            }
+            $bodyText = Read-BodyText $req
+            if ([Text.Encoding]::UTF8.GetByteCount($bodyText) -gt $MaxPostBytes) {
+                Send-Json $res $req 413 '{"ok":false,"error":"payload_too_large"}'
+                continue
+            }
+            $payload = $bodyText | ConvertFrom-Json
+            if (-not (Write-FilePackage $payload $CanvasRoot)) {
+                Send-Json $res $req 400 '{"ok":false,"error":"invalid_path"}'
+                continue
+            }
+            $openUrl = $BaseUrl + 'canvas/'
+            Send-Json $res $req 200 ('{"ok":true,"url":"' + $openUrl + '"}')
+            if ($payload.openTab -eq $true) {
+                Write-Host "Da nhan goi canvas — dang mo tab canvas trong trinh duyet..."
+                Start-Process $openUrl
+            } else {
+                Write-Host "Da nhan goi canvas (khong mo tab — trang canvas dang mo se tu nap lai)."
+            }
+            continue
+        }
+
+        if ($method -eq 'POST' -and $path -eq '/canvas-event') {
+            $bodyText = Read-BodyText $req
+            if ([Text.Encoding]::UTF8.GetByteCount($bodyText) -gt 1MB) {
+                Send-Json $res $req 413 '{"ok":false,"error":"payload_too_large"}'
+                continue
+            }
+            $payload = $bodyText | ConvertFrom-Json
+            $canvasId = [string]$payload.canvasId
+            if ($canvasId -notmatch '^[A-Za-z0-9-]{1,64}$' -or $null -eq $payload.event) {
+                Send-Json $res $req 400 '{"ok":false,"error":"bad_canvas_event"}'
+                continue
+            }
+            if (-not $CanvasEventStore.ContainsKey($canvasId)) {
+                $CanvasEventStore[$canvasId] = New-Object System.Collections.ArrayList
+                $CanvasEventSeq[$canvasId] = 0
+            }
+            $CanvasEventSeq[$canvasId] = [int]$CanvasEventSeq[$canvasId] + 1
+            $seq = [int]$CanvasEventSeq[$canvasId]
+            $list = $CanvasEventStore[$canvasId]
+            [void]$list.Add(@{ seq = $seq; event = $payload.event })
+            while ($list.Count -gt 200) { $list.RemoveAt(0) }
+            Send-Json $res $req 200 ('{"ok":true,"seq":' + $seq + '}')
+            continue
+        }
+
+        if ($method -eq 'GET' -and $path -like '/canvas-events/*') {
+            $canvasId = [Uri]::UnescapeDataString($path.Substring('/canvas-events/'.Length))
+            if ($canvasId -notmatch '^[A-Za-z0-9-]{1,64}$') {
+                Send-Json $res $req 400 '{"ok":false,"error":"bad_canvas_id"}'
+                continue
+            }
+            $query = Parse-Query $req.Url.Query
+            $since = 0
+            if ($query['since']) { $since = [int]$query['since'] }
+            $lastSeq = 0
+            if ($CanvasEventSeq.ContainsKey($canvasId)) { $lastSeq = [int]$CanvasEventSeq[$canvasId] }
+            $events = @()
+            if ($CanvasEventStore.ContainsKey($canvasId)) {
+                foreach ($item in $CanvasEventStore[$canvasId]) {
+                    if ([int]$item.seq -gt $since) { $events += $item }
+                }
+            }
+            $eventsJson = $events | ConvertTo-Json -Depth 32 -Compress
+            if (-not $eventsJson) { $eventsJson = '[]' }
+            Send-Json $res $req 200 ('{"ok":true,"canvasId":"' + $canvasId + '","lastSeq":' + $lastSeq + ',"events":' + $eventsJson + '}')
+            continue
+        }
+
+        if ($method -eq 'POST' -and $path -eq '/canvas-state') {
+            $bodyText = Read-BodyText $req
+            if ([Text.Encoding]::UTF8.GetByteCount($bodyText) -gt 1MB) {
+                Send-Json $res $req 413 '{"ok":false,"error":"payload_too_large"}'
+                continue
+            }
+            $payload = $bodyText | ConvertFrom-Json
+            $canvasId = [string]$payload.canvasId
+            if ($canvasId -notmatch '^[A-Za-z0-9-]{1,64}$' -or $null -eq $payload.state) {
+                Send-Json $res $req 400 '{"ok":false,"error":"bad_canvas_state"}'
+                continue
+            }
+            $CanvasStateStore[$canvasId] = $payload.state
+            Send-Json $res $req 200 '{"ok":true}'
+            continue
+        }
+
+        if ($method -eq 'GET' -and $path -like '/canvas-state/*') {
+            $canvasId = [Uri]::UnescapeDataString($path.Substring('/canvas-state/'.Length))
+            if ($canvasId -notmatch '^[A-Za-z0-9-]{1,64}$') {
+                Send-Json $res $req 400 '{"ok":false,"error":"bad_canvas_id"}'
+                continue
+            }
+            if ($CanvasStateStore.ContainsKey($canvasId)) {
+                $stateJson = $CanvasStateStore[$canvasId] | ConvertTo-Json -Depth 32 -Compress
+                Send-Json $res $req 200 ('{"ok":true,"canvasId":"' + $canvasId + '","state":' + $stateJson + '}')
+            } else {
+                Send-Json $res $req 404 '{"ok":false,"error":"no_state"}'
+            }
+            continue
+        }
+
         if ($method -eq 'POST' -and $path -eq '/manifest') {
             $bodyText = Read-BodyText $req
             if ([Text.Encoding]::UTF8.GetByteCount($bodyText) -gt 5MB) {
@@ -404,7 +542,7 @@ while ($listener.IsListening) {
                 }
                 $payload = $bodyText | ConvertFrom-Json
                 $kind = [string]$payload.kind
-                if ($kind -ne 'verify' -and $kind -ne 'preview') {
+                if ($kind -ne 'verify' -and $kind -ne 'preview' -and $kind -ne 'canvas') {
                     Send-Json $res $req 400 '{"ok":false,"error":"bad_kind"}'
                     continue
                 }
@@ -427,6 +565,7 @@ while ($listener.IsListening) {
                 New-Item -ItemType Directory -Force -Path $staging | Out-Null
                 $SessionStore[$sessionId] = @{
                     Kind = $kind; RunId = [string]$payload.runId
+                    OpenTab = ($payload.openTab -eq $true)
                     Plan = $plan; Received = @{}
                 }
                 Write-Host "Da mo session upload $sessionId ($kind, $($plan.Count) chunk)."
@@ -493,6 +632,7 @@ while ($listener.IsListening) {
                 }
                 $dest = $Root
                 if ($session.Kind -eq 'verify') { $dest = $VerifyRoot }
+                if ($session.Kind -eq 'canvas') { $dest = $CanvasRoot }
                 $byPath = @{}
                 foreach ($seq in $session.Plan.Keys) {
                     $p = $session.Plan[$seq].Path
@@ -518,7 +658,16 @@ while ($listener.IsListening) {
                 }
                 $SessionStore.Remove($sessionId)
                 if (Test-Path $staging) { Remove-Item $staging -Recurse -Force }
-                if ($session.Kind -eq 'verify') {
+                if ($session.Kind -eq 'canvas') {
+                    $openUrl = $BaseUrl + 'canvas/'
+                    Send-Json $res $req 200 ('{"ok":true,"url":"' + $openUrl + '"}')
+                    if ($session.OpenTab) {
+                        Write-Host "Session $sessionId da ghep xong (canvas) — dang mo tab canvas..."
+                        Start-Process $openUrl
+                    } else {
+                        Write-Host "Session $sessionId da ghep xong (canvas) — trang canvas dang mo se tu nap lai."
+                    }
+                } elseif ($session.Kind -eq 'verify') {
                     $openUrl = $BaseUrl + 'verify/?run=' + [Uri]::EscapeDataString($session.RunId)
                     Write-Host "Session $sessionId da ghep xong (verify) — dang mo tab kiem chung..."
                     Send-Json $res $req 200 ('{"ok":true,"url":"' + $openUrl + '"}')
@@ -539,6 +688,13 @@ while ($listener.IsListening) {
             $rel = [Uri]::UnescapeDataString($path).TrimStart('/') -replace '/', '\'
             if ($rel -eq 'verify') { $rel = '' } else { $rel = $rel.Substring('verify\'.Length) }
             Send-StaticFile $res $req $VerifyRoot $rel
+            continue
+        }
+
+        if ($method -eq 'GET' -and ($path -eq '/canvas' -or $path -like '/canvas/*')) {
+            $rel = [Uri]::UnescapeDataString($path).TrimStart('/') -replace '/', '\'
+            if ($rel -eq 'canvas') { $rel = '' } else { $rel = $rel.Substring('canvas\'.Length) }
+            Send-StaticFile $res $req $CanvasRoot $rel
             continue
         }
 

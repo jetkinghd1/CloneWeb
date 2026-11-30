@@ -243,8 +243,12 @@ export interface BridgeUploadFile {
 
 export async function uploadFilesViaCompanion(opts: {
   files: BridgeUploadFile[];
-  kind: "verify" | "preview";
+  kind: "verify" | "preview" | "canvas";
   runId?: string;
+  /** Canvas sessions only: the bridge opens the canvas tab on
+   *  commit ONLY when this is set — edit re-pushes must not spam
+   *  tabs (the open canvas page polls state and reloads). */
+  openTab?: boolean;
   companion: CompanionChannel;
   sessionId?: string;
 }): Promise<BridgeCallResult> {
@@ -282,6 +286,7 @@ export async function uploadFilesViaCompanion(opts: {
       sessionId,
       kind: opts.kind,
       runId: opts.runId ?? "",
+      openTab: opts.openTab === true,
       chunks: plan,
     });
     if (!started.ok) {

@@ -35,13 +35,18 @@ const COMMANDS = [
   "bridge:upload_chunk",
   "bridge:session_commit",
   "bridge:ping",
+  // Canvas channel (Lối A, 1.5.0): fixed commands, one bridge
+  // URL each, canvasId through safeId — no generic proxy.
+  "bridge:canvas_state_post",
+  "bridge:canvas_state_get",
+  "bridge:canvas_events_get",
 ];
 
 describe("companion manifest", () => {
   test("service worker registered; bridge host permission held", () => {
     expect(manifest.background?.service_worker).toBe("sw.js");
     expect(manifest.host_permissions).toContain("http://127.0.0.1:4173/*");
-    expect(manifest.version).toBe("1.4.0");
+    expect(manifest.version).toBe("1.5.0");
   });
 
   test("self-reattach permissions (1.4.0): scripting + shell hosts", () => {

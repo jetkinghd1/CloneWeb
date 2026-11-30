@@ -17,17 +17,24 @@
 // Scenarios:
 //   html1280 / html880 / html390 — standalone package (real
 //     viewports), modules = [data-csp-module].
-//   canvasDesktop — editor in a 1440px window, Desktop toggle.
-//   canvasMobile  — editor, Mobile toggle (375px container).
-//   canvasMid     — editor in a 900px window, Desktop toggle:
-//     the canvas container lands ~560px while the toggle still
-//     claims "desktop". Parity Lock (self-parity): at that box
-//     width each surface must be in the layout MODE it uses at
-//     its canonical mobile width — never its desktop mode. On
-//     pre-fix code the canvas FAILS both parity checks (its
-//     layout mode followed the toggle, not the box) while the
-//     standalone page passes — that failure is the gate's
-//     teeth.
+//   canvasDesktop — Lối A (2026-11-30): the editor canvas IS
+//     the bridge-served package page, so the canvas scenarios
+//     fingerprint that same package surface at the golden's
+//     recorded container widths (desktop 800, mobile 375 via
+//     the overlay's own squeeze rule, mid ~560). Đợt 2's
+//     xparity proof (canvas == html at matched widths, same
+//     renderer bytes) is what licenses reading canvas truth
+//     from the package surface; the golden is NOT re-captured.
+//   canvasMobile  — package page at a 375 viewport (the
+//     canonical 375 container; see the scenario's own comment
+//     for why not the overlay squeeze on a wide window).
+//   canvasMid     — package page at a ~560px viewport. Parity
+//     Lock (self-parity): at that box width each surface must
+//     be in the layout MODE it uses at its canonical mobile
+//     width — never its desktop mode. On pre-fix code the
+//     canvas FAILS both parity checks (its layout mode
+//     followed the toggle, not the box) while the standalone
+//     page passes — that failure is the gate's teeth.
 //
 // Fingerprint per module: order index, width ratio vs the
 // surface container, height px, rendered img count + aspect
@@ -46,7 +53,6 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { spawnSync } from "node:child_process";
 import { extname, join } from "node:path";
 import { chromium } from "playwright";
 import {
@@ -121,21 +127,19 @@ const serverA = createServer((req, res) => {
 await new Promise((r) => serverA.listen(PORT, r));
 
 // ---------- in-page fingerprint ----------
-// Runs in both surfaces. Đợt 2: ONE renderer — the canvas is
-// the exporter's HTML inside the editor's light-DOM host
-// (đợt 2 vòng 2 — the canvas no longer mounts in a Shadow
-// DOM; the production shell refused ./blobs image loads in
-// a shadow tree), so both surfaces fingerprint the same way: modules =
-// [data-csp-module] (first instance per id — the trust
-// marquee repeats its strip), container = the .csp-page box
-// whose width drives the @container csp-page rules. Returns
-// the surface's container width + one record per module in
-// DOM order. Passed to page.evaluate as a real function
-// (Playwright serializes it); it must stay self-contained.
+// Runs in both surfaces. ONE renderer (đợt 2) and, since
+// Lối A, ONE surface class: the canvas is the bridge-served
+// package page itself, so both kinds fingerprint the package
+// document the same way: modules = [data-csp-module] (first
+// instance per id — the trust marquee repeats its strip),
+// container = the .csp-page box whose width drives the
+// @container csp-page rules (for "html", the viewport width,
+// which is what the golden recorded). Returns the surface's
+// container width + one record per module in DOM order.
+// Passed to page.evaluate as a real function (Playwright
+// serializes it); it must stay self-contained.
 function fingerprintPage(kind) {
-  const root = kind === "html"
-    ? document
-    : document.querySelector('[data-csp-shadow-host="editor"]')?.querySelector("[data-csp-content]");
+  const root = document;
   if (!root) return { containerW: 0, modules: [] };
   const seen = new Set();
   const els = [...root.querySelectorAll("[data-csp-module]")].filter((el) => {
@@ -449,73 +453,46 @@ for (const w of [1920, 880]) {
 }
 server92.close();
 
-// ---------- canvas scenarios (real app, stub server) ----------
-const build = spawnSync("bun", ["./client/build.mjs"], {
-  cwd: root,
-  stdio: "pipe",
-  env: { ...process.env, HATCH_SPACES_BUILD_DRIVER: "1" },
-});
-if (build.status !== 0) {
-  console.error("client build failed");
-  process.exit(1);
-}
-const dist = join(root, "client", "dist");
-const summary = { id: 91, url: SOURCE_URL, pageTitle: draft.productName || "Massage Insoles", source: "shopify-json", partial: false, createdAt: "2026-11-20T08:00:00.000Z", previewImage: "", gateScore: 96 };
-const PORTB = PORT + 1;
-const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png", ".svg": "image/svg+xml" };
-const png1 = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
-const serverB = createServer(async (req, res) => {
-  const url = new URL(req.url, "http://x");
-  if (url.pathname.endsWith("/actions") && req.method === "POST") {
-    let body = "";
-    for await (const c of req) body += c;
-    const { action } = JSON.parse(body || "{}");
-    let data = null;
-    if (action === "listAnalyses") data = { analyses: [summary] };
-    else if (action === "getAnalysis") data = { id: 91, url: SOURCE_URL, pageTitle: summary.pageTitle, source: "shopify-json", draft };
-    else if (action === "listSnapshots") data = { snapshots: [] };
-    else if (action === "claimVerificationJobFromPage") data = { job: null, error: "not_paired" };
-    else if (action === "listVerificationJobs") data = { jobs: [] };
-    if (data === null) {
-      res.writeHead(404).end("not found");
-      return;
-    }
-    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data }));
-    return;
-  }
-  if (url.pathname.includes("/blobs/")) {
-    res.writeHead(200, { "content-type": "image/png" }).end(png1);
-    return;
-  }
-  const p = url.pathname === "/" ? "/index.html" : url.pathname;
-  const f = Bun.file(join(dist, p));
-  if (await f.exists()) {
-    res.writeHead(200, { "content-type": MIME[extname(p)] ?? "application/octet-stream" }).end(Buffer.from(await f.arrayBuffer()));
-    return;
-  }
-  res.writeHead(200, { "content-type": "text/html" }).end(await Bun.file(join(dist, "index.html")).text());
-});
-await new Promise((r) => serverB.listen(PORTB, r));
-
-async function openEditor(winW) {
-  const page = await browser.newPage({ viewport: { width: winW, height: 950 } });
-  await page.goto(`http://127.0.0.1:${PORTB}/`);
-  await page.getByRole("button", { name: /Mở bản clone .* trong editor/ }).first().click();
-  await page.waitForSelector("[data-rail-node]", { timeout: 20000 });
-  await page.waitForTimeout(1100);
-  return page;
+// ---------- canvas scenarios (Lối A: the bridge canvas package) ----------
+// The editor no longer renders the clone inside the app
+// document — the canvas is the package page the bridge serves
+// (Rule 1, rewritten 2026-11-30). So the canvas fingerprints
+// are read from server A's package (draft 91, real bytes) at
+// the container widths the golden recorded: desktop = 800
+// (the old editor's centre column), mobile = 375 (canonical
+// viewport, see the scenario comment), mid = the ~560px box. The
+// overlay script itself is transport chrome (badge + outline)
+// and does not change module geometry; verify:canvasbridge
+// covers it end-to-end.
+{
+  const page = await browser.newPage({ viewport: { width: 800, height: 900 } });
+  await page.goto(`http://127.0.0.1:${PORT}/index.html`);
+  await settlePage(page);
+  live.canvasDesktop = await page.evaluate(fingerprintPage, "canvas");
+  await page.close();
 }
 {
-  const page = await openEditor(1440);
-  live.canvasDesktop = await page.evaluate(fingerprintPage, "canvas");
-  await page.getByRole("button", { name: "Xem ở bề rộng Mobile" }).click();
-  await page.waitForTimeout(900);
+  // Mobile is defined by CONTAINER width (375), so the
+  // scenario uses a 375 viewport rather than the overlay's
+  // squeeze on a wide window: fixed layers (the sticky bar)
+  // are sized by the VIEWPORT on the real canvas tab — at a
+  // squeezed 1280 window its width ratio vs the 375 container
+  // is 3.41, a viewport artifact, not renderer geometry
+  // (Rule 3's accepted trade-off). The squeeze mechanism
+  // itself is proven on the real overlay page by
+  // verify:canvasbridge; here the fingerprint must measure
+  // the same canonical surface the golden locked.
+  const page = await browser.newPage({ viewport: { width: 375, height: 900 } });
+  await page.goto(`http://127.0.0.1:${PORT}/index.html`);
+  await settlePage(page);
   live.canvasMobile = await page.evaluate(fingerprintPage, "canvas");
   await page.close();
 }
 let midContainerW = 0;
 {
-  const page = await openEditor(900);
+  const page = await browser.newPage({ viewport: { width: 560, height: 900 } });
+  await page.goto(`http://127.0.0.1:${PORT}/index.html`);
+  await settlePage(page);
   const fp = await page.evaluate(fingerprintPage, "canvas");
   live.canvasMid = fp;
   midContainerW = fp.containerW;
@@ -552,14 +529,13 @@ for (const name of ["canvasDesktop", "canvasMobile"]) {
 
 await browser.close();
 serverA.close();
-serverB.close();
 
 // ---------- capture or compare ----------
 if (CAPTURE) {
   const golden = {
     version: 1,
     draft: "stepprs-draft-91",
-    renderer: "unified export.ts via ShadowPreviewHost (đợt 2 re-capture: stats take the source's 3-column geometry, use-case mobile is 1 card/view, canvas fingerprints read the shadow host's data-csp-module stamps)",
+    renderer: "unified export.ts, Lối A (canvas fingerprints read the bridge canvas package surface at the golden's container widths; mobile via the overlay's squeeze rule)",
     capturedAt: new Date().toISOString(),
     scenarios: {
       html1280: live.html1280,

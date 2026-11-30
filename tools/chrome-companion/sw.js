@@ -69,6 +69,7 @@ var HANDLERS = {
     return call("POST", "/session/" + id + "/start", {
       kind: p.kind,
       runId: p.runId,
+      openTab: p.openTab === true,
       chunks: p.chunks,
     });
   },
@@ -93,6 +94,34 @@ var HANDLERS = {
   "bridge:ping": function () {
     // Giữ nhịp trong pha upload — không chạm cầu nối.
     return { ok: true, status: 200, body: { ok: true } };
+  },
+  // Kênh canvas (Lối A, 1.5.0): tab app công bố trạng thái điều
+  // khiển + poll sự kiện overlay qua cầu nối. Overlay trên trang
+  // canvas gọi cầu nối trực tiếp (cùng origin) nên chỉ phía app
+  // mới cần relay. Vẫn đúng nguyên tắc: mỗi lệnh dựng đúng MỘT
+  // URL từ canvasId đã kiểm tra, không proxy tổng quát.
+  "bridge:canvas_state_post": function (p) {
+    var id = safeId(p.canvasId);
+    if (!id) return { ok: false, error: "bad_payload" };
+    return call("POST", "/canvas-state", {
+      canvasId: id,
+      state: p.state,
+    });
+  },
+  "bridge:canvas_state_get": function (p) {
+    var id = safeId(p.canvasId);
+    if (!id) return { ok: false, error: "bad_payload" };
+    return call("GET", "/canvas-state/" + encodeURIComponent(id));
+  },
+  "bridge:canvas_events_get": function (p) {
+    var id = safeId(p.canvasId);
+    if (!id) return { ok: false, error: "bad_payload" };
+    var since = Number(p.since) || 0;
+    if (since < 0) since = 0;
+    return call(
+      "GET",
+      "/canvas-events/" + encodeURIComponent(id) + "?since=" + since,
+    );
   },
 };
 

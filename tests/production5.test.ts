@@ -589,34 +589,30 @@ describe("4 · Editor preview surface", () => {
     expect(isVideoMediaUrl(form.videoPlayers[0]?.poster ?? "")).toBe(false);
   });
 
-  test("editor source wires the mandated media path (same-document canvas + gate chip)", async () => {
-    // The editor canvas renders the cloned page in the SAME
-    // document as the app (user fallback directive, 2026-11-26:
-    // base+absolute URLs, parent object URLs, Data URLs and the
-    // in-iframe blob Asset Registry ALL failed on the user's
-    // machine). Đợt 2: the canvas is the SINGLE renderer's HTML
-    // (buildShadowPreview — the same bytes as the standalone
-    // page) mounted in an open Shadow DOM host in that document;
-    // media keep their relative "./blobs/…" paths and resolve
-    // against the app document; selection is one delegated
-    // listener over the shadow root (composedPath →
-    // data-csp-module / data-csp-unit / data-csp-block stamps);
-    // the gate counts naturalWidth through the host and surfaces
-    // as the "Ảnh canvas" chip.
-    // NO iframe machinery may return: no srcDoc, no postMessage
-    // bridge, no blob registry, no data-URL embedding.
+  test("editor source wires the mandated media path (Lối A: bridge-page canvas)", async () => {
+    // UPDATED 2026-11-30 (Lối A, user decision + AGENTS.md Canvas
+    // Rule 1 rewrite): this test previously pinned the in-shell
+    // canvas (ShadowPreviewHost + gate chip). That architecture
+    // was falsified on the user's machine — builds 17 (shadow)
+    // and 18 (light DOM) both painted 3/43 in production while
+    // the bridge-served page passed 43/43 — so the pin now
+    // guards the REPLACEMENT: the editor is a control plane that
+    // builds the ONE renderer's Local Preview package, injects
+    // the selection overlay (canvas-bridge.ts) and pushes it to
+    // the bridge; overlay events drive selection; NO clone media
+    // renders in the app document anymore.
+    // The old bans stay in force: no iframe machinery may
+    // return (no srcDoc, no postMessage asset bridge, no blob
+    // registry, no data-URL embedding, no object URLs).
     const src = await Bun.file("client/src/editor.tsx").text();
-    expect(src).toContain("ShadowPreviewHost");
-    expect(src).toContain("buildShadowPreview");
-    expect(src).toContain("editorCanvas: true");
-    expect(src).toContain("selectedUnit={unitIdForSel(sel)}");
-    expect(src).toContain("onCanvasClick");
-    expect(src).toContain("onCanvasDoubleClick");
-    expect(src).toContain("composedPath");
-    expect(src).toContain("scanCanvasMedia");
-    expect(src).toContain("naturalWidth");
-    expect(src).toContain("mediaReport");
-    expect(src).toContain("Ảnh canvas");
+    expect(src).toContain("buildCanvasFiles");
+    expect(src).toContain("pushCanvasPackage");
+    expect(src).toContain("pollCanvasEvents");
+    expect(src).toContain("postCanvasState");
+    expect(src).toContain("data-canvas-panel");
+    expect(src).not.toContain("ShadowPreviewHost");
+    expect(src).not.toContain("buildShadowPreview");
+    expect(src).not.toContain("scanCanvasMedia");
     expect(src).not.toContain("<iframe");
     expect(src).not.toContain("srcDoc={");
     expect(src).not.toContain("postToIframe");
@@ -653,17 +649,23 @@ describe("4 · Editor preview surface", () => {
     expect(html).toContain("per pair");
   });
 
-  test("the editor renders the canvas same-document in a 100% / 375px container (source)", async () => {
-    // Desktop/Mobile is a CONTAINER-width toggle (Mobile =
-    // exactly 375px) around the shadow host; the page's own
-    // @container csp-page rules answer the width — no JS-measured
-    // layout mode remains (đợt 2 removed the canvasW derivation).
+  test("Desktop/Mobile stays a container toggle — now on the bridge page (source)", async () => {
+    // UPDATED 2026-11-30 (Lối A): the 375px container squeeze
+    // moved with the canvas — the overlay applies it to the
+    // bridge page's .csp-page when the published control state
+    // says device=mobile, and the page's own @container rules
+    // answer the width exactly as before. The editor only
+    // publishes the device in its control state; no JS-measured
+    // layout mode exists on either side.
     const src = await Bun.file("client/src/editor.tsx").text();
-    expect(src).toContain("ShadowPreviewHost");
-    expect(src).toContain('w-[375px]');
+    const bridge = await Bun.file("client/src/canvas-bridge.ts").text();
+    expect(src).toContain("postCanvasState");
+    expect(src).not.toContain("ShadowPreviewHost");
     expect(src).not.toContain("canvasW");
     expect(src).not.toContain("<iframe");
     expect(src).not.toContain("srcDoc={");
+    expect(bridge).toContain("max-width:375px");
+    expect(bridge).toContain(".csp-page");
   });
 });
 

@@ -102,8 +102,16 @@ describe("bridge.ps1 — preflight + CORS/PNA contract", () => {
     }
     expect(ps1).toContain('"version":2');
     expect(ps1).toContain(
-      '"capabilities":["preview","verify","telemetry","manifest"]',
+      '"capabilities":["preview","verify","telemetry","manifest","canvas"]',
     );
+    expect(ps1).toContain('"release":"2.2"');
+    // Canvas channel (Lối A, bridge 2.2): package slot + event
+    // ring + control state, canvasId-guarded like session ids.
+    for (const p of ["/canvas", "/canvas-event", "/canvas-events/", "/canvas-state", "/canvas-state/"]) {
+      expect(ps1).toContain(`'${p}'`);
+    }
+    expect(ps1).toContain("$CanvasRoot");
+    expect(ps1).toContain("kind -ne 'canvas'");
     expect(ps1).toContain("http://127.0.0.1:$Port/");
     expect(ps1).not.toContain("http://+");
     expect(ps1).not.toContain("0.0.0.0");
