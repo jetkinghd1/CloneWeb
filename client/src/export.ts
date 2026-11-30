@@ -756,27 +756,39 @@ function useCasesCarouselHtml(form: CloneForm, opts: ExportOptions): string {
 // buttons with white chevrons overlaid on the card edges, a dot
 // row directly under the card (current dot dark). Nothing
 // autoplays: each card is a poster with an orange round play
-// button sized by the frame (≈19% of the frame width, clamped
-// 46–72px — the source measured ~50px on a ~260px desktop frame,
-// ~70px on a ~435px mobile frame) and the source player's own
-// progress element (an `internal-video__timeline` div in the
-// source markup) as a thin accent segment at the frame's
-// bottom-left (~20% of the frame width at rest). The player was
-// observed playing on the source: the centre button is the ONLY
-// control — clicking it plays the video in the card with the
-// button gone and NO control bar (no time, no volume, no
-// fullscreen, no scrubber); clicking the frame again pauses with
-// the button back over the frozen frame, and the timeline segment
-// grows with the real playback progress. Arrows and drag/swipe
-// step one card, clamped.
+// button whose diameter is the analyzer-measured IR value
+// (form.ugcPlayPx) when the source declares it, else the
+// library standard 56px (the sample's source re-measured
+// 2026-11-30 19:24 at Ø55–60 with a thin outer ring; this
+// supersedes the earlier "≈19% of frame width, clamp 46–72px"
+// reading, which rendered up to 72px and failed Stage 3 on
+// build 21) and the source
+// player's own progress element (an `internal-video__timeline`
+// div in the source markup) as a thin accent segment at the
+// frame's bottom-left (~20% of the frame width at rest). The
+// player was observed playing on the source: the centre button
+// is the ONLY control — clicking it plays the video in the card
+// with the button gone and NO control bar (no time, no volume,
+// no fullscreen, no scrubber); clicking the frame again pauses
+// with the button back over the frozen frame, and the timeline
+// segment grows with the real playback progress. Arrows and
+// drag/swipe step one card and WRAP at the ends (the body-
+// carousel loop standard; the clamped + disabled-at-ends
+// behaviour failed Stage 3 on build 21).
 function ugcSliderHtml(form: CloneForm, accent: string): string {
+  // Play-toggle diameter: the IR value the analyzer measured
+  // from the source's declared player CSS (form.ugcPlayPx)
+  // when it could; otherwise the library's standard chrome
+  // size, 56px. A wide physical clamp (32-120) only — no
+  // bucket fitted to one page (oracle rule, 2026-11-30).
+  const playPx = Math.min(120, Math.max(32, Math.round(form.ugcPlayPx ?? 56)));
   const items = (form.ugcImages ?? []).filter((im) => im.url.trim());
   const cards = items
     .map((im, i) => {
       const poster =
         im.url && im.url !== im.video ? im.url : im.url;
       const play = im.video
-        ? `<button type="button" data-ugc-play="${i}" aria-label="Play video ${i + 1}" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:clamp(46px,19%,72px);aspect-ratio:1/1;border-radius:50%;border:0;background:${accent};cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 2px rgba(255,255,255,.85),0 6px 20px rgba(0,0,0,.35)"><span aria-hidden="true" style="width:32%;height:36%;background:#fff;clip-path:polygon(0 0,100% 50%,0 100%);margin-left:6%"></span></button>`
+        ? `<button type="button" data-ugc-play="${i}" aria-label="Play video ${i + 1}" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:${playPx}px;height:${playPx}px;border-radius:50%;border:0;background:${accent};cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 2px rgba(255,255,255,.85),0 6px 20px rgba(0,0,0,.35)"><span aria-hidden="true" style="width:32%;height:36%;background:#fff;clip-path:polygon(0 0,100% 50%,0 100%);margin-left:6%"></span></button>`
         : "";
       const timeline = im.video
         ? `<div data-ugc-timeline="${i}" aria-hidden="true" style="position:absolute;left:0;bottom:0;height:5px;width:20%;background:${accent}"></div>`
@@ -815,7 +827,6 @@ function ugcSliderHtml(form: CloneForm, accent: string): string {
 .cspugc-arrow.prev{left:22px;transform:translate(-50%,-50%)}
 .cspugc-arrow.next{right:22px;transform:translate(50%,-50%)}
 @container csp-page (min-width:768px){.cspugc-arrow.next{right:calc(38% - 22px)}}
-.cspugc-arrow[disabled]{opacity:.35;cursor:default}
 .cspugc-nav{display:flex;align-items:center;justify-content:center;margin-top:12px}
 .cspugc-dots{display:flex;gap:6px}
 .cspugc-dot{width:10px;height:10px;border-radius:50%;border:0;background:#cfd6dd;cursor:pointer;padding:0}
@@ -827,7 +838,7 @@ ${arrows}</div>
 ${nav}
 </div>
 <script>
-(function(){var w=document.currentScript.parentElement;if(!w)return;var view=w.querySelector('.cspugc-view');var track=w.querySelector('[data-ugc-track]');var cards=w.querySelectorAll('.cspugc-card');var dots=w.querySelectorAll('[data-ugc-dot]');var prev=w.querySelector('[data-ugc-prev]');var next=w.querySelector('[data-ugc-next]');var i=0;function step(){return cards.length?cards[0].offsetWidth:0;}function max(){return Math.max(0,cards.length-1);}function paint(dx){track.style.transform='translateX('+(-i*step()+22+(dx||0))+'px)';dots.forEach(function(d,k){d.classList.toggle('on',k===i)});if(prev)prev.disabled=i===0;if(next)next.disabled=i===max();}function go(n){i=Math.max(0,Math.min(max(),n));paint(0);}dots.forEach(function(d,k){d.addEventListener('click',function(){go(k)})});if(prev)prev.addEventListener('click',function(){go(i-1)});if(next)next.addEventListener('click',function(){go(i+1)});w.querySelectorAll('[data-ugc-play]').forEach(function(b){b.addEventListener('click',function(){var f=b.closest('[data-ugc-frame]');var url=f?f.getAttribute('data-video'):null;if(!url)return;var v=document.createElement('video');v.src=url;v.playsInline=true;v.setAttribute('playsinline','');f.innerHTML='';f.appendChild(v);var tl=document.createElement('div');tl.setAttribute('aria-hidden','true');tl.style.cssText='position:absolute;left:0;bottom:0;height:5px;width:0;background:${accent}';f.appendChild(tl);var tg=document.createElement('button');tg.type='button';tg.setAttribute('data-ugc-toggle','');tg.setAttribute('aria-label','Play video');tg.style.cssText='position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:clamp(46px,19%,72px);aspect-ratio:1/1;border-radius:50%;border:0;background:${accent};cursor:pointer;display:none;align-items:center;justify-content:center;box-shadow:0 0 0 2px rgba(255,255,255,.85),0 6px 20px rgba(0,0,0,.35);z-index:3';tg.innerHTML='<span aria-hidden="true" style="width:32%;height:36%;background:#fff;clip-path:polygon(0 0,100% 50%,0 100%);margin-left:6%"></span>';f.appendChild(tg);function toggle(){if(v.paused)v.play().catch(function(){});else v.pause();}v.addEventListener('click',toggle);tg.addEventListener('click',toggle);v.addEventListener('play',function(){tg.style.display='none';});v.addEventListener('pause',function(){tg.style.display='flex';});v.addEventListener('timeupdate',function(){if(v.duration>0)tl.style.width=(v.currentTime/v.duration*100)+'%';});v.play().catch(function(){});});});var sx=null,dx=0;view.addEventListener('pointerdown',function(e){if(e.target.closest('button')||e.target.closest('video'))return;e.preventDefault();try{view.setPointerCapture(e.pointerId);}catch(_){}sx=e.clientX;dx=0;track.style.transition='none';});view.addEventListener('pointermove',function(e){if(sx===null)return;dx=e.clientX-sx;paint(dx);});function endDrag(){if(sx===null)return;track.style.transition='';var th=Math.max(48,view.clientWidth*0.18);if(dx<=-th)go(i+1);else if(dx>=th)go(i-1);else go(i);sx=null;dx=0;}view.addEventListener('pointerup',endDrag);view.addEventListener('pointercancel',endDrag);paint(0);})();
+(function(){var w=document.currentScript.parentElement;if(!w)return;var view=w.querySelector('.cspugc-view');var track=w.querySelector('[data-ugc-track]');var cards=w.querySelectorAll('.cspugc-card');var dots=w.querySelectorAll('[data-ugc-dot]');var prev=w.querySelector('[data-ugc-prev]');var next=w.querySelector('[data-ugc-next]');var i=0;function step(){return cards.length?cards[0].offsetWidth:0;}function paint(dx){track.style.transform='translateX('+(-i*step()+22+(dx||0))+'px)';dots.forEach(function(d,k){d.classList.toggle('on',k===i)});}function go(n){var len=cards.length;if(!len)return;i=((n%len)+len)%len;paint(0);}dots.forEach(function(d,k){d.addEventListener('click',function(){go(k)})});if(prev)prev.addEventListener('click',function(){go(i-1)});if(next)next.addEventListener('click',function(){go(i+1)});w.querySelectorAll('[data-ugc-play]').forEach(function(b){b.addEventListener('click',function(){var f=b.closest('[data-ugc-frame]');var url=f?f.getAttribute('data-video'):null;if(!url)return;var v=document.createElement('video');v.src=url;v.playsInline=true;v.setAttribute('playsinline','');f.innerHTML='';f.appendChild(v);var tl=document.createElement('div');tl.setAttribute('aria-hidden','true');tl.style.cssText='position:absolute;left:0;bottom:0;height:5px;width:0;background:${accent}';f.appendChild(tl);var tg=document.createElement('button');tg.type='button';tg.setAttribute('data-ugc-toggle','');tg.setAttribute('aria-label','Play video');tg.style.cssText='position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:${playPx}px;height:${playPx}px;border-radius:50%;border:0;background:${accent};cursor:pointer;display:none;align-items:center;justify-content:center;box-shadow:0 0 0 2px rgba(255,255,255,.85),0 6px 20px rgba(0,0,0,.35);z-index:3';tg.innerHTML='<span aria-hidden="true" style="width:32%;height:36%;background:#fff;clip-path:polygon(0 0,100% 50%,0 100%);margin-left:6%"></span>';f.appendChild(tg);function toggle(){if(v.paused)v.play().catch(function(){});else v.pause();}v.addEventListener('click',toggle);tg.addEventListener('click',toggle);v.addEventListener('play',function(){tg.style.display='none';});v.addEventListener('pause',function(){tg.style.display='flex';});v.addEventListener('timeupdate',function(){if(v.duration>0)tl.style.width=(v.currentTime/v.duration*100)+'%';});v.play().catch(function(){});});});var sx=null,dx=0;view.addEventListener('pointerdown',function(e){if(e.target.closest('button')||e.target.closest('video'))return;e.preventDefault();try{view.setPointerCapture(e.pointerId);}catch(_){}sx=e.clientX;dx=0;track.style.transition='none';});view.addEventListener('pointermove',function(e){if(sx===null)return;dx=e.clientX-sx;paint(dx);});function endDrag(){if(sx===null)return;track.style.transition='';var th=Math.max(48,view.clientWidth*0.18);if(dx<=-th)go(i+1);else if(dx>=th)go(i-1);else go(i);sx=null;dx=0;}view.addEventListener('pointerup',endDrag);view.addEventListener('pointercancel',endDrag);paint(0);})();
 </script>
 </div>`;
 }
@@ -1646,15 +1657,41 @@ export function marqueeStripHtml(
   const mqStyle = moduleStyleFor(form, "trust_marquee");
   // Strip chrome follows the source's shared ticker component
   // (Archetype wave 3, measured on the live source 2026-11-30):
-  // black background, BOLD white text ~19px, strip ~40px tall,
-  // scrolling left. The old 600/13px clone type was visibly
-  // smaller than every source strip. Background/padding/align
-  // stay editor-overridable via the module style; the type
-  // standard is the archetype's.
+  // black background, BOLD white text, scrolling left. The old
+  // 600/13px clone type was visibly smaller than every source
+  // strip. Background/padding/align stay editor-overridable via
+  // the module style; the text size is IR (measured from the
+  // source's declared ticker styles, library standard 19px
+  // when unmeasured).
+  // LOOP MECHANISM (Stage-3 repair, 2026-11-30): the track is
+  // TWO IDENTICAL GROUPS and the keyframes shift exactly one
+  // group width (translateX -50%), so the loop point is
+  // invisible at every phase. Each group repeats the sequence
+  // until it spans >= ~300 chars (~2,900px at 19px bold), wider
+  // than any realistic container, so no phase can show an empty
+  // stretch. The previous mechanism (padding-left:100% + the
+  // sequence twice + translateX(-100%) of the whole track) had
+  // entry/exit phases BY CONSTRUCTION: for ~31% of the cycle
+  // the tail drained off the left leaving a long black gap —
+  // the exact defect the user photographed on the 🧡 strip
+  // (build 21 Stage 3). Duration scales with group width so
+  // scroll speed (~135px/s) is constant across pages.
   // Strips are spliced raw (repeated ticker instances, no
   // sectionWrap), so the strip carries the module stamp itself —
   // the editor overlay selects the module by it.
-  return `<div data-marquee-strip data-csp-module="trust_marquee" style="background:${mqStyle.bg.trim() ? esc(mqStyle.bg.trim()) : "#111"};color:#fff;overflow:hidden;padding:${mqStyle.padTop}px 0 ${mqStyle.padBottom}px;font:700 19px/1.15 system-ui,sans-serif;white-space:nowrap;text-align:${mqStyle.align}"><div style="display:inline-block;padding-left:100%;animation:csp-marquee 22s linear infinite">${seq} &nbsp;•&nbsp; ${seq}</div><style>@keyframes csp-marquee{to{transform:translateX(-100%)}}</style></div>`;
+  const plainLen = items.join(" • ").length;
+  const reps = Math.max(1, Math.ceil(300 / Math.max(24, plainLen)));
+  const groupSeq = Array.from({ length: reps }, () => seq).join(" &nbsp;•&nbsp; ");
+  const group = `<span style="display:inline-block;padding-right:0.6em">${groupSeq} &nbsp;•&nbsp;</span>`;
+  const seconds = Math.max(
+    10,
+    Math.round(((plainLen * reps + 3) * 9.6) / 135),
+  );
+  // Text size is IR (form.marqueeFontPx, measured from the
+  // source's declared ticker styles); 19px is only the library
+  // standard when the page declares none inline.
+  const fontPx = Math.min(48, Math.max(10, Math.round(form.marqueeFontPx ?? 19)));
+  return `<div data-marquee-strip data-csp-module="trust_marquee" style="background:${mqStyle.bg.trim() ? esc(mqStyle.bg.trim()) : "#111"};color:#fff;overflow:hidden;padding:${mqStyle.padTop}px 0 ${mqStyle.padBottom}px;font:700 ${fontPx}px/1.15 system-ui,sans-serif;white-space:nowrap;text-align:${mqStyle.align}"><div data-marquee-track style="display:inline-flex;width:max-content;animation:csp-marquee ${seconds}s linear infinite">${group}${group}</div><style>@keyframes csp-marquee{to{transform:translateX(-50%)}}</style></div>`;
 }
 
 // The anchored repeat strips a page's marquee module splices in
@@ -2091,14 +2128,18 @@ export function sectionHtml(
       if (!form.ebookTitle.trim()) return null;
       // The sample's eBook section is Dawn's image-with-text
       // (source markup, captured by the analyzer): media frame
-      // --adapt (natural aspect), media column ~40% of a ~955px
-      // centered section on desktop, stacked full-width on
-      // mobile; the heading ("Free" in the accent) → intro line
-      // → the eBook CARD (badge, curved orange header, FREE line,
-      // checklist, CLAIM OFFER) under the text at ~290px. An
-      // earlier clone construct (165px column, 5:8 crop frame)
-      // came from the clone's own rect measurements and was
-      // superseded by the source's markup + CSS (Archetype W2).
+      // --adapt (natural aspect), media column 35% / text 65%
+      // of a page-width section on desktop (declared in the
+      // section's own <style data-shopify> block), stacked
+      // full-width on mobile; the heading ("Free" in the
+      // accent) → intro line → the eBook CARD (badge, curved
+      // orange header, FREE line, checklist, CLAIM OFFER) under
+      // the text at ~290px. An earlier clone construct (165px
+      // column, 5:8 crop frame) came from the clone's own rect
+      // measurements and was superseded by the source's markup
+      // + CSS (Archetype W2); the 955px/40% intermediate was
+      // superseded by the declared 35%/65% split (Stage-3
+      // repair, 2026-11-30).
       const headingHtml = (() => {
         const ov = form.codeOverrides?.["ebook:heading"];
         if (ov) return ov;
@@ -2117,11 +2158,13 @@ export function sectionHtml(
         return `<h2 style="font-size:${st.titlePxDesktop}px;${align}line-height:${st.titleLineHeight ?? 1.2};margin:${mt} 0 ${mb};font-weight:${st.titleWeight ?? 800}">${colored}</h2>`;
       })();
       // Construct rebuilt from the SOURCE's own markup
-      // (Archetype wave 2): the sample's eBook section is Dawn's
+      // (Archetype wave 2, split made IR-driven in the Stage-3
+      // repair): the sample's eBook section is Dawn's
       // image-with-text with an --adapt media frame — the cover
-      // paints at the image's NATURAL aspect inside a ~40% media
-      // column of a ~955px section (the source's square mockup
-      // therefore shows its book at ~169px wide on desktop,
+      // paints at the image's NATURAL aspect inside the media
+      // column, whose width is the measured IR split (on the
+      // sample: 35% of the ~1100px page-width content, so its
+      // square mockup shows its book at ~169px wide on desktop,
       // matching the live measurement; the old clone construct —
       // 165px column, 5:8 frame, object-fit cover — cropped the
       // square file and shrank the painted book to ~110px, the
@@ -2132,7 +2175,24 @@ export function sectionHtml(
         : opts.showImageFrames
           ? frame("eBook: eBook cover", "1/1")
           : "";
-      const ebookStyle = `<style>.cspebook{max-width:955px;margin:0 auto}.cspebook-cover{margin:0 auto 18px}.cspebook-cover img{max-width:100%}.cspebook-cardwrap{max-width:430px;margin:0 auto}@container csp-page (min-width:768px){.cspebook{display:flex;gap:40px;align-items:flex-start}.cspebook-cover{flex:0 0 40%;max-width:40%;min-width:0;margin:0}.cspebook-main{flex:1;min-width:0}.cspebook-cardwrap{max-width:290px;margin:0}}</style>`;
+      // The media/text split is an IR value (form.ebookMediaPct)
+      // the analyzer MEASURED from the source section's own
+      // declared styles (Dawn per-section <style data-shopify>:
+      // media-item X% / text-item Y%, gapless grid, inside
+      // .page-width — the block therefore fills this renderer's
+      // page column instead of carrying a fitted max-width).
+      // When the page declares nothing measurable, the split
+      // falls back to 50 — Dawn's own "medium" image-width tier,
+      // the archetype's neutral — NEVER to a value fitted to
+      // one sample page (oracle rule, 2026-11-30: the earlier
+      // 955px/40% construct was a pair of compensating errors
+      // that reproduced the sample's painted book by accident
+      // while shrinking its text column 533 vs ~650-715px, the
+      // residual "still wrong" of build 21's Stage 3). Mobile:
+      // the source content is --mobile-center, so the stacked
+      // layout centres its text.
+      const ebookPct = Math.min(85, Math.max(15, form.ebookMediaPct ?? 50));
+      const ebookStyle = `<style>.cspebook{margin:0 auto}.cspebook-cover{margin:0 auto 18px}.cspebook-cover img{max-width:100%}.cspebook-main{text-align:center}.cspebook-cardwrap{max-width:430px;margin:0 auto}@container csp-page (min-width:768px){.cspebook{display:flex;gap:0;align-items:flex-start}.cspebook-cover{flex:0 0 ${ebookPct}%;max-width:${ebookPct}%;min-width:0;margin:0}.cspebook-main{flex:1;min-width:0;text-align:left}.cspebook-cardwrap{max-width:290px;margin:0}}</style>`;
       const coverWrap = coverHtml
         ? `<div class="cspebook-cover">${coverHtml}</div>`
         : "";

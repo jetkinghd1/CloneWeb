@@ -2,10 +2,13 @@
 // before-after construct rebuilds. The constructs are pinned to
 // the SOURCE's own evidence, not the clone's old measurements:
 //  - eBook: Dawn image-with-text --adapt (analyzer-captured
-//    markup): cover at NATURAL aspect in a ~40% media column of
-//    a ~955px section. The old 165px / 5:8 / object-fit-cover
+//    markup): cover at NATURAL aspect in the media column of a
+//    page-width section. The old 165px / 5:8 / object-fit-cover
 //    frame cropped the square mockup and shrank the painted
-//    book — the "sách bị co" defect.
+//    book — the "sách bị co" defect. (The media/text split was
+//    first locked at 40% of 955px from clone-side geometry and
+//    corrected to the source's DECLARED 35%/65% in the Stage-3
+//    repair round — see the ebook test below.)
 //  - Before/After: Dawn comparison-slider CSS (captured
 //    stepprs-base.css): widget max-width 45rem (=450px at the
 //    62.5% root), underlay image in flow defining the box height,
@@ -41,9 +44,29 @@ describe("archetype w2 — ebook --adapt construct", () => {
     expect(html).not.toContain("object-fit:cover");
   });
 
-  test("media column is ~40% of a ~955px section", () => {
-    expect(html).toContain(".cspebook{max-width:955px");
-    expect(html).toContain("flex:0 0 40%");
+  // IR-DRIVEN SPLIT (Stage-3 repair, 2026-11-30, oracle rule):
+  // the media column follows form.ebookMediaPct — the value the
+  // analyzer measured from the source section's declared styles
+  // (on the sample: 35%). This test originally pinned "40% of
+  // 955px" (a pair of compensating errors), then briefly a
+  // hardcoded 35% — both wrong in the same way: the renderer
+  // must follow the IR at ANY value, and fall back to the
+  // archetype's neutral 50 (Dawn's medium tier) when unmeasured.
+  test("media column follows the measured IR split", () => {
+    const measured = ebookForm();
+    measured.ebookMediaPct = 35;
+    expect(sectionHtml("ebook", measured, {}) ?? "").toContain("flex:0 0 35%");
+  });
+
+  test("counterfactual: a different store's 42% split renders 42%", () => {
+    const other = ebookForm();
+    other.ebookMediaPct = 42;
+    expect(sectionHtml("ebook", other, {}) ?? "").toContain("flex:0 0 42%");
+  });
+
+  test("unmeasured drafts render the neutral 50, not a fitted value", () => {
+    expect(html).toContain("flex:0 0 50%");
+    expect(html).not.toContain("flex:0 0 35%");
   });
 });
 

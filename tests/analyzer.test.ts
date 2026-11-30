@@ -221,6 +221,36 @@ describe("page regions beyond the original 15 modules", () => {
     expect(strips.map((s) => s.items)).toEqual([5, 3, 5, 5, 5]);
   });
 
+  // Declared split: the ebook section's own <style data-shopify>
+  // block keys its media/text widths by section id — the evidence
+  // records them, so the proportion dispute settles from stored
+  // data (this is the declaration that corrected the clone's
+  // 40%-of-955 construct to 35%/65% of page-width).
+  test("source constructs: ebook records the section's declared media/text widths", () => {
+    const ev = extractSourceConstructs(html, {
+      ebookImage:
+        "https://stepprs.com/cdn/shop/files/Stepprs_eBook_-_Foot_Health_Mastery_Your_Guide_to_Happy_Feet.jpg",
+    });
+    const ebook = ev.constructs.find((c) => c.kind === "ebook_cover");
+    expect(ebook?.css).toContain("media-item-width:35%");
+    expect(ebook?.css).toContain("text-item-width:65%");
+  });
+
+  // Mirrored drafts (the production shape): the draft's media
+  // fields are "./blobs/<base64url(key)>" tokens whose key keeps
+  // the source filename TRUNCATED + re-extensioned (.webp). The
+  // locator must still find the source <img> — on draft 97 every
+  // production analysis silently lost its ebook_cover construct
+  // because the exact stored filename never appears in the page.
+  test("source constructs: mirrored blob-token ebook image still locates the <img>", () => {
+    const key = "analysis-media/v7jpaw/Stepprs_eBook_-_Foot_Health_Mastery_Your.webp";
+    const token = `./blobs/${Buffer.from(key, "utf8").toString("base64url")}`;
+    const ev = extractSourceConstructs(html, { ebookImage: token });
+    const ebook = ev.constructs.find((c) => c.kind === "ebook_cover");
+    expect(ebook?.parentTag).toContain("image-with-text__media--adapt");
+    expect(ebook?.css).toContain("media-item-width:35%");
+  });
+
   // Background-image constructs: when a theme paints the cover as
   // a CSS background (no <img> for the file anywhere), the evidence
   // records the background construct with its URL + declared size —

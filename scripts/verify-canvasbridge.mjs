@@ -572,11 +572,25 @@ async function main() {
       : null;
     return { display: getComputedStyle(ebEl).display, cover, head, overlap };
   });
-  // Cover width updated (Archetype wave 2): the old 165px pin
-  // was the clone's superseded construct; the source's Dawn
-  // image-with-text --adapt frame puts the cover in a ~40%
-  // column of the 955px block → ~382px on this canvas.
-  check("canvas ebook: flex, cover ~382 (40% column), no overlap", !!eb && eb.display === "flex" && eb.overlap === 0 && Math.abs((eb.cover?.w ?? 0) - 382) <= 20, JSON.stringify(eb));
+  // IR invariant (Stage-3 repair, 2026-11-30, oracle rule):
+  // the cover column renders at the split declared in the
+  // page's own style block (the form's measured ebookMediaPct,
+  // or the neutral 50 for this unmeasured legacy draft) — the
+  // check reads the declared % back and compares geometry, so
+  // it guards the mechanism at any value. (The earlier pins —
+  // 165px, then ~382px for a fitted 40%-of-955 construct — are
+  // superseded.)
+  const ebPct = await canvas.evaluate(() => {
+    for (const s of document.querySelectorAll("style")) {
+      const m = (s.textContent ?? "").match(/\.cspebook-cover\{flex:0 0 ([0-9.]+)%/);
+      if (m) return Number.parseFloat(m[1]);
+    }
+    return null;
+  });
+  const ebBlockW = await canvas.evaluate(() => document.querySelector(".cspebook")?.getBoundingClientRect().width ?? 0);
+  check("canvas ebook: flex, cover == declared IR split of block, no overlap",
+    !!eb && eb.display === "flex" && eb.overlap === 0 && ebPct != null && Math.abs((eb.cover?.w ?? 0) - (ebBlockW * ebPct) / 100) <= 20,
+    JSON.stringify({ eb, ebPct, ebBlockW }));
 
   // 7b (Defect B paint-level round, 2026-11-30). Production
   // report 112: DOM rects perfect on the user's tab while a
@@ -627,7 +641,7 @@ async function main() {
     if (!ebSettled) await canvas.waitForTimeout(600);
   }
   check("paint-settle: ebook rects hold after scroll + cover complete",
-    !!ebSettled && Math.abs(ebSettled.block.w - 955) <= 25 && Math.abs(ebSettled.cover.w - 382) <= 20 && ebSettled.coverImg.w === ebSettled.cover.w,
+    !!ebSettled && ebPct != null && Math.abs(ebSettled.cover.w - (ebSettled.block.w * ebPct) / 100) <= 20 && ebSettled.coverImg.w === ebSettled.cover.w,
     JSON.stringify(ebSettled));
   const coverShot = await canvas.locator(".cspebook-cover").first().screenshot();
   const coverPx = await samplePixels(coverShot, [[0.1, 0.5], [0.9, 0.5], [0.5, 0.1], [0.5, 0.9], [0.5, 0.5]]);
@@ -811,6 +825,112 @@ async function main() {
   check("ugc: the returned toggle resumes playback and hides again",
     !!ugcResumed && ugcResumed.paused === false && ugcResumed.toggle === "none",
     JSON.stringify(ugcResumed));
+
+  // 7e (UGC nav wrap, Stage-3 repair 2026-11-30): prev/next
+  // WRAP at the ends (the body-carousel loop standard). The
+  // old script clamped and disabled Next on the last slide —
+  // the exact state the user hit. From the last dot, one Next
+  // click must land back on slide 0.
+  const ugcDots = canvas.locator("[data-ugc-dot]");
+  const dotCount = await ugcDots.count();
+  if (dotCount > 1) {
+    await ugcDots.nth(dotCount - 1).click();
+    await canvas.waitForTimeout(600);
+    await canvas.locator("[data-ugc-next]").first().click();
+    await canvas.waitForTimeout(600);
+    const activeDot = await canvas.evaluate(() => {
+      const dots = [...document.querySelectorAll("[data-ugc-dot]")];
+      return dots.findIndex((d) => d.classList.contains("on"));
+    });
+    check("ugc: Next on the last slide wraps to slide 0", activeDot === 0, `activeDot=${activeDot} of ${dotCount}`);
+  }
+
+  // 7f (Marquee seamlessness, Stage-3 repair 2026-11-30): the
+  // old loop mechanism (padding-left:100% + translateX(-100%)
+  // of the whole track) had entry/exit phases where the strip
+  // showed one text block draining into a long black gap —
+  // the user's screenshot. The gate samples the strip's pixel
+  // coverage at FOUR phases of the loop (via negative
+  // animation-delay): at every phase, bright text pixels must
+  // span >= 8 of 10 width columns. The two-group mechanism
+  // (translateX -50% of identical groups) passes at all
+  // phases; the old one fails the drain phases (~2/10).
+  // The canvas package (draft 93) predates marquee extraction
+  // and has no strip, so the check renders the REAL strips of
+  // the newest production draft (97: module strip + anchored
+  // repeats, incl. the 🧡 strip from the user's screenshot)
+  // with the production renderer on a dedicated page.
+  const { applyDraft: mqApply, blankForm: mqBlank } = await import("../client/src/clone-shared.ts");
+  const { marqueeStripHtml: mqStrip } = await import("../client/src/export.ts");
+  const mqRow = db.query("SELECT form_json FROM analyses WHERE id = 97").get();
+  let mqStripsHtml = "";
+  if (mqRow) {
+    const mqForm = mqApply(mqBlank(), JSON.parse(mqRow.form_json), "https://stepprs.com/products/massage");
+    const allStrips = [mqForm.marqueeItems ?? [], ...(mqForm.marqueeStrips ?? []).map((s) => s.items)];
+    // The strip from the user's screenshot: the 🧡 one (its
+    // first item mentions relief) — the exact failing case.
+    const orange = allStrips.find((items) => (items[0] ?? "").includes("Relief")) ?? allStrips[0] ?? [];
+    mqStripsHtml = mqStrip(mqForm, orange) ?? "";
+  }
+  if (!mqStripsHtml) {
+    const f = mqBlank();
+    mqStripsHtml = mqStrip(f, ["🧡 Relief from pain, strain & discomfort", "🧡 Arch support & massage points", "🧡 Temperature regulation & ventilation", "🧡 Boost in self-confidence", "🧡 Removes bad odor"]) ?? "";
+  }
+  const { createServer: mqCreate } = await import("node:http");
+  const mqServer = mqCreate((req, res) => {
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end(`<!doctype html><html><body style="margin:0">${mqStripsHtml}</body></html>`);
+  });
+  await new Promise((r) => mqServer.listen(0, "127.0.0.1", r));
+  const mqPage = await browser.newPage({ viewport: { width: 1280, height: 300 } });
+  try {
+    await mqPage.goto(`http://127.0.0.1:${mqServer.address().port}/`);
+    await mqPage.waitForTimeout(500);
+    const stripLoc = mqPage.locator("[data-marquee-strip]").first();
+    const mqDuration = await mqPage.evaluate(() => {
+      const t = document.querySelector("[data-marquee-track]");
+      return t ? Number.parseFloat(getComputedStyle(t).animationDuration) || 0 : 0;
+    });
+    let mqWorst = 10;
+    const mqPhases = [];
+    if (mqDuration > 0) {
+      for (const phase of [0, 0.25, 0.5, 0.75]) {
+        await mqPage.evaluate((delay) => {
+          const t = document.querySelector("[data-marquee-track]");
+          if (t) t.style.animationDelay = `${delay}s`;
+        }, -phase * mqDuration);
+        await mqPage.waitForTimeout(220);
+        const shot = await stripLoc.screenshot();
+        // Dense sampling: glyphs cover only ~30% of the text
+        // band's pixels, so one pixel per cell misses text
+        // that IS there. 16 points per column (4 across x
+        // 4 down the 15-85% band) makes a truly empty column
+        // (the drain gap) the only way to score a miss.
+        const pts = [];
+        for (let c = 0; c < 10; c++)
+          for (let sx = 0; sx < 4; sx++)
+            for (let sy = 0; sy < 4; sy++)
+              pts.push([(c + (sx + 0.5) / 4) / 10, 0.15 + (0.7 * (sy + 0.5)) / 4]);
+        const px = await samplePixels(shot, pts);
+        let covered = 0;
+        for (let c = 0; c < 10; c++) {
+          let hit = false;
+          for (let k = 0; k < 16; k++) {
+            const [pr, pg, pb] = px[c * 16 + k] ?? [0, 0, 0];
+            if (pr + pg + pb > 380) { hit = true; break; }
+          }
+          if (hit) covered++;
+        }
+        mqPhases.push(covered);
+        mqWorst = Math.min(mqWorst, covered);
+      }
+    }
+    check("marquee: text spans >=8/10 columns at every loop phase (no drain gap)",
+      mqDuration > 0 && mqWorst >= 8, `phases=${JSON.stringify(mqPhases)} duration=${mqDuration}`);
+  } finally {
+    try { await mqPage.close(); } catch {}
+    try { mqServer.close(); } catch {}
+  }
 
   // 6. Edit reload: v2 package + version bump → reload keeps
   // scroll + selection.

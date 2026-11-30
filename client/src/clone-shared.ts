@@ -613,6 +613,11 @@ export interface CloneForm {
   expertSubheading?: string;
   ebookTitle: string;
   ebookText: string;
+  // Measured media-column width (%) of the source's image-with-
+  // text section, read by the analyzer from the section's own
+  // declared styles. Absent = not measurable on that page; the
+  // renderer then uses the archetype's neutral split.
+  ebookMediaPct?: number;
   ctaHeadline: string;
   ctaSubtext: string;
   faqs: {
@@ -704,6 +709,10 @@ export interface CloneForm {
   // Announcement marquee messages; empty → the marquee falls back to
   // the derived guarantee/shipping/checkout items.
   marqueeItems?: string[];
+  // Marquee text size MEASURED from the source page's declared
+  // ticker styles (Stage-3 repair, 2026-11-30, oracle rule);
+  // absent → the renderer applies the library standard (19px).
+  marqueeFontPx?: number;
   // Promo/giveaway banner image above the buy box.
   promoImage?: string;
   promoAlt?: string;
@@ -755,6 +764,11 @@ export interface CloneForm {
   // rendered as a real <video> (poster only as its poster attribute).
   ugcHeading?: string;
   ugcImages?: { url: string; alt: string; video?: string }[];
+  // Measured play-toggle diameter (px) of the source's video
+  // player chrome, read by the analyzer from the page's declared
+  // player CSS when present. Absent = the library's standard
+  // chrome size applies.
+  ugcPlayPx?: number;
   // The intro section's own heading + body text, verbatim from the
   // source page (e.g. "Walk Pain-Free"); empty keeps the intro on
   // the tagline, as clones saved before this capture do.
@@ -3486,6 +3500,8 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
     ),
     ebookTitle: keep(draft.ebookTitle, base.ebookTitle, emptyStr),
     ebookText: keep(draft.ebookText, base.ebookText, emptyStr),
+    ebookMediaPct: draft.ebookMediaPct ?? base.ebookMediaPct,
+    ugcPlayPx: draft.ugcPlayPx ?? base.ugcPlayPx,
     ctaHeadline: keep(draft.ctaHeadline, base.ctaHeadline, emptyStr),
     ctaSubtext: keep(draft.ctaSubtext, base.ctaSubtext, emptyStr),
     faqs: keep(
@@ -3591,6 +3607,7 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
       base.marqueeItems ?? [],
       emptyArr,
     ),
+    marqueeFontPx: draft.marqueeFontPx ?? base.marqueeFontPx,
     promoImage: keep(draft.promoImage ?? "", base.promoImage ?? "", emptyStr),
     promoAlt: keep(draft.promoAlt ?? "", base.promoAlt ?? "", emptyStr),
     mediaProvenance: keep(

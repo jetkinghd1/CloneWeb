@@ -391,9 +391,17 @@ function truthProbe() {
   const baBox = document.querySelector("[data-ba-slider]");
   const baLabels = document.querySelector("[data-ba-labels]");
   const baSpans = baLabels ? [...baLabels.querySelectorAll(".cspba-label")].map((s) => R(s)) : [];
+  // The renderer's declared split for this page: the ebook
+  // style block carries flex:0 0 NN% — the IR value the form
+  // was rendered with (measured or the neutral fallback).
+  let ebPct = null;
+  for (const s of document.querySelectorAll("style")) {
+    const m = (s.textContent ?? "").match(/\.cspebook-cover\{flex:0 0 ([0-9.]+)%/);
+    if (m) { ebPct = Number.parseFloat(m[1]); break; }
+  }
   return {
     stats,
-    ebook: { block: R(eb), cover: R(ebCover), head: R(ebHead), display: eb ? getComputedStyle(eb).display : null },
+    ebook: { block: R(eb), cover: R(ebCover), head: R(ebHead), display: eb ? getComputedStyle(eb).display : null, pct: ebPct },
     ba: { box: R(baBox), labels: R(baLabels), spans: baSpans },
     vw: window.innerWidth,
   };
@@ -413,15 +421,19 @@ for (const w of [1920, 880]) {
     );
   }
   if (t.ebook.block && t.ebook.cover && t.ebook.head) {
-    // Source truth updated (Archetype wave 2, 2026-11-30): the
-    // old check pinned cover.w == 165 — a number from the clone's
-    // own rect era. The source's markup (Dawn image-with-text
-    // --adapt, media column ~40% of a ~955px section) + the live
-    // paint measurement (book ink ~169px wide ⇒ frame ~383px)
-    // supersede it: the cover frame must now be ~40% of the block.
+    // IR invariant (Stage-3 repair, 2026-11-30, oracle rule):
+    // the cover column must render at the split the renderer
+    // DECLARED for this form (form.ebookMediaPct measured from
+    // the source section's styles, or the neutral 50 for
+    // unmeasured legacy drafts like 91) — the check reads the
+    // declared % back out of the page's own style block and
+    // compares geometry against it, so it guards the mechanism
+    // at any value instead of pinning one page's number. (The
+    // earlier bands — 165px, then 0.34–0.46 around a fitted
+    // 40% — are superseded.)
     check(
-      `truth ebook: two columns, cover column ~40% of block (source --adapt construct) @${w}`,
-      t.ebook.display === "flex" && Math.abs(t.ebook.cover.top - t.ebook.head.top) < 60 && t.ebook.head.left > t.ebook.cover.left && t.ebook.cover.w / t.ebook.block.w >= 0.34 && t.ebook.cover.w / t.ebook.block.w <= 0.46,
+      `truth ebook: two columns, cover column == declared IR split @${w}`,
+      t.ebook.display === "flex" && Math.abs(t.ebook.cover.top - t.ebook.head.top) < 60 && t.ebook.head.left > t.ebook.cover.left && t.ebook.pct != null && Math.abs(t.ebook.cover.w / t.ebook.block.w - t.ebook.pct / 100) <= 0.03,
       JSON.stringify(t.ebook),
     );
     const blockCenter = (t.ebook.block.left + t.ebook.block.right) / 2;

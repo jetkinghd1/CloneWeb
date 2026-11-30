@@ -253,20 +253,22 @@ describe("item 6 — the eBook section is responsive: stacked on mobile, two col
   // 165px / 925px / 205px / 5:8 numbers below came from the
   // clone's own rect measurements (2026-11-26 era). The source's
   // actual markup — captured by the analyzer: Dawn image-with-
-  // text with an --adapt media frame — plus the 2026-11-30
-  // precise paint re-measurement (book ink ~169×262 ⇒ square
-  // frame ~383px in a ~955px section) prove the source construct
-  // is a ~40% media column with the cover at NATURAL aspect.
-  // The two-column RESPONSIVE structure (the point of item 6)
-  // is unchanged; the geometry assertions now pin the source
-  // construct: section max-width 955, cover flex 0 0 40%, no
-  // aspect crop, mobile stacked with the cover uncapped above
-  // the text, card still capped 290px under the text.
+  // text with an --adapt media frame, cover at NATURAL aspect.
+  // The media/text SPLIT is an IR value (form.ebookMediaPct)
+  // the analyzer measures from the section's declared styles
+  // (oracle rule, Stage-3 repair 2026-11-30): this fixture form
+  // carries no measurement, so it renders the archetype's
+  // neutral 50; measured drafts render their measured split
+  // (the sample's is 35 — pinned in archetype-w2/stage3-repair
+  // tests). Earlier pins ("40% of 955px", then a hardcoded 35%)
+  // hardwired one page's numbers into the renderer and are
+  // superseded. The two-column RESPONSIVE structure (the point
+  // of item 6) is unchanged: no aspect crop, mobile stacked
+  // with the cover uncapped above the text, card capped 290px.
   test("export carries the responsive two-column construct", () => {
     for (const doc of [preview, built.json]) {
       expect(doc).toContain("@container csp-page (min-width:768px)");
-      expect(doc).toContain("max-width:955px");
-      expect(doc).toContain("flex:0 0 40%");
+      expect(doc).toContain("flex:0 0 50%");
       expect(doc).toContain("max-width:290px");
       // Mobile base layer: the stacked cover above the text.
       expect(doc).toContain(".cspebook-cover{margin:0 auto 18px}");
@@ -275,13 +277,12 @@ describe("item 6 — the eBook section is responsive: stacked on mobile, two col
     expect(preview).not.toContain("aspect-ratio:5/8");
     expect(preview).toContain('style="width:100%;height:auto;');
   });
-  test("canvas: desktop two columns (40% cover / 955px section / 290px card), mobile stacked", () => {
+  test("canvas: desktop two columns (IR-split cover / 290px card), mobile stacked", () => {
     // Đợt 2: one renderer — the canvas carries the exporter's
     // construct: the @container rule holds the desktop geometry,
     // the base layer the stacked mobile cover.
     const full = canvas(true);
-    expect(full).toContain("flex:0 0 40%");
-    expect(full).toContain("max-width:955px");
+    expect(full).toContain("flex:0 0 50%");
     expect(full).toContain("max-width:290px");
     expect(canvas(false)).toContain(".cspebook-cover{margin:0 auto 18px}");
   });
@@ -308,15 +309,17 @@ describe("item 7 — UGC is the source's video carousel construct", () => {
     expect(region).toContain("data-ugc-prev");
     expect(region).toContain("data-ugc-next");
     expect(region.split("data-ugc-dot=").length - 1).toBe(4);
-    // Play-button size is RESPONSIVE, per the direct measurement
-    // round that finally played a UGC video on the source
-    // (2026-11-26): ~50px on a ~260px desktop frame, ~70px on a
-    // ~435px mobile frame — ≈19% of the frame width, clamped
-    // 46–72px (the fixed 70px from the mobile-only measurement is
-    // superseded). The player's timeline
+    // Play-button size is an IR value (form.ugcPlayPx) when the
+    // analyzer can measure the source's declared player CSS,
+    // else the library standard 56px (Stage-3 repair, oracle
+    // rule). The old responsive pin ("≈19% of frame width,
+    // clamped 46–72px", from the 2026-11-26 measurement round)
+    // rendered up to 72px against the source's Ø55–60 and is
+    // superseded; the measured-IR path is pinned in
+    // stage3-repair.test.ts. The player's timeline
     // (internal-video__timeline) shows at the frame's bottom-left.
-    expect(region).toContain("clamp(46px,19%,72px)");
-    expect(region).not.toContain("h-[70px] w-[70px]");
+    expect(region).toContain("width:56px;height:56px");
+    expect(region).not.toContain("clamp(46px,19%,72px)");
     expect(region.split("data-ugc-timeline=").length - 1).toBe(4);
     // Posters only in the static render — no autoplaying video.
     expect(region).not.toContain("<video");
@@ -327,8 +330,8 @@ describe("item 7 — UGC is the source's video carousel construct", () => {
     expect(preview).toContain("aspect-ratio:5/6");
     expect(preview.split("data-ugc-frame=").length - 1).toBe(4);
     expect(preview).toContain("data-ugc-play");
-    expect(preview).toContain("width:clamp(46px,19%,72px)");
-    expect(preview).not.toContain("width:70px;height:70px");
+    expect(preview).toContain("width:56px;height:56px");
+    expect(preview).not.toContain("clamp(46px,19%,72px)");
     expect(preview.split("data-ugc-timeline=").length - 1).toBe(4);
     expect(built.json).toContain("data-ugc-slider");
   });

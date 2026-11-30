@@ -216,18 +216,20 @@ describe("item 9 + 12(c) — expert / eBook / Description geometry matches the m
     expect(quote).toBeGreaterThan(img);
   });
 
-  test("eBook: responsive construct — mobile stacked cover, desktop two columns (40% cover / 955px section / 290px card)", () => {
+  test("eBook: responsive construct — mobile stacked cover, desktop two columns (IR-split cover / 290px card)", () => {
     const h = generatedCodeForNode(form, opts, "ebook");
-    // SUPERSEDED (Archetype wave 2, 2026-11-30): the 5:8 crop
-    // frame + 165px/925px/205px geometry pinned the clone's own
-    // rect-era construct. The source's markup is Dawn
-    // image-with-text --adapt: natural aspect, ~40% media
-    // column, ~955px section — pinned below instead.
+    // SUPERSEDED twice: (Archetype wave 2, 2026-11-30) the 5:8
+    // crop frame + 165px/925px/205px geometry pinned the clone's
+    // own rect-era construct; (Stage-3 repair, 2026-11-30) the
+    // wave-2 replacement "40% of 955px" hardwired one page's
+    // numbers again. The split is now the IR value
+    // form.ebookMediaPct measured from the source section's
+    // declared styles (oracle rule); this form is unmeasured,
+    // so it renders the archetype's neutral 50.
     expect(h).not.toContain("aspect-ratio:5/8");
     expect(h).not.toContain("aspect-ratio:3/4");
     expect(h).toContain("@container csp-page (min-width:768px)");
-    expect(h).toContain("max-width:955px");
-    expect(h).toContain("flex:0 0 40%");
+    expect(h).toContain("flex:0 0 50%");
     expect(h).toContain("max-width:290px");
     expect(h).not.toContain("max-width:240px");
     const img = h.indexOf("Stepprs_eBook");
@@ -683,13 +685,16 @@ describe("user fixes 2026-11-26 (second report) — intro player, description bl
     expect(script).toContain("timeupdate");
     expect(ugcRegion).toContain("height:5px");
     // Canvas rest state (đợt 2: the canvas IS this same HTML):
-    // same 5px timeline + the responsive frame-sized play button.
+    // same 5px timeline + the play toggle at the library
+    // standard 56px (this form carries no measured ugcPlayPx;
+    // the %-of-frame clamp it replaces rendered up to 72px
+    // against the source's Ø55–60 — Stage-3 repair, 2026-11-30).
     const cUgc = canvas.slice(
       canvas.indexOf("data-ugc-slider"),
       canvas.indexOf("data-reviews-carousel"),
     );
     expect(cUgc).toContain("height:5px");
-    expect(cUgc).toContain("clamp(46px,19%,72px)");
+    expect(cUgc).toContain("width:56px;height:56px");
   });
 
   test("item C — the canvas expert column caps at 650px (desktop measurement)", () => {

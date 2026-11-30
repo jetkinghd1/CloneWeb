@@ -1,0 +1,138 @@
+// Stage-3 repair round (build 21 → next): the three defects the
+// user + main-agent measured on the production verification page.
+// Each fix lands as a GENERAL construct, not a page patch:
+//  1. Seamless marquee — the loop is two identical groups, each
+//     repeated until it spans >= ~300 chars, animated by exactly
+//     one group width. The old mechanism (padding-left:100% +
+//     sequence x2 + translateX(-100%) of the whole track) had
+//     entry/exit empty phases by construction (~31% of the cycle
+//     draining on the 🧡 strip the user photographed).
+//  2. UGC chrome — the play toggle is a FIXED 56px (source
+//     re-measured Ø55-60 with a thin ring), not a %-of-frame
+//     clamp that rendered up to 72px; prev/next WRAP (the body-
+//     carousel loop standard) instead of clamping + disabling
+//     at the ends.
+//  3. eBook — covered in archetype-w2.test.ts (declared 35/65
+//     split) + analyzer.test.ts (declared-width evidence).
+
+import { describe, expect, test } from "bun:test";
+import { blankForm, type CloneForm } from "../client/src/clone-shared";
+import { marqueeStripHtml, sectionHtml } from "../client/src/export";
+import {
+  extractImageWithTextSplit,
+  extractMarqueeFontPx,
+  extractUgcPlayPx,
+} from "../server/src/actions";
+
+describe("stage3 repair — seamless marquee", () => {
+  const form = blankForm();
+  const html = marqueeStripHtml(form, [
+    "🧡 Relief from pain, strain & discomfort",
+    "🧡 Arch support & massage points",
+    "🧡 Temperature regulation & ventilation",
+    "🧡 Boost in self-confidence",
+    "🧡 Removes bad odor",
+  ]) as string;
+
+  test("track is two identical groups animated by one group width", () => {
+    expect(html).toContain("data-marquee-track");
+    expect(html).toContain("transform:translateX(-50%)");
+    expect(html).not.toContain("padding-left:100%");
+    const groups = html.match(/<span style="display:inline-block;padding-right:0\.6em">/g) ?? [];
+    expect(groups.length).toBe(2);
+  });
+
+  test("each group spans at least ~300 chars of sequence", () => {
+    const first = html.split('padding-right:0.6em">')[1] ?? "";
+    const groupHtml = first.split("</span>")[0] ?? "";
+    const text = groupHtml.replace(/&nbsp;|•|<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+    expect(text.length).toBeGreaterThanOrEqual(280);
+  });
+
+  test("short sequences repeat more times than long ones", () => {
+    const short = marqueeStripHtml(form, ["SALE", "FREE EBOOK"]) as string;
+    const occurrences = short.split("SALE").length - 1;
+    expect(occurrences).toBeGreaterThanOrEqual(20);
+  });
+});
+
+describe("stage3 repair — ugc chrome", () => {
+  function ugcForm(): CloneForm {
+    const form = blankForm();
+    form.ugcImages = [
+      { url: "https://cdn.example.com/a.jpg", video: "https://cdn.example.com/a.mp4", alt: "a" },
+      { url: "https://cdn.example.com/b.jpg", video: "https://cdn.example.com/b.mp4", alt: "b" },
+    ] as CloneForm["ugcImages"];
+    return form;
+  }
+  const html = sectionHtml("ugc", ugcForm(), {}) ?? "";
+
+  test("unmeasured pages render the library-standard 56px toggle", () => {
+    expect(html).toContain("width:56px;height:56px");
+    expect(html).not.toContain("clamp(46px,19%,72px)");
+  });
+
+  test("counterfactual: a measured 72px toggle renders 72px", () => {
+    const other = ugcForm();
+    other.ugcPlayPx = 72;
+    const rendered = sectionHtml("ugc", other, {}) ?? "";
+    expect(rendered).toContain("width:72px;height:72px");
+  });
+
+  test("prev/next wrap: no disabled-at-ends state remains", () => {
+    expect(html).not.toContain("prev.disabled");
+    expect(html).not.toContain("next.disabled");
+    expect(html).toContain("((n%len)+len)%len");
+  });
+});
+
+describe("stage3 repair — IR extractors (oracle rule)", () => {
+  test("ebook split is measured from the fixture's declared styles", async () => {
+    const fixture = await Bun.file("tests/fixtures/stepprs-massage.html").text();
+    expect(
+      extractImageWithTextSplit(
+        fixture,
+        "https://stepprs.com/cdn/shop/files/Stepprs_eBook_-_Foot_Health_Mastery_Your_Guide_to_Happy_Feet.jpg",
+      ),
+    ).toBe(35);
+    // Mirrored (blob-token) field values measure the same.
+    const key = "analysis-media/v7jpaw/Stepprs_eBook_-_Foot_Health_Mastery_Your.webp";
+    const token = `./blobs/${Buffer.from(key, "utf8").toString("base64url")}`;
+    expect(extractImageWithTextSplit(fixture, token)).toBe(35);
+    // A page without the construct measures nothing (no default
+    // is smuggled in at the extractor layer).
+    expect(extractImageWithTextSplit("<html><body></body></html>", token)).toBeNull();
+  });
+
+  test("play-toggle size is measured only when the page declares it", () => {
+    const declared = `<style>.video-play-button{width:72px;height:72px}</style>`;
+    expect(extractUgcPlayPx(declared)).toBe(72);
+    expect(extractUgcPlayPx("<style>.a{color:red}</style>")).toBeNull();
+    expect(extractUgcPlayPx("")).toBeNull();
+  });
+
+  test("marquee font size: measured when declared, IR-rendered at any value", () => {
+    const declared = `<style>.horizontal-ticker__item{font-size:24px;font-weight:700}</style>`;
+    expect(extractMarqueeFontPx(declared)).toBe(24);
+    expect(extractMarqueeFontPx("<style>.a{font-size:24px}</style>")).toBeNull();
+    expect(extractMarqueeFontPx("")).toBeNull();
+    // Counterfactual: a form carrying a measured 24 renders
+    // 24px with no code change; unmeasured renders the library
+    // standard 19px (not any sample page's fitted value).
+    const measured = marqueeStripHtml({ ...blankForm(), marqueeFontPx: 24 }, ["SALE"]) as string;
+    expect(measured).toContain("font:700 24px/1.15");
+    const unmeasured = marqueeStripHtml(blankForm(), ["SALE"]) as string;
+    expect(unmeasured).toContain("font:700 19px/1.15");
+  });
+
+  test("counterfactual marquee: nine short items still form two full groups", () => {
+    const form = blankForm();
+    const nine = marqueeStripHtml(
+      form,
+      ["ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "EIGHT", "NINE"],
+    ) as string;
+    const groups = nine.match(/<span style="display:inline-block;padding-right:0\.6em">/g) ?? [];
+    expect(groups.length).toBe(2);
+    expect(nine).toContain("transform:translateX(-50%)");
+  });
+});

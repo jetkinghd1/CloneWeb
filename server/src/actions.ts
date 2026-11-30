@@ -503,6 +503,11 @@ export const formDraftSchema = z.object({
   expertSubheading: z.string().max(120).default(""),
   ebookTitle: z.string().max(200),
   ebookText: z.string().max(400),
+  // Measured media-column width (%) of the source's image-with-
+  // text section (its own declared per-section styles). Optional:
+  // analyses saved before the measurement carry none and the
+  // renderer uses the archetype's neutral split.
+  ebookMediaPct: z.number().min(10).max(90).optional(),
   ctaHeadline: z.string().max(200),
   ctaSubtext: z.string().max(300),
   faqs: z
@@ -875,6 +880,10 @@ export const formDraftSchema = z.object({
     )
     .max(8)
     .default([]),
+  // Marquee text size measured from the source's declared ticker
+  // styles (Stage-3 repair, 2026-11-30, oracle rule). Absent →
+  // the renderer's library standard applies.
+  marqueeFontPx: z.number().min(8).max(64).optional(),
   // UGC gallery: the section's own heading verbatim + its media. On
   // the sample the section is a VIDEO slider: `url` is the video's
   // poster face, `video` the source video file itself.
@@ -889,6 +898,10 @@ export const formDraftSchema = z.object({
     )
     .max(8)
     .default([]),
+  // Measured play-toggle diameter (px) from the page's declared
+  // video-player CSS, when the page declares it inline. Optional:
+  // unmeasured pages render the library's standard chrome size.
+  ugcPlayPx: z.number().min(24).max(160).optional(),
   // Full review-app section summary (Judge.me-style widget): average
   // ("4.80"), total review count, the verbatim "Based on N reviews"
   // line and the star-breakdown rows in 5→1 order. null when the page
@@ -3488,6 +3501,140 @@ function classListOf(tag: string): string[] {
   return (m?.[1] ?? m?.[2] ?? "").split(/\s+/).filter(Boolean);
 }
 
+function inlineStyleText(html: string): string {
+  return [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)]
+    .map((m) => m[1] ?? "")
+    .join("\n")
+    .slice(0, 400_000);
+}
+
+/** Locate an <img> tag by the file a draft field points at.
+ *  Direct filename match first (case-insensitive — CDN host
+ *  variants, escaped captures); for MIRRORED drafts the field is
+ *  a "./blobs/<base64url(key)>" token whose key keeps the source
+ *  filename TRUNCATED + re-extensioned (.webp), so fall back to
+ *  the longest stem prefix (shrunk token by token, >= 16 chars)
+ *  an <img> tag contains. Returns the full tag + its index. */
+function findImgTag(
+  html: string,
+  url: string | undefined,
+): { tag: string; index: number } | null {
+  if (!url) return null;
+  const key = fileKeyOf(url); // already lowercased
+  if (key) {
+    for (const m of html.matchAll(/<img[^>]*>/gi)) {
+      if ((m[0] ?? "").toLowerCase().includes(key)) {
+        return { tag: m[0] ?? "", index: m.index ?? -1 };
+      }
+    }
+  }
+  const blob = /^\.\/blobs\/([A-Za-z0-9_-]+)$/.exec(url.trim());
+  if (blob?.[1]) {
+    let stem = "";
+    try {
+      stem = fileKeyOf(
+        Buffer.from(blob[1], "base64url").toString("utf8"),
+      ).replace(/\.[a-z0-9]+$/, "");
+    } catch {
+      stem = "";
+    }
+    let needle = stem;
+    while (needle.length >= 16) {
+      for (const m of html.matchAll(/<img[^>]*>/gi)) {
+        if ((m[0] ?? "").toLowerCase().includes(needle)) {
+          return { tag: m[0] ?? "", index: m.index ?? -1 };
+        }
+      }
+      const cut = needle.lastIndexOf("_");
+      if (cut < 16) break;
+      needle = needle.slice(0, cut);
+    }
+  }
+  return null;
+}
+
+/** Dawn image-with-text declares its desktop split in a
+ *  per-section <style data-shopify> block keyed by the section
+ *  wrapper's id: "#image-with-text-<id> .image-with-text__
+ *  media-item { width: 35% }" + the text-item twin. Returns the
+ *  declarations for the section enclosing the img at imgIndex. */
+function imageWithTextWidthsAt(
+  html: string,
+  styleText: string,
+  imgIndex: number,
+): string[] {
+  const before = html.slice(Math.max(0, imgIndex - 20000), imgIndex);
+  const ids = [...before.matchAll(/id="image-with-text-([A-Za-z0-9_-]+)"/gi)];
+  const id = ids[ids.length - 1]?.[1];
+  if (!id) return [];
+  const escId = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const out: string[] = [];
+  const media = new RegExp(
+    `#image-with-text-${escId}[^{}]*\\.image-with-text__media-item\\s*{[^}]*?width:\\s*([0-9.]+%)`,
+    "i",
+  ).exec(styleText);
+  if (media?.[1]) out.push(`media-item-width:${media[1]}`);
+  const text = new RegExp(
+    `#image-with-text-${escId}[^{}]*\\.image-with-text__text-item\\s*{[^}]*?width:\\s*([0-9.]+%)`,
+    "i",
+  ).exec(styleText);
+  if (text?.[1]) out.push(`text-item-width:${text[1]}`);
+  return out;
+}
+
+/** The IR measurement behind draft.ebookMediaPct: the media
+ *  column's declared width (%) of the image-with-text section
+ *  carrying the given image, or null when the page declares
+ *  none measurably. The renderer consumes the IR value — never
+ *  a constant fitted to one page (oracle rule, 2026-11-30). */
+export function extractImageWithTextSplit(
+  html: string,
+  imageUrl: string | undefined,
+): number | null {
+  if (!html || !imageUrl) return null;
+  const found = findImgTag(html, imageUrl);
+  if (!found || found.index < 0) return null;
+  const widths = imageWithTextWidthsAt(html, inlineStyleText(html), found.index);
+  const media = widths.find((w) => w.startsWith("media-item-width:"));
+  if (!media) return null;
+  const pct = Number.parseFloat(media.slice("media-item-width:".length));
+  return Number.isFinite(pct) && pct >= 10 && pct <= 90 ? pct : null;
+}
+
+/** The IR measurement behind draft.ugcPlayPx: a video play
+ *  toggle whose diameter the page DECLARES in its inline player
+ *  CSS (a rule naming a play-button/player class with a px
+ *  width). Null when the page declares none inline — player
+ *  chrome in external stylesheets is not measurable server-
+ *  side, and the renderer then uses the library standard. */
+/**
+ * The marquee's text size, MEASURED from a CSS rule the source
+ * page itself declares for its ticker/marquee items (inline
+ * <style> blocks). Returns null when the page declares none
+ * inline — the renderer then applies the library standard.
+ * Structural selector vocabulary only (ticker/marquee are the
+ * platform construct names), never a sample value.
+ */
+export function extractMarqueeFontPx(html: string): number | null {
+  const m = /(?:ticker|marquee)[^{]*\{[^}]*?font-size:\s*(\d+(?:\.\d+)?)px/i.exec(
+    inlineStyleText(html),
+  );
+  if (!m?.[1]) return null;
+  const px = Math.round(Number.parseFloat(m[1]));
+  return px >= 8 && px <= 64 ? px : null;
+}
+
+export function extractUgcPlayPx(html: string): number | null {
+  if (!html) return null;
+  const m =
+    /(?:internal-video|play[-_]?button|button[-_]?play|video[-_]?play|play[-_]?btn)[^{]*\{[^}]*?width:\s*(\d+(?:\.\d+)?)px/i.exec(
+      inlineStyleText(html),
+    );
+  if (!m?.[1]) return null;
+  const px = Number.parseFloat(m[1]);
+  return Number.isFinite(px) && px >= 24 && px <= 160 ? Math.round(px) : null;
+}
+
 export function extractSourceConstructs(
   html: string,
   pick: { ebookImage?: string; beforeImage?: string; afterImage?: string },
@@ -3508,24 +3655,23 @@ export function extractSourceConstructs(
   const imgTagFor = (
     url: string | undefined,
   ): { tag: string; parentTag?: string; index: number } | null => {
-    if (!url) return null;
-    const key = fileKeyOf(url); // already lowercased
-    if (!key) return null;
-    for (const m of html.matchAll(/<img[^>]*>/gi)) {
-      // Case-insensitive: the draft's URL and the page's src can
-      // differ in case (CDN host variants, escaped captures).
-      if (!(m[0] ?? "").toLowerCase().includes(key)) continue;
-      const tag = (m[0] ?? "").slice(0, 500);
-      const before = html.slice(Math.max(0, (m.index ?? 0) - 400), m.index ?? 0);
-      const parents = [...before.matchAll(/<[a-z0-9]+[^>]*>/gi)];
-      const parent = parents[parents.length - 1]?.[0];
-      return {
-        tag,
-        index: m.index ?? 0,
-        ...(parent ? { parentTag: parent.slice(0, 300) } : {}),
-      };
-    }
-    return null;
+    // Location (incl. the mirrored blob-token fallback) lives in
+    // findImgTag — shared with the IR extractors so the evidence
+    // and the measurements can never disagree about which <img>
+    // a draft field refers to. The tag comes from the match
+    // itself: a srcset-heavy tag can exceed any fixed slice.
+    const foundTag = findImgTag(html, url);
+    if (!foundTag || foundTag.index < 0 || !foundTag.tag) return null;
+    const index = foundTag.index;
+    const tag = foundTag.tag.slice(0, 500);
+    const before = html.slice(Math.max(0, index - 400), index);
+    const parents = [...before.matchAll(/<[a-z0-9]+[^>]*>/gi)];
+    const parent = parents[parents.length - 1]?.[0];
+    return {
+      tag,
+      index,
+      ...(parent ? { parentTag: parent.slice(0, 300) } : {}),
+    };
   };
   // Background-image constructs near an anchor: some themes paint
   // the cover / before-after layers as CSS backgrounds instead of
@@ -3566,13 +3712,20 @@ export function extractSourceConstructs(
     const key = fileKeyOf(url);
     return key ? html.toLowerCase().indexOf(key) : -1;
   };
+  // Declared-split evidence: imageWithTextWidthsAt (module
+  // level, shared with the ebookMediaPct IR extractor).
+  const imageWithTextWidths = (imgIndex: number): string[] =>
+    imageWithTextWidthsAt(html, styleText, imgIndex);
   const ebookImg = imgTagFor(pick.ebookImage);
   if (ebookImg) {
     constructs.push({
       kind: "ebook_cover",
       tag: ebookImg.tag,
       ...(ebookImg.parentTag ? { parentTag: ebookImg.parentTag } : {}),
-      css: cssRulesForClasses(styleText, classListOf(ebookImg.tag)),
+      css: [
+        ...cssRulesForClasses(styleText, classListOf(ebookImg.tag)),
+        ...imageWithTextWidths(ebookImg.index),
+      ],
     });
   }
   const ebookBg = bgImageNear(anchorFor(pick.ebookImage, ebookImg?.index));
@@ -8327,6 +8480,15 @@ export function buildDeterministicDraft(
     ...(s.before ? { before: s.before as FormDraft["marqueeStrips"][number]["before"] } : {}),
   }));
   draft.sourceConstructsJson = buildSourceConstructsJson(html, draft);
+  // IR measurements the renderers consume (oracle rule): the
+  // image-with-text split + the video play-toggle size, read
+  // from the page's own declarations — never fitted constants.
+  const splitPctDet = extractImageWithTextSplit(html, draft.ebookImage);
+  if (splitPctDet != null) draft.ebookMediaPct = splitPctDet;
+  const playPxDet = extractUgcPlayPx(html);
+  if (playPxDet != null) draft.ugcPlayPx = playPxDet;
+  const mqPxDet = extractMarqueeFontPx(html);
+  if (mqPxDet != null) draft.marqueeFontPx = mqPxDet;
   draft.titleStyle = extractTitleStyle(html, draft.productName);
   draft.layoutHints = alignLayoutHintsWithRecords(
     computeLayoutHints(
@@ -10336,6 +10498,12 @@ export const Actions = {
           ...(s.before ? { before: s.before as FormDraft["marqueeStrips"][number]["before"] } : {}),
         }));
         draft.sourceConstructsJson = buildSourceConstructsJson(pageHtml, draft);
+        const splitPctInf = extractImageWithTextSplit(pageHtml, draft.ebookImage);
+        if (splitPctInf != null) draft.ebookMediaPct = splitPctInf;
+        const playPxInf = extractUgcPlayPx(pageHtml);
+        if (playPxInf != null) draft.ugcPlayPx = playPxInf;
+        const mqPxInf = extractMarqueeFontPx(pageHtml);
+        if (mqPxInf != null) draft.marqueeFontPx = mqPxInf;
         // Per-frame images by SECTION POSITION (the rule the user
         // set after finding the expert photo and eBook cover
         // missing): each frame takes the image inside the source
