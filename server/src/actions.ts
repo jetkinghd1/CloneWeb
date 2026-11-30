@@ -2382,17 +2382,24 @@ export function extractMarqueeStrips(html: string): MarqueeStrip[] {
     .replace(/<style[\s\S]*?<\/style>/gi, blank)
     .replace(/<script[\s\S]*?<\/script>/gi, blank);
   // Candidate item elements: an opening tag whose class names a
-  // ticker/marquee/announcement family AND an __item/__message part
+  // ticker/marquee/announcement family AND an item/message part
   // (horizontal-ticker__item, ticker__item, marquee__item,
-  // announcement-bar__message, ...). Opening tags are short, so this
-  // pass stays cheap on MB-sized pages; each item's inner text is
-  // then read from a bounded slice up to its own close tag.
+  // announcement-bar__message, marquee-item, ...), OR a tag
+  // carrying the data-marquee-item attribute (Alpine/Tailwind
+  // marquees name their items by attribute, not by class — the
+  // MUD\WTR homepage's marquee is one). Opening tags are short,
+  // so this pass stays cheap on MB-sized pages; each item's
+  // inner text is then read from a bounded slice up to its own
+  // close tag.
   const openRe = /<([a-z0-9]+)[^>]*?class=(?:"([^"]*)"|'([^']*)')[^>]*>/gi;
   const hits: { offset: number; text: string }[] = [];
   for (const m of noCss.matchAll(openRe)) {
     const cls = m[2] ?? m[3] ?? "";
-    if (!/(?:ticker|marquee|announcement)/i.test(cls)) continue;
-    if (!/__(?:item|message)\b/i.test(cls)) continue;
+    const familyInClass = /(?:ticker|marquee|announcement)/i.test(cls);
+    const itemInClass =
+      /__(?:item|message)\b/i.test(cls) || /(?:--|-|\s)item\b/i.test(cls);
+    const dataItem = /\bdata-marquee-item\b/i.test(m[0]);
+    if (!dataItem && !(familyInClass && itemInClass)) continue;
     const tag = (m[1] ?? "").toLowerCase();
     const start = (m.index ?? 0) + m[0].length;
     const rest = noCss.slice(start, start + 2000);
@@ -3600,10 +3607,16 @@ export function extractSourceConstructs(
   // Marquee strips: the first item element of each strip + hits.
   const strips = extractMarqueeStrips(html);
   let tickerItemHits = 0;
-  for (const m of html.matchAll(
-    /<[a-z0-9]+[^>]*?class=(?:"[^"]*(?:ticker|marquee|announcement)[^"]*"|'[^']*(?:ticker|marquee|announcement)[^']*')[^>]*>/gi,
-  )) {
-    if (/__(?:item|message)\b/i.test(m[0])) tickerItemHits++;
+  for (const m of html.matchAll(/<[a-z0-9]+[^>]*>/gi)) {
+    const tag = m[0];
+    if (/\bdata-marquee-item\b/i.test(tag)) {
+      tickerItemHits++;
+    } else if (
+      /class=(?:"[^"]*(?:ticker|marquee|announcement)[^"]*"|'[^']*(?:ticker|marquee|announcement)[^']*')/i.test(tag) &&
+      /__(?:item|message)\b/i.test(tag)
+    ) {
+      tickerItemHits++;
+    }
   }
   for (const s of strips) {
     const probe = html.slice(s.offset, s.offset + 600);
@@ -6758,6 +6771,16 @@ export interface CoverageAccounting {
  *  the plugin registry. "" = no module evidence in the slice. */
 function claimModuleForSlice(slice: string, baseUrl: string): string {
   if (!slice) return "";
+  // A ticker strip LEADING the region claims it for the marquee
+  // module (Archetype wave 3): dedicated ticker sections are
+  // granular, so a strip whose first item sits in the region's
+  // opening stretch is the region's own content — the claim that
+  // lets class-less marquees (data-marquee-item and friends)
+  // reconcile at Tier 1 instead of generic capture.
+  const sliceStrips = extractMarqueeStrips(slice);
+  if (sliceStrips.length > 0 && (sliceStrips[0]?.offset ?? Infinity) < 6000) {
+    return "trust_marquee";
+  }
   if (extractSizeChart(slice, baseUrl)) return "size_chart";
   if (extractPromoBanner(slice, baseUrl)) return "promo_banner";
   if (extractUpsell(slice, baseUrl)) return "upsell";

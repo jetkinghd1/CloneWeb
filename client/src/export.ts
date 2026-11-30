@@ -1644,10 +1644,17 @@ export function marqueeStripHtml(
   if (items.length === 0) return null;
   const seq = items.map((t) => esc(t)).join(" &nbsp;•&nbsp; ");
   const mqStyle = moduleStyleFor(form, "trust_marquee");
+  // Strip chrome follows the source's shared ticker component
+  // (Archetype wave 3, measured on the live source 2026-11-30):
+  // black background, BOLD white text ~19px, strip ~40px tall,
+  // scrolling left. The old 600/13px clone type was visibly
+  // smaller than every source strip. Background/padding/align
+  // stay editor-overridable via the module style; the type
+  // standard is the archetype's.
   // Strips are spliced raw (repeated ticker instances, no
   // sectionWrap), so the strip carries the module stamp itself —
   // the editor overlay selects the module by it.
-  return `<div data-marquee-strip data-csp-module="trust_marquee" style="background:${mqStyle.bg.trim() ? esc(mqStyle.bg.trim()) : "#111"};color:#fff;overflow:hidden;padding:${mqStyle.padTop}px 0 ${mqStyle.padBottom}px;font:600 13px system-ui,sans-serif;white-space:nowrap;text-align:${mqStyle.align}"><div style="display:inline-block;padding-left:100%;animation:csp-marquee 22s linear infinite">${seq} &nbsp;•&nbsp; ${seq}</div><style>@keyframes csp-marquee{to{transform:translateX(-100%)}}</style></div>`;
+  return `<div data-marquee-strip data-csp-module="trust_marquee" style="background:${mqStyle.bg.trim() ? esc(mqStyle.bg.trim()) : "#111"};color:#fff;overflow:hidden;padding:${mqStyle.padTop}px 0 ${mqStyle.padBottom}px;font:700 19px/1.15 system-ui,sans-serif;white-space:nowrap;text-align:${mqStyle.align}"><div style="display:inline-block;padding-left:100%;animation:csp-marquee 22s linear infinite">${seq} &nbsp;•&nbsp; ${seq}</div><style>@keyframes csp-marquee{to{transform:translateX(-100%)}}</style></div>`;
 }
 
 // The anchored repeat strips a page's marquee module splices in
