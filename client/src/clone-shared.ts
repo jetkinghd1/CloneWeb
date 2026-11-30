@@ -2241,14 +2241,16 @@ export function upsellTreeLabel(form: CloneForm): string {
 
 // Modules whose Content row splits into separate Title + Text
 // blocks in the editor tree (spec:
-// nghien-cuu-content-title-text-2026-11-28.md §2/§4.1 — only these
-// four generic modules own a real title/text field pair; every
-// other module keeps the single Content row).
+// nghien-cuu-content-title-text-2026-11-28.md §2/§4.1 — only the
+// modules listed here own a real title/text field pair; every
+// other module keeps the single Content row. "intro" joined the
+// founding four later: its pair is introHeading / introText.)
 export const TITLE_TEXT_MODULES: readonly string[] = [
   "ebook",
   "upsell",
   "cta",
   "expert",
+  "intro",
 ];
 
 // Pure helper for the UGC panel's per-card video control: returns a
@@ -2422,7 +2424,7 @@ export function buildEditorTree(
         });
       });
     }
-    // Title/Text split (spec §4.1): the four modules in
+    // Title/Text split (spec §4.1): the modules in
     // TITLE_TEXT_MODULES get Title + Text block rows instead of the
     // single Content row; every other module keeps Heading +
     // Content, with Content carrying its OWN id ("<id>:content")

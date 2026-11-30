@@ -3850,6 +3850,7 @@ export function Preview({
           editorInline?.spec === "tagline" && !introHeading ? (
             <InlineInput
               inline={editorInline}
+              editorBlock="intro:title"
               className="w-full font-extrabold leading-[1.2]"
               style={{
                 fontSize: `${full ? introStyle.titlePxDesktop : introStyle.titlePxMobile}px`,
@@ -3857,11 +3858,17 @@ export function Preview({
             />
           ) : (
             <div>
-              <div data-inline={introHeading ? undefined : "tagline"}>
+              <div
+                data-inline={introHeading ? undefined : "tagline"}
+                data-editor-block="intro:title"
+              >
                 <H section="intro">{introHeading || form.tagline}</H>
               </div>
               {form.introText?.trim() && (
-                <p className="mt-2 text-base text-[#39424d]">
+                <p
+                  data-editor-block="intro:text"
+                  className="mt-2 text-base text-[#39424d]"
+                >
                   {form.introText.trim()}
                 </p>
               )}

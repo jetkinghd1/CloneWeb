@@ -1,8 +1,9 @@
 // UI Polish founding batch (2026-11-28) — Mục 2+3+4:
 // (2) Content rows carry their OWN tree id ("<id>:content") so
 //     selecting Content no longer also lights the module row;
-// (3) exactly four modules (ebook / upsell / cta / expert) split
-//     Content into Title + Text block rows, and the legacy
+// (3) the split modules (ebook / upsell / cta / expert, plus
+//     intro added later) split Content into Title + Text block
+//     rows, and the legacy
 //     "<id>:content" hidden-blocks key from older drafts keeps
 //     working in the Preview render (alias, no data migration);
 // (4) withUgcVideo — the pure helper behind the UGC panel's
@@ -53,12 +54,18 @@ function walk(ns: EditorTreeNode[], out: EditorTreeNode[] = []): EditorTreeNode[
   return out;
 }
 
-describe("Mục 3 — Title/Text split for exactly four modules", () => {
-  test("TITLE_TEXT_MODULES is exactly ebook/upsell/cta/expert", () => {
-    expect([...TITLE_TEXT_MODULES]).toEqual(["ebook", "upsell", "cta", "expert"]);
+describe("Mục 3 — Title/Text split for the split modules", () => {
+  test("TITLE_TEXT_MODULES is exactly ebook/upsell/cta/expert/intro", () => {
+    expect([...TITLE_TEXT_MODULES]).toEqual([
+      "ebook",
+      "upsell",
+      "cta",
+      "expert",
+      "intro",
+    ]);
   });
 
-  for (const id of ["ebook", "upsell", "cta", "expert"]) {
+  for (const id of ["ebook", "upsell", "cta", "expert", "intro"]) {
     test(`${id}: children are [Heading, Title, Text] with no Content row`, () => {
       const node = byId(id);
       expect(node).toBeDefined();
@@ -79,7 +86,7 @@ describe("Mục 3 — Title/Text split for exactly four modules", () => {
 });
 
 describe("Mục 2 — Content rows carry their own id", () => {
-  for (const id of ["intro", "stats"]) {
+  for (const id of ["stats"]) {
     test(`${id}: children stay [Heading, Content] with content id "<id>:content"`, () => {
       const children = byId(id)?.children ?? [];
       expect(children.map((c) => c.id)).toEqual([`${id}:heading`, `${id}:content`]);
@@ -167,6 +174,22 @@ describe("Mục 3 — canvas hooks: data-editor-block on title/text elements", (
     expect(markup).toContain('data-editor-block="cta:title"');
     expect(markup).toContain('data-editor-block="cta:text"');
   });
+
+  test("intro heading/text elements carry intro:title / intro:text", () => {
+    const markup = render(
+      {
+        ...blankForm(),
+        tagline: "Tagline mẫu",
+        introHeading: "Intro Heading X",
+        introText: "Intro text Y",
+      },
+      ["intro"],
+    );
+    expect(markup).toContain('data-editor-block="intro:title"');
+    expect(markup).toContain('data-editor-block="intro:text"');
+    expect(markup).toContain("Intro Heading X");
+    expect(markup).toContain("Intro text Y");
+  });
 });
 
 describe("Mục 3 — legacy draft alias: hiddenBlocks '<id>:content' still applies", () => {
@@ -204,6 +227,26 @@ describe("Mục 3 — legacy draft alias: hiddenBlocks '<id>:content' still appl
     );
     expect(hidden).not.toContain("Ebook Title X");
     expect(hidden).not.toContain("Ebook text Y");
+  });
+
+  test("hiddenBlocks ['intro:content'] leaves only the heading (intro text gone)", () => {
+    const base: CloneForm = {
+      ...blankForm(),
+      tagline: "Tagline mẫu",
+      introHeading: "Intro Heading X",
+      introText: "Intro text Y",
+    };
+    expect(render(base, ["intro"])).toContain("Intro text Y");
+    const hidden = render(
+      { ...base, hiddenBlocks: ["intro:content"] },
+      ["intro"],
+    );
+    // The generic content-hidden path renders the module heading
+    // only (for intro that heading is the tagline); the intro's
+    // own heading copy and body text are both gone.
+    expect(hidden).toContain("Tagline mẫu");
+    expect(hidden).not.toContain("Intro Heading X");
+    expect(hidden).not.toContain("Intro text Y");
   });
 });
 

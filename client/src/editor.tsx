@@ -1988,7 +1988,7 @@ export function EditorView({
     (selBlock === "content" || selBlock === "title" || selBlock === "text") &&
     selModule !== "details" &&
     selModule !== "product_details";
-  // Title/Text rows of the four split modules (TITLE_TEXT_MODULES):
+  // Title/Text rows of the split modules (TITLE_TEXT_MODULES):
   // preview/export do not key visibility on "<id>:title"/"<id>:text"
   // yet, so an eye toggle for them would be a dead control — hide
   // shortcuts and toolbar treat them like the Heading row instead.
@@ -5176,7 +5176,7 @@ export function EditorView({
       );
     }
 
-    // Title / Text blocks of the four split modules: the panel
+    // Title / Text blocks of the split modules: the panel
     // shows ONLY that block's own field (same component, label and
     // patch as in the module's full panel — no headingSizes, no
     // other fields).
@@ -5220,6 +5220,20 @@ export function EditorView({
                 value={form.expertSubheading ?? ""}
                 onChange={(v) => onPatch({ expertSubheading: v })}
               />
+            </div>
+          );
+        case "intro":
+          return (
+            <div className="space-y-4">
+              <PText
+                label="Tiêu đề mở đầu (nguyên văn trang mẫu)"
+                value={form.introHeading ?? ""}
+                onChange={(v) => onPatch({ introHeading: v })}
+              />
+              <p className="text-xs leading-relaxed text-[var(--dim)]">
+                Để trống thì trang dùng dòng tiêu đề dự phòng (tagline)
+                như cũ.
+              </p>
             </div>
           );
         default:
@@ -5269,6 +5283,17 @@ export function EditorView({
                 value={form.expertQuote}
                 rows={4}
                 onChange={(v) => onPatch({ expertQuote: v })}
+              />
+            </div>
+          );
+        case "intro":
+          return (
+            <div className="space-y-4">
+              <PArea
+                label="Đoạn mô tả dưới tiêu đề"
+                value={form.introText ?? ""}
+                rows={3}
+                onChange={(v) => onPatch({ introText: v })}
               />
             </div>
           );
