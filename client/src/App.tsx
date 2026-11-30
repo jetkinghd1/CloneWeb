@@ -19,6 +19,7 @@ defaultModules,
 insoleAirSample,
 isGalleryImage,
 isFreshAnalysisLanding,
+verificationJobSupervision,
 isUnconfirmedResultError,
 layoutSummaryVi,
 modulesFromDetected,
@@ -1508,6 +1509,18 @@ export function App() {
     useState<AutoVerificationJobRef | null>(null);
   const autoJobHandledRef = useRef<number | null>(null);
   const nextClaimAfterRef = useRef(0);
+  // Supervisor watch for the currently claimed job (Mục 8):
+  // claimedAtMs is the SERVER claim time when known (orphan
+  // adoption), else the local claim time; `started` flips when
+  // the editor signals the run actually began. The supervisor
+  // effect below fails the job honestly at the supervision
+  // deadlines instead of letting it expire silently.
+  const autoJobWatchRef = useRef<{
+    jobId: number;
+    claimedAtMs: number;
+    started: boolean;
+  } | null>(null);
+  const orphanAdoptionCheckedRef = useRef(false);
   useEffect(() => {
     let stopped = false;
     const handleJob = (job: AutoVerificationJobRef) => {
@@ -1516,6 +1529,11 @@ export function App() {
       }
       if (autoJobHandledRef.current === job.id) return;
       autoJobHandledRef.current = job.id;
+      autoJobWatchRef.current = {
+        jobId: job.id,
+        claimedAtMs: Date.now(),
+        started: false,
+      };
       // One job at a time per page session: a run takes ~1 min;
       // the next claim waits 3 min so the editor is never yanked
       // mid-run. The server-side claim stays atomic regardless.
@@ -1527,7 +1545,50 @@ export function App() {
       if (stopped || Date.now() < nextClaimAfterRef.current) return;
       try {
         const r = await api.claimVerificationJobFromPage({});
-        if (!stopped && r.job) handleJob(r.job);
+        if (stopped) return;
+        if (r.job) {
+          handleJob(r.job);
+          return;
+        }
+        // Orphan adoption, once per mount: a job claimed by a
+        // previous page instance (reload after claiming, a
+        // second tab) is invisible to this instance's claim
+        // poll — the server never re-offers a claimed job.
+        // Adopt a fresh orphan so its editor run can start;
+        // an old orphan is only watched, so the supervisor
+        // fails it honestly instead of expiring silently.
+        if (!orphanAdoptionCheckedRef.current) {
+          orphanAdoptionCheckedRef.current = true;
+          try {
+            const l = await api.listVerificationJobs({ limit: 5 });
+            const orphan = l.jobs.find((j) => j.state === "claimed");
+            if (
+              orphan &&
+              orphan.id !== autoJobHandledRef.current &&
+              orphan.claimedAt
+            ) {
+              const claimedAtMs = Date.parse(orphan.claimedAt);
+              const age = Date.now() - claimedAtMs;
+              if (Number.isFinite(claimedAtMs) && age < 7 * 60_000) {
+                handleJob({ id: orphan.id, analysisId: orphan.analysisId });
+                // handleJob stamped the local time; correct the
+                // watch to the real (server) claim time so the
+                // supervision deadlines measure the true age.
+                const w = autoJobWatchRef.current;
+                if (w && w.jobId === orphan.id) w.claimedAtMs = claimedAtMs;
+              } else if (Number.isFinite(claimedAtMs)) {
+                autoJobWatchRef.current = {
+                  jobId: orphan.id,
+                  claimedAtMs,
+                  started: false,
+                };
+              }
+            }
+          } catch {
+            // Adoption is best-effort; the supervisor still
+            // guards any job this page claimed itself.
+          }
+        }
       } catch {
         // Not paired yet, or the session hiccuped — the next
         // tick retries; nothing is claimed speculatively.
@@ -1540,6 +1601,46 @@ export function App() {
       clearInterval(t);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // Supervisor: every 30s, reconcile the watched claimed job.
+  // Terminal state → stop watching. Past a deadline → fail the
+  // job with a clear reason (never a silent expiry).
+  useEffect(() => {
+    const tick = async () => {
+      const watch = autoJobWatchRef.current;
+      if (!watch) return;
+      try {
+        const r = await api.getVerificationJob({ jobId: watch.jobId });
+        const state = r.job?.state ?? "claimed";
+        const decision = verificationJobSupervision(
+          { state, claimedAtMs: watch.claimedAtMs, started: watch.started },
+          Date.now(),
+        );
+        if (decision === "done") {
+          autoJobWatchRef.current = null;
+          setAutoVerifyJob((cur) => (cur?.id === watch.jobId ? null : cur));
+          return;
+        }
+        if (decision === "fail_editor_not_open" || decision === "fail_settle_timeout") {
+          await api
+            .failVerificationJob({
+              jobId: watch.jobId,
+              reason:
+                decision === "fail_editor_not_open"
+                  ? "editor_not_open"
+                  : "settle_timeout",
+            })
+            .catch(() => {});
+          autoJobWatchRef.current = null;
+          setAutoVerifyJob((cur) => (cur?.id === watch.jobId ? null : cur));
+        }
+      } catch {
+        // A failed read defers to the next tick; the server's
+        // own sweep remains the backstop, never the plan.
+      }
+    };
+    const t = setInterval(() => void tick(), 30_000);
+    return () => clearInterval(t);
   }, []);
   useEffect(() => {
     if (autoVerifyJob && currentAnalysisId === autoVerifyJob.analysisId) {
@@ -1679,6 +1780,25 @@ export function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
+  }, [showFullPreview]);
+
+  // The full-page preview's layout mode follows the MEASURED
+  // width of its box (đợt 1, 2026-11-30 — same rule as the
+  // editor canvas): full ⇔ box ≥768px, so a narrow window gets
+  // the compact layout a real page of that width would render,
+  // instead of the desktop layout squeezed into a narrow box.
+  const fullBoxRef = useRef<HTMLDivElement | null>(null);
+  const [fullBoxW, setFullBoxW] = useState(0);
+  useEffect(() => {
+    if (!showFullPreview) return;
+    const el = fullBoxRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentRect.width ?? 0;
+      if (w > 0) setFullBoxW(Math.round(w));
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
   }, [showFullPreview]);
 
   // Esc steps the wizard backwards: from step 3 back to step 2,
@@ -2436,6 +2556,10 @@ export function App() {
               ? autoVerifyJob
               : null
           }
+          onAutoJobStarted={(jobId) => {
+            const w = autoJobWatchRef.current;
+            if (w && w.jobId === jobId) w.started = true;
+          }}
           onPatch={patch}
           onModulesChange={setModules}
           onRestore={(f, m) => {
@@ -2475,8 +2599,8 @@ export function App() {
               if (e.target === e.currentTarget) setShowFullPreview(false);
             }}
           >
-            <div className="mx-auto max-w-[1080px] shadow-2xl">
-              <Preview form={form} modules={modules} opts={opts} full />
+            <div ref={fullBoxRef} className="mx-auto max-w-[1080px] shadow-2xl">
+              <Preview form={form} modules={modules} opts={opts} full={fullBoxW > 0 ? fullBoxW >= 768 : true} />
             </div>
           </div>
         </div>

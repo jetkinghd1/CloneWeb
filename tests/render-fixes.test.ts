@@ -252,7 +252,7 @@ describe("(3) UGC chrome — pure CSS, centred on the frame's edge lines", () =>
       ".cspugc-arrow.next{right:22px;transform:translate(50%,-50%)}",
     );
     expect(exportSrc).toContain(
-      "@media(min-width:768px){.cspugc-arrow.next{right:calc(38% - 22px)}}",
+      "@container(min-width:768px){.cspugc-arrow.next{right:calc(38% - 22px)}}",
     );
     expect(exportSrc).toContain(
       ".cspugc-chev{width:11px;height:11px;border-top:3px solid #fff;border-right:3px solid #fff}",

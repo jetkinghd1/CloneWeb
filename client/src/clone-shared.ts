@@ -4267,3 +4267,38 @@ export function applyBrandReplacement(form: CloneForm): BrandReplacementResult {
   next.sourceFlags = unresolved;
   return { form: next, replaced, unresolved };
 }
+
+// ---------------------------------------------------------------------
+// Auto-verification job supervision (Mục 8, re-implemented in
+// đợt 1, 2026-11-30). A claimed job whose editor run never
+// starts, or whose settle never lands, must be failed HONESTLY
+// by the App supervisor before the server's 10-minute claim
+// TTL sweeps it into a silent "expired": job 8 (bản 91) sat
+// claimed and untouched from claim to TTL because claiming
+// lives in App, the runner lives in EditorView, and the old
+// settle block swallowed refusals — no component owned the
+// claimed-but-unsettled state. The supervisor is that owner;
+// this pure decision function is its brain (unit-tested).
+export const VERIFICATION_JOB_NOT_STARTED_FAIL_MS = 5 * 60_000;
+export const VERIFICATION_JOB_SETTLE_FAIL_MS = 510_000; // 8.5 min < 10 min claim TTL
+
+export type VerificationJobSupervisionDecision =
+  | "done"
+  | "wait"
+  | "fail_editor_not_open"
+  | "fail_settle_timeout";
+
+export function verificationJobSupervision(
+  input: { state: string; claimedAtMs: number; started: boolean },
+  nowMs: number,
+): VerificationJobSupervisionDecision {
+  if (input.state !== "claimed") return "done";
+  const age = nowMs - input.claimedAtMs;
+  if (!input.started && age >= VERIFICATION_JOB_NOT_STARTED_FAIL_MS) {
+    return "fail_editor_not_open";
+  }
+  if (age >= VERIFICATION_JOB_SETTLE_FAIL_MS) {
+    return "fail_settle_timeout";
+  }
+  return "wait";
+}

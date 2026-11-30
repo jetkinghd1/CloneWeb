@@ -236,13 +236,32 @@ function videoEmbedHtml(form: CloneForm): string | null {
 // the background colour and top/bottom padding go on a full-width
 // outer band, the text alignment on it too, and the content keeps the
 // app's centered 1100px column inside.
-function sectionWrap(form: CloneForm, id: string, inner: string): string {
+function sectionWrap(form: CloneForm, id: string, inner: string, opts?: { container?: boolean }): string {
   const st = moduleStyleFor(form, id);
   const bg = st.bg.trim() ? `background:${esc(st.bg.trim())};` : "";
   // data-csp-module stamps the section so layout verification
   // (verify:layout) can name the module a defect belongs to
   // instead of describing page regions in prose.
-  return `<div data-csp-module="${esc(id)}" style="${bg}padding:${st.padTop}px 16px ${st.padBottom}px;text-align:${st.align}"><div style="max-width:1100px;margin:0 auto;font-family:system-ui,sans-serif;color:#1c1c1e;font-size:16px;line-height:1.55">${inner}</div></div>`;
+  // container-type:inline-size makes THIS section the container
+  // its constructs' @container rules respond to (đợt 1, 2026-11-30):
+  // a module's layout mode follows the width of the box it is
+  // actually rendered in — the standalone page (box = viewport),
+  // an embedded preview, the verification page — never the
+  // surrounding window. Breakpoint values are unchanged from
+  // the @media era, so full-width rendering is identical.
+  // The section padding lives on the INNER div, never on the
+  // container itself: @container measures the container's
+  // content box, so 16px of side padding on the container would
+  // shift every threshold by +32px against the source page's
+  // viewport breakpoints (Gemini cross-check, 2026-11-30).
+  // opts.container === false renders the same wrapper WITHOUT
+  // container-type — for the section whose content is a
+  // position:fixed layer (the sticky ATC bar): containment
+  // makes the wrapper a containing block for fixed descendants
+  // in spec terms, which would pin the layer to the section
+  // instead of the viewport in engines that implement it.
+  const ctype = opts?.container === false ? "" : "container-type:inline-size;";
+  return `<div data-csp-module="${esc(id)}" style="${bg}${ctype}text-align:${st.align}"><div style="max-width:1100px;margin:0 auto;padding:${st.padTop}px 16px ${st.padBottom}px;font-family:system-ui,sans-serif;color:#1c1c1e;font-size:16px;line-height:1.55">${inner}</div></div>`;
 }
 // Section heading at the module's configured desktop title size,
 // weight and line-height (defaults reproduce the measured sample
@@ -409,7 +428,7 @@ function galleryCarouselHtml(form: CloneForm, opts: ExportOptions): string {
   // min-width media query.
   const stickyCss =
     gv.sticky_gallery !== false
-      ? `<style>@media (min-width:990px){.cspg-wrap{position:sticky;top:30px}}</style>`
+      ? `<style>@container (min-width:990px){.cspg-wrap{position:sticky;top:30px}}</style>`
       : "";
   if (imgs.length === 0) {
     return opts.showImageFrames
@@ -524,7 +543,7 @@ function galleryCarouselHtml(form: CloneForm, opts: ExportOptions): string {
     ? `<div class="cspg-lightbox" data-gallery-lightbox style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:200;align-items:center;justify-content:center;cursor:zoom-out"><img data-gallery-lightbox-img alt="" style="max-width:94vw;max-height:92vh;border-radius:8px"><span style="position:absolute;top:14px;right:18px;color:#fff;font-size:30px;line-height:1" aria-hidden="true">×</span></div>`
     : "";
   const zoomJs = zoomOn
-    ? `var lb=w.querySelector('[data-gallery-lightbox]');var lbImg=w.querySelector('[data-gallery-lightbox-img]');var zx=null,zm=0;view.addEventListener('pointerdown',function(e){zx=e.clientX;zm=0;});view.addEventListener('pointermove',function(e){if(zx!==null)zm=Math.max(zm,Math.abs(e.clientX-zx));});view.addEventListener('click',function(){if(zm>=8||!lb||!lbImg)return;var cur=(typeof visible!=='undefined'?visible[i]:slides[i]);if(!cur)return;var im=cur.querySelector('img');if(!im)return;lbImg.src=im.currentSrc||im.src;lb.style.display='flex';});if(lb)lb.addEventListener('click',function(){lb.style.display='none';});`
+    ? `var lb=document.querySelector('[data-gallery-lightbox]');var lbImg=document.querySelector('[data-gallery-lightbox-img]');var zx=null,zm=0;view.addEventListener('pointerdown',function(e){zx=e.clientX;zm=0;});view.addEventListener('pointermove',function(e){if(zx!==null)zm=Math.max(zm,Math.abs(e.clientX-zx));});view.addEventListener('click',function(){if(zm>=8||!lb||!lbImg)return;var cur=(typeof visible!=='undefined'?visible[i]:slides[i]);if(!cur)return;var im=cur.querySelector('img');if(!im)return;lbImg.src=im.currentSrc||im.src;lb.style.display='flex';});if(lb)lb.addEventListener('click',function(){lb.style.display='none';});`
     : "";
   const navSize = largeIcons ? 44 : 34;
   const navFont = largeIcons ? 26 : 19;
@@ -640,7 +659,7 @@ function useCasesCarouselHtml(form: CloneForm, opts: ExportOptions): string {
 .cspuc-track{display:flex;transition:transform .45s ease}
 .cspuc-card{flex:0 0 50%;padding:0 5px;box-sizing:border-box;text-align:center}
 .cspuc-card img{-webkit-user-drag:none;user-select:none}
-@media(min-width:768px){.cspuc-card{flex-basis:33.333%}}
+@container(min-width:768px){.cspuc-card{flex-basis:33.333%}}
 .cspuc-nav{display:flex;align-items:center;justify-content:center;margin-top:10px}
 .cspuc-dots{display:flex;gap:6px}
 .cspuc-dot{width:9px;height:9px;border-radius:50%;border:0;background:#cfd6dd;cursor:pointer;padding:0}
@@ -651,7 +670,7 @@ function useCasesCarouselHtml(form: CloneForm, opts: ExportOptions): string {
 <div class="cspuc-nav"><span class="cspuc-dots">${dots}</span></div>
 </div>
 <script>
-(function(){var w=document.currentScript.parentElement;if(!w)return;var view=w.querySelector('.cspuc-view');var track=w.querySelector('[data-uc-track]');var cards=w.querySelectorAll('.cspuc-card');var dots=w.querySelectorAll('[data-uc-dot]');var i=0;function vis(){return window.innerWidth>=768?3:2;}function max(){return Math.max(0,cards.length-vis());}function go(n){i=Math.max(0,Math.min(max(),n));track.style.transform='translateX(-'+(i*(100/vis()))+'%)';dots.forEach(function(d,k){d.classList.toggle('on',k===i)});}dots.forEach(function(d,k){d.addEventListener('click',function(){go(k)})});var sx=null,dx=0;view.addEventListener('pointerdown',function(e){if(e.target.closest('button'))return;e.preventDefault();try{view.setPointerCapture(e.pointerId);}catch(_){}sx=e.clientX;dx=0;track.style.transition='none';});view.addEventListener('pointermove',function(e){if(sx===null)return;dx=e.clientX-sx;track.style.transform='translateX(calc(-'+(i*(100/vis()))+'% + '+dx+'px))';});function endDrag(){if(sx===null)return;track.style.transition='';var th=Math.max(48,view.clientWidth*0.18);if(dx<=-th)go(i+1);else if(dx>=th)go(i-1);else go(i);sx=null;dx=0;}view.addEventListener('pointerup',endDrag);view.addEventListener('pointercancel',endDrag);go(0);})();
+(function(){var w=document.currentScript.parentElement;if(!w)return;var view=w.querySelector('.cspuc-view');var track=w.querySelector('[data-uc-track]');var cards=w.querySelectorAll('.cspuc-card');var dots=w.querySelectorAll('[data-uc-dot]');var i=0;function vis(){var cw=w.closest('[data-csp-module]');return (cw?cw.clientWidth:window.innerWidth)>=768?3:2;}function max(){return Math.max(0,cards.length-vis());}function go(n){i=Math.max(0,Math.min(max(),n));track.style.transform='translateX(-'+(i*(100/vis()))+'%)';dots.forEach(function(d,k){d.classList.toggle('on',k===i)});}dots.forEach(function(d,k){d.addEventListener('click',function(){go(k)})});var sx=null,dx=0;view.addEventListener('pointerdown',function(e){if(e.target.closest('button'))return;e.preventDefault();try{view.setPointerCapture(e.pointerId);}catch(_){}sx=e.clientX;dx=0;track.style.transition='none';});view.addEventListener('pointermove',function(e){if(sx===null)return;dx=e.clientX-sx;track.style.transform='translateX(calc(-'+(i*(100/vis()))+'% + '+dx+'px))';});function endDrag(){if(sx===null)return;track.style.transition='';var th=Math.max(48,view.clientWidth*0.18);if(dx<=-th)go(i+1);else if(dx>=th)go(i-1);else go(i);sx=null;dx=0;}view.addEventListener('pointerup',endDrag);view.addEventListener('pointercancel',endDrag);go(0);})();
 </script>
 </div>`;
 }
@@ -713,7 +732,7 @@ function ugcSliderHtml(form: CloneForm, accent: string): string {
 .cspugc-view{overflow:hidden;cursor:grab;touch-action:pan-y}
 .cspugc-track{display:flex;transition:transform .45s ease}
 .cspugc-card{flex:0 0 calc(100% - 44px);box-sizing:border-box}
-@media(min-width:768px){.cspugc-card{flex-basis:62%}}
+@container(min-width:768px){.cspugc-card{flex-basis:62%}}
 .cspugc-frame{position:relative;width:100%;aspect-ratio:5/6;border-radius:16px;overflow:hidden;background:#111}
 .cspugc-frame video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;background:#000}
 .cspugc-arrow{position:absolute;top:50%;z-index:5;width:40px;height:40px;border-radius:50%;border:0;background:rgba(0,0,0,.7);cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0}
@@ -722,7 +741,7 @@ function ugcSliderHtml(form: CloneForm, accent: string): string {
 .cspugc-chev.next{transform:rotate(45deg)}
 .cspugc-arrow.prev{left:22px;transform:translate(-50%,-50%)}
 .cspugc-arrow.next{right:22px;transform:translate(50%,-50%)}
-@media(min-width:768px){.cspugc-arrow.next{right:calc(38% - 22px)}}
+@container(min-width:768px){.cspugc-arrow.next{right:calc(38% - 22px)}}
 .cspugc-arrow[disabled]{opacity:.35;cursor:default}
 .cspugc-nav{display:flex;align-items:center;justify-content:center;margin-top:12px}
 .cspugc-dots{display:flex;gap:6px}
@@ -1139,7 +1158,7 @@ export function detailsBlockHtml(
           : chart.image
             ? `<img src="${esc(chart.image)}" alt="${esc(chart.title || chart.label)}" loading="lazy" style="display:block;margin:0 auto;max-width:100%">`
             : "";
-      return `<div style="margin:12px 0"><button type="button" data-size-chart-open aria-haspopup="dialog" style="background:none;border:0;padding:0;cursor:pointer;display:inline-flex;align-items:center;gap:6px;font:inherit;font-size:15px;font-weight:800;color:#1c1c1e;text-decoration:underline;text-underline-offset:4px">${icon}<span>${esc(chart.label)}</span></button><div data-size-chart-modal role="dialog" aria-modal="true" aria-label="${esc(chart.title || chart.label)}" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:999;align-items:center;justify-content:center;padding:16px"><div style="background:#fff;color:#1c1c1e;border-radius:12px;max-width:640px;width:100%;max-height:86vh;overflow:auto;padding:20px;position:relative"><button type="button" data-size-chart-close aria-label="Close size chart" style="position:absolute;right:10px;top:8px;background:none;border:0;font-size:22px;line-height:1;cursor:pointer;color:#5b6672;padding:4px 8px">×</button>${chart.title ? `<h3 style="text-align:center;margin:0 0 12px;font-size:18px">${esc(chart.title)}</h3>` : ""}${table}${chart.notes.length > 0 ? `<div data-size-chart-notes style="margin-top:12px;text-align:center">${chart.notes.map((n) => `<p style="margin:4px 0;font-size:13px;line-height:1.5;color:#39424d">${esc(n)}</p>`).join("")}</div>` : ""}</div></div><script>(function(){var w=document.currentScript.parentElement;if(!w)return;var m=w.querySelector('[data-size-chart-modal]');var o=w.querySelector('[data-size-chart-open]');var c=w.querySelector('[data-size-chart-close]');function show(v){m.style.display=v?'flex':'none';}if(o)o.addEventListener('click',function(){show(true)});if(c)c.addEventListener('click',function(){show(false)});if(m)m.addEventListener('click',function(e){if(e.target===m)show(false)});document.addEventListener('keydown',function(e){if(e.key==='Escape')show(false)});})();</script></div>`;
+      return `<div style="margin:12px 0"><button type="button" data-size-chart-open aria-haspopup="dialog" style="background:none;border:0;padding:0;cursor:pointer;display:inline-flex;align-items:center;gap:6px;font:inherit;font-size:15px;font-weight:800;color:#1c1c1e;text-decoration:underline;text-underline-offset:4px">${icon}<span>${esc(chart.label)}</span></button><div data-size-chart-modal role="dialog" aria-modal="true" aria-label="${esc(chart.title || chart.label)}" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:999;align-items:center;justify-content:center;padding:16px"><div style="background:#fff;color:#1c1c1e;border-radius:12px;max-width:640px;width:100%;max-height:86vh;overflow:auto;padding:20px;position:relative"><button type="button" data-size-chart-close aria-label="Close size chart" style="position:absolute;right:10px;top:8px;background:none;border:0;font-size:22px;line-height:1;cursor:pointer;color:#5b6672;padding:4px 8px">×</button>${chart.title ? `<h3 style="text-align:center;margin:0 0 12px;font-size:18px">${esc(chart.title)}</h3>` : ""}${table}${chart.notes.length > 0 ? `<div data-size-chart-notes style="margin-top:12px;text-align:center">${chart.notes.map((n) => `<p style="margin:4px 0;font-size:13px;line-height:1.5;color:#39424d">${esc(n)}</p>`).join("")}</div>` : ""}</div></div><script>(function(){var m=document.querySelector('[data-size-chart-modal]');var o=document.querySelector('[data-size-chart-open]');var c=document.querySelector('[data-size-chart-close]');if(!m||!o)return;function show(v){m.style.display=v?'flex':'none';}if(o)o.addEventListener('click',function(){show(true)});if(c)c.addEventListener('click',function(){show(false)});if(m)m.addEventListener('click',function(e){if(e.target===m)show(false)});document.addEventListener('keydown',function(e){if(e.key==='Escape')show(false)});})();</script></div>`;
     }
     case "bundle": {
       // Universal Bundle Cloning: the standalone HTML export ships
@@ -1623,7 +1642,9 @@ export function sectionHtml(
       // product name, price, compare-at price, the promo badge
       // and a buy button whose label is the same constant as the
       // main button's (user ruling 2026-11-29 21:37 — no size
-      // gate on either button).
+      // gate on either button). Rendered WITHOUT container-type
+      // (see sectionWrap): the bar is position:fixed and must
+      // pin to the viewport, never to its section wrapper.
       const thumb = galleryImages(form)[0];
       const labels = pageLabels(form);
       const btnLabel = labels.addToCart;
@@ -1634,6 +1655,7 @@ export function sectionHtml(
         form,
         "sticky_bar",
         `<div data-sticky-bar data-sticky-atc style="position:fixed;left:0;right:0;bottom:0;z-index:80;background:rgba(255,255,255,.98);border-top:1px solid #d5dbe1;box-shadow:0 -6px 24px rgba(0,0,0,.14);padding:10px 16px;transform:translateY(110%);transition:transform .3s ease">${SMOOTH_SCROLL_STYLE}<div style="max-width:1100px;margin:0 auto;display:flex;align-items:center;gap:12px">${thumb ? `<img src="${esc(thumb.url)}" alt="" loading="lazy" style="width:44px;height:44px;border-radius:8px;object-fit:cover;flex:none">` : ""}<div style="flex:1;min-width:0"><div style="font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(form.productName)}</div><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span style="color:${accent};font-weight:800">${esc(money(form, form.price))}</span>${compare ? `<span style="color:#8a94a0;text-decoration:line-through;font-size:13px">${esc(money(form, compare))}</span>` : ""}${badge ? `<span style="background:${accent};color:#fff;font-size:11px;font-weight:800;padding:2px 8px;border-radius:999px">${esc(badge)}</span>` : ""}</div></div><a data-sticky-atc-button href="${esc(href)}" style="background:${accent};color:#fff;padding:11px 20px;border-radius:999px;font-weight:700;text-decoration:none;flex:none">${esc(btnLabel)}</a></div></div><script>(function(){var bar=document.querySelector('[data-sticky-atc]');if(!bar)return;var main=document.querySelector('[data-atc-button]');function show(v){bar.style.transform=v?'translateY(0)':'translateY(110%)';}if(main&&'IntersectionObserver' in window){var io=new IntersectionObserver(function(es){es.forEach(function(e){show(!e.isIntersecting&&window.scrollY>120);});},{threshold:0});io.observe(main);}else{window.addEventListener('scroll',function(){show(window.scrollY>600);},{passive:true});}})();</script>`,
+        { container: false },
       );
     }
     case "footer": {
@@ -1742,7 +1764,7 @@ export function sectionHtml(
       return sectionWrap(
         form,
         "features",
-        `<style>.cspfeat-grid{display:grid;grid-template-columns:1fr 1fr;gap:24px 12px}@media(min-width:768px){.cspfeat-grid{grid-template-columns:repeat(4,1fr)}}</style><div class="cspfeat-grid">${feats
+        `<style>.cspfeat-grid{display:grid;grid-template-columns:1fr 1fr;gap:24px 12px}@container(min-width:768px){.cspfeat-grid{grid-template-columns:repeat(4,1fr)}}</style><div class="cspfeat-grid">${feats
           .map(
             (f) =>
               `<div data-feature-tile style="text-align:center;padding:0 4px">${f.image ? `<img src="${esc(f.image)}" alt="${esc(f.title)}" loading="lazy" style="width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:12px">` : `<div>${slotIconHtml({ icon: f.icon, iconImage: "", iconWidth: Math.max(30, f.iconWidth) }, { color: accent, filled: true, fallback: "sparkle" })}</div>`}<h3 style="margin:10px 0 6px;font-size:17px">${esc(f.title)}</h3><p style="margin:0;color:#444;font-size:15px">${esc(f.text)}</p></div>`,
@@ -1883,7 +1905,7 @@ export function sectionHtml(
         : opts.showImageFrames
           ? frame("eBook: eBook cover", "5/8")
           : "";
-      const ebookStyle = `<style>.cspebook-cover{max-width:205px;margin:0 auto 18px}.cspebook-cardwrap{max-width:430px;margin:0 auto}@media(min-width:768px){.cspebook{display:flex;gap:32px;max-width:925px;margin:0 auto;align-items:flex-start}.cspebook-cover{flex:0 0 165px;max-width:165px;margin:0}.cspebook-main{flex:1;min-width:0;max-width:610px}.cspebook-cardwrap{max-width:290px;margin:0}}</style>`;
+      const ebookStyle = `<style>.cspebook-cover{max-width:205px;margin:0 auto 18px}.cspebook-cardwrap{max-width:430px;margin:0 auto}@container(min-width:768px){.cspebook{display:flex;gap:32px;max-width:925px;margin:0 auto;align-items:flex-start}.cspebook-cover{flex:0 0 165px;max-width:165px;margin:0}.cspebook-main{flex:1;min-width:0;max-width:610px}.cspebook-cardwrap{max-width:290px;margin:0}}</style>`;
       const coverWrap = coverHtml
         ? `<div class="cspebook-cover">${coverHtml}</div>`
         : "";
@@ -2599,6 +2621,51 @@ export function applyMediaLoadingPolicy(html: string, form?: CloneForm): string 
   return out;
 }
 
+// ---------------------------------------------------------------------
+// Fixed-layer hoisting (đợt 1, Gemini cross-check 2026-11-30):
+// the size-chart modal and the gallery lightbox are
+// position:fixed layers generated INSIDE their sections. A
+// section wrapper is a container-type box, and containment
+// makes it a containing block for fixed descendants in spec
+// terms — the layer would pin to the section, not the
+// viewport, in engines that implement that clause. The page
+// assemblers therefore lift both layers out of their sections
+// to the end of the document body. Their scripts look them up
+// at document level, so the move is transparent to behaviour.
+function extractBalancedDiv(html: string, marker: string): { block: string; rest: string } | null {
+  const start = html.indexOf(marker);
+  if (start < 0) return null;
+  const tagRe = /<div\b|<\/div>/g;
+  tagRe.lastIndex = start;
+  let depth = 0;
+  let m: RegExpExecArray | null;
+  while ((m = tagRe.exec(html)) !== null) {
+    if (m[0] === "</div>") {
+      depth--;
+      if (depth === 0) {
+        const end = m.index + m[0].length;
+        return { block: html.slice(start, end), rest: html.slice(0, start) + html.slice(end) };
+      }
+    } else {
+      depth++;
+    }
+  }
+  return null;
+}
+
+function hoistFixedLayers(html: string): string {
+  let out = html;
+  const layers: string[] = [];
+  for (const marker of ["<div data-size-chart-modal", '<div class="cspg-lightbox" data-gallery-lightbox']) {
+    const hit = extractBalancedDiv(out, marker);
+    if (hit) {
+      layers.push(hit.block);
+      out = hit.rest;
+    }
+  }
+  return layers.length > 0 ? `${out}\n${layers.join("\n")}` : out;
+}
+
 export function buildPreviewHtml(
   form: CloneForm,
   modules: ModuleState[],
@@ -2614,7 +2681,7 @@ export function buildPreviewHtml(
 <title>${esc(form.brand)} — ${esc(form.productName)}</title>${lcpPreloadLink(form)}${form.customCss?.trim() ? `\n<style>\n${form.customCss.trim()}\n</style>` : ""}
 </head>
 <body style="margin:0;background:#fff">
-${applyMediaLoadingPolicy(parts.join("\n"), form)}
+${hoistFixedLayers(applyMediaLoadingPolicy(parts.join("\n"), form))}
 </body>
 </html>`;
 }
@@ -2623,8 +2690,9 @@ ${applyMediaLoadingPolicy(parts.join("\n"), form)}
 // The visual editor's TRUE iframe preview document: the same parts
 // as the exported page, each wrapped in a [data-editor-unit] shell
 // the editor selects through a postMessage bridge (the iframe is an
-// isolated document, so the page's own @media queries respond to
-// the iframe's real width — 375px on Mobile — not the editor's).
+// isolated document; module constructs respond to their section
+// container's width via @container — see sectionWrap — so a
+// 375px-wide preview gets the compact layout, not the editor's).
 // Clicks/dblclicks/hovers inside the iframe report the unit id and
 // its rect; the parent posts back highlight / scroll commands.
 // Anchor navigation is suppressed inside the editor document so a
@@ -2775,7 +2843,7 @@ export function buildEditorPreviewHtml(
 <style>${EDITOR_BRIDGE_CSS}</style>
 </head>
 <body style="margin:0;background:#fff">
-${applyMediaLoadingPolicy(wrapped.join("\n"), form)}
+${hoistFixedLayers(applyMediaLoadingPolicy(wrapped.join("\n"), form))}
 ${EDITOR_BRIDGE_SCRIPT}
 </body>
 </html>`;

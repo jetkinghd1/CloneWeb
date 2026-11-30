@@ -258,7 +258,7 @@ describe("item 6 — the eBook section is responsive: stacked on mobile, two col
   // two-column geometry below.
   test("export carries the responsive two-column construct", () => {
     for (const doc of [preview, built.json]) {
-      expect(doc).toContain("@media(min-width:768px)");
+      expect(doc).toContain("@container(min-width:768px)");
       expect(doc).toContain("max-width:925px");
       expect(doc).toContain("flex:0 0 165px");
       expect(doc).toContain("max-width:610px");

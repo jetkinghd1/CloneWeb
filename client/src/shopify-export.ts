@@ -793,11 +793,13 @@ function featuresSection(
   }
   const body = [
     headingHtml,
-    `<style>.cspfeat-grid{display:grid;grid-template-columns:1fr 1fr;gap:24px 12px}@media(min-width:768px){.cspfeat-grid{grid-template-columns:repeat(4,1fr)}}</style>`,
+    `<style>.cspfeat-grid{display:grid;grid-template-columns:1fr 1fr;gap:24px 12px}@container(min-width:768px){.cspfeat-grid{grid-template-columns:repeat(4,1fr)}}</style>`,
+    `<div style="container-type:inline-size">`,
     `<div class="cspfeat-grid">`,
     `{% for block in section.blocks %}`,
     `<div data-feature-tile style="text-align:center;padding:0 4px" {{ block.shopify_attributes }}><div>{{ block.settings.icon_html }}</div><h3 style="margin:10px 0 6px;font-size:17px">{{ block.settings.title }}</h3><p style="margin:0;color:#444;font-size:15px">{{ block.settings.text }}</p></div>`,
     `{% endfor %}`,
+    `</div>`,
     `</div>`,
   ].join("\n");
   const blocks: BuiltSection["blocks"] = {};

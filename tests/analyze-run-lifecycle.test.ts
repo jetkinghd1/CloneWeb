@@ -16,6 +16,9 @@ import {
   isFreshAnalysisLanding,
   pollForRecoveredAnalysis,
   shouldApplyRunResult,
+  VERIFICATION_JOB_NOT_STARTED_FAIL_MS,
+  VERIFICATION_JOB_SETTLE_FAIL_MS,
+  verificationJobSupervision,
   type AnalysisJobLite,
 } from "../client/src/clone-shared";
 
@@ -23,6 +26,8 @@ const URL = "https://stepprs.com/products/massage";
 const actionsSrc = await Bun.file("server/src/actions.ts").text();
 const appSrc = await Bun.file("client/src/App.tsx").text();
 const schemaSrc = await Bun.file("server/src/schema.ts").text();
+const editorSrc = await Bun.file("client/src/editor.tsx").text();
+const exportSrc = await Bun.file("client/src/export.ts").text();
 
 describe("T1 — server: the job record exists before the pipeline runs", () => {
   test("analysis_jobs table carries the run lifecycle columns", () => {
@@ -350,5 +355,74 @@ describe("T6 — dashboard card click opens the editor; the seed never does (202
   test("only the clicked card locks, with a visible Đang mở sign", () => {
     expect(appSrc).toContain("reopen.variables?.id === a.id");
     expect(appSrc).toContain("Đang mở…");
+  });
+});
+
+describe("T7 — a claimed verification job can never expire silently (Mục 8, đợt 1)", () => {
+  const T0 = 1_000_000_000;
+  test("supervision deadlines: terminal → done; started waits; never-started flips at 5:00; settle deadline at 8:30 < claim TTL", () => {
+    expect(
+      verificationJobSupervision({ state: "reported", claimedAtMs: T0, started: true }, T0 + 999_999),
+    ).toBe("done");
+    expect(
+      verificationJobSupervision({ state: "expired", claimedAtMs: T0, started: false }, T0),
+    ).toBe("done");
+    expect(
+      verificationJobSupervision({ state: "claimed", claimedAtMs: T0, started: true }, T0 + VERIFICATION_JOB_SETTLE_FAIL_MS - 1),
+    ).toBe("wait");
+    expect(
+      verificationJobSupervision({ state: "claimed", claimedAtMs: T0, started: false }, T0 + VERIFICATION_JOB_NOT_STARTED_FAIL_MS - 1),
+    ).toBe("wait");
+    expect(
+      verificationJobSupervision({ state: "claimed", claimedAtMs: T0, started: false }, T0 + VERIFICATION_JOB_NOT_STARTED_FAIL_MS),
+    ).toBe("fail_editor_not_open");
+    expect(
+      verificationJobSupervision({ state: "claimed", claimedAtMs: T0, started: true }, T0 + VERIFICATION_JOB_SETTLE_FAIL_MS),
+    ).toBe("fail_settle_timeout");
+    expect(VERIFICATION_JOB_SETTLE_FAIL_MS).toBeLessThan(600_000);
+  });
+
+  test("App supervises the claimed job and adopts orphans", () => {
+    expect(appSrc).toContain("autoJobWatchRef");
+    expect(appSrc).toContain("verificationJobSupervision(");
+    expect(appSrc).toContain('"editor_not_open"');
+    expect(appSrc).toContain('"settle_timeout"');
+    expect(appSrc).toContain("listVerificationJobs");
+    expect(appSrc).toContain("onAutoJobStarted={(jobId)");
+  });
+
+  test("editor signals the run start and settles only on {ok:true}, retrying once", () => {
+    expect(editorSrc).toContain("onAutoJobStarted?.(jobId);");
+    expect(editorSrc).toContain("attemptSettle");
+    expect(editorSrc).toContain("return r.ok === true;");
+    expect(editorSrc).toContain("KHÔNG chốt được kết quả về app");
+    // The old silent-expiry blessing must stay gone.
+    expect(editorSrc).not.toContain("the claim expires on its own");
+  });
+});
+
+describe("T8 — layout mode follows the container's measured width (đợt 1 phần B)", () => {
+  test("export constructs respond to their section container, never the window", () => {
+    expect(exportSrc).toContain("container-type:inline-size");
+    expect(exportSrc).toContain("@container(min-width:768px){.cspebook{display:flex;");
+    expect(exportSrc).toContain("@container(min-width:768px){.cspuc-card{flex-basis:33.333%}}");
+    expect(exportSrc).toContain("@container (min-width:990px){.cspg-wrap{position:sticky;top:30px}}");
+    expect(exportSrc).not.toContain("@media(min-width:768px)");
+    expect(exportSrc).not.toContain("@media (min-width:990px)");
+    // The use-case carousel's JS visible-count reads the same
+    // container the CSS queries, not window.innerWidth.
+    expect(exportSrc).toContain("w.closest('[data-csp-module]')");
+    expect(exportSrc).not.toContain("window.innerWidth>=768?3:2");
+  });
+
+  test("editor canvas derives full/compact from the measured container width", () => {
+    expect(editorSrc).toContain("canvasW >= 768");
+    expect(editorSrc).toContain("new ResizeObserver(");
+    expect(editorSrc).not.toContain("full={device === \"desktop\"}");
+  });
+
+  test("the form's full-page preview derives its mode from its box width", () => {
+    expect(appSrc).toContain("fullBoxW >= 768");
+    expect(appSrc).not.toContain("opts={opts} full />");
   });
 });

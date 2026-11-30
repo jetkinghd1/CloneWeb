@@ -717,7 +717,7 @@ describe("sticky buy-box gallery (desktop)", () => {
 
   test("the gallery carries the desktop sticky rule by default", () => {
     const page = buildPreviewHtml(withGallery({}), [{ id: "gallery", enabled: true } as never], {} as never);
-    expect(page).toContain("@media (min-width:990px){.cspg-wrap{position:sticky;top:30px}}");
+    expect(page).toContain("@container (min-width:990px){.cspg-wrap{position:sticky;top:30px}}");
   });
 
   test("the schema setting can switch it off per clone", () => {

@@ -384,8 +384,8 @@ describe("4 · True iframe preview", () => {
     expect(doc).toContain("restoreScroll");
   });
 
-  test("the document carries real @media rules that respond to the iframe width", () => {
-    expect(doc).toContain("@media(min-width:768px)");
+  test("the document carries real @container rules that respond to the section width", () => {
+    expect(doc).toContain("@container(min-width:768px)");
   });
 
   test("editor media resolves through the app document base (editor = live preview)", () => {
@@ -647,7 +647,7 @@ describe("4 · True iframe preview", () => {
     const src = await Bun.file("client/src/editor.tsx").text();
     expect(src).toContain("<Preview");
     expect(src).toContain('w-[375px]');
-    expect(src).toContain('full={device === "desktop"}');
+    expect(src).toContain('canvasW >= 768');
     expect(src).not.toContain("<iframe");
     expect(src).not.toContain("srcDoc={");
   });

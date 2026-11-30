@@ -241,7 +241,7 @@ describe("item 9 + 12(c) — expert / eBook / Description geometry matches the m
     // two columns in a ~925px section, cover flex-basis 165px,
     // text column capped ~610px, card capped ~290px; the mobile
     // base layer keeps the stacked 205px cover.
-    expect(h).toContain("@media(min-width:768px)");
+    expect(h).toContain("@container(min-width:768px)");
     expect(h).toContain("max-width:925px");
     expect(h).toContain("flex:0 0 165px");
     expect(h).toContain("max-width:610px");

@@ -121,7 +121,7 @@ function actionData(action, args) {
 }
 
 const port = 4500 + (process.pid % 400);
-Bun.serve({
+const server = Bun.serve({
   port,
   async fetch(req) {
     const url = new URL(req.url);
@@ -196,18 +196,35 @@ try {
       typeof s.reason === "string" &&
       s.reason.length > 0,
   );
-  const bodyText = await page.locator("body").innerText();
+  // The stub records the settle when the request lands; the
+  // panel note is painted by the App a tick after the settle
+  // call returns. Poll for the note instead of reading the body
+  // once — a single read races the render (seen 2026-11-30 on a
+  // fast standalone run: settle observed, note not yet painted).
+  let noteSeen = false;
+  for (let i = 0; i < 15 && !noteSeen; i++) {
+    const bodyText = await page.locator("body").innerText();
+    noteSeen = bodyText.includes("không đo được");
+    if (!noteSeen) await page.waitForTimeout(1000);
+  }
   check(
     "panel note reports the settled failure, not silence",
-    bodyText.includes("không đo được"),
+    noteSeen,
   );
   await page.close();
 } finally {
   await browser.close();
 }
 
+// The stub server above keeps the event loop alive on its own
+// (Bun.serve never drains), so the script must stop it and exit
+// explicitly — without this the gate printed PASS and then hung
+// forever, silently blocking every later gate in the chain
+// (found 2026-11-30 when the full chain timed out behind it).
+server.stop(true);
 if (failures.length) {
   console.log(`AUTO SETTLE PROOF: FAIL (${failures.length})`);
   process.exit(1);
 }
 console.log("AUTO SETTLE PROOF: PASS");
+process.exit(0);

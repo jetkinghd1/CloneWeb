@@ -1446,6 +1446,7 @@ export function EditorView({
   onClose,
   analysisId,
   autoVerifyJob,
+  onAutoJobStarted,
 }: {
   form: CloneForm;
   modules: ModuleState[];
@@ -1462,6 +1463,11 @@ export function EditorView({
   // (complete with the stored report, or failed with the honest
   // reason). Null for ordinary editor opens.
   autoVerifyJob?: AutoVerificationJobRef | null;
+  // Signals the App supervisor that this job's run actually
+  // started (Mục 8): without it, a claimed job whose editor
+  // never runs is indistinguishable from one mid-run, and the
+  // supervisor could not fail it as editor_not_open.
+  onAutoJobStarted?: (jobId: number) => void;
   // Full-state restore for Undo/Redo: replaces the whole form +
   // module list with a history snapshot (a merge patch could not
   // bring back cleared optional fields or a deleted module's exact
@@ -1550,6 +1556,25 @@ export function EditorView({
   const [renameText, setRenameText] = useState("");
   const [panelMsg, setPanelMsg] = useState("");
   const [device, setDevice] = useState<"desktop" | "mobile">("desktop");
+  // Measured canvas-container width (đợt 1, 2026-11-30): the
+  // toggle sets the container's width, but Preview's full/compact
+  // layout mode follows the MEASURED width (full ⇔ ≥768px), so a
+  // narrow app window on "Desktop" truthfully previews the
+  // compact layout a real narrow page would show — the defect
+  // class behind the 2026-11-30 canvas carousel collapse, where
+  // mode followed the toggle instead of the box. 0 = not yet
+  // measured (fall back to the toggle until the observer fires).
+  const [canvasW, setCanvasW] = useState(0);
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentRect.width ?? 0;
+      if (w > 0) setCanvasW(Math.round(w));
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   // Top-bar frame state (shopify-theme-editor-ui skill, step 1):
   // which left-sidebar mode is active (Sections tree / Theme
   // settings / App embeds) and whether the canvas runs fullscreen
@@ -2995,44 +3020,68 @@ export function EditorView({
         );
         return;
       }
+      onAutoJobStarted?.(jobId);
       void runVerification(true, (outcome) => {
       void (async () => {
-        try {
-          if (outcome.measured) {
-            // Prefer the id the run itself just saved (awaited);
-            // the read-back is only the fallback for a run whose
-            // save failed — then report_missing stays honest.
-            let reportId = outcome.reportId ?? null;
-            if (reportId == null) {
-              const r = await api.getVerificationReport({ analysisId });
-              reportId = r.report?.id ?? null;
-            }
-            if (reportId != null) {
-              await api.completeVerificationJob({
-                jobId,
-                reportId,
-              });
-            } else {
-              await api.failVerificationJob({
+        // Settle with proof (Mục 8): a settle counts only when
+        // the server answers { ok: true }. A refusal ({ok:false}
+        // — wrong state, mismatched report) or a throw is
+        // retried ONCE after 2s; if it still fails, the note
+        // says so plainly and the App supervisor fails the job
+        // honestly at its deadline. The old block swallowed
+        // refusals and printed success regardless — that is
+        // how job 8 expired silently while its panel showed a
+        // full PASS.
+        const attemptSettle = async (): Promise<boolean> => {
+          try {
+            if (outcome.measured) {
+              // Prefer the id the run itself just saved
+              // (awaited); the read-back is only the fallback
+              // for a run whose save failed — then
+              // report_missing stays honest.
+              let reportId = outcome.reportId ?? null;
+              if (reportId == null) {
+                const r = await api.getVerificationReport({ analysisId });
+                reportId = r.report?.id ?? null;
+              }
+              if (reportId != null) {
+                const r = await api.completeVerificationJob({
+                  jobId,
+                  reportId,
+                });
+                return r.ok === true;
+              }
+              const r = await api.failVerificationJob({
                 jobId,
                 reason: "report_missing",
               });
+              return r.ok === true;
             }
-          } else {
-            await api.failVerificationJob({
+            const r = await api.failVerificationJob({
               jobId,
               reason: outcome.reason ?? "unknown",
             });
+            return r.ok === true;
+          } catch {
+            return false;
           }
-        } catch {
-          // The server state machine stays honest even if this
-          // settle call is lost: the claim expires on its own.
+        };
+        let settled = await attemptSettle();
+        if (!settled) {
+          await new Promise((r) => setTimeout(r, 2000));
+          settled = await attemptSettle();
         }
-        setAutoJobNote(
-          outcome.measured
-            ? "Việc kiểm chứng tự động đã xong — báo cáo đã lưu về app."
-            : `Việc kiểm chứng tự động không đo được (${outcome.reason ?? "unknown"}) — đã báo thất bại trung thực về app, không có báo cáo giả.`,
-        );
+        if (settled) {
+          setAutoJobNote(
+            outcome.measured
+              ? "Việc kiểm chứng tự động đã xong — báo cáo đã lưu về app."
+              : `Việc kiểm chứng tự động không đo được (${outcome.reason ?? "unknown"}) — đã báo thất bại trung thực về app, không có báo cáo giả.`,
+          );
+        } else {
+          setAutoJobNote(
+            "Việc kiểm chứng tự động đã chạy xong nhưng KHÔNG chốt được kết quả về app (server từ chối hoặc lỗi mạng sau 2 lần thử). Việc sẽ được chốt thất bại trung thực bởi cơ chế giám sát — hãy chạy kiểm chứng tay nếu cần báo cáo ngay.",
+          );
+        }
       })();
       });
     };
@@ -8103,8 +8152,11 @@ export function EditorView({
             media resolve exactly like the form preview and every
             control (gallery dots, swatches, size boxes, carousels)
             is a live element of this document. The Desktop/Mobile
-            toggle resizes the CONTAINER (Mobile = 375px) and
-            switches Preview's full/compact layout; selection,
+            toggle resizes the CONTAINER (Mobile = 375px);
+            Preview's full/compact layout follows the container's
+            MEASURED width (full ⇔ ≥768px — see canvasW above), so
+            the preview always shows the layout a page of that
+            actual width would render; selection,
             hover and the floating toolbar are in-document event
             delegation + rect measurement (see the canvas section
             near the top of this component). */}
@@ -8149,7 +8201,7 @@ export function EditorView({
                 form={form}
                 modules={modules}
                 opts={opts}
-                full={device === "desktop"}
+                full={canvasW > 0 ? canvasW >= 768 : device === "desktop"}
                 editorSelected={unitIdForSel(sel)}
               />
             </div>

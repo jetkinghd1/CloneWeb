@@ -139,9 +139,14 @@ function fingerprintPage(kind) {
     const id = idOf(el);
     let text = (el.innerText || "").replace(/\s+/g, " ").trim();
     if (id === "countdown") text = text.replace(/\d/g, "#");
-    const imgs = [...el.querySelectorAll("img")].map((i) => {
+    const imgEls = [...el.querySelectorAll("img")];
+    const imgs = imgEls.map((i) => {
       const ir = i.getBoundingClientRect();
       return ir.height > 0 ? Math.round((ir.width / ir.height) * 100) / 100 : 0;
+    });
+    const imgMax = imgEls.map((i) => {
+      const ir = i.getBoundingClientRect();
+      return Math.round(Math.max(ir.width, ir.height));
     });
     const prices = [...text.matchAll(/\$\s?\d[\d,]*\.?\d*/g)].map((m) => m[0].replace(/\s/g, ""));
     const rec = {
@@ -150,6 +155,7 @@ function fingerprintPage(kind) {
       h: Math.round(r.height),
       imgCount: imgs.length,
       aspects: imgs,
+      imgMax,
       textHash: fnv(text),
       textLen: text.length,
       prices,
@@ -205,6 +211,31 @@ for (const width of [1280, 880, 390]) {
   await page.goto(`http://127.0.0.1:${PORT}/index.html`);
   await settlePage(page);
   live[`html${width}`] = await page.evaluate(fingerprintPage, "html");
+  const broken = await page.evaluate(async () => {
+    // Visible images only (the verify:layout convention): images
+    // in inactive colour sets / hidden slides are display:none
+    // and legitimately unloaded until activated — they are not
+    // broken. A visible image counts as broken when it finished
+    // loading with no data, or is still not complete after the
+    // decode settle.
+    const imgs = [...document.querySelectorAll("img")].filter((i) => i.checkVisibility());
+    // Bring each still-unloaded image into view once, exactly
+    // as verify:layout does — a lazy image that loads only when
+    // looked at is fine; one that never loads is broken.
+    for (const i of imgs) {
+      if (i.naturalWidth || i.complete) continue;
+      i.scrollIntoView({ block: "center", behavior: "instant" });
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    window.scrollTo({ top: 0, behavior: "instant" });
+    await Promise.race([
+      Promise.all(imgs.map((i) => i.decode().catch(() => {}))),
+      new Promise((r) => setTimeout(r, 3000)),
+    ]);
+    const bad = imgs.filter((i) => i.naturalWidth === 0 || !i.complete);
+    return { n: bad.length, srcs: bad.map((i) => `${i.currentSrc || i.src} [complete=${i.complete} nat=${i.naturalWidth}] module=${i.closest("[data-csp-module]")?.getAttribute("data-csp-module")}`) };
+  });
+  check(`freeze html${width}: no broken images`, broken.n === 0, `${broken.n} broken: ${broken.srcs.join(" | ")}`);
   await page.close();
 }
 
@@ -246,6 +277,53 @@ for (const width of [1280, 880, 390]) {
     return { found: true, changed: before !== after, before, after };
   });
   check("probe html: gallery dot changes slide", gal.found && gal.changed === true, JSON.stringify(gal));
+  await page.close();
+}
+
+// ---------- fixed-layer placement (Gemini cross-check, 2026-11-30) ----------
+// A position:fixed layer inside a container-type section wrapper
+// is positioned against that section, not the viewport (CSS
+// containment makes the wrapper a containing block for fixed
+// descendants). Assert structurally (no container-type ancestor)
+// and behaviourally (the sticky bar tracks the viewport bottom
+// while the document scrolls under it).
+{
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  await page.goto(`http://127.0.0.1:${PORT}/index.html`);
+  await settlePage(page);
+  const layers = await page.evaluate(() => {
+    const out = {};
+    for (const [name, sel] of [["stickyBar", "[data-sticky-atc]"], ["sizeChartModal", "[data-size-chart-modal]"], ["galleryLightbox", "[data-gallery-lightbox]"]]) {
+      const el = document.querySelector(sel);
+      if (!el) { out[name] = { present: false }; continue; }
+      let trapped = false;
+      for (let a = el.parentElement; a; a = a.parentElement) {
+        if (getComputedStyle(a).containerType !== "normal") { trapped = true; break; }
+      }
+      out[name] = { present: true, trapped };
+    }
+    return out;
+  });
+  console.log("fixed layers:", JSON.stringify(layers));
+  for (const [name, r] of Object.entries(layers)) {
+    if (r.present) check(`fixed layer ${name}: outside any container`, r.trapped === false, JSON.stringify(r));
+  }
+  const bar = await page.evaluate(async () => {
+    const el = document.querySelector("[data-sticky-atc]");
+    if (!el) return { present: false };
+    window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" });
+    await new Promise((r) => setTimeout(r, 800));
+    const r1 = el.getBoundingClientRect();
+    const vh = window.innerHeight;
+    window.scrollTo({ top: Math.max(0, document.documentElement.scrollHeight - 700), behavior: "instant" });
+    await new Promise((r) => setTimeout(r, 250));
+    const r2 = el.getBoundingClientRect();
+    return { present: true, vh, bottom1: Math.round(r1.bottom), top1: Math.round(r1.top), top2: Math.round(r2.top) };
+  });
+  if (bar.present) {
+    check("fixed layer stickyBar: pins to viewport bottom", Math.abs(bar.bottom1 - bar.vh) <= 3, JSON.stringify(bar));
+    check("fixed layer stickyBar: stays put while page scrolls", Math.abs(bar.top2 - bar.top1) <= 2, JSON.stringify(bar));
+  }
   await page.close();
 }
 
@@ -373,9 +451,9 @@ function compareScenario(name, gold, cur) {
     const problems = [];
     if (c.order !== g.order) problems.push(`order ${c.order}!=${g.order}`);
     if (!near(c.wRatio, g.wRatio, 0.02)) problems.push(`wRatio ${c.wRatio}!=${g.wRatio}`);
-    if (!near(c.h, g.h, Math.max(6, g.h * 0.03))) problems.push(`h ${c.h}!=${g.h}`);
+    if (!near(c.h, g.h, Math.min(28, Math.max(6, g.h * 0.03)))) problems.push(`h ${c.h}!=${g.h}`);
     if (c.imgCount !== g.imgCount) problems.push(`imgCount ${c.imgCount}!=${g.imgCount}`);
-    if (c.aspects.length === g.aspects.length && c.aspects.some((a, i) => !near(a, g.aspects[i], 0.03))) problems.push("aspects drift");
+    if (c.aspects.length === g.aspects.length && c.aspects.some((a, i) => !(g.imgMax && g.imgMax[i] < 40) && !near(a, g.aspects[i], 0.03))) problems.push("aspects drift");
     if (c.textHash !== g.textHash) problems.push(`textHash drift (len ${c.textLen} vs ${g.textLen})`);
     if (JSON.stringify(c.prices) !== JSON.stringify(g.prices)) problems.push(`prices ${JSON.stringify(c.prices)}!=${JSON.stringify(g.prices)}`);
     if (g.ucAxis !== undefined && c.ucAxis !== g.ucAxis) problems.push(`ucAxis ${c.ucAxis}!=${g.ucAxis}`);

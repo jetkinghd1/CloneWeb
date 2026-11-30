@@ -59,7 +59,15 @@ try {
   for (let i = 0; i < 40; i++) {
     if ((await page.locator("[data-rail-node]").count()) > 0) break;
     if (await editorBtn.first().isVisible().catch(() => false)) {
-      await editorBtn.first().click();
+      // Race (seen under chain-context load, 2026-11-30): the
+      // card click above may have opened the editor already —
+      // its dialog then COVERS this button while the rail is
+      // still mounting, and a plain click burns the full 30s
+      // actionability timeout on the covered button even though
+      // the editor is open. Click with a short timeout and let
+      // the waitForSelector below judge the outcome: if the
+      // editor truly never opens, that wait still fails the run.
+      await editorBtn.first().click({ timeout: 3000 }).catch(() => {});
       break;
     }
     await page.waitForTimeout(500);

@@ -1,7 +1,7 @@
 {
  "version": 1,
  "draft": "stepprs-draft-91",
- "capturedAt": "2026-11-30T02:29:11.888Z",
+ "capturedAt": "2026-11-30T03:06:44.629Z",
  "scenarios": {
   "html1280": {
    "containerW": 1280,
@@ -14,6 +14,9 @@
      "imgCount": 1,
      "aspects": [
       5
+     ],
+     "imgMax": [
+      1100
      ],
      "textHash": "811c9dc5",
      "textLen": 0,
@@ -43,6 +46,24 @@
       1,
       1
      ],
+     "imgMax": [
+      561,
+      561,
+      561,
+      561,
+      561,
+      561,
+      561,
+      0,
+      0,
+      0,
+      0,
+      0,
+      144,
+      44,
+      44,
+      44
+     ],
      "textHash": "82c12583",
      "textLen": 1591,
      "prices": [
@@ -71,6 +92,9 @@
      "aspects": [
       1
      ],
+     "imgMax": [
+      44
+     ],
      "textHash": "cb16455",
      "textLen": 54,
      "prices": [
@@ -85,6 +109,7 @@
      "h": 153,
      "imgCount": 0,
      "aspects": [],
+     "imgMax": [],
      "textHash": "292be510",
      "textLen": 66,
      "prices": []
@@ -96,6 +121,7 @@
      "h": 570,
      "imgCount": 0,
      "aspects": [],
+     "imgMax": [],
      "textHash": "22886ca8",
      "textLen": 144,
      "prices": []
@@ -110,6 +136,10 @@
       0.95,
       0.95
      ],
+     "imgMax": [
+      716,
+      716
+     ],
      "textHash": "47c64faf",
      "textLen": 39,
      "prices": []
@@ -121,6 +151,7 @@
      "h": 153,
      "imgCount": 0,
      "aspects": [],
+     "imgMax": [],
      "textHash": "ec3d467f",
      "textLen": 266,
      "prices": []
@@ -140,6 +171,15 @@
       0.8,
       0.8
      ],
+     "imgMax": [
+      446,
+      446,
+      446,
+      446,
+      446,
+      446,
+      446
+     ],
      "textHash": "2a203dd1",
      "textLen": 90,
      "prices": [],
@@ -158,6 +198,12 @@
       0.83,
       0.83
      ],
+     "imgMax": [
+      818,
+      818,
+      818,
+      818
+     ],
      "textHash": "65012c24",
      "textLen": 43,
      "prices": []
@@ -175,6 +221,13 @@
       1,
       1
      ],
+     "imgMax": [
+      430,
+      430,
+      430,
+      430,
+      430
+     ],
      "textHash": "bfe481f0",
      "textLen": 1296,
      "prices": []
@@ -186,6 +239,7 @@
      "h": 516,
      "imgCount": 0,
      "aspects": [],
+     "imgMax": [],
      "textHash": "f49ef6b1",
      "textLen": 334,
      "prices": []
@@ -197,6 +251,7 @@
      "h": 528,
      "imgCount": 0,
      "aspects": [],
+     "imgMax": [],
      "textHash": "3b5ea1e6",
      "textLen": 167,
      "prices": []
@@ -209,6 +264,9 @@
      "imgCount": 1,
      "aspects": [
       1
+     ],
+     "imgMax": [
+      650
      ],
      "textHash": "a67b6d89",
      "textLen": 515,
@@ -223,6 +281,9 @@
      "aspects": [
       0.63
      ],
+     "imgMax": [
+      264
+     ],
      "textHash": "195d2870",
      "textLen": 322,
      "prices": [],
@@ -236,6 +297,7 @@
      "h": 217,
      "imgCount": 0,
      "aspects": [],
+     "imgMax": [],
      "textHash": "a9424142",
      "textLen": 233,
      "prices": [
@@ -255,6 +317,13 @@
       0,
       0
      ],
+     "imgMax": [
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
      "textHash": "811c9dc5",
      "textLen": 0,
      "prices": []
@@ -266,6 +335,7 @@
      "h": 393,
      "imgCount": 0,
      "aspects": [],
+     "imgMax": [],
      "textHash": "202b4795",
      "textLen": 186,
      "prices": []
@@ -283,6 +353,9 @@
      "imgCount": 1,
      "aspects": [
       5
+     ],
+     "imgMax": [
+      848
      ],
      "textHash": "811c9dc5",
      "textLen": 0,
@@ -312,6 +385,24 @@
       1,
       1
      ],
+     "imgMax": [
+      430,
+      430,
+      430,
+      430,
+      430,
+      430,
+      430,
+      0,
+      0,
+      0,
+      0,
+      0,
+      144,
+      44,
+      44,
+      44
+     ],
      "textHash": "82c12583",
      "textLen": 1591,
      "prices": [
@@ -340,6 +431,9 @@
      "aspects": [
       1
      ],
+     "imgMax": [
+      44
+     ],
      "textHash": "cb16455",
      "textLen": 54,
      "prices": [
@@ -354,6 +448,7 @@
      "h": 153,
      "imgCount": 0,
      "aspects": [],
+     "imgMax": [],
      "textHash": "292be510",
      "textLen": 66,
      "prices": []
@@ -365,6 +460,7 @@
      "h": 444,
      "imgCount": 0,
      "aspects": [],
+     "imgMax": [],
      "textHash": "22886ca8",
      "textLen": 144,
      "prices": []
@@ -379,6 +475,10 @@
       0.95,
       0.95
      ],
+     "imgMax": [
+      716,
+      716
+     ],
      "textHash": "47c64faf",
      "textLen": 39,
      "prices": []
@@ -390,6 +490,7 @@
      "h": 176,
      "imgCount": 0,
      "aspects": [],
+     "imgMax": [],
      "textHash": "ec3d467f",
      "textLen": 266,
      "prices": []
@@ -409,6 +510,15 @@
       0.8,
       0.8
      ],
+     "imgMax": [
+      341,
+      341,
+      341,
+      341,
+      341,
+      341,
+      341
+     ],
      "textHash": "2a203dd1",
      "textLen": 90,
      "prices": [],
@@ -427,6 +537,12 @@
       0.83,
       0.83
      ],
+     "imgMax": [
+      631,
+      631,
+      631,
+      631
+     ],
      "textHash": "65012c24",
      "textLen": 43,
      "prices": []
@@ -444,6 +560,13 @@
       1,
       1
      ],
+     "imgMax": [
+      430,
+      430,
+      430,
+      430,
+      430
+     ],
      "textHash": "bfe481f0",
      "textLen": 1296,
      "prices": []
@@ -455,6 +578,7 @@
      "h": 516,
      "imgCount": 0,
      "aspects": [],
+     "imgMax": [],
      "textHash": "f49ef6b1",
      "textLen": 334,
      "prices": []
@@ -466,6 +590,7 @@
      "h": 528,
      "imgCount": 0,
      "aspects": [],
+     "imgMax": [],
      "textHash": "3b5ea1e6",
      "textLen": 167,
      "prices": []
@@ -478,6 +603,9 @@
      "imgCount": 1,
      "aspects": [
       1
+     ],
+     "imgMax": [
+      650
      ],
      "textHash": "a67b6d89",
      "textLen": 515,
@@ -492,6 +620,9 @@
      "aspects": [
       0.63
      ],
+     "imgMax": [
+      264
+     ],
      "textHash": "195d2870",
      "textLen": 322,
      "prices": [],
@@ -505,6 +636,7 @@
      "h": 217,
      "imgCount": 0,
      "aspects": [],
+     "imgMax": [],
      "textHash": "a9424142",
      "textLen": 233,
      "prices": [
@@ -524,6 +656,13 @@
       0,
       0
      ],
+     "imgMax": [
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
      "textHash": "811c9dc5",
      "textLen": 0,
      "prices": []
@@ -535,6 +674,7 @@
      "h": 393,
      "imgCount": 0,
      "aspects": [],
+     "imgMax": [],
      "textHash": "202b4795",
      "textLen": 186,
      "prices": []
@@ -552,6 +692,9 @@
      "imgCount": 1,
      "aspects": [
       5
+     ],
+     "imgMax": [
+      358
      ],
      "textHash": "811c9dc5",
      "textLen": 0,
@@ -581,6 +724,24 @@
       1,
       1
      ],
+     "imgMax": [
+      358,
+      358,
+      358,
+      358,
+      358,
+      358,
+      358,
+      0,
+      0,
+      0,
+      0,
+      0,
+      144,
+      44,
+      44,
+      44
+     ],
      "textHash": "82c12583",
      "textLen": 1591,
      "prices": [
@@ -609,6 +770,9 @@
      "aspects": [
       1
      ],
+     "imgMax": [
+      44
+     ],
      "textHash": "cb16455",
      "textLen": 54,
      "prices": [
@@ -623,6 +787,7 @@
      "h": 153,
      "imgCount": 0,
      "aspects": [],
+     "imgMax": [],
      "textHash": "292be510",
      "textLen": 66,
      "prices": []
@@ -634,6 +799,7 @@
      "h": 563,
      "imgCount": 0,
      "aspects": [],
+     "imgMax": [],
      "textHash": "22886ca8",
      "textLen": 144,
      "prices": []
@@ -648,6 +814,10 @@
       0.95,
       0.95
      ],
+     "imgMax": [
+      377,
+      377
+     ],
      "textHash": "47c64faf",
      "textLen": 39,
      "prices": []
@@ -659,6 +829,7 @@
      "h": 344,
      "imgCount": 0,
      "aspects": [],
+     "imgMax": [],
      "textHash": "ec3d467f",
      "textLen": 266,
      "prices": []
@@ -678,6 +849,15 @@
       0.8,
       0.8
      ],
+     "imgMax": [
+      211,
+      211,
+      211,
+      211,
+      211,
+      211,
+      211
+     ],
      "textHash": "2a203dd1",
      "textLen": 90,
      "prices": [],
@@ -696,6 +876,12 @@
       0.83,
       0.83
      ],
+     "imgMax": [
+      377,
+      377,
+      377,
+      377
+     ],
      "textHash": "65012c24",
      "textLen": 43,
      "prices": []
@@ -713,6 +899,13 @@
       1,
       1
      ],
+     "imgMax": [
+      348,
+      348,
+      348,
+      348,
+      348
+     ],
      "textHash": "bfe481f0",
      "textLen": 1296,
      "prices": []
@@ -724,6 +917,7 @@
      "h": 571,
      "imgCount": 0,
      "aspects": [],
+     "imgMax": [],
      "textHash": "f49ef6b1",
      "textLen": 334,
      "prices": []
@@ -735,6 +929,7 @@
      "h": 680,
      "imgCount": 0,
      "aspects": [],
+     "imgMax": [],
      "textHash": "3b5ea1e6",
      "textLen": 167,
      "prices": []
@@ -747,6 +942,9 @@
      "imgCount": 1,
      "aspects": [
       1
+     ],
+     "imgMax": [
+      358
      ],
      "textHash": "a67b6d89",
      "textLen": 515,
@@ -761,6 +959,9 @@
      "aspects": [
       0.63
      ],
+     "imgMax": [
+      328
+     ],
      "textHash": "195d2870",
      "textLen": 322,
      "prices": [],
@@ -774,6 +975,7 @@
      "h": 346,
      "imgCount": 0,
      "aspects": [],
+     "imgMax": [],
      "textHash": "a9424142",
      "textLen": 233,
      "prices": [
@@ -793,6 +995,13 @@
       0,
       0
      ],
+     "imgMax": [
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
      "textHash": "811c9dc5",
      "textLen": 0,
      "prices": []
@@ -804,6 +1013,7 @@
      "h": 484,
      "imgCount": 0,
      "aspects": [],
+     "imgMax": [],
      "textHash": "202b4795",
      "textLen": 186,
      "prices": []
@@ -821,6 +1031,9 @@
      "imgCount": 1,
      "aspects": [
       5
+     ],
+     "imgMax": [
+      768
      ],
      "textHash": "811c9dc5",
      "textLen": 0,
@@ -850,6 +1063,24 @@
       1,
       1
      ],
+     "imgMax": [
+      399,
+      399,
+      399,
+      399,
+      399,
+      399,
+      399,
+      399,
+      399,
+      399,
+      399,
+      399,
+      144,
+      44,
+      44,
+      44
+     ],
      "textHash": "647eda15",
      "textLen": 1577,
      "prices": [
@@ -878,6 +1109,9 @@
      "aspects": [
       0.67
      ],
+     "imgMax": [
+      144
+     ],
      "textHash": "d52903f8",
      "textLen": 103,
      "prices": []
@@ -889,6 +1123,7 @@
      "h": 383,
      "imgCount": 0,
      "aspects": [],
+     "imgMax": [],
      "textHash": "e004866a",
      "textLen": 171,
      "prices": []
@@ -904,6 +1139,11 @@
       1,
       1
      ],
+     "imgMax": [
+      44,
+      44,
+      44
+     ],
      "textHash": "c6afa250",
      "textLen": 422,
      "prices": []
@@ -916,6 +1156,9 @@
      "imgCount": 1,
      "aspects": [
       1
+     ],
+     "imgMax": [
+      44
      ],
      "textHash": "cb16455",
      "textLen": 54,
@@ -931,6 +1174,7 @@
      "h": 148,
      "imgCount": 0,
      "aspects": [],
+     "imgMax": [],
      "textHash": "3084c8f8",
      "textLen": 62,
      "prices": []
@@ -942,6 +1186,7 @@
      "h": 404,
      "imgCount": 0,
      "aspects": [],
+     "imgMax": [],
      "textHash": "22886ca8",
      "textLen": 144,
      "prices": []
@@ -956,6 +1201,10 @@
       0.95,
       0.95
      ],
+     "imgMax": [
+      589,
+      589
+     ],
      "textHash": "47c64faf",
      "textLen": 39,
      "prices": []
@@ -967,6 +1216,7 @@
      "h": 212,
      "imgCount": 0,
      "aspects": [],
+     "imgMax": [],
      "textHash": "ec3d467f",
      "textLen": 266,
      "prices": []
@@ -986,6 +1236,15 @@
       0.8,
       0.8
      ],
+     "imgMax": [
+      310,
+      310,
+      310,
+      310,
+      310,
+      310,
+      310
+     ],
      "textHash": "2a203dd1",
      "textLen": 90,
      "prices": [],
@@ -1004,6 +1263,12 @@
       0.83,
       0.83
      ],
+     "imgMax": [
+      571,
+      571,
+      571,
+      571
+     ],
      "textHash": "65012c24",
      "textLen": 43,
      "prices": []
@@ -1021,6 +1286,13 @@
       1,
       1
      ],
+     "imgMax": [
+      428,
+      428,
+      428,
+      428,
+      428
+     ],
      "textHash": "bfe481f0",
      "textLen": 1296,
      "prices": []
@@ -1032,6 +1304,7 @@
      "h": 490,
      "imgCount": 0,
      "aspects": [],
+     "imgMax": [],
      "textHash": "f49ef6b1",
      "textLen": 334,
      "prices": []
@@ -1043,6 +1316,7 @@
      "h": 518,
      "imgCount": 0,
      "aspects": [],
+     "imgMax": [],
      "textHash": "3b5ea1e6",
      "textLen": 167,
      "prices": []
@@ -1055,6 +1329,9 @@
      "imgCount": 1,
      "aspects": [
       1
+     ],
+     "imgMax": [
+      650
      ],
      "textHash": "a67b6d89",
      "textLen": 515,
@@ -1069,6 +1346,9 @@
      "aspects": [
       0.63
      ],
+     "imgMax": [
+      264
+     ],
      "textHash": "195d2870",
      "textLen": 322,
      "prices": [],
@@ -1082,6 +1362,7 @@
      "h": 196,
      "imgCount": 0,
      "aspects": [],
+     "imgMax": [],
      "textHash": "23beb9f6",
      "textLen": 231,
      "prices": [
@@ -1108,6 +1389,20 @@
       0,
       0
      ],
+     "imgMax": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
      "textHash": "c92d67a0",
      "textLen": 67,
      "prices": []
@@ -1119,6 +1414,7 @@
      "h": 347,
      "imgCount": 0,
      "aspects": [],
+     "imgMax": [],
      "textHash": "202b4795",
      "textLen": 186,
      "prices": []
@@ -1136,6 +1432,9 @@
      "imgCount": 1,
      "aspects": [
       5
+     ],
+     "imgMax": [
+      343
      ],
      "textHash": "811c9dc5",
      "textLen": 0,
@@ -1160,6 +1459,20 @@
       1,
       1,
       1
+     ],
+     "imgMax": [
+      343,
+      343,
+      343,
+      343,
+      343,
+      343,
+      343,
+      343,
+      343,
+      343,
+      343,
+      343
      ],
      "textHash": "bbc02c32",
      "textLen": 878,
@@ -1189,6 +1502,9 @@
      "aspects": [
       1
      ],
+     "imgMax": [
+      44
+     ],
      "textHash": "cb16455",
      "textLen": 54,
      "prices": [
@@ -1205,6 +1521,9 @@
      "aspects": [
       0.67
      ],
+     "imgMax": [
+      144
+     ],
      "textHash": "d52903f8",
      "textLen": 103,
      "prices": []
@@ -1216,6 +1535,7 @@
      "h": 383,
      "imgCount": 0,
      "aspects": [],
+     "imgMax": [],
      "textHash": "e004866a",
      "textLen": 171,
      "prices": []
@@ -1231,6 +1551,11 @@
       1,
       1
      ],
+     "imgMax": [
+      44,
+      44,
+      44
+     ],
      "textHash": "c6afa250",
      "textLen": 422,
      "prices": []
@@ -1242,6 +1567,7 @@
      "h": 148,
      "imgCount": 0,
      "aspects": [],
+     "imgMax": [],
      "textHash": "3084c8f8",
      "textLen": 62,
      "prices": []
@@ -1253,6 +1579,7 @@
      "h": 509,
      "imgCount": 0,
      "aspects": [],
+     "imgMax": [],
      "textHash": "22886ca8",
      "textLen": 144,
      "prices": []
@@ -1267,6 +1594,10 @@
       0.95,
       0.95
      ],
+     "imgMax": [
+      361,
+      361
+     ],
      "textHash": "47c64faf",
      "textLen": 39,
      "prices": []
@@ -1278,6 +1609,7 @@
      "h": 364,
      "imgCount": 0,
      "aspects": [],
+     "imgMax": [],
      "textHash": "ec3d467f",
      "textLen": 266,
      "prices": []
@@ -1297,6 +1629,15 @@
       0.8,
       0.8
      ],
+     "imgMax": [
+      419,
+      419,
+      419,
+      419,
+      419,
+      419,
+      419
+     ],
      "textHash": "2a203dd1",
      "textLen": 90,
      "prices": [],
@@ -1315,6 +1656,12 @@
       0.83,
       0.83
      ],
+     "imgMax": [
+      359,
+      359,
+      359,
+      359
+     ],
      "textHash": "65012c24",
      "textLen": 43,
      "prices": []
@@ -1332,6 +1679,13 @@
       1,
       1
      ],
+     "imgMax": [
+      333,
+      333,
+      333,
+      333,
+      333
+     ],
      "textHash": "bfe481f0",
      "textLen": 1296,
      "prices": []
@@ -1343,6 +1697,7 @@
      "h": 519,
      "imgCount": 0,
      "aspects": [],
+     "imgMax": [],
      "textHash": "f49ef6b1",
      "textLen": 334,
      "prices": []
@@ -1354,6 +1709,7 @@
      "h": 581,
      "imgCount": 0,
      "aspects": [],
+     "imgMax": [],
      "textHash": "3b5ea1e6",
      "textLen": 167,
      "prices": []
@@ -1366,6 +1722,9 @@
      "imgCount": 1,
      "aspects": [
       1
+     ],
+     "imgMax": [
+      343
      ],
      "textHash": "a67b6d89",
      "textLen": 515,
@@ -1380,6 +1739,9 @@
      "aspects": [
       0.63
      ],
+     "imgMax": [
+      328
+     ],
      "textHash": "195d2870",
      "textLen": 322,
      "prices": [],
@@ -1393,6 +1755,7 @@
      "h": 250,
      "imgCount": 0,
      "aspects": [],
+     "imgMax": [],
      "textHash": "23beb9f6",
      "textLen": 231,
      "prices": [
@@ -1419,6 +1782,20 @@
       0,
       0
      ],
+     "imgMax": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
      "textHash": "c92d67a0",
      "textLen": 67,
      "prices": []
@@ -1430,6 +1807,7 @@
      "h": 417,
      "imgCount": 0,
      "aspects": [],
+     "imgMax": [],
      "textHash": "202b4795",
      "textLen": 186,
      "prices": []
