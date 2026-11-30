@@ -249,37 +249,41 @@ describe("item 5 — no 'View full details' expander anywhere", () => {
 });
 
 describe("item 6 — the eBook section is responsive: stacked on mobile, two columns on desktop", () => {
-  // Measured directly on the source at BOTH widths (mobile
-  // ~514px: cover ABOVE the heading, centered, ~205×330px ≈ 5:8;
-  // desktop 1920px, re-measured 2026-11-26: TWO columns — cover
-  // LEFT ~165×270px, heading + intro in a ~610px right column,
-  // the card only ~290px wide under the text, section ~925px
-  // centered). The earlier desktop reading (cover above the
-  // heading at a 240px cap) is superseded by that direct desktop
-  // measurement, so the 240px assertions are replaced by the
-  // two-column geometry below.
+  // SUPERSEDED GEOMETRY (Archetype wave 2, 2026-11-30): the
+  // 165px / 925px / 205px / 5:8 numbers below came from the
+  // clone's own rect measurements (2026-11-26 era). The source's
+  // actual markup — captured by the analyzer: Dawn image-with-
+  // text with an --adapt media frame — plus the 2026-11-30
+  // precise paint re-measurement (book ink ~169×262 ⇒ square
+  // frame ~383px in a ~955px section) prove the source construct
+  // is a ~40% media column with the cover at NATURAL aspect.
+  // The two-column RESPONSIVE structure (the point of item 6)
+  // is unchanged; the geometry assertions now pin the source
+  // construct: section max-width 955, cover flex 0 0 40%, no
+  // aspect crop, mobile stacked with the cover uncapped above
+  // the text, card still capped 290px under the text.
   test("export carries the responsive two-column construct", () => {
     for (const doc of [preview, built.json]) {
       expect(doc).toContain("@container csp-page (min-width:768px)");
-      expect(doc).toContain("max-width:925px");
-      expect(doc).toContain("flex:0 0 165px");
-      expect(doc).toContain("max-width:610px");
+      expect(doc).toContain("max-width:955px");
+      expect(doc).toContain("flex:0 0 40%");
       expect(doc).toContain("max-width:290px");
-      // Mobile base layer: the stacked 205px cover above the text.
-      expect(doc).toContain("max-width:205px");
+      // Mobile base layer: the stacked cover above the text.
+      expect(doc).toContain(".cspebook-cover{margin:0 auto 18px}");
     }
-    expect(preview).toContain("aspect-ratio:5/8");
+    // --adapt: the cover paints at its natural aspect, uncropped.
+    expect(preview).not.toContain("aspect-ratio:5/8");
+    expect(preview).toContain('style="width:100%;height:auto;');
   });
-  test("canvas: desktop two columns (165px cover / 925px section / 290px card), mobile stacked 205px", () => {
+  test("canvas: desktop two columns (40% cover / 955px section / 290px card), mobile stacked", () => {
     // Đợt 2: one renderer — the canvas carries the exporter's
     // construct: the @container rule holds the desktop geometry,
-    // the base layer the stacked 205px mobile cover.
+    // the base layer the stacked mobile cover.
     const full = canvas(true);
-    expect(full).toContain("flex:0 0 165px");
-    expect(full).toContain("max-width:925px");
-    expect(full).toContain("max-width:610px");
+    expect(full).toContain("flex:0 0 40%");
+    expect(full).toContain("max-width:955px");
     expect(full).toContain("max-width:290px");
-    expect(canvas(false)).toContain("max-width:205px");
+    expect(canvas(false)).toContain(".cspebook-cover{margin:0 auto 18px}");
   });
   test("canvas order: cover → heading → intro → card", () => {
     const c = canvas(true);

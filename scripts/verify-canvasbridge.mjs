@@ -35,7 +35,7 @@
 //   6. Edit reload: a v2 package + state version bump reloads
 //      the canvas page, which restores scroll + selection.
 //   7. eBook geometry on the canvas page: flex row at desktop,
-//      cover at its 165px basis, zero cover/heading overlap.
+//      cover in its ~40% (--adapt) column, zero cover/heading overlap.
 //
 // Exits explicitly on every path (gate-exit rule).
 
@@ -572,7 +572,11 @@ async function main() {
       : null;
     return { display: getComputedStyle(ebEl).display, cover, head, overlap };
   });
-  check("canvas ebook: flex, cover 165, no overlap", !!eb && eb.display === "flex" && eb.overlap === 0 && Math.abs((eb.cover?.w ?? 0) - 165) <= 15, JSON.stringify(eb));
+  // Cover width updated (Archetype wave 2): the old 165px pin
+  // was the clone's superseded construct; the source's Dawn
+  // image-with-text --adapt frame puts the cover in a ~40%
+  // column of the 955px block → ~382px on this canvas.
+  check("canvas ebook: flex, cover ~382 (40% column), no overlap", !!eb && eb.display === "flex" && eb.overlap === 0 && Math.abs((eb.cover?.w ?? 0) - 382) <= 20, JSON.stringify(eb));
 
   // 7b (Defect B paint-level round, 2026-11-30). Production
   // report 112: DOM rects perfect on the user's tab while a
@@ -623,7 +627,7 @@ async function main() {
     if (!ebSettled) await canvas.waitForTimeout(600);
   }
   check("paint-settle: ebook rects hold after scroll + cover complete",
-    !!ebSettled && Math.abs(ebSettled.block.w - 925) <= 25 && Math.abs(ebSettled.cover.w - 165) <= 15 && ebSettled.coverImg.w === ebSettled.cover.w,
+    !!ebSettled && Math.abs(ebSettled.block.w - 955) <= 25 && Math.abs(ebSettled.cover.w - 382) <= 20 && ebSettled.coverImg.w === ebSettled.cover.w,
     JSON.stringify(ebSettled));
   const coverShot = await canvas.locator(".cspebook-cover").first().screenshot();
   const coverPx = await samplePixels(coverShot, [[0.1, 0.5], [0.9, 0.5], [0.5, 0.1], [0.5, 0.9], [0.5, 0.5]]);
@@ -651,8 +655,11 @@ async function main() {
     });
     if (!baSettled) await canvas.waitForTimeout(600);
   }
+  // Box width updated (Archetype wave 2): 680 was the clone's
+  // own construct; the source's comparison-slider is max-width
+  // 45rem = 450px (Dawn CSS, captured with the fixture).
   check("paint-settle: BA rects hold after scroll + images complete, labels aligned, divider centered",
-    !!baSettled && Math.abs(baSettled.box.w - 680) <= 15 && baSettled.labels.x === baSettled.box.x && Math.abs(baSettled.dividerCx - (baSettled.box.x + baSettled.box.w / 2)) <= 4,
+    !!baSettled && Math.abs(baSettled.box.w - 450) <= 15 && baSettled.labels.x === baSettled.box.x && Math.abs(baSettled.dividerCx - (baSettled.box.x + baSettled.box.w / 2)) <= 4,
     JSON.stringify(baSettled));
   const baShot = await canvas.locator("[data-ba-slider]").first().screenshot();
   // Per-half paint presence: a 4x3 grid in each half of the
@@ -718,18 +725,31 @@ async function main() {
       };
     };
     const eb = document.querySelector(".cspebook-cover img");
-    const baImgs = document.querySelectorAll(".cspba-layer img");
+    // Wave 2 construct: the after image is the in-flow underlay
+    // (.cspba-under), the before image the clipped overlay layer.
+    const baAfterImg = document.querySelector(".cspba-under img");
+    const baBeforeImg = document.querySelector(".cspba-layer img");
     return {
       cover: frac(eb),
-      baAfter: frac(baImgs[0] || null),
-      baBefore: frac(baImgs[1] || null),
+      baAfter: frac(baAfterImg),
+      baBefore: frac(baBeforeImg),
     };
   });
   const covOk = (c) => !!c && c.fit === "cover" && typeof c.frac === "number" && c.frac >= 0.95;
-  check("paint-v2: ebook cover content fills its frame (object-fit cover, coverage >= 0.95)",
-    covOk(coverage.cover), JSON.stringify(coverage.cover));
-  check("paint-v2: BA layers' content fills the box (object-fit cover, coverage >= 0.95)",
-    covOk(coverage.baAfter) && covOk(coverage.baBefore),
+  // The eBook cover's frame is --adapt (Archetype wave 2): the
+  // frame IS the image's natural shape, so the computed fit is
+  // "fill" and full coverage is the honest pass — the letterbox
+  // defect this group guards against now shows up as the cover
+  // GEOMETRY checks above (40% column), not as a fit name.
+  const covOkAdapt = (c) => !!c && (c.fit === "cover" || c.fit === "fill") && typeof c.frac === "number" && c.frac >= 0.95;
+  check("paint-v2: ebook cover content fills its frame (--adapt natural frame, coverage >= 0.95)",
+    covOkAdapt(coverage.cover), JSON.stringify(coverage.cover));
+  // The after layer is the in-flow underlay (wave 2): its box
+  // is the image's natural shape (fit "fill", frac 1) — same
+  // adapt reasoning as the cover. The before OVERLAY is the
+  // layer that must crop-fill: strict cover.
+  check("paint-v2: BA layers' content fills the box (underlay natural / overlay cover, coverage >= 0.95)",
+    covOkAdapt(coverage.baAfter) && covOk(coverage.baBefore),
     `after=${JSON.stringify(coverage.baAfter)} before=${JSON.stringify(coverage.baBefore)}`);
 
   // 7d (UGC behaviour, 2026-11-30 — user report on bản 96:

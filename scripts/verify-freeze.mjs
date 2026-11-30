@@ -413,9 +413,15 @@ for (const w of [1920, 880]) {
     );
   }
   if (t.ebook.block && t.ebook.cover && t.ebook.head) {
+    // Source truth updated (Archetype wave 2, 2026-11-30): the
+    // old check pinned cover.w == 165 — a number from the clone's
+    // own rect era. The source's markup (Dawn image-with-text
+    // --adapt, media column ~40% of a ~955px section) + the live
+    // paint measurement (book ink ~169px wide ⇒ frame ~383px)
+    // supersede it: the cover frame must now be ~40% of the block.
     check(
-      `truth ebook: two columns, cover at source width @${w}`,
-      t.ebook.display === "flex" && Math.abs(t.ebook.cover.top - t.ebook.head.top) < 60 && t.ebook.head.left > t.ebook.cover.left && Math.abs(t.ebook.cover.w - 165) <= 10,
+      `truth ebook: two columns, cover column ~40% of block (source --adapt construct) @${w}`,
+      t.ebook.display === "flex" && Math.abs(t.ebook.cover.top - t.ebook.head.top) < 60 && t.ebook.head.left > t.ebook.cover.left && t.ebook.cover.w / t.ebook.block.w >= 0.34 && t.ebook.cover.w / t.ebook.block.w <= 0.46,
       JSON.stringify(t.ebook),
     );
     const blockCenter = (t.ebook.block.left + t.ebook.block.right) / 2;

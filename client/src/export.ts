@@ -621,7 +621,6 @@ ${chromeD}${chromeM}
 // distinct included images it renders two DISTINCT placeholder frames
 // instead of duplicating a single photo onto both sides.
 function beforeAfterHtml(form: CloneForm, opts: ExportOptions): string {
-  const accent = normalizeHex(form.accentHex, "#E4571D");
   const pair = beforeAfterImages(form);
   const ph = (label: string, bg: string) =>
     `<!-- Image placeholder — ${esc(label)} --><div style="position:absolute;inset:0;background:${bg}"></div>`;
@@ -630,27 +629,53 @@ function beforeAfterHtml(form: CloneForm, opts: ExportOptions): string {
     : opts.showImageFrames
       ? ph("Difference: Before", "#20242b")
       : `<div style="position:absolute;inset:0;background:#20242b"></div>`;
+  // The after image rides in NORMAL FLOW (the source's underlay
+  // rule: width 100%, height auto) — it defines the box height.
+  // The placeholder/empty variants therefore need a flow block
+  // with its own aspect, not the absolute fill the overlay uses.
   const afterInner = pair
     ? `<img src="${esc(pair.after.url)}" alt="${esc(pair.after.alt || `${form.productName} — After`)}" loading="lazy">`
     : opts.showImageFrames
-      ? ph("Difference: After", "#31363f")
-      : `<div style="position:absolute;inset:0;background:#31363f"></div>`;
+      ? `<!-- Image placeholder — Difference: After --><div style="width:100%;aspect-ratio:1/1;background:#31363f"></div>`
+      : `<div style="width:100%;aspect-ratio:1/1;background:#31363f"></div>`;
+  // Construct rebuilt from the SOURCE's own code (Archetype wave
+  // 2): the sample's comparison slider is Dawn's comparison-slider
+  // — widget max-width 45rem (=450px at Dawn's 62.5% root font),
+  // the UNDERLAY (after) image in normal flow defines the box
+  // height by its natural aspect, the OVERLAY (before) is clipped
+  // at the handle position (source input value=50), the Before /
+  // After texts sit INSIDE the box at its top corners, the handle
+  // is a dark circle (~5rem) with light arrows, and the divider
+  // line overshoots the box (the source line's segments run 50rem
+  // above/below its circle; on the live page ~50px shows below
+  // the image). The previous clone construct (680px box, fixed
+  // 19/20 aspect, accent pills ABOVE the box, white handle) came
+  // from the clone's own measurements and was never the source's
+  // construct — superseded by the source CSS + markup.
   return `<div class="cspba-wrap">
 <style>
-.cspba-labels{display:flex;justify-content:space-between;align-items:center;max-width:680px;margin:0 auto 8px}
-.cspba-label{background:${accent};color:#fff;font:700 13px/1 system-ui,sans-serif;padding:7px 14px;border-radius:999px}
-.cspba{position:relative;max-width:680px;margin:0 auto;aspect-ratio:19/20;border-radius:14px;overflow:hidden;background:#e9edf1;--pos:50%}
+.cspba-wrap{padding-bottom:50px}
+.cspba{position:relative;max-width:450px;margin:0 auto;--pos:50%}
+.cspba-box{position:relative;border-radius:14px;overflow:hidden;background:#e9edf1}
+.cspba-under{display:block;width:100%}
+.cspba-under img{width:100%;height:auto;display:block}
 .cspba-layer{position:absolute;inset:0}
-.cspba-layer img{width:100%;height:100%;object-fit:cover;display:block}
+.cspba-layer img{width:100%;height:100%;object-fit:cover;object-position:top left;display:block}
 .cspba-before{clip-path:inset(0 calc(100% - var(--pos)) 0 0);-webkit-clip-path:inset(0 calc(100% - var(--pos)) 0 0);z-index:2}
-.cspba-divider{position:absolute;top:0;bottom:0;left:var(--pos);width:2px;background:#111;transform:translateX(-50%);z-index:4}
-.cspba-handle{position:absolute;top:50%;left:var(--pos);transform:translate(-50%,-50%);width:48px;height:48px;border-radius:50%;background:#fff;border:2px solid #1c1c1e;box-shadow:0 2px 12px rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;font-size:13px;letter-spacing:1px;color:#1c1c1e;z-index:5;pointer-events:none}
+.cspba-label{position:absolute;top:0;z-index:4;background:rgba(255,255,255,.92);color:#1c1c1e;font:700 12px/1 system-ui,sans-serif;letter-spacing:.08em;padding:6px 13px 7px;text-transform:uppercase}
+.cspba-label-b{left:0}
+.cspba-label-a{right:0}
+.cspba-divider{position:absolute;top:0;height:calc(100% + 50px);left:var(--pos);width:3px;background:#111;transform:translateX(-50%);z-index:3;pointer-events:none}
+.cspba-handle{position:absolute;top:50%;left:var(--pos);transform:translate(-50%,-50%);width:52px;height:52px;border-radius:50%;background:#111;box-shadow:0 2px 12px rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;font-size:12px;letter-spacing:1px;color:#fff;z-index:5;pointer-events:none}
 .cspba-range{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:ew-resize;z-index:6;margin:0;padding:0}
 </style>
-<div class="cspba-labels" data-ba-labels><span class="cspba-label">Before</span><span class="cspba-label">After</span></div>
 <div class="cspba" data-ba-slider>
-<div class="cspba-layer">${afterInner}</div>
+<div class="cspba-box" data-ba-labels>
+<div class="cspba-under">${afterInner}</div>
 <div class="cspba-layer cspba-before" data-ba-before>${beforeInner}</div>
+<span class="cspba-label cspba-label-b">Before</span>
+<span class="cspba-label cspba-label-a">After</span>
+</div>
 <div class="cspba-divider" data-ba-divider></div>
 <div class="cspba-handle" data-ba-handle aria-hidden="true">◀ ▶</div>
 <input class="cspba-range" data-ba-range type="range" min="0" max="100" value="50" step="1" aria-label="Drag to compare Before and After">
@@ -1651,6 +1676,61 @@ export function marqueeRepeats(
   ];
 }
 
+// ── Split-media-text archetype (Archetype wave 2) ─────────────
+// ONE layout-parameterized row renderer for the split-media-text
+// family (intro / expert side layouts; the eBook instance carries
+// the same layout semantics in its container-query CSS: media
+// column ~40%, text column the rest). The marketing name is only
+// a label — what differs per instance is the LAYOUT record below
+// (container, gap, column flex/min widths, DOM order) plus its
+// slots (heading / body / media / extra). The records reproduce
+// each module's historical geometry exactly; per-instance layout
+// measured from a source page lands here as data, not as new
+// renderer code.
+interface SplitMediaLayout {
+  containerStyle: string;
+  gapPx: number;
+  mediaFlex: string;
+  mediaMinPx: number;
+  textFlex: string;
+  textMinPx: number;
+  mediaFirst: boolean;
+}
+
+const SPLIT_MEDIA_LAYOUTS: Record<"intro" | "expert", SplitMediaLayout> = {
+  intro: {
+    containerStyle: "",
+    gapPx: 24,
+    mediaFlex: "1",
+    mediaMinPx: 260,
+    textFlex: "1",
+    textMinPx: 240,
+    mediaFirst: false,
+  },
+  expert: {
+    containerStyle: "max-width:900px;margin:0 auto;",
+    gapPx: 24,
+    mediaFlex: "1",
+    mediaMinPx: 240,
+    textFlex: "1.2",
+    textMinPx: 260,
+    mediaFirst: true,
+  },
+};
+
+function splitMediaRowHtml(
+  layout: SplitMediaLayout,
+  mediaHtml: string,
+  textHtml: string,
+  mediaSide: string,
+): string {
+  const dir = mediaSide === "right" ? "row-reverse" : "row";
+  const mediaDiv = `<div style="flex:${layout.mediaFlex};min-width:${layout.mediaMinPx}px">${mediaHtml}</div>`;
+  const textDiv = `<div style="flex:${layout.textFlex};min-width:${layout.textMinPx}px">${textHtml}</div>`;
+  const inner = layout.mediaFirst ? mediaDiv + textDiv : textDiv + mediaDiv;
+  return `<div style="${layout.containerStyle}display:flex;gap:${layout.gapPx}px;flex-wrap:wrap;align-items:center;flex-direction:${dir}">${inner}</div>`;
+}
+
 export function sectionHtml(
   id: string,
   form: CloneForm,
@@ -1846,12 +1926,15 @@ export function sectionHtml(
         assigned ?? video ?? (opts.showVideoFrame ? videoFrame() : "");
       const introStyle = moduleStyleFor(form, "intro");
       if (introStyle.mediaSide !== "stack") {
-        const dir =
-          introStyle.mediaSide === "right" ? "row-reverse" : "row";
         return sectionWrap(
           form,
           "intro",
-          `<div style="display:flex;gap:24px;flex-wrap:wrap;align-items:center;flex-direction:${dir}"><div style="flex:1;min-width:240px">${h2s(form, "intro", introHead)}${introBody}</div><div style="flex:1;min-width:260px">${mediaHtml}</div></div>`,
+          splitMediaRowHtml(
+            SPLIT_MEDIA_LAYOUTS.intro,
+            mediaHtml,
+            `${h2s(form, "intro", introHead)}${introBody}`,
+            introStyle.mediaSide,
+          ),
         );
       }
       return sectionWrap(
@@ -1971,11 +2054,15 @@ export function sectionHtml(
       const expertTextHtml = `${expertHeadingHtml}${expertBodyHtml}`;
       const expertSide = moduleStyleFor(form, "expert").mediaSide;
       if (expertSide !== "stack") {
-        const dir = expertSide === "right" ? "row-reverse" : "row";
         return sectionWrap(
           form,
           "expert",
-          `<div style="max-width:900px;margin:0 auto;display:flex;gap:24px;flex-wrap:wrap;align-items:center;flex-direction:${dir}"><div style="flex:1;min-width:240px">${expertImgHtml}</div><div style="flex:1.2;min-width:260px">${expertTextHtml}</div></div>`,
+          splitMediaRowHtml(
+            SPLIT_MEDIA_LAYOUTS.expert,
+            expertImgHtml,
+            expertTextHtml,
+            expertSide,
+          ),
         );
       }
       // Default layout (measured directly on the sample at mobile
@@ -1995,18 +2082,16 @@ export function sectionHtml(
     }
     case "ebook": {
       if (!form.ebookTitle.trim()) return null;
-      // The sample's eBook section is RESPONSIVE (measured
-      // directly at both widths). Mobile (~514px): the book cover
-      // ABOVE the heading, centered (~205×330px, ≈5:8) → the
-      // "Free eBook Offer" heading ("Free" in the accent) → the
-      // intro line → the eBook CARD below (badge, curved orange
-      // header, FREE line, checklist, CLAIM OFFER). Desktop
-      // (1920px): TWO columns in a ~925px centered section — the
-      // cover on the LEFT at ~165×270px, the heading + intro in a
-      // ~610px right column, and the card under the text at only
-      // ~290px wide. The layout ships as a class + media-query
-      // construct (the features-grid pattern) so one markup serves
-      // both widths.
+      // The sample's eBook section is Dawn's image-with-text
+      // (source markup, captured by the analyzer): media frame
+      // --adapt (natural aspect), media column ~40% of a ~955px
+      // centered section on desktop, stacked full-width on
+      // mobile; the heading ("Free" in the accent) → intro line
+      // → the eBook CARD (badge, curved orange header, FREE line,
+      // checklist, CLAIM OFFER) under the text at ~290px. An
+      // earlier clone construct (165px column, 5:8 crop frame)
+      // came from the clone's own rect measurements and was
+      // superseded by the source's markup + CSS (Archetype W2).
       const headingHtml = (() => {
         const ov = form.codeOverrides?.["ebook:heading"];
         if (ov) return ov;
@@ -2024,20 +2109,23 @@ export function sectionHtml(
         const mb = st.headPadBottom != null ? `${st.headPadBottom}px` : "14px";
         return `<h2 style="font-size:${st.titlePxDesktop}px;${align}line-height:${st.titleLineHeight ?? 1.2};margin:${mt} 0 ${mb};font-weight:${st.titleWeight ?? 800}">${colored}</h2>`;
       })();
+      // Construct rebuilt from the SOURCE's own markup
+      // (Archetype wave 2): the sample's eBook section is Dawn's
+      // image-with-text with an --adapt media frame — the cover
+      // paints at the image's NATURAL aspect inside a ~40% media
+      // column of a ~955px section (the source's square mockup
+      // therefore shows its book at ~169px wide on desktop,
+      // matching the live measurement; the old clone construct —
+      // 165px column, 5:8 frame, object-fit cover — cropped the
+      // square file and shrank the painted book to ~110px, the
+      // "sách bị co" defect). No aspect-ratio, no object-fit: the
+      // frame IS the image's own shape, exactly like --adapt.
       const coverHtml = form.ebookImage.trim()
-        ? `<img src="${esc(form.ebookImage)}" alt="${esc(form.ebookTitle)}" loading="lazy" style="width:100%;aspect-ratio:5/8;object-fit:cover;border-radius:10px;display:block">`
+        ? `<img src="${esc(form.ebookImage)}" alt="${esc(form.ebookTitle)}" loading="lazy" style="width:100%;height:auto;border-radius:10px;display:block">`
         : opts.showImageFrames
-          ? frame("eBook: eBook cover", "5/8")
+          ? frame("eBook: eBook cover", "1/1")
           : "";
-      // Cover-column hardening (đợt 2 vòng 2, Stage 3 on build
-      // 17): on the user's machine the cover frame overlapped
-      // the heading column — the flex item must never grow past
-      // its basis on account of its content (a broken/loading
-      // image's min-content or alt text), so the cover item
-      // carries min-width:0 and the image is capped at the
-      // column width. Both are no-ops where the layout already
-      // renders correctly (freeze golden unchanged).
-      const ebookStyle = `<style>.cspebook-cover{max-width:205px;margin:0 auto 18px}.cspebook-cover img{max-width:100%}.cspebook-cardwrap{max-width:430px;margin:0 auto}@container csp-page (min-width:768px){.cspebook{display:flex;gap:32px;max-width:925px;margin:0 auto;align-items:flex-start}.cspebook-cover{flex:0 0 165px;max-width:165px;min-width:0;margin:0}.cspebook-main{flex:1;min-width:0;max-width:610px}.cspebook-cardwrap{max-width:290px;margin:0}}</style>`;
+      const ebookStyle = `<style>.cspebook{max-width:955px;margin:0 auto}.cspebook-cover{margin:0 auto 18px}.cspebook-cover img{max-width:100%}.cspebook-cardwrap{max-width:430px;margin:0 auto}@container csp-page (min-width:768px){.cspebook{display:flex;gap:40px;align-items:flex-start}.cspebook-cover{flex:0 0 40%;max-width:40%;min-width:0;margin:0}.cspebook-main{flex:1;min-width:0}.cspebook-cardwrap{max-width:290px;margin:0}}</style>`;
       const coverWrap = coverHtml
         ? `<div class="cspebook-cover">${coverHtml}</div>`
         : "";

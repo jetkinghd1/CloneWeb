@@ -194,10 +194,11 @@ describe("item 9 + 12(c) — expert / eBook / Description geometry matches the m
   // ~610–650px wide on desktop, quote ~620–650px), heading ABOVE
   // the photo, quote below — so the column cap is 650px (the
   // earlier 600px cap is superseded by the desktop reading). The
-  // eBook section is responsive: mobile cover ~205×330px ≈ 5:8
-  // ABOVE the heading; desktop switches to two columns (cover
-  // left ~165×270px, ~610px text column, ~290px card, ~925px
-  // section).
+  // eBook section is responsive (mobile: cover stacked ABOVE the
+  // heading; desktop: two columns) — its geometry was rebuilt in
+  // Archetype wave 2 from the source's Dawn image-with-text
+  // --adapt markup (natural-aspect cover, ~40% media column,
+  // ~955px section, ~290px card); see the eBook test below.
   test("expert: 650px centered column, 1/1 frame, heading BEFORE the image, quote AFTER it", () => {
     const h = generatedCodeForNode(form, opts, "expert");
     expect(h).toContain("max-width:650px");
@@ -215,21 +216,19 @@ describe("item 9 + 12(c) — expert / eBook / Description geometry matches the m
     expect(quote).toBeGreaterThan(img);
   });
 
-  test("eBook: responsive construct — mobile stacked 205px cover, desktop two columns (165px cover / 925px section / 290px card)", () => {
+  test("eBook: responsive construct — mobile stacked cover, desktop two columns (40% cover / 955px section / 290px card)", () => {
     const h = generatedCodeForNode(form, opts, "ebook");
-    expect(h).toContain("aspect-ratio:5/8");
+    // SUPERSEDED (Archetype wave 2, 2026-11-30): the 5:8 crop
+    // frame + 165px/925px/205px geometry pinned the clone's own
+    // rect-era construct. The source's markup is Dawn
+    // image-with-text --adapt: natural aspect, ~40% media
+    // column, ~955px section — pinned below instead.
+    expect(h).not.toContain("aspect-ratio:5/8");
     expect(h).not.toContain("aspect-ratio:3/4");
-    // Desktop geometry from the direct 1920px measurement
-    // (2026-11-26), superseding the earlier 240px-cap reading:
-    // two columns in a ~925px section, cover flex-basis 165px,
-    // text column capped ~610px, card capped ~290px; the mobile
-    // base layer keeps the stacked 205px cover.
     expect(h).toContain("@container csp-page (min-width:768px)");
-    expect(h).toContain("max-width:925px");
-    expect(h).toContain("flex:0 0 165px");
-    expect(h).toContain("max-width:610px");
+    expect(h).toContain("max-width:955px");
+    expect(h).toContain("flex:0 0 40%");
     expect(h).toContain("max-width:290px");
-    expect(h).toContain("max-width:205px");
     expect(h).not.toContain("max-width:240px");
     const img = h.indexOf("Stepprs_eBook");
     const heading = h.indexOf("eBook Offer");

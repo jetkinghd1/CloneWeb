@@ -112,17 +112,17 @@
      "id": "difference",
      "order": 4,
      "wRatio": 1,
-     "h": 851,
+     "h": 601,
      "imgCount": 2,
      "aspects": [
-      0.95,
-      0.95
+      1,
+      1
      ],
      "imgMax": [
-      716,
-      716
+      450,
+      450
      ],
-     "textHash": "47c64faf",
+     "textHash": "2b89628f",
      "textLen": 39,
      "prices": []
     },
@@ -258,19 +258,19 @@
      "id": "ebook",
      "order": 12,
      "wRatio": 1,
-     "h": 627,
+     "h": 651,
      "imgCount": 1,
      "aspects": [
-      0.63
+      1
      ],
      "imgMax": [
-      264
+      382
      ],
      "textHash": "195d2870",
      "textLen": 322,
      "prices": [],
      "ebTwoCol": true,
-     "ebCoverRatio": 0.178
+     "ebCoverRatio": 0.4
     },
     {
      "id": "cta",
@@ -451,17 +451,17 @@
      "id": "difference",
      "order": 4,
      "wRatio": 1,
-     "h": 851,
+     "h": 601,
      "imgCount": 2,
      "aspects": [
-      0.95,
-      0.95
+      1,
+      1
      ],
      "imgMax": [
-      716,
-      716
+      450,
+      450
      ],
-     "textHash": "47c64faf",
+     "textHash": "2b89628f",
      "textLen": 39,
      "prices": []
     },
@@ -597,19 +597,19 @@
      "id": "ebook",
      "order": 12,
      "wRatio": 1,
-     "h": 627,
+     "h": 651,
      "imgCount": 1,
      "aspects": [
-      0.63
+      1
      ],
      "imgMax": [
-      264
+      339
      ],
      "textHash": "195d2870",
      "textLen": 322,
      "prices": [],
      "ebTwoCol": true,
-     "ebCoverRatio": 0.195
+     "ebCoverRatio": 0.4
     },
     {
      "id": "cta",
@@ -790,17 +790,17 @@
      "id": "difference",
      "order": 4,
      "wRatio": 1,
-     "h": 567,
+     "h": 563,
      "imgCount": 2,
      "aspects": [
-      0.95,
-      0.95
+      1,
+      1
      ],
      "imgMax": [
-      377,
-      377
+      358,
+      358
      ],
-     "textHash": "47c64faf",
+     "textHash": "2b89628f",
      "textLen": 39,
      "prices": []
     },
@@ -936,19 +936,19 @@
      "id": "ebook",
      "order": 12,
      "wRatio": 1,
-     "h": 944,
+     "h": 974,
      "imgCount": 1,
      "aspects": [
-      0.63
+      1
      ],
      "imgMax": [
-      328
+      358
      ],
      "textHash": "195d2870",
      "textLen": 322,
      "prices": [],
      "ebTwoCol": false,
-     "ebCoverRatio": 0.573
+     "ebCoverRatio": 1
     },
     {
      "id": "cta",
@@ -1129,17 +1129,17 @@
      "id": "difference",
      "order": 4,
      "wRatio": 1,
-     "h": 851,
+     "h": 601,
      "imgCount": 2,
      "aspects": [
-      0.95,
-      0.95
+      1,
+      1
      ],
      "imgMax": [
-      716,
-      716
+      450,
+      450
      ],
-     "textHash": "47c64faf",
+     "textHash": "2b89628f",
      "textLen": 39,
      "prices": []
     },
@@ -1278,16 +1278,16 @@
      "h": 651,
      "imgCount": 1,
      "aspects": [
-      0.63
+      1
      ],
      "imgMax": [
-      264
+      307
      ],
      "textHash": "195d2870",
      "textLen": 322,
      "prices": [],
      "ebTwoCol": true,
-     "ebCoverRatio": 0.215
+     "ebCoverRatio": 0.4
     },
     {
      "id": "cta",
@@ -1468,17 +1468,17 @@
      "id": "difference",
      "order": 4,
      "wRatio": 1,
-     "h": 551,
+     "h": 548,
      "imgCount": 2,
      "aspects": [
-      0.95,
-      0.95
+      1,
+      1
      ],
      "imgMax": [
-      361,
-      361
+      343,
+      343
      ],
-     "textHash": "47c64faf",
+     "textHash": "2b89628f",
      "textLen": 39,
      "prices": []
     },
@@ -1614,19 +1614,19 @@
      "id": "ebook",
      "order": 12,
      "wRatio": 1,
-     "h": 999,
+     "h": 1014,
      "imgCount": 1,
      "aspects": [
-      0.63
+      1
      ],
      "imgMax": [
-      328
+      343
      ],
      "textHash": "195d2870",
      "textLen": 322,
      "prices": [],
      "ebTwoCol": false,
-     "ebCoverRatio": 0.598
+     "ebCoverRatio": 1
     },
     {
      "id": "cta",
