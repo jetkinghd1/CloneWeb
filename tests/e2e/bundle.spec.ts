@@ -803,7 +803,9 @@ describe("typography — widget-wide type styles (inspector group)", () => {
     expect(titleRule).toContain("letter-spacing:3px");
     expect(titleRule).toContain("line-height:2");
     expect(titleRule).toContain("font-weight:400");
-    const priceRule = /#bundle-b5 \.csp-bundle-price strong\{([^}]*)\}/.exec(out)?.[1] ?? "";
+    // Đợt 2: the price typography rule sits on the price block
+    // itself (the editor's price part), the <strong> inherits.
+    const priceRule = /#bundle-b5 \.csp-bundle-price\{([^}]*)\}/.exec(out)?.[1] ?? "";
     expect(priceRule).toContain("font-style:italic");
     const badgeRule = /#bundle-b5 \.csp-bundle-badge\{([^}]*)\}/.exec(out)?.[1] ?? "";
     expect(badgeRule).toContain("font-size:11px");

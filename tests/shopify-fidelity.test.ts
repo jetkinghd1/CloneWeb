@@ -41,7 +41,6 @@ import {
   formatLiquidCode,
   generatedCodeForNode,
 } from "../client/src/export";
-import { Preview } from "../client/src/preview";
 import {
   codeFileForNode,
   codeProblems,
@@ -60,15 +59,7 @@ const modules = modulesFromDetected(draft.detectedSections);
 const opts = { showImageFrames: true, showVideoFrame: true };
 const preview = buildPreviewHtml(form, modules, opts);
 const offline = buildOfflineHtml(form, modules, opts);
-const canvas = renderToStaticMarkup(
-  createElement(Preview, {
-    form,
-    modules,
-    opts,
-    full: true,
-    editorSelected: null,
-  }),
-);
+const canvas = buildPreviewHtml(form, modules, opts);
 const TIER_LABELS = ["1 Pair", "2 Pairs", "3 Pairs", "5 Pairs"];
 const count = (haystack: string, needle: string) =>
   haystack.split(needle).length - 1;
@@ -132,15 +123,7 @@ describe("item 7 — the cross-sell card is labelled and placed by its real cont
     expect(form.upsellBadge).toBe("Bundle Stacks");
     expect(canvas).toContain("Bundle Stacks");
     const relabelled = { ...form, upsellBadge: "For the Family" };
-    const c2 = renderToStaticMarkup(
-      createElement(Preview, {
-        form: relabelled,
-        modules,
-        opts,
-        full: true,
-        editorSelected: null,
-      }),
-    );
+    const c2 = buildPreviewHtml(relabelled, modules, opts);
     expect(c2).toContain("For the Family");
     expect(c2).not.toContain("Bundle Stacks");
   });
@@ -241,7 +224,7 @@ describe("item 9 + 12(c) — expert / eBook / Description geometry matches the m
     // two columns in a ~925px section, cover flex-basis 165px,
     // text column capped ~610px, card capped ~290px; the mobile
     // base layer keeps the stacked 205px cover.
-    expect(h).toContain("@container(min-width:768px)");
+    expect(h).toContain("@container csp-page (min-width:768px)");
     expect(h).toContain("max-width:925px");
     expect(h).toContain("flex:0 0 165px");
     expect(h).toContain("max-width:610px");
@@ -329,15 +312,7 @@ describe("expert sub-heading — the card's own h3 between the portrait and the 
     const gen = generatedCodeForNode(bare, opts, "expert");
     expect(gen).not.toContain("Targeted Relief");
     expect(gen).not.toMatch(/<h3[^>]*>\s*<\/h3>/);
-    const bareCanvas = renderToStaticMarkup(
-      createElement(Preview, {
-        form: bare,
-        modules,
-        opts,
-        full: true,
-        editorSelected: null,
-      }),
-    );
+    const bareCanvas = buildPreviewHtml(bare, modules, opts);
     expect(bareCanvas).not.toContain("Targeted Relief");
   });
 
@@ -552,15 +527,7 @@ describe("user fixes 2026-11-26 (second report) — intro player, description bl
     })),
   };
   const renderCanvas = (f: CloneForm, mods: ModuleState[]) =>
-    renderToStaticMarkup(
-      createElement(Preview, {
-        form: f,
-        modules: mods,
-        opts,
-        full: true,
-        editorSelected: null,
-      }),
-    );
+    buildPreviewHtml(f, mods, opts);
 
   test("item 1 — the variant's forced autoplay is stripped by the Step 2 lookup (player = URL + poster only)", () => {
     // Basis: pipeline spec Step 2 — even a stored player entry
@@ -575,12 +542,16 @@ describe("user fixes 2026-11-26 (second report) — intro player, description bl
   });
 
   test("item 1 — canvas: the intro rests at poster + play button, no <video>, no autoplay, even when the source declares it", () => {
+    // Đợt 2: the canvas is the single renderer's HTML — the
+    // playable intro is the exporter's click-to-play construct
+    // (adapt frame + data-video-play button), no data-media-frame
+    // stamp exists anymore.
     const c = renderCanvas(autoForm, modules);
-    const at = c.indexOf('data-media-frame="intro"');
+    const at = c.indexOf('data-csp-module="intro"');
     expect(at).toBeGreaterThan(-1);
     const region = c.slice(at, at + 1500);
     expect(region).toContain("fa08e56c"); // the source poster
-    expect(region).toContain('data-video-play="intro"');
+    expect(region).toContain("data-video-play");
     expect(region).not.toContain("<video");
     expect(region).not.toContain("autoplay");
     expect(c).not.toMatch(/<video[^>]*autoplay/);
@@ -686,18 +657,10 @@ describe("user fixes 2026-11-26 (second report) — intro player, description bl
 
   test("item 3 — the editor canvas renders NO '+' insert chips between sections", () => {
     expect(canvas).not.toContain("data-insert-after");
-    const sel = renderToStaticMarkup(
-      createElement(Preview, {
-        form,
-        modules,
-        opts,
-        full: true,
-        editorSelected: "ebook",
-      }),
-    );
+    const sel = buildPreviewHtml(form, modules, opts);
     expect(sel).not.toContain("data-insert-after");
-    // The unit wrappers themselves are untouched.
-    expect(sel).toContain("data-editor-unit");
+    // The module wrappers themselves are untouched.
+    expect(sel).toContain("data-csp-module");
   });
 
   test("item A — the UGC player gets NO control bar: centre toggle + growing timeline only (observed playing on the source)", () => {
@@ -720,17 +683,17 @@ describe("user fixes 2026-11-26 (second report) — intro player, description bl
     expect(script).toContain("addEventListener('play'");
     expect(script).toContain("timeupdate");
     expect(ugcRegion).toContain("height:5px");
-    // Canvas rest state: same 5px timeline + the responsive
-    // frame-sized play button.
+    // Canvas rest state (đợt 2: the canvas IS this same HTML):
+    // same 5px timeline + the responsive frame-sized play button.
     const cUgc = canvas.slice(
       canvas.indexOf("data-ugc-slider"),
       canvas.indexOf("data-reviews-carousel"),
     );
-    expect(cUgc).toContain("h-[5px]");
-    expect(cUgc).toContain("clamp(46px, 19%, 72px)");
+    expect(cUgc).toContain("height:5px");
+    expect(cUgc).toContain("clamp(46px,19%,72px)");
   });
 
   test("item C — the canvas expert column caps at 650px (desktop measurement)", () => {
-    expect(canvas).toContain("max-w-[650px]");
+    expect(canvas).toContain("max-width:650px");
   });
 });

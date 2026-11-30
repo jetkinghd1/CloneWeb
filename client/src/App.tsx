@@ -1,5 +1,6 @@
 import {
 useEffect,
+useMemo,
 useRef,
 useState,
 type ChangeEvent,
@@ -33,11 +34,11 @@ stepStatusLabel,
 type CloneForm,
 type Draft, type ModuleState
 } from "./clone-shared";
-import { type ExportOptions } from "./export";
+import { buildShadowPreview, type ExportOptions } from "./export";
 import { EditorView } from "./editor";
 import { type AutoVerificationJobRef } from "./bridge-transport";
 import { ImagePicker } from "./image-picker";
-import { Preview } from "./preview";
+import { ShadowPreviewHost } from "./shadow-preview";
 
 const FIELDS = actionFields<typeof Actions>();
 
@@ -1782,24 +1783,14 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [showFullPreview]);
 
-  // The full-page preview's layout mode follows the MEASURED
-  // width of its box (đợt 1, 2026-11-30 — same rule as the
-  // editor canvas): full ⇔ box ≥768px, so a narrow window gets
-  // the compact layout a real page of that width would render,
-  // instead of the desktop layout squeezed into a narrow box.
-  const fullBoxRef = useRef<HTMLDivElement | null>(null);
-  const [fullBoxW, setFullBoxW] = useState(0);
-  useEffect(() => {
-    if (!showFullPreview) return;
-    const el = fullBoxRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver((entries) => {
-      const w = entries[0]?.contentRect.width ?? 0;
-      if (w > 0) setFullBoxW(Math.round(w));
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [showFullPreview]);
+  // Đợt 2 (2026-11-30): previews render the ONE renderer's HTML
+  // via ShadowPreviewHost; layout mode follows the box through
+  // the renderer's @container csp-page rules, so the đợt 1
+  // measured-width state is gone.
+  const shadowPreviewHtml = useMemo(
+    () => buildShadowPreview(form, modules, opts).html,
+    [form, modules, opts],
+  );
 
   // Esc steps the wizard backwards: from step 3 back to step 2,
   // from step 2 out into the form (the pulled product stays loaded).
@@ -2493,7 +2484,7 @@ export function App() {
                 checkout của bundle được nối sau trên Shopify.
               </p>
               <div ref={previewRef}>
-                <Preview form={form} modules={modules} opts={opts} />
+                <ShadowPreviewHost html={shadowPreviewHtml} mode="preview" hostAttrs={{ "data-csp-shadow-host": "inline" }} />
               </div>
             </section>
 
@@ -2599,8 +2590,8 @@ export function App() {
               if (e.target === e.currentTarget) setShowFullPreview(false);
             }}
           >
-            <div ref={fullBoxRef} className="mx-auto max-w-[1080px] shadow-2xl">
-              <Preview form={form} modules={modules} opts={opts} full={fullBoxW > 0 ? fullBoxW >= 768 : true} />
+            <div className="mx-auto max-w-[1080px] shadow-2xl">
+              <ShadowPreviewHost html={shadowPreviewHtml} mode="preview" hostAttrs={{ "data-csp-shadow-host": "fullscreen" }} />
             </div>
           </div>
         </div>

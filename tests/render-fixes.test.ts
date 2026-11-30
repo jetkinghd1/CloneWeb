@@ -40,8 +40,7 @@ import {
   type CloneForm,
   type Draft,
 } from "../client/src/clone-shared";
-import { buildOfflineHtml, buildPreviewHtml } from "../client/src/export";
-import { Preview } from "../client/src/preview";
+import { buildOfflineHtml, buildPreviewHtml, buildShadowPreview } from "../client/src/export";
 
 const URL = "https://stepprs.com/products/massage";
 const html = await Bun.file("tests/fixtures/stepprs-massage.html").text();
@@ -62,7 +61,6 @@ const modules = modulesFromDetected(
 );
 const opts = { showImageFrames: true, showVideoFrame: true };
 
-const previewSrc = await Bun.file("client/src/preview.tsx").text();
 const exportSrc = await Bun.file("client/src/export.ts").text();
 
 describe("(1) accent — the play button can never go green again", () => {
@@ -84,14 +82,13 @@ describe("(1) accent — the play button can never go green again", () => {
   });
 
   test("no player surface hardcodes its play-button colour", () => {
-    const ugcStart = previewSrc.indexOf("function UgcSlider");
-    const ugcEnd = previewSrc.indexOf("// Profession-reviews carousel");
+    // Đợt 2: one renderer — the UGC slider lives in export.ts and
+    // every player surface takes the accent token from there.
+    const ugcStart = exportSrc.indexOf("function ugcSliderHtml");
     expect(ugcStart).toBeGreaterThan(-1);
-    const ugc = previewSrc.slice(ugcStart, ugcEnd);
+    const ugc = exportSrc.slice(ugcStart, ugcStart + 6000);
     expect(ugc).not.toContain("#e4571d");
-    expect(ugc).toContain("background: accent");
-    // The intro/file player and the exports take the accent token.
-    expect(previewSrc).toContain("style={{ background: accent }}");
+    expect(ugc).toContain("background:${accent}");
     expect(exportSrc).toContain("background:${accent}");
   });
 
@@ -103,14 +100,7 @@ describe("(1) accent — the play button can never go green again", () => {
         { url: "https://x.test/poster.jpg", alt: "", video: "https://x.test/v.mp4" },
       ],
     };
-    const markup = renderToStaticMarkup(
-      createElement(Preview, {
-        form: f,
-        modules: [{ id: "ugc", enabled: true }],
-        opts,
-        full: false,
-      }),
-    );
+    const markup = buildPreviewHtml(f, [{ id: "ugc", enabled: true }], opts);
     // normalizeHex uppercases, so the button paints #123ABC.
     expect(markup).toContain("background:#123ABC");
     expect(markup).not.toContain("#e4571d");
@@ -174,14 +164,7 @@ describe("(2) use cases — every slide resolves its own photo", () => {
   });
 
   test("the plain preview renders a photo for every use-case slide", () => {
-    const markup = renderToStaticMarkup(
-      createElement(Preview, {
-        form,
-        modules,
-        opts: { showImageFrames: false, showVideoFrame: true },
-        full: false,
-      }),
-    );
+    const markup = buildPreviewHtml(form, modules, { showImageFrames: false, showVideoFrame: true });
     // The fixture draft's own labels (plural forms included).
     for (const label of [
       "Adventure",
@@ -206,24 +189,12 @@ describe("(2) use cases — every slide resolves its own photo", () => {
       images: [],
       useCases: [{ label: "Underwater Chess", image: "" }],
     };
-    const plain = renderToStaticMarkup(
-      createElement(Preview, {
-        form: f,
-        modules: [{ id: "use_cases", enabled: true }],
-        opts,
-        full: false,
-      }),
-    );
+    // Đợt 2: the two shadow surfaces, built exactly as production
+    // builds them — App preview (no editor flag) vs editor canvas
+    // (editorCanvas: true keeps the assignable frame).
+    const plain = buildShadowPreview(f, [{ id: "use_cases", enabled: true }], opts).html;
     expect(plain).not.toContain("Underwater Chess");
-    const canvas = renderToStaticMarkup(
-      createElement(Preview, {
-        form: f,
-        modules: [{ id: "use_cases", enabled: true }],
-        opts,
-        full: false,
-        editorSelected: null,
-      }),
-    );
+    const canvas = buildShadowPreview(f, [{ id: "use_cases", enabled: true }], { ...opts, editorCanvas: true }).html;
     expect(canvas).toContain("Underwater Chess");
   });
 });
@@ -236,15 +207,9 @@ describe("(3) UGC chrome — pure CSS, centred on the frame's edge lines", () =>
   // wide canvases), chevrons drawn from CSS borders, the play
   // toggle a CSS circle + clip-path triangle + thin outer ring,
   // the progress segment ~5px. No font glyphs, no SVG, no images.
-  test("preview chevrons centre on the frame edges, drawn in CSS", () => {
-    expect(previewSrc).toContain('left: "22px", transform: "translate(-50%, -50%)"');
-    expect(previewSrc).toContain('"calc(38% - 22px)" : "22px"');
-    expect(previewSrc).toContain('transform: "translate(50%, -50%)"');
-    expect(previewSrc).toContain('borderTop: "3px solid #fff"');
-    expect(previewSrc).not.toContain('left: "28px"');
-  });
-
-  test("export positions and shapes match the preview's", () => {
+  test("chevrons centre on the frame edges, drawn in CSS", () => {
+    // Đợt 2: one renderer — the exporter's CSS is the only
+    // surface, so the positions/shapes pin directly on it.
     expect(exportSrc).toContain(
       ".cspugc-arrow.prev{left:22px;transform:translate(-50%,-50%)}",
     );
@@ -252,7 +217,7 @@ describe("(3) UGC chrome — pure CSS, centred on the frame's edge lines", () =>
       ".cspugc-arrow.next{right:22px;transform:translate(50%,-50%)}",
     );
     expect(exportSrc).toContain(
-      "@container(min-width:768px){.cspugc-arrow.next{right:calc(38% - 22px)}}",
+      "@container csp-page (min-width:768px){.cspugc-arrow.next{right:calc(38% - 22px)}}",
     );
     expect(exportSrc).toContain(
       ".cspugc-chev{width:11px;height:11px;border-top:3px solid #fff;border-right:3px solid #fff}",
@@ -261,14 +226,11 @@ describe("(3) UGC chrome — pure CSS, centred on the frame's edge lines", () =>
     expect(exportSrc).not.toContain("&#8250;");
   });
 
-  test("play toggle and progress segment follow the CSS spec on both surfaces", () => {
+  test("play toggle and progress segment follow the CSS spec", () => {
     // Thin light outer ring on the toggle, clip-path triangle.
-    expect(previewSrc).toContain("0 0 0 2px rgba(255,255,255,0.85)");
-    expect(previewSrc).toContain('clipPath: "polygon(0 0, 100% 50%, 0 100%)"');
     expect(exportSrc).toContain("0 0 0 2px rgba(255,255,255,.85)");
     expect(exportSrc).toContain("clip-path:polygon(0 0,100% 50%,0 100%)");
     // Progress segment ~5px at the card's bottom edge.
-    expect(previewSrc).toContain('className="absolute bottom-0 left-0 h-[5px]"');
     expect(exportSrc).toContain("height:5px;width:20%");
     expect(exportSrc).not.toContain("height:8px");
   });
@@ -280,12 +242,12 @@ describe("(6) gallery dots — the shared 10px standard, min-size exempt", () =>
   // chip — and exempt from the global button min-height rule
   // (theme.css gives every button a 2rem min-height; the defect
   // the user photographed was dots swollen in the editor canvas).
-  test("preview dots pin their 10px box inline, beyond any global rule", () => {
-    expect(previewSrc).toContain("data-gallery-dot={i}");
-    expect(previewSrc).toContain("width: 10,");
-    expect(previewSrc).toContain("height: 10,");
-    expect(previewSrc).toContain("minWidth: 0,");
-    expect(previewSrc).toContain("minHeight: 0,");
+  test("surface dots pin their 10px box in CSS, beyond any global rule", () => {
+    // Đợt 2: the single renderer's dot rule carries the whole
+    // standard (the export-dots test below pins the same rule).
+    expect(exportSrc).toContain(
+      ".cspg-dot{width:10px;height:10px;min-width:0;min-height:0;",
+    );
   });
 
   test("export dots carry the same 10px standard", () => {
@@ -402,15 +364,7 @@ describe("(5) the description-bullet block is gone at the assembly level", () =>
     walk(tree);
     expect(flat.some((id) => id.includes("description"))).toBe(false);
     // …and no surface renders it.
-    const canvas = renderToStaticMarkup(
-      createElement(Preview, {
-        form,
-        modules,
-        opts,
-        full: true,
-        editorSelected: null,
-      }),
-    );
+    const canvas = buildPreviewHtml(form, modules, opts);
     for (const doc of [
       canvas,
       buildPreviewHtml(form, modules, opts),

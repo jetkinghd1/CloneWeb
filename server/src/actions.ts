@@ -4661,17 +4661,39 @@ export function detectStickyGallery(
   const imgAt = html.indexOf(firstGalleryUrl.split("?")[0] ?? firstGalleryUrl);
   if (imgAt < 0) return false;
   const stickyClasses = new Set<string>();
-  for (const sh of stylesheets) {
-    const css = sh?.css ?? "";
-    const ruleRe = /([^{}]+)\{([^{}]*)\}/g;
-    let m: RegExpExecArray | null;
-    while ((m = ruleRe.exec(css))) {
-      if (/position\s*:\s*sticky/i.test(m[2] ?? "")) {
-        for (const cm of (m[1] ?? "").matchAll(/\.([a-zA-Z0-9_-]+)/g)) {
+  // Brace-aware scan (đợt 2, 2026-11-30): the old flat regex
+  // desynced on nested blocks, so a sticky rule inside an
+  // @media query — the standard theme pattern (Dawn & friends
+  // pin the media column under @media (min-width: 990px)) —
+  // never registered, and the detector returned a false
+  // negative for exactly the pages that DO pin their gallery.
+  const collectStickyClasses = (css: string): void => {
+    let i = 0;
+    const n = css.length;
+    while (i < n) {
+      const open = css.indexOf("{", i);
+      if (open < 0) break;
+      const prelude = css.slice(i, open).trim();
+      let depth = 1;
+      let j = open + 1;
+      while (j < n && depth > 0) {
+        if (css[j] === "{") depth++;
+        else if (css[j] === "}") depth--;
+        j++;
+      }
+      const body = css.slice(open + 1, j - 1);
+      if (/^@(media|supports|layer)\b/.test(prelude)) {
+        collectStickyClasses(body);
+      } else if (!prelude.startsWith("@") && /position\s*:\s*sticky/i.test(body)) {
+        for (const cm of prelude.matchAll(/\.([a-zA-Z0-9_-]+)/g)) {
           if (cm[1]) stickyClasses.add(cm[1]);
         }
       }
+      i = j;
     }
+  };
+  for (const sh of stylesheets) {
+    collectStickyClasses(sh?.css ?? "");
   }
   // The ~80 opening tags right before the first gallery image
   // include its ancestor chain (media wrapper, column, section).

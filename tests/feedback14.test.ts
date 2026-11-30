@@ -38,7 +38,6 @@ import {
   generatedCodeForNode,
   statsRingsHtml,
 } from "../client/src/export";
-import { Preview } from "../client/src/preview";
 
 const draftJson = await Bun.file(
   "tests/fixtures/stepprs-draft.json",
@@ -183,7 +182,8 @@ describe("item 2 — headings editable (size, colour, alignment, highlight)", ()
     };
     const html = buildPreviewHtml(f2, modules, opts);
     const at = html.indexOf("Frequently Asked Questions");
-    const open = html.lastIndexOf("<h2 style=\"", at);
+    // Đợt 2: generated h2s open with their data-csp-block stamp.
+    const open = html.lastIndexOf("<h2 ", at);
     const tag = html.slice(open, html.indexOf(">", open) + 1);
     expect(tag).toContain("color:#123456");
     expect(tag).toContain("text-align:center");
@@ -412,20 +412,12 @@ describe("item 9 — videos fill their frame (object-fit: cover)", () => {
   });
 
   test("canvas + previews: media sits in a frame, stretched over it with cover", () => {
-    // The React renderer (editor canvas AND both in-app previews use
-    // this same component): every video lives inside a
-    // data-media-frame at the module aspect, and the <video> itself
-    // is positioned over the whole frame with object-fit cover.
-    const canvas = renderToStaticMarkup(
-      createElement(Preview, {
-        form,
-        modules,
-        opts,
-        full: true,
-        editorSelected: null,
-      }),
-    );
-    const introFrame = canvas.indexOf('data-media-frame="intro"');
+    // Đợt 2: ONE renderer — the canvas and both in-app previews
+    // mount this same HTML. Every video lives inside an adapt
+    // frame, and the <video> itself is positioned over the whole
+    // frame with object-fit cover (inline styles, not classes).
+    const canvas = buildPreviewHtml(form, modules, opts);
+    const introFrame = canvas.indexOf('data-csp-module="intro"');
     expect(introFrame).toBeGreaterThan(-1);
     // The frame is an adapt frame (its aspect follows the media's
     // own format once metadata loads — the sample's construct).
@@ -435,15 +427,13 @@ describe("item 9 — videos fill their frame (object-fit: cover)", () => {
     // video stretched over the frame with cover — autoplay,
     // muted, loop, playsinline — with its poster still on the
     // element and NO player chrome at all.
-    const introRegion = canvas.slice(introFrame, introFrame + 1500);
+    const introRegion = canvas.slice(introFrame, introFrame + 6000);
     const introVideo = introRegion.match(/<video\b[^>]*>/);
     expect(introVideo).not.toBeNull();
-    expect(introVideo?.[0]).toContain("object-cover");
-    expect(introVideo?.[0]).toContain("absolute");
-    expect(introVideo?.[0]).toContain("h-full");
-    expect(introVideo?.[0]).toContain("w-full");
-    // (React's static markup keeps the props' camelCase —
-    // autoPlay / playsInline — so attribute checks run lowercased.)
+    expect(introVideo?.[0]).toContain("object-fit:cover");
+    expect(introVideo?.[0]).toContain("position:absolute");
+    expect(introVideo?.[0]).toContain("width:100%");
+    expect(introVideo?.[0]).toContain("height:100%");
     const introTag = (introVideo?.[0] ?? "").toLowerCase();
     expect(introTag).toContain("data-ambient-video");
     expect(introTag).toContain("autoplay");
@@ -460,7 +450,7 @@ describe("item 9 — videos fill their frame (object-fit: cover)", () => {
     // source), so the fixture's intro renders as this ambient
     // autoplay loop with NO play button — the playable construct
     // is pinned by the portrait case below instead.
-    expect(introRegion).not.toContain('data-video-play="intro"');
+    expect(introRegion).not.toContain("data-video-play");
     // The UGC module is the video-carousel construct: poster cards
     // with a centred play button; the <video> appears only after a
     // click, so the static canvas carries posters, not videos.
@@ -470,27 +460,20 @@ describe("item 9 — videos fill their frame (object-fit: cover)", () => {
     expect(ugcRegion).toContain("data-ugc-play");
     expect(ugcRegion).not.toContain("<video");
     const poster = ugcRegion.match(/<img\b[^>]*>/);
-    expect(poster?.[0]).toContain("object-cover");
+    expect(poster?.[0]).toContain("object-fit:cover");
     // The rule is format-independent: a portrait source assigned to
     // the intro renders with the identical frame + cover construct.
-    const portrait = renderToStaticMarkup(
-      createElement(Preview, {
-        form: {
+    const portrait = buildPreviewHtml({
           ...form,
           introImage: "https://example.com/media/portrait-9x16.mp4",
-        },
-        modules,
-        opts,
-        full: false,
-      }),
-    );
-    const pFrame = portrait.indexOf('data-media-frame="intro"');
+        }, modules, opts);
+    const pFrame = portrait.indexOf('data-csp-module="intro"');
     expect(pFrame).toBeGreaterThan(-1);
     // No source player matches an assigned file: the standard
     // click-to-play construct renders (frame + orange play button);
     // the video created on click fills the frame with cover.
-    const pRegion = portrait.slice(pFrame, pFrame + 1500);
-    expect(pRegion).toContain('data-video-play="intro"');
+    const pRegion = portrait.slice(pFrame, pFrame + 6000);
+    expect(pRegion).toContain("data-video-play");
     expect(pRegion).toContain("data-adapt-frame");
   });
 });
@@ -682,15 +665,7 @@ describe("fix A — difference module is Heading + slider only (no invented bull
   });
 
   test("the canvas renders heading then slider, nothing between", () => {
-    const canvas = renderToStaticMarkup(
-      createElement(Preview, {
-        form,
-        modules,
-        opts,
-        full: true,
-        editorSelected: null,
-      }),
-    );
+    const canvas = buildPreviewHtml(form, modules, opts);
     const r = region(canvas);
     expect(r).not.toContain("<li");
     expect(r).not.toContain("Aching feet");
@@ -774,15 +749,7 @@ describe("fix B — features are icon + text tiles (no image frames)", () => {
   });
 
   test("canvas: same tile construct (icon above title, no image, no frame)", () => {
-    const canvas = renderToStaticMarkup(
-      createElement(Preview, {
-        form,
-        modules,
-        opts,
-        full: true,
-        editorSelected: null,
-      }),
-    );
+    const canvas = buildPreviewHtml(form, modules, opts);
     const r = region(canvas);
     expect(r).not.toContain("<img");
     expect(canvas.split("data-feature-tile").length - 1).toBe(4);

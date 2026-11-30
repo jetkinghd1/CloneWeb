@@ -22,7 +22,7 @@ import {
   type EditorTreeNode,
   type ModuleState,
 } from "../client/src/clone-shared";
-import { Preview } from "../client/src/preview";
+import { buildPreviewHtml } from "../client/src/export";
 
 const mods = (ids: string[]): ModuleState[] =>
   ids.map((id) => ({ id, enabled: true }));
@@ -129,17 +129,15 @@ describe("Mục 2 — Content rows carry their own id", () => {
 describe("Mục 3 — canvas hooks: data-editor-block on title/text elements", () => {
   const opts = { showImageFrames: true, showVideoFrame: true };
   const render = (f: CloneForm, ids: string[]) =>
-    renderToStaticMarkup(
-      createElement(Preview, { form: f, modules: mods(ids), opts, full: false }),
-    );
+    buildPreviewHtml(f, mods(ids), opts);
 
   test("ebook title/text elements carry ebook:title / ebook:text", () => {
     const markup = render(
       { ...blankForm(), ebookTitle: "Ebook Title X", ebookText: "Ebook text Y" },
       ["ebook"],
     );
-    expect(markup).toContain('data-editor-block="ebook:title"');
-    expect(markup).toContain('data-editor-block="ebook:text"');
+    expect(markup).toContain('data-csp-block="ebook:title"');
+    expect(markup).toContain('data-csp-block="ebook:text"');
     expect(markup).toContain("Ebook Title X");
     expect(markup).toContain("Ebook text Y");
   });
@@ -149,8 +147,8 @@ describe("Mục 3 — canvas hooks: data-editor-block on title/text elements", (
       { ...blankForm(), upsellTitle: "Upsell Title X", upsellText: "Upsell text Y" },
       ["upsell"],
     );
-    expect(markup).toContain('data-editor-block="upsell:title"');
-    expect(markup).toContain('data-editor-block="upsell:text"');
+    expect(markup).toContain('data-csp-block="upsell:title"');
+    expect(markup).toContain('data-csp-block="upsell:text"');
   });
 
   test("expert title/text elements carry expert:title / expert:text", () => {
@@ -162,8 +160,8 @@ describe("Mục 3 — canvas hooks: data-editor-block on title/text elements", (
       },
       ["expert"],
     );
-    expect(markup).toContain('data-editor-block="expert:title"');
-    expect(markup).toContain('data-editor-block="expert:text"');
+    expect(markup).toContain('data-csp-block="expert:title"');
+    expect(markup).toContain('data-csp-block="expert:text"');
   });
 
   test("cta headline/subtext elements carry cta:title / cta:text", () => {
@@ -171,8 +169,8 @@ describe("Mục 3 — canvas hooks: data-editor-block on title/text elements", (
       { ...blankForm(), ctaHeadline: "Cta Headline X", ctaSubtext: "Cta sub Y" },
       ["cta"],
     );
-    expect(markup).toContain('data-editor-block="cta:title"');
-    expect(markup).toContain('data-editor-block="cta:text"');
+    expect(markup).toContain('data-csp-block="cta:title"');
+    expect(markup).toContain('data-csp-block="cta:text"');
   });
 
   test("intro heading/text elements carry intro:title / intro:text", () => {
@@ -185,8 +183,8 @@ describe("Mục 3 — canvas hooks: data-editor-block on title/text elements", (
       },
       ["intro"],
     );
-    expect(markup).toContain('data-editor-block="intro:title"');
-    expect(markup).toContain('data-editor-block="intro:text"');
+    expect(markup).toContain('data-csp-block="intro:title"');
+    expect(markup).toContain('data-csp-block="intro:text"');
     expect(markup).toContain("Intro Heading X");
     expect(markup).toContain("Intro text Y");
   });
@@ -195,9 +193,7 @@ describe("Mục 3 — canvas hooks: data-editor-block on title/text elements", (
 describe("Mục 3 — legacy draft alias: hiddenBlocks '<id>:content' still applies", () => {
   const opts = { showImageFrames: true, showVideoFrame: true };
   const render = (f: CloneForm, ids: string[]) =>
-    renderToStaticMarkup(
-      createElement(Preview, { form: f, modules: mods(ids), opts, full: false }),
-    );
+    buildPreviewHtml(f, mods(ids), opts);
 
   test("hiddenBlocks ['upsell:content'] hides the upsell card (title gone)", () => {
     const base: CloneForm = {

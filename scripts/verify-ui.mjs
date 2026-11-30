@@ -241,7 +241,7 @@ try {
 
   // Flow 4: Alignment consumes live on the canvas.
   const canvasTitle = page.locator(
-    '.csp-editor-canvas [data-editor-block="details:title"]',
+    '.csp-editor-canvas [data-csp-block="details:title"] h1',
   );
   await canvasTitle.first().waitFor({ state: "visible", timeout: 10000 });
   const before = await canvasTitle.first().evaluate(
@@ -355,7 +355,7 @@ try {
   await canvasGallery.first().waitFor({ state: "visible", timeout: 10000 });
   check(
     "canvas gallery starts with dots pagination",
-    (await page.locator(".csp-editor-canvas [data-gallery-dots]").count()) > 0,
+    (await page.locator(".csp-editor-canvas [data-gallery-dots]:visible").count()) > 0,
   );
 
   // Desktop pagination: Dots -> Counter must swap the canvas chrome.
@@ -363,11 +363,11 @@ try {
   await page.waitForTimeout(400);
   check(
     "Desktop pagination Counter renders a canvas counter",
-    (await page.locator(".csp-editor-canvas [data-gallery-counter]").count()) > 0,
+    (await page.locator(".csp-editor-canvas [data-gallery-counter]:visible").count()) > 0,
   );
   check(
     "Desktop pagination Counter removes the canvas dots",
-    (await page.locator(".csp-editor-canvas [data-gallery-dots]").count()) === 0,
+    (await page.locator(".csp-editor-canvas [data-gallery-dots]:visible").count()) === 0,
   );
 
   // Icons: Arrows -> Chevrons must change the canvas nav buttons.
@@ -386,9 +386,9 @@ try {
   await panel.getByLabel("Corner radius (px)").first().fill("24");
   await page.waitForTimeout(400);
   const radius = await page
-    .locator(".csp-editor-canvas [data-gallery-viewport]")
+    .locator(".csp-editor-canvas .cspg-view")
     .first()
-    .evaluate((el) => el.style.borderRadius);
+    .evaluate((el) => getComputedStyle(el).borderRadius);
   check("Corner radius updates the canvas frame live", radius === "24px", `radius=${radius}`);
   await page.screenshot({ path: join(OUT, "08-editor-gallery-counter.png") });
 
@@ -400,7 +400,7 @@ try {
   await page.waitForTimeout(400);
   check(
     "Mobile pagination Counter renders a canvas counter in Mobile mode",
-    (await page.locator(".csp-editor-canvas [data-gallery-counter]").count()) > 0,
+    (await page.locator(".csp-editor-canvas [data-gallery-counter]:visible").count()) > 0,
   );
   const pagMode = await canvasGallery.first().getAttribute("data-pagination-mode");
   check("canvas reports mobile pagination mode", pagMode === "mobile", `mode=${pagMode}`);
@@ -445,7 +445,7 @@ try {
     if (await badgeInput.count()) {
       await badgeInput.fill("BEST DEAL");
       await page.waitForTimeout(400);
-      const canvasText = await page.locator(".csp-editor-canvas").innerText();
+      const canvasText = await page.locator(".csp-editor-canvas").evaluate((el) => el.querySelector("[data-csp-shadow-host]")?.shadowRoot?.textContent ?? "");
       check(
         "Highlight badge edit syncs to the canvas live",
         canvasText.includes("BEST DEAL"),
@@ -455,21 +455,21 @@ try {
     // Canvas tier switching: click an unselected tier card; it
     // must become the pressed (selected) one.
     const tierCards = page.locator(
-      '.csp-editor-canvas [data-editor-block^="details:tier-"]',
+      '.csp-editor-canvas [data-csp-block^="details:tier-"]',
     );
     const tierCount = await tierCards.count();
     check("canvas renders bundle tier cards", tierCount >= 2, `tiers=${tierCount}`);
     if (tierCount >= 2) {
       const unselected = page.locator(
-        '.csp-editor-canvas [data-editor-block^="details:tier-"][aria-pressed="false"]',
+        '.csp-editor-canvas [data-csp-block^="details:tier-"][aria-pressed="false"]',
       );
       if (await unselected.count()) {
         const target = unselected.first();
-        const blockId = await target.getAttribute("data-editor-block");
+        const blockId = await target.getAttribute("data-csp-block");
         await target.click();
         await page.waitForTimeout(300);
         const pressed = await page
-          .locator(`.csp-editor-canvas [data-editor-block="${blockId}"]`)
+          .locator(`.csp-editor-canvas [data-csp-block="${blockId}"]`)
           .getAttribute("aria-pressed");
         check(
           "clicking a bundle tier selects it on the canvas",
@@ -497,12 +497,12 @@ try {
     );
     const canvasTitle = page
       .locator(
-        '.csp-editor-canvas [data-editor-block^="details:tier-"] [data-bundle-part="title"]',
+        '.csp-editor-canvas [data-csp-block^="details:tier-"] [data-bundle-part="title"]',
       )
       .first();
     const canvasPrice = page
       .locator(
-        '.csp-editor-canvas [data-editor-block^="details:tier-"] [data-bundle-part="price"]',
+        '.csp-editor-canvas [data-csp-block^="details:tier-"] [data-bundle-part="price"]',
       )
       .first();
     if (await typoTitle.count()) {
@@ -580,7 +580,7 @@ try {
     check("FAQ Heading row exists in the tree", (await faqHeadingRow.count()) === 1);
     check(
       "FAQ heading is on the canvas before hiding",
-      (await canvas.locator('[data-heading="faq"]').count()) === 1,
+      (await canvas.locator('[data-csp-block="faq:title"]').count()) === 1,
     );
     // Panel fonts (user 2026-11-27 15:22): select the FAQ Heading
     // row so the inspector populates, then read a field label and
@@ -601,7 +601,7 @@ try {
     await page.waitForTimeout(300);
     check(
       "hiding FAQ Heading removes the heading from the canvas",
-      (await canvas.locator('[data-heading="faq"]').count()) === 0,
+      (await canvas.locator('[data-csp-block="faq:title"]').count()) === 0,
     );
     check(
       "the Heading row now offers Show (eye-off state)",
@@ -613,13 +613,13 @@ try {
     await page.waitForTimeout(300);
     check(
       "showing FAQ Heading restores the heading on the canvas",
-      (await canvas.locator('[data-heading="faq"]').count()) === 1,
+      (await canvas.locator('[data-csp-block="faq:title"]').count()) === 1,
     );
     // FAQ Content eye: rows leave, heading stays.
     const faqContentRow = page.locator('[data-rail-node="faq:content"]');
     check("FAQ Content row exists in the tree", (await faqContentRow.count()) === 1);
     const faqRowsBefore = await canvas
-      .locator('[data-editor-block^="faq:row-"]')
+      .locator('[data-csp-block^="faq:row-"]')
       .count();
     check("FAQ rows are on the canvas before hiding Content", faqRowsBefore > 0, `rows=${faqRowsBefore}`);
     await faqContentRow
@@ -628,8 +628,8 @@ try {
     await page.waitForTimeout(300);
     check(
       "hiding FAQ Content removes the rows but keeps the heading",
-      (await canvas.locator('[data-editor-block^="faq:row-"]').count()) === 0 &&
-        (await canvas.locator('[data-heading="faq"]').count()) === 1,
+      (await canvas.locator('[data-csp-block^="faq:row-"]').count()) === 0 &&
+        (await canvas.locator('[data-csp-block="faq:title"]').count()) === 1,
     );
     await faqContentRow
       .getByRole("button", { name: "Show Content" })
@@ -637,7 +637,7 @@ try {
     await page.waitForTimeout(300);
     check(
       "showing FAQ Content restores the rows",
-      (await canvas.locator('[data-editor-block^="faq:row-"]').count()) === faqRowsBefore,
+      (await canvas.locator('[data-csp-block^="faq:row-"]').count()) === faqRowsBefore,
     );
     // Spot-check a Product Details child: the Title block's eye.
     if (!(await page.locator('[data-rail-node="details:title"]').count())) {
@@ -655,19 +655,19 @@ try {
     check("Product Details Title row exists in the tree", (await titleRow.count()) === 1);
     check(
       "buy-box title is on the canvas before hiding",
-      (await canvas.locator('[data-editor-block="details:title"]').count()) >= 1,
+      (await canvas.locator('[data-csp-block="details:title"]').count()) >= 1,
     );
     await titleRow.getByRole("button", { name: "Hide Title" }).click();
     await page.waitForTimeout(300);
     check(
       "hiding the Title block removes the buy-box title from the canvas",
-      (await canvas.locator('[data-editor-block="details:title"]').count()) === 0,
+      (await canvas.locator('[data-csp-block="details:title"]').count()) === 0,
     );
     await titleRow.getByRole("button", { name: "Show Title" }).click();
     await page.waitForTimeout(300);
     check(
       "showing the Title block restores the buy-box title",
-      (await canvas.locator('[data-editor-block="details:title"]').count()) >= 1,
+      (await canvas.locator('[data-csp-block="details:title"]').count()) >= 1,
     );
     await page.screenshot({ path: join(OUT, "16-eye-toggles.png") });
   } catch (e) {
@@ -791,7 +791,7 @@ try {
       check(
         "bundle fragment CSS carries the Typography values set in Flow 6d",
         pdLiquid.includes("letter-spacing:3px") &&
-          /\.csp-bundle-price strong\{[^}]*font-style:italic/.test(pdLiquid),
+          /\.csp-bundle-price\{[^}]*font-style:italic/.test(pdLiquid),
       );
     }
   } catch (e) {
@@ -875,7 +875,8 @@ try {
     await page.waitForTimeout(600);
     const galleryKeys = await page.locator(".csp-editor-canvas").evaluate((el) => {
       const keys = [];
-      el.querySelectorAll("img").forEach((img) => {
+      const root = el.querySelector("[data-csp-shadow-host]")?.shadowRoot ?? el;
+      root.querySelectorAll("img").forEach((img) => {
         const src = img.getAttribute("src") ?? "";
         const m = /blobs\/(\S+)$/.exec(src);
         if (m?.[1]) {

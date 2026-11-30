@@ -34,7 +34,6 @@ import {
   type CloneForm,
 } from "../client/src/clone-shared";
 import { buildPreviewHtml, generatedCodeForNode } from "../client/src/export";
-import { Preview } from "../client/src/preview";
 import {
   applyShopifyTemplateToState,
   buildShopifyProject,
@@ -155,15 +154,7 @@ async function fixtureForm(): Promise<{
 describe("rendering — headings paint from their records", () => {
   test("canvas + HTML export carry the expert record text and its orange span", async () => {
     const { form, modules } = await fixtureForm();
-    const canvas = renderToStaticMarkup(
-      createElement(Preview, {
-        form,
-        modules,
-        opts: OPTS,
-        full: true,
-        editorSelected: null,
-      }),
-    );
+    const canvas = buildPreviewHtml(form, modules, OPTS);
     expect(canvas).toContain("See Why");
     expect(canvas).toContain("Experts Recommend");
     expect(canvas).toContain("Stepprs");
@@ -434,16 +425,11 @@ describe("tree eyes — nested blocks carry visibility ids", () => {
       ...form,
       hiddenBlocks: [...(form.hiddenBlocks ?? []), "faq:heading"],
     };
-    const canvas = renderToStaticMarkup(
-      createElement(Preview, {
-        form: hidden,
-        modules,
-        opts: OPTS,
-        full: true,
-        editorSelected: null,
-      }),
-    );
-    expect(canvas).not.toContain('data-heading="faq"');
+    const canvas = buildPreviewHtml(hidden, modules, OPTS);
+    // Đợt 2: the single renderer stamps generated headings with
+    // data-csp-block="<module>:title" (h2s) — the marker the old
+    // React canvas exposed as data-heading.
+    expect(canvas).not.toContain('data-csp-block="faq:title"');
     expect(generatedCodeForNode(hidden, OPTS, "faq:heading")).toBe("");
     const doc = buildPreviewHtml(hidden, modules, OPTS);
     expect(doc).not.toContain("Frequently Asked Questions");
@@ -453,16 +439,8 @@ describe("tree eyes — nested blocks carry visibility ids", () => {
       ...form,
       hiddenBlocks: [...(form.hiddenBlocks ?? []), "faq:content"],
     };
-    const canvas2 = renderToStaticMarkup(
-      createElement(Preview, {
-        form: noContent,
-        modules,
-        opts: OPTS,
-        full: true,
-        editorSelected: null,
-      }),
-    );
-    expect(canvas2).toContain('data-heading="faq"');
+    const canvas2 = buildPreviewHtml(noContent, modules, OPTS);
+    expect(canvas2).toContain('data-csp-block="faq:title"');
     expect(canvas2).not.toContain("faq:row-");
     const doc2 = buildPreviewHtml(noContent, modules, OPTS);
     expect(doc2).not.toContain("Will Stepprs Fit my Shoes?");

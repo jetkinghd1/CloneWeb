@@ -928,6 +928,28 @@ export function isVideoMediaUrl(url: string): boolean {
   }
 }
 
+// --- Media resolution per surface (đợt 2 renderer merge) --------
+// The ONE renderer emits the stored media token verbatim on the
+// editor and standalone surfaces: in the app the token resolves
+// against the app document (the shadow host lives in it); in the
+// standalone package it resolves against the package's own
+// ./blobs/ files. Only the Shopify export rewrites a token, to
+// the packaged asset's Liquid asset_url ref. Classification
+// (image vs video) NEVER reads the stored string's extension —
+// isVideoMediaUrl decodes the blob key.
+export type MediaResolveMode = "editor" | "standalone" | "shopify";
+
+export function resolveMediaUrl(
+  url: string,
+  mode: MediaResolveMode,
+  shopifyFileName?: string,
+): string {
+  if (mode === "shopify") {
+    return shopifyFileName ? `{{ '${shopifyFileName}' | asset_url }}` : url;
+  }
+  return url;
+}
+
 // --- Analyze-call recovery (client hardening, 2026-11-26) ---------
 // A full analysis regularly runs ~1 minute; the platform's
 // confirmation window for the analyzeUrl call can give up first
@@ -1972,17 +1994,24 @@ export function galleryValues(form: CloneForm): SchemaValues {
       bridged.slideshow_mobile_controls_style = "thumbnails";
     }
   }
-  // Sticky gallery by detection (build 10): a fresh analysis
-  // records the verdict on the draft; it seeds the setting until
-  // the user overrides it in the Inspector (a stored schema
-  // value always wins). Drafts that predate the field keep the
-  // schema default exactly as saved.
+  // Sticky gallery by detection (build 10), precedence fixed in
+  // đợt 2 (2026-11-30): the static detector can only produce
+  // POSITIVE evidence — it found a sticky rule on a gallery
+  // ancestor. A negative result means "not observed", and not
+  // observed is not evidence of absence: the detector scans
+  // fetched stylesheets with a heuristic and misses real sticky
+  // galleries (Stepprs draft 92: source gallery IS sticky,
+  // detector said false, and the false verdict silently killed
+  // the schema default — the Stage-3 defect "gallery không
+  // dính"). So only a positive detection seeds the setting;
+  // otherwise the schema default (sticky on) stands until the
+  // user overrides it in the Inspector (a stored schema value
+  // always wins).
   if (
     stored.sticky_gallery === undefined &&
-    form.stickyGalleryDetected !== undefined &&
-    form.stickyGalleryDetected !== null
+    form.stickyGalleryDetected === true
   ) {
-    bridged.sticky_gallery = form.stickyGalleryDetected;
+    bridged.sticky_gallery = true;
   }
   return {
     ...(schema ? schemaDefaultValues(schema) : {}),

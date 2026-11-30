@@ -86,10 +86,11 @@ export function bundleCustomLiquid(
     `${S} .csp-bundle-variants{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}`,
     `${S} .csp-bundle-variants span{border:1px solid #d5dbe1;color:#5b6672;font-size:11.5px;font-weight:600;padding:2px 8px;border-radius:999px}`,
     `${S} .csp-bundle-variants span:first-child{border-color:#1c1c1e;color:#1c1c1e}`,
-    `${S} .csp-bundle-price{flex-shrink:0;text-align:right}`,
-    stacked
-      ? `${S} .csp-bundle-price strong{display:block;${typoCss("price", typo.price)}}`
-      : `${S} .csp-bundle-price strong{${typoCss("price", typo.price)}}`,
+    // The price typography lives on the price BLOCK (the
+    // element the editor treats as the price part), not only
+    // on the <strong> inside it — the strong inherits it.
+    `${S} .csp-bundle-price{flex-shrink:0;text-align:right;${typoCss("price", typo.price)}}`,
+    ...(stacked ? [`${S} .csp-bundle-price strong{display:block}`] : []),
     stacked
       ? `${S} .csp-bundle-price s{display:block;color:#8b96a3;font-size:13px;font-weight:400;line-height:1.25}`
       : `${S} .csp-bundle-price s{margin-left:6px;color:#8b96a3;font-size:13px;font-weight:400}`,
@@ -107,7 +108,7 @@ export function bundleCustomLiquid(
       const floating = tokens.badgeStyle === "floating" ? badgeHtml : "";
       const inline = tokens.badgeStyle === "inline" ? badgeHtml : "";
       const priceHtml = t.price
-        ? `<span class="csp-bundle-price"><strong>${esc(formatBundleMoney(t.price, data.currency, data.priceFormat))}</strong>${
+        ? `<span class="csp-bundle-price" data-bundle-part="price"><strong>${esc(formatBundleMoney(t.price, data.currency, data.priceFormat))}</strong>${
             t.compareAtPrice && t.compareAtPrice !== t.price
               ? `<s>${esc(formatBundleMoney(t.compareAtPrice, data.currency, data.priceFormat))}</s>`
               : ""
@@ -117,7 +118,7 @@ export function bundleCustomLiquid(
               : ""
           }</span>`
         : "";
-      return `<button type="button" class="csp-bundle-tier${i === sel ? " is-selected" : ""}" data-bundle-tier aria-pressed="${i === sel}">${floating}<span class="csp-bundle-main"><span style="display:flex;align-items:center;gap:8px;min-width:0"><span class="csp-bundle-radio" aria-hidden="true"></span><span><span class="csp-bundle-title">${esc(t.title)}</span>${
+      return `<button type="button" class="csp-bundle-tier${i === sel ? " is-selected" : ""}" data-bundle-tier data-csp-block="details:tier-${i}" aria-pressed="${i === sel}">${floating}<span class="csp-bundle-main"><span style="display:flex;align-items:center;gap:8px;min-width:0"><span class="csp-bundle-radio" aria-hidden="true"></span><span><span class="csp-bundle-title" data-bundle-part="title">${esc(t.title)}</span>${
         t.discountBadge
           ? `<span class="csp-bundle-save">${esc(t.discountBadge)}</span>`
           : ""

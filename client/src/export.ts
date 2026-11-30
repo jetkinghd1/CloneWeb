@@ -90,6 +90,16 @@ const MODULE_LABEL: Record<string, string> = {
 export interface ExportOptions {
   showImageFrames: boolean;
   showVideoFrame: boolean;
+  // Đợt 2: set by the editor canvas's buildShadowPreview call —
+  // the editor keeps unresolvable use-case slides as assignable
+  // frames (the old React Preview's inEditor behaviour), while
+  // storefront surfaces drop them (an empty slide in the
+  // carousel is a critical display defect).
+  editorCanvas?: boolean;
+  // Đợt 2: set internally by buildShadowPreview — marks the
+  // in-app shadow surfaces (editor canvas + previews) as opposed
+  // to a true export document, where the frames toggle governs.
+  shadowSurface?: boolean;
 }
 
 export function esc(text: string): string {
@@ -201,7 +211,7 @@ function sourceVideoHtml(
 const AMBIENT_PLAY_SCRIPT = `<script>(function(){if(window.__cspAmbient)return;window.__cspAmbient=1;function attempt(v){if(!v.paused)return;try{var p=v.play();if(p&&p.catch)p.catch(function(){arm(v);});}catch(e){arm(v);}}function arm(v){if(v.__cspUnlock)return;v.__cspUnlock=1;document.addEventListener('pointerdown',function(){attempt(v);},{once:true});document.addEventListener('keydown',function(){attempt(v);},{once:true});}function wire(){document.querySelectorAll('video[data-ambient-video]').forEach(function(v){if(v.__cspAmbientWired)return;v.__cspAmbientWired=1;v.muted=true;attempt(v);var retry=function(){if(v.paused)attempt(v);};v.addEventListener('loadeddata',retry);v.addEventListener('canplay',retry);[400,1200,2500].forEach(function(ms){setTimeout(retry,ms);});v.addEventListener('error',function(){if(v.__cspReloaded){arm(v);return;}v.__cspReloaded=1;var s=v.currentSrc||v.getAttribute('src');if(s){v.src=s;v.load();attempt(v);}});if(typeof IntersectionObserver!=='undefined'){var io=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){attempt(v);io.disconnect();}});},{threshold:0.25});io.observe(v);}});}if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',wire);else wire();})();</script>`;
 
 function ambientVideoHtml(src: string, poster: string): string {
-  const inner = `<video src="${esc(src)}" poster="${esc(poster)}" data-ambient-video autoplay muted loop playsinline preload="auto" style="${ADAPT_MEDIA_STYLE};background:#000"></video>`;
+  const inner = `<video src="${esc(src)}" poster="${esc(poster)}" data-ambient-video="intro" autoplay muted loop playsinline preload="auto" style="${ADAPT_MEDIA_STYLE};background:#000"></video>`;
   return adaptFrameHtml(inner, "16/9", poster) + ADAPT_SCRIPT + AMBIENT_PLAY_SCRIPT;
 }
 
@@ -260,8 +270,18 @@ function sectionWrap(form: CloneForm, id: string, inner: string, opts?: { contai
   // makes the wrapper a containing block for fixed descendants
   // in spec terms, which would pin the layer to the section
   // instead of the viewport in engines that implement it.
-  const ctype = opts?.container === false ? "" : "container-type:inline-size;";
-  return `<div data-csp-module="${esc(id)}" style="${bg}${ctype}text-align:${st.align}"><div style="max-width:1100px;margin:0 auto;padding:${st.padTop}px 16px ${st.padBottom}px;font-family:system-ui,sans-serif;color:#1c1c1e;font-size:16px;line-height:1.55">${inner}</div></div>`;
+  // Đợt 2 (2026-11-30): the container moved OFF the sections
+  // onto ONE named page wrapper (.csp-page, stamped by
+  // buildPreviewBodyHtml / the ShadowPreviewHost). Per-section
+  // containers let nested wrappers shadow each other and made
+  // layout mode depend on which surface assembled the page;
+  // with a single named container, every @container csp-page
+  // rule answers to the page box on every surface. Fixed layers
+  // are hoisted OUT of the wrapper by hoistFixedLayers, so no
+  // section needs a container exemption anymore (the opts
+  // parameter stays for call-site compatibility).
+  void opts;
+  return `<div data-csp-module="${esc(id)}" style="${bg}text-align:${st.align}"><div style="max-width:1100px;margin:0 auto;padding:${st.padTop}px 16px ${st.padBottom}px;font-family:system-ui,sans-serif;color:#1c1c1e;font-size:16px;line-height:1.55">${inner}</div></div>`;
 }
 // Section heading at the module's configured desktop title size,
 // weight and line-height (defaults reproduce the measured sample
@@ -327,8 +347,13 @@ const h2s = (form: CloneForm, section: string, text: string) => {
     recTypo.textTransform ? `text-transform:${esc(recTypo.textTransform)};` : "",
     recTypo.fontFamily ? `font-family:${esc(recTypo.fontFamily)};` : "",
   ].join("");
-  return `<h2 style="font-size:${fontSize};${color}${align}${extra}line-height:${st.titleLineHeight ?? 1.2};margin:${mt} 0 ${mb};font-weight:${st.titleWeight ?? 800}">${inner}</h2>`;
-};
+  return `<h2 data-csp-block="${section}:title" style="font-size:${fontSize};${color}${align}${extra}line-height:${st.titleLineHeight ?? 1.2};margin:${mt} 0 ${mb};font-weight:${st.titleWeight ?? 800}">${inner}</h2>`;
+}
+
+// Editor selection stamps (đợt 2): generated headings carry
+// data-csp-block="<module>:title" from h2s itself; a user's code
+// override owns its own markup and is returned unstamped.
+
 
 // Page header strip for the exports, mirroring the sample page's own
 // header: menu icon left, the store logo CENTERED (the logo image
@@ -406,6 +431,7 @@ function galleryCarouselHtml(form: CloneForm, opts: ExportOptions): string {
   const aspectRaw = String(gv.aspect_ratio ?? "adapt");
   const aspect = aspectRaw === "adapt" ? "1/1" : aspectRaw;
   const pagination = String(gv.slideshow_controls_style ?? "dots");
+  const mPagination = String(gv.slideshow_mobile_controls_style ?? "dots");
   const iconsStyle = String(gv.icons_style ?? "arrow");
   const glyphs: Record<string, [string, string]> = {
     arrow: ["←", "→"],
@@ -428,7 +454,7 @@ function galleryCarouselHtml(form: CloneForm, opts: ExportOptions): string {
   // min-width media query.
   const stickyCss =
     gv.sticky_gallery !== false
-      ? `<style>@container (min-width:990px){.cspg-wrap{position:sticky;top:30px}}</style>`
+      ? `<style>@container csp-page (min-width:990px){.cspg-wrap{position:sticky;top:30px}}</style>`
       : "";
   if (imgs.length === 0) {
     return opts.showImageFrames
@@ -466,13 +492,20 @@ function galleryCarouselHtml(form: CloneForm, opts: ExportOptions): string {
         `<div class="cspg-slide"${colorSets ? ` data-cset="${(colorSets.perSlide[k] ?? []).join(",")}"` : ""}${colorSets && !inDefaultSet(k) ? ` style="display:none"` : ""}><img src="${esc(im.url)}"${mediaAttrsFor(form, im.url, GALLERY_SIZES)} alt="${esc(im.alt || form.productName)}" loading="lazy" draggable="false" style="aspect-ratio:${aspect}"></div>`,
     )
     .join("");
-  const showThumbs = pagination === "thumbnails";
+  const showThumbs = pagination === "thumbnails" || mPagination === "thumbnails";
   const visibleCount = colorSets
     ? imgs.filter((_, k) => inDefaultSet(k)).length
     : imgs.length;
-  const dots =
-    pagination === "dots"
-      ? `<div class="cspg-dots">${imgs
+  // Dual-mode pagination chrome (đợt 2): the ONE renderer emits
+  // the desktop style's chrome and the mobile style's chrome,
+  // and the @container csp-page rules below show exactly one —
+  // the mode the page container is in. (The React canvas used
+  // to switch values by measured width; a static document
+  // cannot, so both ride along and CSS picks.) The script
+  // keeps both sets in sync and stamps data-pagination-mode.
+  const dotsFor = (style: string): string =>
+    style === "dots"
+      ? `<div class="cspg-dots" data-gallery-dots>${imgs
           .slice(0, visibleCount)
           .map(
             (_, i) =>
@@ -480,10 +513,12 @@ function galleryCarouselHtml(form: CloneForm, opts: ExportOptions): string {
           )
           .join("")}</div>`
       : "";
-  const counter =
-    pagination === "counter"
+  const counterFor = (style: string): string =>
+    style === "counter"
       ? `<div class="cspg-counter" data-gallery-counter>1 / ${visibleCount}</div>`
       : "";
+  const chromeD = `<span class="cspg-chrome cspg-chrome-d">${dotsFor(pagination)}${counterFor(pagination)}</span>`;
+  const chromeM = `<span class="cspg-chrome cspg-chrome-m">${dotsFor(mPagination)}${counterFor(mPagination)}</span>`;
   const thumbs = showThumbs
     ? `<div class="cspg-thumbs">${imgs
         .map(
@@ -513,10 +548,10 @@ function galleryCarouselHtml(form: CloneForm, opts: ExportOptions): string {
       : `thumbs.forEach(function(d,k){d.addEventListener('click',function(){go(k)})});`
     : "";
   const counterJsGo =
-    pagination === "counter"
+    pagination === "counter" || mPagination === "counter"
       ? colorSets
-        ? `var c=w.querySelector('[data-gallery-counter]');if(c)c.textContent=(i+1)+' / '+visible.length;`
-        : `var c=w.querySelector('[data-gallery-counter]');if(c)c.textContent=(i+1)+' / '+slides.length;`
+        ? `w.querySelectorAll('[data-gallery-counter]').forEach(function(c){c.textContent=(i+1)+' / '+visible.length;});`
+        : `w.querySelectorAll('[data-gallery-counter]').forEach(function(c){c.textContent=(i+1)+' / '+slides.length;});`
       : "";
   // Swatch → gallery set switching (build 10): the carousel's
   // slide list becomes the VISIBLE subset of the active color
@@ -525,7 +560,7 @@ function galleryCarouselHtml(form: CloneForm, opts: ExportOptions): string {
   // first slide. Without sets the script is byte-identical to
   // the pre-sync gallery.
   const setsDecl = colorSets
-    ? `var allSlides=[].slice.call(slides);var visible=allSlides.filter(function(s){return s.style.display!=='none'});var curSet=${colorSets.defaultSet};var SETNAMES=${JSON.stringify(colorSets.names)};function applySet(){visible=allSlides.filter(function(s){var cs=s.getAttribute('data-cset');if(!cs)return true;return cs.split(',').indexOf(String(curSet))>=0;});allSlides.forEach(function(s){s.style.display=visible.indexOf(s)>=0?'':'none';});${showThumbs ? "thumbs.forEach(function(d,k){d.style.display=visible.indexOf(allSlides[k])>=0?'':'none';});" : ""}}function markDots(){var ds=w.querySelectorAll('[data-gallery-dot]');ds.forEach(function(d,k){d.classList.toggle('on',k===i)});}function renderDots(){var wrap=w.querySelector('.cspg-dots');if(!wrap)return;wrap.innerHTML='';visible.forEach(function(_,k){var b=document.createElement('button');b.type='button';b.className='cspg-dot'+(k===i?' on':'');b.setAttribute('data-gallery-dot',k);b.setAttribute('aria-label','Go to slide '+(k+1));b.addEventListener('click',function(){go(k)});wrap.appendChild(b);});}document.addEventListener('csp:color-change',function(e){var name=e&&e.detail&&e.detail.name;var si=SETNAMES.indexOf(name);if(si<0||si===curSet)return;curSet=si;i=0;applySet();renderDots();go(0);});`
+    ? `var allSlides=[].slice.call(slides);var visible=allSlides.filter(function(s){return s.style.display!=='none'});var curSet=${colorSets.defaultSet};var SETNAMES=${JSON.stringify(colorSets.names)};function applySet(){visible=allSlides.filter(function(s){var cs=s.getAttribute('data-cset');if(!cs)return true;return cs.split(',').indexOf(String(curSet))>=0;});allSlides.forEach(function(s){s.style.display=visible.indexOf(s)>=0?'':'none';});${showThumbs ? "thumbs.forEach(function(d,k){d.style.display=visible.indexOf(allSlides[k])>=0?'':'none';});" : ""}}function markDots(){var ds=w.querySelectorAll('[data-gallery-dot]');ds.forEach(function(d,k){d.classList.toggle('on',k===i)});}function renderDots(){w.querySelectorAll('.cspg-dots').forEach(function(wrap){wrap.innerHTML='';visible.forEach(function(_,k){var b=document.createElement('button');b.type='button';b.className='cspg-dot'+(k===i?' on':'');b.setAttribute('data-gallery-dot',k);b.setAttribute('aria-label','Go to slide '+(k+1));b.addEventListener('click',function(){go(k)});wrap.appendChild(b);});});}document.addEventListener('csp:color-change',function(e){var name=e&&e.detail&&e.detail.name;var si=SETNAMES.indexOf(name);if(si<0||si===curSet)return;curSet=si;i=0;applySet();renderDots();go(0);});`
     : "";
   const goLen = colorSets ? "visible.length" : "slides.length";
   const dotsToggle = colorSets
@@ -540,7 +575,7 @@ function galleryCarouselHtml(form: CloneForm, opts: ExportOptions): string {
   // drag) on the current slide opens the overlay at full size.
   const zoomOn = gv.enable_zoom === true;
   const lightboxHtml = zoomOn
-    ? `<div class="cspg-lightbox" data-gallery-lightbox style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:200;align-items:center;justify-content:center;cursor:zoom-out"><img data-gallery-lightbox-img alt="" style="max-width:94vw;max-height:92vh;border-radius:8px"><span style="position:absolute;top:14px;right:18px;color:#fff;font-size:30px;line-height:1" aria-hidden="true">×</span></div>`
+    ? `<div class="cspg-lightbox" data-gallery-lightbox style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:200;align-items:center;justify-content:center;cursor:zoom-out"><img data-gallery-lightbox-img alt="" style="max-width:94cqi;max-height:92vh;border-radius:8px"><span style="position:absolute;top:14px;right:18px;color:#fff;font-size:30px;line-height:1" aria-hidden="true">×</span></div>`
     : "";
   const zoomJs = zoomOn
     ? `var lb=document.querySelector('[data-gallery-lightbox]');var lbImg=document.querySelector('[data-gallery-lightbox-img]');var zx=null,zm=0;view.addEventListener('pointerdown',function(e){zx=e.clientX;zm=0;});view.addEventListener('pointermove',function(e){if(zx!==null)zm=Math.max(zm,Math.abs(e.clientX-zx));});view.addEventListener('click',function(){if(zm>=8||!lb||!lbImg)return;var cur=(typeof visible!=='undefined'?visible[i]:slides[i]);if(!cur)return;var im=cur.querySelector('img');if(!im)return;lbImg.src=im.currentSrc||im.src;lb.style.display='flex';});if(lb)lb.addEventListener('click',function(){lb.style.display='none';});`
@@ -550,6 +585,9 @@ function galleryCarouselHtml(form: CloneForm, opts: ExportOptions): string {
   return `${stickyCss}<div class="cspg-wrap" style="${wrapPad}">
 <style>
 .cspg{position:relative}
+.cspg-chrome-d{display:contents}
+.cspg-chrome-m{display:none}
+@container csp-page (max-width:767.98px){.cspg-chrome-d{display:none}.cspg-chrome-m{display:contents}}
 .cspg-view{overflow:hidden;border-radius:${radius}px;cursor:grab;touch-action:pan-y${gv.constrain_to_viewport === true ? ";max-height:85vh" : ""}}
 .cspg-track{display:flex;transition:transform .3s ease}
 .cspg-slide{flex:0 0 100%}
@@ -561,14 +599,14 @@ function galleryCarouselHtml(form: CloneForm, opts: ExportOptions): string {
 .cspg-nav{position:absolute;top:50%;transform:translateY(-50%);width:${navSize}px;height:${navSize}px;border-radius:50%;border:0;background:rgba(255,255,255,.92);box-shadow:0 1px 4px rgba(0,0,0,.35);font-size:${navFont}px;line-height:1;color:#1c1c1e;cursor:pointer;z-index:3;display:flex;align-items:center;justify-content:center;padding:0}
 .cspg-nav.prev{left:8px}.cspg-nav.next{right:8px}${thumbsCss}
 </style>
-<div class="cspg" data-gallery data-gallery-mode="carousel" data-icon-style="${esc(iconsStyle)}">
+<div class="cspg" data-gallery data-gallery-mode="carousel" data-csp-block="gallery:media" data-icon-style="${esc(iconsStyle)}" data-pagination-mode="desktop">
 <div class="cspg-view"><div class="cspg-track" data-gallery-track>${slides}</div></div>
 ${iconsStyle === "none" ? "" : `<button type="button" class="cspg-nav prev" data-gallery-prev data-icon-style="${esc(iconsStyle)}" aria-label="Previous slide">${gPrev}</button>
 <button type="button" class="cspg-nav next" data-gallery-next data-icon-style="${esc(iconsStyle)}" aria-label="Next slide">${gNext}</button>`}
-${dots}${counter}
+${chromeD}${chromeM}
 </div>${thumbs}${lightboxHtml}
 <script>
-(function(){var w=document.currentScript.parentElement;if(!w)return;var track=w.querySelector('[data-gallery-track]');var view=w.querySelector('.cspg-view');var slides=w.querySelectorAll('.cspg-slide');var dots=w.querySelectorAll('[data-gallery-dot]');${thumbsJsDecl}${setsDecl}var i=0;function go(n){i=((${goLen})===0?0:((n%(${goLen}))+(${goLen}))%(${goLen}));track.style.transform='translateX(-'+(i*100)+'%)';${dotsToggle}${thumbsJsGo}${counterJsGo}}${dotsBind}${thumbsJsClick}var pv=w.querySelector('[data-gallery-prev]');var nx=w.querySelector('[data-gallery-next]');if(pv)pv.addEventListener('click',function(){go(i-1)});if(nx)nx.addEventListener('click',function(){go(i+1)});var sx=null,dx=0;view.addEventListener('pointerdown',function(e){if(e.target.closest('button'))return;e.preventDefault();try{view.setPointerCapture(e.pointerId);}catch(_){}sx=e.clientX;dx=0;track.style.transition='none';});view.addEventListener('pointermove',function(e){if(sx===null)return;dx=e.clientX-sx;track.style.transform='translateX(calc(-'+(i*100)+'% + '+dx+'px))';});function endDrag(){if(sx===null)return;track.style.transition='';if(dx<=-48)go(i+1);else if(dx>=48)go(i-1);else go(i);sx=null;dx=0;}view.addEventListener('pointerup',endDrag);view.addEventListener('pointercancel',endDrag);${zoomJs}})();
+(function(){var w=document.currentScript.parentElement;if(!w)return;var track=w.querySelector('[data-gallery-track]');var view=w.querySelector('.cspg-view');var slides=w.querySelectorAll('.cspg-slide');var dots=w.querySelectorAll('[data-gallery-dot]');${thumbsJsDecl}${setsDecl}var i=0;function go(n){i=((${goLen})===0?0:((n%(${goLen}))+(${goLen}))%(${goLen}));track.style.transform='translateX(-'+(i*100)+'%)';${dotsToggle}${thumbsJsGo}${counterJsGo}}${dotsBind}${thumbsJsClick}var pv=w.querySelector('[data-gallery-prev]');var nx=w.querySelector('[data-gallery-next]');if(pv)pv.addEventListener('click',function(){go(i-1)});if(nx)nx.addEventListener('click',function(){go(i+1)});var sx=null,dx=0;view.addEventListener('pointerdown',function(e){if(e.target.closest('button'))return;e.preventDefault();try{view.setPointerCapture(e.pointerId);}catch(_){}sx=e.clientX;dx=0;track.style.transition='none';});view.addEventListener('pointermove',function(e){if(sx===null)return;dx=e.clientX-sx;track.style.transform='translateX(calc(-'+(i*100)+'% + '+dx+'px))';});function endDrag(){if(sx===null)return;track.style.transition='';if(dx<=-48)go(i+1);else if(dx>=48)go(i-1);else go(i);sx=null;dx=0;}view.addEventListener('pointerup',endDrag);view.addEventListener('pointercancel',endDrag);var rootEl=w.querySelector('[data-gallery]');var pageEl=w.closest('.csp-page');function pm(){if(rootEl)rootEl.setAttribute('data-pagination-mode',(pageEl?pageEl.clientWidth:window.innerWidth)>=768?'desktop':'mobile');}pm();if(pageEl&&'ResizeObserver' in window)new ResizeObserver(pm).observe(pageEl);${zoomJs}})();
 </script>
 </div>`;
 }
@@ -624,7 +662,10 @@ function beforeAfterHtml(form: CloneForm, opts: ExportOptions): string {
 }
 
 // Use-cases carousel, as measured on the sample page: portrait (~4:5)
-// cards, 3 visible at once on desktop (2 on small screens).
+// cards, 3 visible at once on desktop, ONE card per view below
+// 768px (adjudicated in đợt 2 from the source's mobile layout:
+// cards run nearly full width; the old 2-up mobile was the
+// export renderer's own invention and diverged from the canvas).
 // Navigation follows the clone-wide carousel standard (same as the
 // gallery): NO prev/next arrow buttons — pointer drag / touch swipe
 // with snap, plus clickable dots. Self-contained markup + vanilla
@@ -639,12 +680,19 @@ function useCasesCarouselHtml(form: CloneForm, opts: ExportOptions): string {
   const cases = form.useCases
     .filter((u) => u.label.trim())
     .filter(
-      (u) => opts.showImageFrames || useCaseImage(form, u) !== undefined,
+      (u) =>
+        useCaseImage(form, u) !== undefined ||
+        opts.editorCanvas === true ||
+        (opts.showImageFrames && opts.shadowSurface !== true),
     );
   const cards = cases
     .map((u) => {
       const img = useCaseImage(form, u);
-      return `<div class="cspuc-card">${img ? `<img src="${esc(img.url)}" alt="${esc(u.label)}" loading="lazy" draggable="false" style="width:100%;aspect-ratio:4/5;object-fit:cover;${focusPosition(u) ? `object-position:${focusPosition(u)};` : ""}border-radius:10px;display:block">` : frame(`Use case: ${u.label}`, "4/5")}<p style="font-weight:700;margin:8px 0 0;font-size:14px">${esc(u.label)}</p></div>`;
+      const unresolved =
+        !img && opts.editorCanvas === true && !opts.showImageFrames
+          ? `<div style="aspect-ratio:4/5;background:#eef1f4;border-radius:10px"></div>`
+          : frame(`Use case: ${u.label}`, "4/5");
+      return `<div class="cspuc-card">${img ? `<img src="${esc(img.url)}" alt="${esc(u.label)}" loading="lazy" draggable="false" style="width:100%;aspect-ratio:4/5;object-fit:cover;${focusPosition(u) ? `object-position:${focusPosition(u)};` : ""}border-radius:10px;display:block">` : unresolved}<p style="font-weight:700;margin:8px 0 0;font-size:14px">${esc(u.label)}</p></div>`;
     })
     .join("");
   const dots = cases
@@ -657,9 +705,9 @@ function useCasesCarouselHtml(form: CloneForm, opts: ExportOptions): string {
 <style>
 .cspuc-view{overflow:hidden;cursor:grab;touch-action:pan-y}
 .cspuc-track{display:flex;transition:transform .45s ease}
-.cspuc-card{flex:0 0 50%;padding:0 5px;box-sizing:border-box;text-align:center}
+.cspuc-card{flex:0 0 100%;padding:0 5px;box-sizing:border-box;text-align:center}
 .cspuc-card img{-webkit-user-drag:none;user-select:none}
-@container(min-width:768px){.cspuc-card{flex-basis:33.333%}}
+@container csp-page (min-width:768px){.cspuc-card{flex-basis:33.333%}}
 .cspuc-nav{display:flex;align-items:center;justify-content:center;margin-top:10px}
 .cspuc-dots{display:flex;gap:6px}
 .cspuc-dot{width:9px;height:9px;border-radius:50%;border:0;background:#cfd6dd;cursor:pointer;padding:0}
@@ -670,7 +718,7 @@ function useCasesCarouselHtml(form: CloneForm, opts: ExportOptions): string {
 <div class="cspuc-nav"><span class="cspuc-dots">${dots}</span></div>
 </div>
 <script>
-(function(){var w=document.currentScript.parentElement;if(!w)return;var view=w.querySelector('.cspuc-view');var track=w.querySelector('[data-uc-track]');var cards=w.querySelectorAll('.cspuc-card');var dots=w.querySelectorAll('[data-uc-dot]');var i=0;function vis(){var cw=w.closest('[data-csp-module]');return (cw?cw.clientWidth:window.innerWidth)>=768?3:2;}function max(){return Math.max(0,cards.length-vis());}function go(n){i=Math.max(0,Math.min(max(),n));track.style.transform='translateX(-'+(i*(100/vis()))+'%)';dots.forEach(function(d,k){d.classList.toggle('on',k===i)});}dots.forEach(function(d,k){d.addEventListener('click',function(){go(k)})});var sx=null,dx=0;view.addEventListener('pointerdown',function(e){if(e.target.closest('button'))return;e.preventDefault();try{view.setPointerCapture(e.pointerId);}catch(_){}sx=e.clientX;dx=0;track.style.transition='none';});view.addEventListener('pointermove',function(e){if(sx===null)return;dx=e.clientX-sx;track.style.transform='translateX(calc(-'+(i*(100/vis()))+'% + '+dx+'px))';});function endDrag(){if(sx===null)return;track.style.transition='';var th=Math.max(48,view.clientWidth*0.18);if(dx<=-th)go(i+1);else if(dx>=th)go(i-1);else go(i);sx=null;dx=0;}view.addEventListener('pointerup',endDrag);view.addEventListener('pointercancel',endDrag);go(0);})();
+(function(){var w=document.currentScript.parentElement;if(!w)return;var view=w.querySelector('.cspuc-view');var track=w.querySelector('[data-uc-track]');var cards=w.querySelectorAll('.cspuc-card');var dots=w.querySelectorAll('[data-uc-dot]');var i=0;function vis(){var cw=w.closest('.csp-page');return (cw?cw.clientWidth:window.innerWidth)>=768?3:1;}function max(){return Math.max(0,cards.length-vis());}function go(n){i=Math.max(0,Math.min(max(),n));track.style.transform='translateX(-'+(i*(100/vis()))+'%)';dots.forEach(function(d,k){d.classList.toggle('on',k===i)});}dots.forEach(function(d,k){d.addEventListener('click',function(){go(k)})});var sx=null,dx=0;view.addEventListener('pointerdown',function(e){if(e.target.closest('button'))return;e.preventDefault();try{view.setPointerCapture(e.pointerId);}catch(_){}sx=e.clientX;dx=0;track.style.transition='none';});view.addEventListener('pointermove',function(e){if(sx===null)return;dx=e.clientX-sx;track.style.transform='translateX(calc(-'+(i*(100/vis()))+'% + '+dx+'px))';});function endDrag(){if(sx===null)return;track.style.transition='';var th=Math.max(48,view.clientWidth*0.18);if(dx<=-th)go(i+1);else if(dx>=th)go(i-1);else go(i);sx=null;dx=0;}view.addEventListener('pointerup',endDrag);view.addEventListener('pointercancel',endDrag);go(0);})();
 </script>
 </div>`;
 }
@@ -732,7 +780,7 @@ function ugcSliderHtml(form: CloneForm, accent: string): string {
 .cspugc-view{overflow:hidden;cursor:grab;touch-action:pan-y}
 .cspugc-track{display:flex;transition:transform .45s ease}
 .cspugc-card{flex:0 0 calc(100% - 44px);box-sizing:border-box}
-@container(min-width:768px){.cspugc-card{flex-basis:62%}}
+@container csp-page (min-width:768px){.cspugc-card{flex-basis:62%}}
 .cspugc-frame{position:relative;width:100%;aspect-ratio:5/6;border-radius:16px;overflow:hidden;background:#111}
 .cspugc-frame video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;background:#000}
 .cspugc-arrow{position:absolute;top:50%;z-index:5;width:40px;height:40px;border-radius:50%;border:0;background:rgba(0,0,0,.7);cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0}
@@ -741,7 +789,7 @@ function ugcSliderHtml(form: CloneForm, accent: string): string {
 .cspugc-chev.next{transform:rotate(45deg)}
 .cspugc-arrow.prev{left:22px;transform:translate(-50%,-50%)}
 .cspugc-arrow.next{right:22px;transform:translate(50%,-50%)}
-@container(min-width:768px){.cspugc-arrow.next{right:calc(38% - 22px)}}
+@container csp-page (min-width:768px){.cspugc-arrow.next{right:calc(38% - 22px)}}
 .cspugc-arrow[disabled]{opacity:.35;cursor:default}
 .cspugc-nav{display:flex;align-items:center;justify-content:center;margin-top:12px}
 .cspugc-dots{display:flex;gap:6px}
@@ -813,14 +861,17 @@ ${revs.length > 1 ? `<div class="csprv-nav"><button type="button" class="csprv-a
 // nests this markup in the buy column instead of emitting a separate
 // section (on narrow screens the flex buy box wraps and the FAQ
 // stacks full-width under it, like the sample's mobile layout).
-function faqRowHtml(form: CloneForm, f: CloneForm["faqs"][number], open: boolean): string {
+function faqRowHtml(form: CloneForm, f: CloneForm["faqs"][number], open: boolean, rowIndex?: number): string {
   const marker =
     form.faqIconStyle === "plus"
       ? ` <span aria-hidden="true" style="float:right;font-weight:800">+</span>`
       : form.faqIconStyle === "caret"
         ? ` <span aria-hidden="true" style="float:right;font-weight:800">▾</span>`
         : "";
-  return `<details${open ? " open" : ""} style="border-bottom:1px solid #e3e3e3;padding:10px 0"><summary style="font-weight:700;cursor:pointer">${slotIconHtml(f, { color: "#1c1c1e", filled: true, fallback: "check" })} ${esc(f.q)}${marker}</summary><p style="color:#444;margin:8px 0 0">${esc(f.a)}</p></details>`;
+  // Đợt 2: rows carry their tree block id (original index) so
+  // the editor overlay can select a single row.
+  const stamp = rowIndex !== undefined ? ` data-csp-block="faq:row-${rowIndex}"` : "";
+  return `<details${stamp}${open ? " open" : ""} style="border-bottom:1px solid #e3e3e3;padding:10px 0"><summary style="font-weight:700;cursor:pointer">${slotIconHtml(f, { color: "#1c1c1e", filled: true, fallback: "check" })} ${esc(f.q)}${marker}</summary><p style="color:#444;margin:8px 0 0">${esc(f.a)}</p></details>`;
 }
 
 function faqInnerHtml(form: CloneForm): string | null {
@@ -835,8 +886,8 @@ function faqInnerHtml(form: CloneForm): string | null {
   if (blockHidden(form, "faq:content")) return heading;
   return `${heading}${faqs
     .filter(({ i }) => !blockHidden(form, `faq:row-${i}`))
-    .map(({ f }, pos) =>
-      faqRowHtml(form, f, form.faqOpenFirst === true && pos === 0),
+    .map(({ f, i }, pos) =>
+      faqRowHtml(form, f, form.faqOpenFirst === true && pos === 0, i),
     )
     .join("")}`;
 }
@@ -888,7 +939,7 @@ function upsellInnerHtml(form: CloneForm, accent: string): string | null {
   if (!form.upsellTitle?.trim()) return null;
   // The card is the module's content; its Content eye hides it.
   if (blockHidden(form, "upsell:content")) return null;
-  return `<a href="#" style="display:flex;gap:16px;align-items:center;background:#fff5ee;border:1px solid #ffd9bd;border-radius:12px;padding:12px;text-decoration:none;color:inherit">${form.upsellImage?.trim() ? `<img src="${esc(form.upsellImage)}" alt="${esc(form.upsellTitle)}" loading="lazy" style="width:96px;aspect-ratio:2/3;object-fit:cover;border-radius:8px;flex:none">` : ""}<span>${form.upsellBadge?.trim() ? `<span data-upsell-badge style="display:inline-block;background:${accent};color:#fff;font-size:10px;font-weight:700;letter-spacing:.8px;text-transform:uppercase;padding:5px 10px;border-radius:100px;line-height:1;margin-bottom:4px">${esc(form.upsellBadge.trim())}</span>` : ""}<strong style="display:block;font-size:17px;margin-top:2px">${esc(form.upsellTitle)}</strong>${form.upsellText?.trim() ? `<span style="display:block;color:#5b6672;margin-top:2px">${esc(form.upsellText)}</span>` : ""}${form.upsellCta?.trim() ? `<span style="display:block;color:${accent};font-weight:700;margin-top:6px">${esc(form.upsellCta)}</span>` : ""}</span></a>`;
+  return `<a href="#" style="display:flex;gap:16px;align-items:center;background:#fff5ee;border:1px solid #ffd9bd;border-radius:12px;padding:12px;text-decoration:none;color:inherit">${form.upsellImage?.trim() ? `<img src="${esc(form.upsellImage)}" alt="${esc(form.upsellTitle)}" loading="lazy" style="width:96px;aspect-ratio:2/3;object-fit:cover;border-radius:8px;flex:none">` : ""}<span>${form.upsellBadge?.trim() ? `<span data-upsell-badge style="display:inline-block;background:${accent};color:#fff;font-size:10px;font-weight:700;letter-spacing:.8px;text-transform:uppercase;padding:5px 10px;border-radius:100px;line-height:1;margin-bottom:4px">${esc(form.upsellBadge.trim())}</span>` : ""}<strong data-csp-block="upsell:title" style="display:block;font-size:17px;margin-top:2px">${esc(form.upsellTitle)}</strong>${form.upsellText?.trim() ? `<span data-csp-block="upsell:text" style="display:block;color:#5b6672;margin-top:2px">${esc(form.upsellText)}</span>` : ""}${form.upsellCta?.trim() ? `<span style="display:block;color:${accent};font-weight:700;margin-top:6px">${esc(form.upsellCta)}</span>` : ""}</span></a>`;
 }
 
 // NO description-bullet block is emitted on any export surface
@@ -910,17 +961,22 @@ export function statsRingsHtml(form: CloneForm, accent: string): string {
     const filled = Math.max(0, Math.min(100, pct));
     return `<svg data-stat-ring width="84" height="84" viewBox="0 0 84 84" role="img" aria-label="${filled}%"><circle cx="42" cy="42" r="34" fill="none" stroke="#f3e2d8" stroke-width="9"/><circle cx="42" cy="42" r="34" fill="none" stroke="${accent}" stroke-width="9" stroke-linecap="round" stroke-dasharray="${((filled / 100) * c).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 42 42)"/><text x="42" y="48" text-anchor="middle" font-size="19" font-weight="800" fill="#1c1c1e">${filled}%</text></svg>`;
   };
-  const rows = stats
+  const cells = stats
     .map((s) => {
       const pct = Number.parseFloat(s.value.replace(/[^0-9.]/g, ""));
       const label = s.label.trim();
       const colon = label.indexOf(":");
       const title = colon > 0 ? label.slice(0, colon + 1) : "";
       const rest = colon > 0 ? label.slice(colon + 1).trim() : label;
-      return `<div style="display:flex;gap:18px;align-items:center;margin:0 0 18px"><div style="flex:none">${ring(Number.isFinite(pct) ? pct : 0)}</div><p style="margin:0;font-size:16px;line-height:1.55;color:#39424d">${title ? `<strong style="color:#1c1c1e">${esc(title)}</strong> ` : ""}${esc(rest)}</p></div>`;
+      return `<div style="display:flex;gap:18px;align-items:center"><div style="flex:none">${ring(Number.isFinite(pct) ? pct : 0)}</div><p style="margin:0;font-size:16px;line-height:1.55;color:#39424d">${title ? `<strong style="color:#1c1c1e">${esc(title)}</strong> ` : ""}${esc(rest)}</p></div>`;
     })
     .join("");
-  return `<div data-stats-rings>${rows}<p style="margin:4px 0 0;font-size:13px;color:#5b6672">* Results according to clinical/consumer studies.</p>${form.statsCta?.trim() ? `${SMOOTH_SCROLL_STYLE}<div style="text-align:center;margin-top:18px"><a href="#${BUY_BOX_ANCHOR_ID}" style="display:inline-block;background:${accent};color:#fff;padding:13px 34px;border-radius:999px;font-weight:800;text-decoration:none">${esc(form.statsCta.trim())}</a></div>` : ""}</div>`;
+  // The SOURCE lays the three stats out in three COLUMNS on
+  // desktop (Stage-3 defect, 2026-11-30: both old renderers
+  // stacked them in rows). The grid follows the page container:
+  // one column below 768, three columns at/above it. Cell
+  // content (ring + label) is unchanged from the measured rows.
+  return `<div data-stats-rings><style>[data-stats-rings] .cspstats-grid{display:grid;grid-template-columns:1fr;gap:18px}@container csp-page (min-width:768px){[data-stats-rings] .cspstats-grid{grid-template-columns:repeat(3,1fr)}}</style><div class="cspstats-grid">${cells}</div><p style="margin:14px 0 0;font-size:13px;color:#5b6672">* Results according to clinical/consumer studies.</p>${form.statsCta?.trim() ? `${SMOOTH_SCROLL_STYLE}<div style="text-align:center;margin-top:18px"><a href="#${BUY_BOX_ANCHOR_ID}" style="display:inline-block;background:${accent};color:#fff;padding:13px 34px;border-radius:999px;font-weight:800;text-decoration:none">${esc(form.statsCta.trim())}</a></div>` : ""}</div>`;
 }
 
 // The comparison table as the sample's CARD: rounded corners, the
@@ -971,7 +1027,7 @@ export function ebookCardHtml(form: CloneForm, accent: string): string {
         )
         .join("")}</ul>`
     : "";
-  return `<div data-ebook-card style="position:relative;max-width:430px;margin:14px auto 0;background:#fff;border-radius:18px;box-shadow:0 10px 34px rgba(16,24,40,.16);padding:0 22px 22px;text-align:left"><span style="position:absolute;top:-13px;left:50%;transform:translateX(-50%);background:#111;color:#fff;font-weight:800;font-size:14px;padding:4px 16px;border-radius:8px">eBook</span><div style="background:${accent};margin:0 -22px;padding:30px 22px 34px;border-radius:0 0 50% 50% / 0 0 26px 26px;text-align:center"><h3 style="margin:0;color:#fff;font-size:23px;line-height:1.25;font-weight:800">${esc(form.ebookTitle)}</h3></div><p style="text-align:center;margin:16px 0 0;font-size:17px;color:#1c1c1e"><strong style="font-size:19px">FREE</strong> with every purchase</p>${list}<a href="#${BUY_BOX_ANCHOR_ID}" style="display:block;text-align:center;background:${accent};color:#fff;padding:14px;border-radius:10px;font-weight:800;text-decoration:none;letter-spacing:.02em">CLAIM OFFER</a>${SMOOTH_SCROLL_STYLE}</div>`;
+  return `<div data-ebook-card style="position:relative;max-width:430px;margin:14px auto 0;background:#fff;border-radius:18px;box-shadow:0 10px 34px rgba(16,24,40,.16);padding:0 22px 22px;text-align:left"><span style="position:absolute;top:-13px;left:50%;transform:translateX(-50%);background:#111;color:#fff;font-weight:800;font-size:14px;padding:4px 16px;border-radius:8px">eBook</span><div style="background:${accent};margin:0 -22px;padding:30px 22px 34px;border-radius:0 0 50% 50% / 0 0 26px 26px;text-align:center"><h3 data-csp-block="ebook:title" style="margin:0;color:#fff;font-size:23px;line-height:1.25;font-weight:800">${esc(form.ebookTitle)}</h3></div><p style="text-align:center;margin:16px 0 0;font-size:17px;color:#1c1c1e"><strong style="font-size:19px">FREE</strong> with every purchase</p>${list}<a href="#${BUY_BOX_ANCHOR_ID}" style="display:block;text-align:center;background:${accent};color:#fff;padding:14px;border-radius:10px;font-weight:800;text-decoration:none;letter-spacing:.02em">CLAIM OFFER</a>${SMOOTH_SCROLL_STYLE}</div>`;
 }
 
 // The buy column's trust row: the page's own icon-with-text items
@@ -1211,9 +1267,26 @@ export function buyBoxColumnHtml(
 ): string {
   const parts = detailsBlockOrder(form)
     .filter((k) => detailsBlockPresent(form, k))
-    .map((k) => detailsBlockHtml(form, k));
+    .map((k) => {
+      const h = detailsBlockHtml(form, k);
+      // Editor selection stamp (đợt 2): the ShadowPreviewHost's
+      // overlay finds buy-box blocks by data-csp-block, the same
+      // ids the inspector uses (details:<key>).
+      return h ? `<div data-csp-block="details:${esc(k)}">${h}</div>` : h;
+    });
   let html = buyBoxAnchorHtml() + parts.join("");
   html += slotsHtml;
+  // The Product Details Gap setting (schema product_details.gap):
+  // once the user stores a value, the column becomes a flex
+  // column with that gap — the behaviour the React canvas had;
+  // the one renderer now carries it on every surface, stamped
+  // data-details-gap for the editor gate.
+  const pdStored = form.schemaValues?.["product_details"] ?? {};
+  if ((pdStored as Record<string, unknown>)["gap"] !== undefined) {
+    const gapVal = Number(libraryValuesFor(form, "product_details")["gap"] ?? 12);
+    const gap = Number.isFinite(gapVal) ? gapVal : 12;
+    html = `<div data-details-column data-details-gap="${gap}" style="display:flex;flex-direction:column;gap:${gap}px">${html}</div>`;
+  }
   return html;
 }
 
@@ -1574,7 +1647,10 @@ export function sectionHtml(
       if (items.length === 0) return null;
       const seq = items.map((t) => esc(t)).join(" &nbsp;•&nbsp; ");
       const mqStyle = moduleStyleFor(form, "trust_marquee");
-      return `<div data-marquee-strip style="background:${mqStyle.bg.trim() ? esc(mqStyle.bg.trim()) : "#111"};color:#fff;overflow:hidden;padding:${mqStyle.padTop}px 0 ${mqStyle.padBottom}px;font:600 13px system-ui,sans-serif;white-space:nowrap;text-align:${mqStyle.align}"><div style="display:inline-block;padding-left:100%;animation:csp-marquee 22s linear infinite">${seq} &nbsp;•&nbsp; ${seq}</div><style>@keyframes csp-marquee{to{transform:translateX(-100%)}}</style></div>`;
+      // Đợt 2: strips are spliced raw (repeated ticker instances,
+      // no sectionWrap), so the strip carries the module stamp
+      // itself — the editor overlay selects the module by it.
+      return `<div data-marquee-strip data-csp-module="trust_marquee" style="background:${mqStyle.bg.trim() ? esc(mqStyle.bg.trim()) : "#111"};color:#fff;overflow:hidden;padding:${mqStyle.padTop}px 0 ${mqStyle.padBottom}px;font:600 13px system-ui,sans-serif;white-space:nowrap;text-align:${mqStyle.align}"><div style="display:inline-block;padding-left:100%;animation:csp-marquee 22s linear infinite">${seq} &nbsp;•&nbsp; ${seq}</div><style>@keyframes csp-marquee{to{transform:translateX(-100%)}}</style></div>`;
     }
     case "promo_banner": {
       const promo = form.promoImage?.trim();
@@ -1690,7 +1766,7 @@ export function sectionHtml(
       if (!form.tagline.trim() && !introHeading) return null;
       const introHead = introHeading || form.tagline;
       const introBody = form.introText?.trim()
-        ? `<p style="color:#444;margin:0 0 6px;font-size:16px">${esc(form.introText.trim())}</p>`
+        ? `<p data-csp-block="intro:text" style="color:#444;margin:0 0 6px;font-size:16px">${esc(form.introText.trim())}</p>`
         : "";
       const introImg = form.introImage.trim();
       // Decorative intro media (assigned value = a video's poster
@@ -1764,7 +1840,7 @@ export function sectionHtml(
       return sectionWrap(
         form,
         "features",
-        `<style>.cspfeat-grid{display:grid;grid-template-columns:1fr 1fr;gap:24px 12px}@container(min-width:768px){.cspfeat-grid{grid-template-columns:repeat(4,1fr)}}</style><div class="cspfeat-grid">${feats
+        `<style>.cspfeat-grid{display:grid;grid-template-columns:1fr 1fr;gap:24px 12px}@container csp-page (min-width:768px){.cspfeat-grid{grid-template-columns:repeat(4,1fr)}}</style><div class="cspfeat-grid">${feats
           .map(
             (f) =>
               `<div data-feature-tile style="text-align:center;padding:0 4px">${f.image ? `<img src="${esc(f.image)}" alt="${esc(f.title)}" loading="lazy" style="width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:12px">` : `<div>${slotIconHtml({ icon: f.icon, iconImage: "", iconWidth: Math.max(30, f.iconWidth) }, { color: accent, filled: true, fallback: "sparkle" })}</div>`}<h3 style="margin:10px 0 6px;font-size:17px">${esc(f.title)}</h3><p style="margin:0;color:#444;font-size:15px">${esc(f.text)}</p></div>`,
@@ -1841,9 +1917,9 @@ export function sectionHtml(
           : "";
       const expertHeadingHtml = h2s(form, "expert", headingTextFor(form, "expert") || "See Why Experts Recommend Us");
       const expertSubHtml = form.expertSubheading?.trim()
-        ? `<h3 style="font-size:18px;font-weight:700;margin:0 0 8px">${esc(form.expertSubheading.trim())}</h3>`
+        ? `<h3 data-csp-block="expert:title" style="font-size:18px;font-weight:700;margin:0 0 8px">${esc(form.expertSubheading.trim())}</h3>`
         : "";
-      const expertBodyHtml = `${expertSubHtml}<blockquote style="margin:0;font-size:18px;line-height:1.5">“${esc(form.expertQuote)}”</blockquote><p style="font-weight:700;margin:10px 0 0">${esc(form.expertName)}${form.expertRole ? ` <span style="color:#777;font-weight:400">· ${esc(form.expertRole)}</span>` : ""}</p>`;
+      const expertBodyHtml = `${expertSubHtml}<blockquote data-csp-block="expert:text" style="margin:0;font-size:18px;line-height:1.5">“${esc(form.expertQuote)}”</blockquote><p style="font-weight:700;margin:10px 0 0">${esc(form.expertName)}${form.expertRole ? ` <span style="color:#777;font-weight:400">· ${esc(form.expertRole)}</span>` : ""}</p>`;
       const expertTextHtml = `${expertHeadingHtml}${expertBodyHtml}`;
       const expertSide = moduleStyleFor(form, "expert").mediaSide;
       if (expertSide !== "stack") {
@@ -1905,14 +1981,14 @@ export function sectionHtml(
         : opts.showImageFrames
           ? frame("eBook: eBook cover", "5/8")
           : "";
-      const ebookStyle = `<style>.cspebook-cover{max-width:205px;margin:0 auto 18px}.cspebook-cardwrap{max-width:430px;margin:0 auto}@container(min-width:768px){.cspebook{display:flex;gap:32px;max-width:925px;margin:0 auto;align-items:flex-start}.cspebook-cover{flex:0 0 165px;max-width:165px;margin:0}.cspebook-main{flex:1;min-width:0;max-width:610px}.cspebook-cardwrap{max-width:290px;margin:0}}</style>`;
+      const ebookStyle = `<style>.cspebook-cover{max-width:205px;margin:0 auto 18px}.cspebook-cardwrap{max-width:430px;margin:0 auto}@container csp-page (min-width:768px){.cspebook{display:flex;gap:32px;max-width:925px;margin:0 auto;align-items:flex-start}.cspebook-cover{flex:0 0 165px;max-width:165px;margin:0}.cspebook-main{flex:1;min-width:0;max-width:610px}.cspebook-cardwrap{max-width:290px;margin:0}}</style>`;
       const coverWrap = coverHtml
         ? `<div class="cspebook-cover">${coverHtml}</div>`
         : "";
       return sectionWrap(
         form,
         "ebook",
-        `${ebookStyle}<div class="cspebook">${coverWrap}<div class="cspebook-main">${headingHtml}${form.ebookText.trim() ? `<p style="color:#444;margin:0 0 6px;font-size:16px">${esc(form.ebookText)}</p>` : ""}<div class="cspebook-cardwrap">${ebookCardHtml(form, accent)}</div></div></div>`,
+        `${ebookStyle}<div class="cspebook">${coverWrap}<div class="cspebook-main">${headingHtml}${form.ebookText.trim() ? `<p data-csp-block="ebook:text" style="color:#444;margin:0 0 6px;font-size:16px">${esc(form.ebookText)}</p>` : ""}<div class="cspebook-cardwrap">${ebookCardHtml(form, accent)}</div></div></div>`,
       );
     }
     case "guarantee": {
@@ -1933,7 +2009,7 @@ export function sectionHtml(
       return sectionWrap(
         form,
         "cta",
-        `${SMOOTH_SCROLL_STYLE}<div style="text-align:center">${h2s(form, "cta", form.ctaHeadline)}${form.ctaSubtext.trim() ? `<p style="color:#444;margin:0 0 16px">${esc(form.ctaSubtext)}</p>` : ""}<a href="${esc((form.checkoutUrl ?? "").trim() || `#${BUY_BOX_ANCHOR_ID}`)}" style="${btn}">Get yours — ${esc(money(form, form.price))}</a></div>`,
+        `${SMOOTH_SCROLL_STYLE}<div style="text-align:center">${h2s(form, "cta", form.ctaHeadline)}${form.ctaSubtext.trim() ? `<p data-csp-block="cta:text" style="color:#444;margin:0 0 16px">${esc(form.ctaSubtext)}</p>` : ""}<a href="${esc((form.checkoutUrl ?? "").trim() || `#${BUY_BOX_ANCHOR_ID}`)}" style="${btn}">Get yours — ${esc(money(form, form.price))}</a></div>`,
       );
     }
     default:
@@ -2178,7 +2254,7 @@ export function generatedCodeForNode(
   if (nodeId.startsWith("faq:row-")) {
     const i = Number(nodeId.slice("faq:row-".length));
     const f = form.faqs[i];
-    return f ? faqRowHtml(form, f, form.faqOpenFirst === true && i === 0) : "";
+    return f ? faqRowHtml(form, f, form.faqOpenFirst === true && i === 0, i) : "";
   }
   return sectionHtml(nodeId, form, opts, true) ?? "";
 }
@@ -2378,7 +2454,7 @@ function buildPreviewParts(
       if (mod.id !== firstBuyId) continue;
       const galleryHtml =
         form.codeOverrides?.["gallery"] ?? galleryCarouselHtml(form, opts);
-      const slots = `${upsellNestedHtml ? `<div style="margin-top:22px">${upsellNestedHtml}</div>` : ""}${faqNestedHtml ? `<div style="margin-top:22px">${faqNestedHtml}</div>` : ""}${testimonialsNestedHtml ? `<div style="margin-top:22px">${testimonialsNestedHtml}</div>` : ""}`;
+      const slots = `${upsellNestedHtml ? `<div data-csp-unit="upsell" style="margin-top:22px">${upsellNestedHtml}</div>` : ""}${faqNestedHtml ? `<div data-csp-unit="faq" style="margin-top:22px">${faqNestedHtml}</div>` : ""}${testimonialsNestedHtml ? `<div data-csp-unit="testimonials" style="margin-top:22px">${testimonialsNestedHtml}</div>` : ""}`;
       const columnHtml =
         form.codeOverrides?.["product_details"] ??
         buyBoxColumnHtml(form, slots);
@@ -2386,7 +2462,7 @@ function buildPreviewParts(
         sectionWrap(
           form,
           "product_details",
-          `<div style="display:flex;gap:20px;flex-wrap:wrap"><div style="flex:1.08;min-width:260px">${galleryHtml}</div><div style="flex:1;min-width:260px">${columnHtml}</div></div>`,
+          `<div style="display:flex;gap:20px;flex-wrap:wrap"><div data-csp-unit="gallery" style="flex:1.08;min-width:260px">${galleryHtml}</div><div data-csp-unit="product_details" style="flex:1;min-width:260px">${columnHtml}</div></div>`,
         ),
       );
       partIds.push("buy_box");
@@ -2656,7 +2732,11 @@ function extractBalancedDiv(html: string, marker: string): { block: string; rest
 function hoistFixedLayers(html: string): string {
   let out = html;
   const layers: string[] = [];
-  for (const marker of ["<div data-size-chart-modal", '<div class="cspg-lightbox" data-gallery-lightbox']) {
+  // The sticky ATC bar's whole section block hoists too (đợt 2):
+  // in đợt 1 its own section wrapper carried no container-type,
+  // but the page-level .csp-page container would otherwise
+  // become the fixed bar's containing block.
+  for (const marker of ['<div data-csp-module="sticky_bar"', "<div data-size-chart-modal", '<div class="cspg-lightbox" data-gallery-lightbox']) {
     const hit = extractBalancedDiv(out, marker);
     if (hit) {
       layers.push(hit.block);
@@ -2666,13 +2746,46 @@ function hoistFixedLayers(html: string): string {
   return layers.length > 0 ? `${out}\n${layers.join("\n")}` : out;
 }
 
-export function buildPreviewHtml(
+// The page body shared by EVERY surface (đợt 2, 2026-11-30):
+// the standalone document, the local-preview package, and the
+// editor's Shadow DOM host all render THIS string, so the
+// surfaces cannot diverge. Parts are wrapped in the single
+// named page container (.csp-page) that every @container
+// csp-page rule answers to; position:fixed layers (sticky ATC
+// bar, size-chart modal, gallery lightbox) are hoisted OUT of
+// the wrapper to the body's end, where no container can become
+// their containing block.
+export const CSP_PAGE_OPEN = `<div class="csp-page" style="container-type:inline-size;container-name:csp-page">`;
+export function buildPreviewBodyHtml(
   form: CloneForm,
   modules: ModuleState[],
   opts: ExportOptions,
 ): string {
   const { parts, headerAt } = buildPreviewParts(form, modules, opts);
   if (parts.length > 0) parts.splice(headerAt, 0, headerHtml(form));
+  return hoistFixedLayers(
+    applyMediaLoadingPolicy(`${CSP_PAGE_OPEN}${parts.join("\n")}</div>`, form),
+  );
+}
+
+// The Shadow DOM host's input: the same body HTML the
+// standalone document carries, plus the module order so the
+// host can diff per module instead of rebuilding the world.
+export function buildShadowPreview(
+  form: CloneForm,
+  modules: ModuleState[],
+  opts: ExportOptions,
+): { html: string; partIds: string[] } {
+  const shadowOpts: ExportOptions = { ...opts, shadowSurface: true };
+  const { partIds } = buildPreviewParts(form, modules, shadowOpts);
+  return { html: buildPreviewBodyHtml(form, modules, shadowOpts), partIds };
+}
+
+export function buildPreviewHtml(
+  form: CloneForm,
+  modules: ModuleState[],
+  opts: ExportOptions,
+): string {
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -2681,7 +2794,7 @@ export function buildPreviewHtml(
 <title>${esc(form.brand)} — ${esc(form.productName)}</title>${lcpPreloadLink(form)}${form.customCss?.trim() ? `\n<style>\n${form.customCss.trim()}\n</style>` : ""}
 </head>
 <body style="margin:0;background:#fff">
-${hoistFixedLayers(applyMediaLoadingPolicy(parts.join("\n"), form))}
+${buildPreviewBodyHtml(form, modules, opts)}
 </body>
 </html>`;
 }

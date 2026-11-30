@@ -287,7 +287,10 @@ describe("gallery contract — schema-driven Media Slider (2026-11-27 global cle
     expect(preview).toMatch(/\.cspg-dot\{[^}]*border-radius:50%/);
   });
   test("12 dots for the 12 gallery images at the dots default, NO nav arrows; the Icons setting renders real nav buttons", () => {
-    expect(preview.match(/data-gallery-dot=/g)?.length).toBe(12);
+    // Đợt 2: the document carries both pagination chromes
+    // (desktop + mobile; CSS shows one per container width) —
+    // 12 dots per chrome, 24 in the markup.
+    expect(preview.match(/data-gallery-dot=/g)?.length).toBe(24);
     // Clone default (2026-11-28): icons_style resolves to "none"
     // from GALLERY_CLONE_DEFAULTS — the user's standing gallery
     // standard, and Stepprs' own main-gallery arrows are hidden
@@ -552,7 +555,8 @@ describe("fidelity: section headings match the measured sample spec", () => {
     let at = doc.indexOf(`>${text}<`);
     if (at < 0) at = doc.indexOf(text);
     if (at < 0) return "";
-    const open = doc.lastIndexOf("<h2 style=\"", at);
+    // Đợt 2: generated h2s open with their data-csp-block stamp.
+    const open = doc.lastIndexOf("<h2 ", at);
     if (open < 0) return "";
     return doc.slice(open, doc.indexOf(">", open) + 1);
   };

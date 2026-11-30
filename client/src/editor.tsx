@@ -22,6 +22,7 @@
 import {
 useCallback,
 useEffect,
+useMemo,
 useRef,
 useState,
 type ReactNode,
@@ -96,8 +97,8 @@ import {
   codeFileForNode,
   type CodePageFile,
 } from "./code-editor";
-import { buildTemplate, downloadFile, formatLiquidCode, generatedCodeForNode, type ExportOptions } from "./export";
-import { Preview } from "./preview";
+import { buildShadowPreview, buildTemplate, downloadFile, formatLiquidCode, generatedCodeForNode, type ExportOptions } from "./export";
+import { ShadowPreviewHost, type ShadowPreviewHandle } from "./shadow-preview";
 import {
   BUNDLE_TIER_FIELDS,
   BUNDLE_WIDGET_FIELDS,
@@ -1556,25 +1557,12 @@ export function EditorView({
   const [renameText, setRenameText] = useState("");
   const [panelMsg, setPanelMsg] = useState("");
   const [device, setDevice] = useState<"desktop" | "mobile">("desktop");
-  // Measured canvas-container width (đợt 1, 2026-11-30): the
-  // toggle sets the container's width, but Preview's full/compact
-  // layout mode follows the MEASURED width (full ⇔ ≥768px), so a
-  // narrow app window on "Desktop" truthfully previews the
-  // compact layout a real narrow page would show — the defect
-  // class behind the 2026-11-30 canvas carousel collapse, where
-  // mode followed the toggle instead of the box. 0 = not yet
-  // measured (fall back to the toggle until the observer fires).
-  const [canvasW, setCanvasW] = useState(0);
-  useEffect(() => {
-    const el = wrapRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver((entries) => {
-      const w = entries[0]?.contentRect.width ?? 0;
-      if (w > 0) setCanvasW(Math.round(w));
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
+  // Đợt 2 (2026-11-30): the canvas needs no measured-width
+  // state (the đợt 1 measured width is gone) — layout mode comes from
+  // the renderer's own @container csp-page rules answering to
+  // the box the page is mounted in, on every surface
+  // identically. The Desktop/Mobile toggle only resizes the
+  // canvas container (Mobile = 375px), as before.
   // Top-bar frame state (shopify-theme-editor-ui skill, step 1):
   // which left-sidebar mode is active (Sections tree / Theme
   // settings / App embeds) and whether the canvas runs fullscreen
@@ -1599,40 +1587,40 @@ export function EditorView({
   // Save-state chip (Blocky's Saving…/Saved cycle): edits land in the
   // in-app draft immediately; the chip cycles while edits stream in.
   const [saveState, setSaveState] = useState<"saving" | "saved">("saved");
-  // --- Same-document canvas ---------------------------------------
-  // The centre canvas renders the cloned page IN THIS DOCUMENT via
-  // the very same <Preview> renderer the form's live preview uses
-  // (user fallback directive, 2026-11-26): four iframe media
-  // mechanisms failed on the user's machine in production — base +
-  // absolute URLs, parent-minted object URLs, Data URLs (images
-  // loaded but the giant document froze all interaction), and the
-  // in-iframe blob Asset Registry (refused by the shell's CSP) —
-  // while the same-document preview has rendered media correctly
-  // in every screenshot the user ever sent. So: no iframe, no
-  // srcDoc, no postMessage bridge. Media keep their stored
-  // relative "./blobs/…" paths and resolve against this document
-  // exactly like the form preview. Selection is plain event
-  // delegation over the data-editor-unit / data-editor-block
-  // attributes Preview renders; the Desktop/Mobile toggle only
-  // resizes the canvas CONTAINER (Mobile = 375px) and switches
-  // Preview's full/compact layout — the accepted trade-off is
-  // that CSS @media rules keyed to the viewport no longer react
-  // to the container width. The .zip exporter keeps using
-  // buildEditorPreviewHtml unchanged; only this canvas changed.
+  // --- Canvas: the ONE renderer, in a Shadow DOM host ---------
+  // Đợt 2 (2026-11-30, user: "không được thì gộp đi, giải quyết
+  // dứt điểm"): the canvas renders the SAME HTML the standalone
+  // exporter produces (buildPreviewBodyHtml), mounted by
+  // ShadowPreviewHost into an open Shadow DOM in THIS document.
+  // Still no iframe and no srcDoc (the four failed iframe media
+  // mechanisms stay retired): media keep their stored relative
+  // "./blobs/…" paths and resolve against this document exactly
+  // as they did on the old same-document canvas, while the
+  // shadow boundary isolates storefront styles from the editor
+  // shell. There is no second React render tree anymore, so the
+  // canvas cannot diverge from the exported page. Selection is
+  // event delegation over the renderer's data-csp-module /
+  // data-csp-unit / data-csp-block stamps, read through the
+  // event's composed path (shadow retargeting hides the real
+  // target from e.target).
   //
   // Verification gate (AGENTS.md): every <img> in the canvas must
-  // end with naturalWidth > 0 — counted right here in the document
+  // end with naturalWidth > 0 — counted inside the shadow tree
   // and surfaced as the "Ảnh canvas" chip in the top bar.
-  const surfaceRef = useRef<HTMLDivElement>(null);
+  const previewRef = useRef<ShadowPreviewHandle>(null);
+  const shadowHtml = useMemo(
+    () => buildShadowPreview(form, modules, { ...opts, editorCanvas: true }).html,
+    [form, modules, opts],
+  );
   const [mediaReport, setMediaReport] = useState<{
     total: number;
     broken: number;
     pending: number;
   } | null>(null);
   const scanCanvasMedia = useCallback(() => {
-    const surface = surfaceRef.current;
-    if (!surface) return;
-    const imgs = surface.querySelectorAll("img");
+    const host = previewRef.current;
+    if (!host) return;
+    const imgs = host.queryAll("img") as unknown as HTMLImageElement[];
     let broken = 0;
     let pending = 0;
     imgs.forEach((img) => {
@@ -1670,30 +1658,35 @@ export function EditorView({
     return head;
   }, []);
   // The canvas element carrying a selection: the block element for
-  // block ids, else the module's unit wrapper.
+  // block ids, else the module's unit wrapper (or the module
+  // section itself when the renderer stamps no sub-unit).
   const canvasElForSel = useCallback(
     (id: string | null): HTMLElement | null => {
-      const surface = surfaceRef.current;
-      if (!surface || !id) return null;
+      const host = previewRef.current;
+      if (!host || !id) return null;
       if (id.includes(":")) {
-        const blockEl = surface.querySelector<HTMLElement>(
-          `[data-editor-block="${CSS.escape(id)}"]`,
-        );
+        const blockEl = host.query(
+          `[data-csp-block="${CSS.escape(id)}"]`,
+        ) as HTMLElement | null;
         if (blockEl) return blockEl;
         // Fallback: a block id with no matching canvas element
         // (e.g. "<id>:content", whose region carries no
-        // data-editor-block) still outlines its owning module's
+        // data-csp-block) still outlines its owning module's
         // unit instead of losing the selection chrome entirely.
         const unit = unitIdForSel(id);
         return unit
-          ? surface.querySelector<HTMLElement>(
-              `[data-editor-unit="${CSS.escape(unit)}"]`,
-            )
+          ? ((host.query(
+              `[data-csp-unit="${CSS.escape(unit)}"]`,
+            ) ??
+              host.query(
+                `[data-csp-module="${CSS.escape(unit)}"]`,
+              )) as HTMLElement | null)
           : null;
       }
-      return surface.querySelector<HTMLElement>(
-        `[data-editor-unit="${CSS.escape(id)}"]`,
-      );
+      return (host.query(`[data-csp-unit="${CSS.escape(id)}"]`) ??
+        host.query(
+          `[data-csp-module="${CSS.escape(id)}"]`,
+        )) as HTMLElement | null;
     },
     [unitIdForSel],
   );
@@ -1720,22 +1713,30 @@ export function EditorView({
         : { top: placed.top, left: placed.left },
     );
   }, [canvasElForSel]);
-  // --- Canvas event delegation (same document) --------------------
+  // --- Canvas event delegation (shadow tree) --------------------
   // The innermost identifiable element under the event: a block
-  // wins over its owning unit (closest() returns the nearest
-  // ancestor matching either attribute).
+  // wins over its owning unit wins over the module section
+  // (closest() returns the nearest ancestor matching any of the
+  // renderer's stamps). Events from inside the shadow tree are
+  // retargeted to the host element, so the real target comes
+  // from the event's composed path.
+  const composedTarget = (e: React.MouseEvent): HTMLElement | null => {
+    const path = e.nativeEvent.composedPath?.() ?? [];
+    return (path[0] as HTMLElement | null) ?? (e.target as HTMLElement);
+  };
   const delegationTarget = useCallback(
     (target: EventTarget | null): string | null => {
-      const surface = surfaceRef.current;
+      const shadow = previewRef.current?.shadowRoot();
       const t = target as HTMLElement | null;
-      if (!surface || !t || !surface.contains(t)) return null;
+      if (!shadow || !t || typeof t.closest !== "function") return null;
       const el = t.closest<HTMLElement>(
-        "[data-editor-block],[data-editor-unit]",
+        "[data-csp-block],[data-csp-unit],[data-csp-module]",
       );
-      if (!el || !surface.contains(el)) return null;
+      if (!el || !shadow.contains(el)) return null;
       return (
-        el.getAttribute("data-editor-block") ??
-        el.getAttribute("data-editor-unit")
+        el.getAttribute("data-csp-block") ??
+        el.getAttribute("data-csp-unit") ??
+        el.getAttribute("data-csp-module")
       );
     },
     [],
@@ -1744,10 +1745,11 @@ export function EditorView({
     (e: React.MouseEvent) => {
       // Links inside the cloned page must never navigate the app
       // away; the click still selects the owning unit/block.
-      const anchor = (e.target as HTMLElement | null)?.closest?.("a");
-      if (anchor && surfaceRef.current?.contains(anchor))
-        e.preventDefault();
-      const id = delegationTarget(e.target);
+      const start = composedTarget(e);
+      const anchor = start?.closest?.("a");
+      const shadow = previewRef.current?.shadowRoot();
+      if (anchor && shadow?.contains(anchor)) e.preventDefault();
+      const id = delegationTarget(start);
       // A click on page chrome / empty canvas clears the selection
       // (the tree and Esc remain the other ways to unselect).
       setSel(id);
@@ -1756,7 +1758,7 @@ export function EditorView({
   );
   const onCanvasDoubleClick = useCallback(
     (e: React.MouseEvent) => {
-      const id = delegationTarget(e.target);
+      const id = delegationTarget(composedTarget(e));
       if (id) setSel(id);
       // No inline text box on the canvas: the inspector owns text
       // editing — focus its first field so typing lands immediately.
@@ -1775,19 +1777,21 @@ export function EditorView({
   const onCanvasMouseMove = useCallback(
     (e: React.MouseEvent) => {
       const wrap = wrapRef.current;
-      const t = e.target as HTMLElement | null;
-      if (!wrap || !t) return;
+      const shadow = previewRef.current?.shadowRoot();
+      const t = composedTarget(e);
+      if (!wrap || !t || !shadow) return;
       const img = t.closest("img");
-      if (!img || !wrap.contains(img)) {
+      if (!img || !shadow.contains(img)) {
         setChip((c) => (c === null ? c : null));
         return;
       }
       const holder = img.closest<HTMLElement>(
-        "[data-editor-block],[data-editor-unit]",
+        "[data-csp-block],[data-csp-unit],[data-csp-module]",
       );
       const target =
-        holder?.getAttribute("data-editor-block") ??
-        holder?.getAttribute("data-editor-unit");
+        holder?.getAttribute("data-csp-block") ??
+        holder?.getAttribute("data-csp-unit") ??
+        holder?.getAttribute("data-csp-module");
       if (!target) return;
       const wr = wrap.getBoundingClientRect();
       const ir = img.getBoundingClientRect();
@@ -2030,18 +2034,10 @@ export function EditorView({
     updateFloatPos();
   });
 
-  // Paint the block-level selection class (Preview paints the
-  // unit outline itself from its editorSelected prop). Preview
-  // re-renders wipe DOM classes, so this re-applies after commits.
-  useEffect(() => {
-    const surface = surfaceRef.current;
-    if (!surface) return;
-    surface
-      .querySelectorAll(".csp-block-selected")
-      .forEach((el) => el.classList.remove("csp-block-selected"));
-    if (sel && sel.includes(":"))
-      canvasElForSel(sel)?.classList.add("csp-block-selected");
-  }, [sel, form, modules, device, canvasElForSel]);
+  // Selection outlines are painted by the ShadowPreviewHost
+  // itself from its selectedUnit / selectedBlock props (đợt 2) —
+  // the host re-applies them after every per-module swap, so no
+  // class-painting effect is needed here anymore.
 
   // Keep a fresh selection in view inside the canvas (only when
   // the selection or the device changes — never while the user is
@@ -8145,21 +8141,19 @@ export function EditorView({
         </nav>
         )}
 
-        {/* Canvas — SAME-DOCUMENT render (user fallback directive,
-            2026-11-26): the cloned page renders through the same
-            <Preview> component the form's live preview uses, inside
-            a container in this document — no iframe, no srcDoc, so
-            media resolve exactly like the form preview and every
-            control (gallery dots, swatches, size boxes, carousels)
-            is a live element of this document. The Desktop/Mobile
-            toggle resizes the CONTAINER (Mobile = 375px);
-            Preview's full/compact layout follows the container's
-            MEASURED width (full ⇔ ≥768px — see canvasW above), so
-            the preview always shows the layout a page of that
-            actual width would render; selection,
-            hover and the floating toolbar are in-document event
-            delegation + rect measurement (see the canvas section
-            near the top of this component). */}
+        {/* Canvas — the ONE renderer in a Shadow DOM host (đợt 2,
+            2026-11-30): the cloned page is the exporter's own HTML
+            (buildPreviewBodyHtml) mounted by ShadowPreviewHost in
+            an open shadow root in this document — no iframe, no
+            srcDoc, media resolve exactly like the form preview,
+            and there is no second render tree that could diverge
+            from the exported page. The Desktop/Mobile toggle
+            resizes the CONTAINER (Mobile = 375px) and the
+            renderer's @container csp-page rules answer to that
+            box; selection, hover and the floating toolbar are
+            event delegation over the composed path + rect
+            measurement (see the canvas section near the top of
+            this component). */}
         <div
           ref={canvasRef}
           onMouseLeave={() => setChip(null)}
@@ -8191,18 +8185,19 @@ export function EditorView({
             }
           >
             <div
-              ref={surfaceRef}
               onClick={onCanvasClick}
               onDoubleClick={onCanvasDoubleClick}
               onMouseMove={onCanvasMouseMove}
               className="shadow-2xl"
             >
-              <Preview
-                form={form}
-                modules={modules}
-                opts={opts}
-                full={canvasW > 0 ? canvasW >= 768 : device === "desktop"}
-                editorSelected={unitIdForSel(sel)}
+              <ShadowPreviewHost
+                ref={previewRef}
+                html={shadowHtml}
+                mode="edit"
+                selectedUnit={unitIdForSel(sel)}
+                selectedBlock={sel && sel.includes(":") ? sel : null}
+                getScrollEl={() => canvasRef.current}
+                hostAttrs={{ "data-csp-shadow-host": "editor" }}
               />
             </div>
             {chip && (

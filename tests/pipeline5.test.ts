@@ -48,7 +48,6 @@ import {
   buildPreviewHtml,
   buildTemplate,
 } from "../client/src/export";
-import { Preview } from "../client/src/preview";
 
 const URL = "https://stepprs.com/products/massage";
 const html = await Bun.file("tests/fixtures/stepprs-massage.html").text();
@@ -391,15 +390,7 @@ describe("related item — intro GIF slot", () => {
     form.introGif = "https://x.com/intro-anim.gif";
     const modules = modulesFromDetected(fixtureDraft.detectedSections);
     const opts = { showImageFrames: true, showVideoFrame: true };
-    const canvas = renderToStaticMarkup(
-      createElement(Preview, {
-        form,
-        modules,
-        opts,
-        full: true,
-        editorSelected: null,
-      }),
-    );
+    const canvas = buildPreviewHtml(form, modules, opts);
     expect(canvas).toContain("data-intro-gif");
     expect(canvas).toContain("https://x.com/intro-anim.gif");
     expect(buildPreviewHtml(form, modules, opts)).toContain("data-intro-gif");
@@ -474,8 +465,10 @@ describe("editor follow-ups — panel cleanup + skill-verbatim editor frame (202
   test("canvas selection outline + label follow the skill: 2px solid #2563eb", async () => {
     const themeCss = await Bun.file("client/src/theme.css").text();
     expect(themeCss).toContain("outline: 2px solid #2563eb");
-    const previewSrc = await Bun.file("client/src/preview.tsx").text();
-    expect(previewSrc).toContain("bg-[#2563eb]");
+    // Đợt 2: the selection outline is painted by the
+    // ShadowPreviewHost's shadow CSS (same 2px #2563eb spec).
+    const hostSrc = await Bun.file("client/src/shadow-preview.tsx").text();
+    expect(hostSrc).toContain("#2563eb");
   });
 
   test("custom CSS from the inspector accordion applies live and ships in exports", () => {

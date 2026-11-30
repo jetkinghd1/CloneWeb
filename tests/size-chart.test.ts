@@ -46,7 +46,6 @@ import {
 } from "../client/src/clone-shared";
 import { buildPreviewHtml } from "../client/src/export";
 import { buildShopifyProject } from "../client/src/shopify-export";
-import { Preview } from "../client/src/preview";
 import { composeFixture, FIXTURE_PAGES } from "./fixture-compose";
 
 const URL = "https://stepprs.com/products/massage";
@@ -227,22 +226,14 @@ describe("clone surfaces — trigger + dialog render everywhere", () => {
   });
 
   test("the canvas/preview renders the trigger beside the size picker", () => {
-    const markup = renderToStaticMarkup(
-      createElement(Preview, {
-        form,
-        modules,
-        opts,
-        full: true,
-        editorSelected: null,
-      }),
-    );
-    expect(markup).toContain('data-editor-block="details:sizechart"');
+    const markup = buildPreviewHtml(form, modules, opts);
+    expect(markup).toContain('data-csp-block="details:sizechart"');
     expect(markup).toContain("data-size-chart-open");
     expect(markup).toContain("SIZE CHART");
     // The trigger sits in the buy column AFTER the size picker,
     // where the source page puts it.
-    const sizesAt = markup.indexOf('data-editor-block="details:sizes"');
-    const chartAt = markup.indexOf('data-editor-block="details:sizechart"');
+    const sizesAt = markup.indexOf('data-csp-block="details:sizes"');
+    const chartAt = markup.indexOf('data-csp-block="details:sizechart"');
     expect(sizesAt).toBeGreaterThan(-1);
     expect(chartAt).toBeGreaterThan(sizesAt);
   });

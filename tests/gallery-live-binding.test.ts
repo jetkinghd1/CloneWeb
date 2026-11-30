@@ -56,7 +56,6 @@ import {
   buildShopifyProject,
   validateShopifyProject,
 } from "../client/src/shopify-export";
-import { Preview } from "../client/src/preview";
 
 const stepprsHtml = await Bun.file("tests/fixtures/stepprs-massage.html").text();
 const draftJson = (await Bun.file(
@@ -117,14 +116,15 @@ describe("1 — the gallery resolver is the single source", () => {
 
 describe("2 — the canvas + generated HTML render the schema values", () => {
   const canvas = (form: CloneForm) =>
-    renderToStaticMarkup(
-      createElement(Preview, { form, modules: baseModules, opts, full: true }),
-    );
+    buildPreviewHtml(form, baseModules, opts);
   test("default: dots pagination, NO nav arrows in the canvas (user gallery standard; Stepprs' own arrows are hidden at every breakpoint)", () => {
     const html = canvas(baseForm);
-    expect(html).toContain("data-gallery-dots");
-    expect(html).not.toContain("data-gallery-next");
-    expect(html).not.toContain("data-gallery-prev");
+    expect(html).toContain('class="cspg-dots"');
+    // Đợt 2: assert on the nav BUTTON markup — the single
+    // renderer's gallery script legitimately names the
+    // [data-gallery-prev] selector when wiring clicks.
+    expect(html).not.toContain('class="cspg-nav next"');
+    expect(html).not.toContain('class="cspg-nav prev"');
     expect(html).toContain('data-icon-style="none"');
     expect(html).not.toContain("data-gallery-counter");
     // The standalone HTML follows the same default (assert on the
@@ -142,7 +142,14 @@ describe("2 — the canvas + generated HTML render the schema values", () => {
   test("Desktop pagination = counter swaps dots for a counter in the canvas", () => {
     const html = canvas(withGallery({ slideshow_controls_style: "counter" }));
     expect(html).toContain("data-gallery-counter");
-    expect(html).not.toContain("data-gallery-dots");
+    // Đợt 2: the document also carries the MOBILE chrome (CSS
+    // shows one per container width) — the swap is asserted on
+    // the desktop chrome's own segment.
+    const dStart = html.indexOf('class="cspg-chrome cspg-chrome-d"');
+    const dEnd = html.indexOf('class="cspg-chrome cspg-chrome-m"');
+    const desktopChrome = html.slice(dStart, dEnd);
+    expect(desktopChrome).toContain("data-gallery-counter");
+    expect(desktopChrome).not.toContain('class="cspg-dots"');
   });
   test("Icons = chevron_large changes the canvas nav buttons", () => {
     const html = canvas(withGallery({ icons_style: "chevron_large" }));
@@ -155,14 +162,14 @@ describe("2 — the canvas + generated HTML render the schema values", () => {
   });
   test("Aspect ratio reaches the canvas slides", () => {
     const html = canvas(withGallery({ aspect_ratio: "2/1" }));
-    expect(html).toContain("aspect-ratio:2 / 1");
+    expect(html).toContain("aspect-ratio:2/1");
   });
   test("Grid presentation renders the grid construct, no carousel chrome", () => {
     const html = canvas(
       withGallery({ media_presentation: "grid", media_columns: "two", image_gap: 8 }),
     );
     expect(html).toContain('data-gallery-mode="grid"');
-    expect(html).not.toContain("data-gallery-dots");
+    expect(html).not.toContain('class="cspg-dots"');
     expect(html).not.toContain("data-gallery-next");
   });
   test("the generated standalone HTML follows the same values", () => {
@@ -174,7 +181,11 @@ describe("2 — the canvas + generated HTML render the schema values", () => {
     expect(doc).toContain("data-gallery-counter");
     expect(doc).toContain('data-icon-style="chevron"');
     expect(doc).toContain("border-radius:24px");
-    expect(doc).not.toContain("data-gallery-dot=");
+    // Đợt 2: no dot buttons in the DESKTOP chrome (the mobile
+    // chrome keeps its own dots — CSS shows one chrome).
+    const dStart = doc.indexOf('class="cspg-chrome cspg-chrome-d"');
+    const dEnd = doc.indexOf('class="cspg-chrome cspg-chrome-m"');
+    expect(doc.slice(dStart, dEnd)).not.toContain("data-gallery-dot=");
   });
 });
 

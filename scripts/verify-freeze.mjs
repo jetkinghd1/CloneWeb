@@ -121,18 +121,31 @@ const serverA = createServer((req, res) => {
 await new Promise((r) => serverA.listen(PORT, r));
 
 // ---------- in-page fingerprint ----------
-// Runs in both surfaces. `kind` is "html" ([data-csp-module])
-// or "canvas" ([data-editor-unit]). Returns the surface's
-// container width + one record per module in DOM order.
-// Passed to page.evaluate as a real function (Playwright
-// serializes it); it must stay self-contained.
+// Runs in both surfaces. Đợt 2: ONE renderer — the canvas is
+// the exporter's HTML inside the editor's open Shadow DOM
+// host, so both surfaces fingerprint the same way: modules =
+// [data-csp-module] (first instance per id — the trust
+// marquee repeats its strip), container = the .csp-page box
+// whose width drives the @container csp-page rules. Returns
+// the surface's container width + one record per module in
+// DOM order. Passed to page.evaluate as a real function
+// (Playwright serializes it); it must stay self-contained.
 function fingerprintPage(kind) {
-  const sel = kind === "html" ? "[data-csp-module]" : "[data-editor-unit]";
-  const idOf = (el) => (kind === "html" ? el.getAttribute("data-csp-module") : el.getAttribute("data-editor-unit"));
-  const els = [...document.querySelectorAll(sel)].filter((el) => idOf(el) && idOf(el) !== "__header");
+  const root = kind === "html"
+    ? document
+    : document.querySelector('[data-csp-shadow-host="editor"]')?.shadowRoot;
+  if (!root) return { containerW: 0, modules: [] };
+  const seen = new Set();
+  const els = [...root.querySelectorAll("[data-csp-module]")].filter((el) => {
+    const id = el.getAttribute("data-csp-module");
+    if (!id || id === "__header" || seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+  const idOf = (el) => el.getAttribute("data-csp-module");
   const containerW = kind === "html"
     ? document.documentElement.clientWidth
-    : (els[0]?.parentElement?.getBoundingClientRect().width ?? 0);
+    : (root.querySelector(".csp-page")?.getBoundingClientRect().width ?? 0);
   const fnv = (s) => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; } return h.toString(16); };
   const modules = els.map((el, order) => {
     const r = el.getBoundingClientRect();
@@ -161,10 +174,7 @@ function fingerprintPage(kind) {
       prices,
     };
     if (id === "use_cases") {
-      const track = kind === "html" ? el.querySelector(".cspuc-track, [data-uc-track]") : el.querySelector("[data-uc-track]");
-      const cards = kind === "html"
-        ? [...el.querySelectorAll(".cspuc-card")]
-        : (track ? [...track.children] : []);
+      const cards = [...el.querySelectorAll(".cspuc-card")];
       if (cards.length >= 2) {
         const a = cards[0].getBoundingClientRect();
         const b = cards[1].getBoundingClientRect();
@@ -173,14 +183,14 @@ function fingerprintPage(kind) {
       }
     }
     if (id === "ebook") {
-      const img = kind === "html" ? el.querySelector(".cspebook-cover img") : el.querySelector('img[data-replace-image="ebook"]');
+      const img = el.querySelector(".cspebook-cover img");
       const head = el.querySelector("h2, h3");
       if (img && head) {
         const ir = img.getBoundingClientRect();
         const hr = head.getBoundingClientRect();
         rec.ebTwoCol = Math.abs(ir.top - hr.top) < 60 && hr.left > ir.left;
-        const wrap = kind === "html" ? el.querySelector(".cspebook") : img.closest("div");
-        const ww = kind === "html" ? (wrap?.getBoundingClientRect().width ?? 0) : containerW;
+        const wrap = el.querySelector(".cspebook");
+        const ww = wrap?.getBoundingClientRect().width ?? 0;
         rec.ebCoverRatio = ww ? Math.round((ir.width / ww) * 1000) / 1000 : 0;
       }
     }
@@ -327,6 +337,116 @@ for (const width of [1280, 880, 390]) {
   await page.close();
 }
 
+// ---------- Stage-3 source-truth asserts (draft 92, standalone) ----------
+// Independent of the golden below: these assert the SOURCE
+// page's measured layout truths that Stage 3 on build 16
+// (2026-11-30) found broken on the user's machine — stats in
+// three columns, the buy-box gallery sticky, the eBook in two
+// columns with the source's cover width, Before/After labels
+// attached to the frame edges. They run on the newest
+// production draft (92) at the width the defects were measured
+// at (1920) plus 880, so a sandbox-only pass at desktop
+// fixture widths can never mask them again.
+const draft92 = JSON.parse(
+  readFileSync(join(root, "tests", "fixtures", "stepprs-draft-92.json"), "utf8"),
+);
+const form92 = applyDraft(blankForm(), draft92, SOURCE_URL);
+const built92 = await buildLocalPreviewFiles(
+  form92,
+  modulesFromDetected(draft92.detectedSections),
+  { showImageFrames: false, showVideoFrame: false },
+  { sourceUrl: SOURCE_URL },
+  mediaFetcher,
+);
+if (!built92.ok) {
+  console.error("draft 92 package build failed:", built92.errors.join("; "));
+  process.exit(1);
+}
+const byPath92 = new Map(built92.files.map((f) => [f.path, f.data]));
+const PORT92 = PORT + 2;
+const server92 = createServer((req, res) => {
+  const path = decodeURIComponent((req.url ?? "/").split("?")[0]);
+  const rel = path === "/" ? "index.html" : path.replace(/^\//, "");
+  const data = byPath92.get(rel);
+  if (!data) {
+    res.writeHead(404).end("not found");
+    return;
+  }
+  res.writeHead(200, { "content-type": TYPES[extname(rel)] ?? "application/octet-stream" });
+  res.end(data);
+});
+await new Promise((r) => server92.listen(PORT92, r));
+function truthProbe() {
+  const R = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return { left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top), w: Math.round(r.width) }; };
+  const stats = [...document.querySelectorAll('[data-csp-module="stats"] svg[data-stat-ring]')].map((s) => R(s));
+  const eb = document.querySelector(".cspebook");
+  const ebCover = eb?.querySelector(".cspebook-cover");
+  const ebHead = eb?.querySelector("h2, h3");
+  const baBox = document.querySelector("[data-ba-slider]");
+  const baLabels = document.querySelector("[data-ba-labels]");
+  const baSpans = baLabels ? [...baLabels.querySelectorAll(".cspba-label")].map((s) => R(s)) : [];
+  return {
+    stats,
+    ebook: { block: R(eb), cover: R(ebCover), head: R(ebHead), display: eb ? getComputedStyle(eb).display : null },
+    ba: { box: R(baBox), labels: R(baLabels), spans: baSpans },
+    vw: window.innerWidth,
+  };
+}
+for (const w of [1920, 880]) {
+  const page = await browser.newPage({ viewport: { width: w, height: 900 } });
+  await page.goto(`http://127.0.0.1:${PORT92}/index.html`);
+  await settlePage(page);
+  const t = await page.evaluate(truthProbe);
+  if (t.stats.length >= 3) {
+    const tops = t.stats.map((s) => s.top);
+    const lefts = t.stats.map((s) => s.left);
+    check(
+      `truth stats: three rings share one row @${w}`,
+      Math.max(...tops) - Math.min(...tops) <= 8 && lefts[1] > lefts[0] && lefts[2] > lefts[1],
+      `tops=${tops.join("/")} lefts=${lefts.join("/")}`,
+    );
+  }
+  if (t.ebook.block && t.ebook.cover && t.ebook.head) {
+    check(
+      `truth ebook: two columns, cover at source width @${w}`,
+      t.ebook.display === "flex" && Math.abs(t.ebook.cover.top - t.ebook.head.top) < 60 && t.ebook.head.left > t.ebook.cover.left && Math.abs(t.ebook.cover.w - 165) <= 10,
+      JSON.stringify(t.ebook),
+    );
+    const blockCenter = (t.ebook.block.left + t.ebook.block.right) / 2;
+    check(
+      `truth ebook: block centred @${w}`,
+      Math.abs(blockCenter - t.vw / 2) <= 30,
+      `center=${blockCenter} vw=${t.vw}`,
+    );
+  }
+  if (t.ba.box && t.ba.labels && t.ba.spans.length === 2) {
+    check(
+      `truth before/after: labels attached to frame edges @${w}`,
+      Math.abs(t.ba.labels.w - t.ba.box.w) <= 6 && Math.abs(t.ba.spans[0].left - t.ba.box.left) <= 8 && Math.abs(t.ba.spans[1].right - t.ba.box.right) <= 8,
+      JSON.stringify(t.ba),
+    );
+  }
+  if (w === 1920) {
+    const sticky = await page.evaluate(async () => {
+      const wrap = document.querySelector(".cspg-wrap");
+      const sec = wrap?.closest("[data-csp-module]");
+      if (!wrap || !sec) return null;
+      const secTop = sec.getBoundingClientRect().top + window.scrollY;
+      window.scrollTo({ top: secTop + 700, behavior: "instant" });
+      await new Promise((r) => setTimeout(r, 450));
+      const wr = wrap.getBoundingClientRect();
+      return { top: Math.round(wr.top), pos: getComputedStyle(wrap).position };
+    });
+    check(
+      "truth sticky: gallery pins while the details column scrolls @1920",
+      !!sticky && sticky.top > -60 && sticky.top < 160,
+      JSON.stringify(sticky),
+    );
+  }
+  await page.close();
+}
+server92.close();
+
 // ---------- canvas scenarios (real app, stub server) ----------
 const build = spawnSync("bun", ["./client/build.mjs"], {
   cwd: root,
@@ -408,6 +528,26 @@ if (midContainerW > 0) {
   await page.close();
 }
 
+// ---------- cross-surface parity at matched widths (đợt 2) ----------
+// The renderer merge's core claim: the canvas and the
+// standalone page are the SAME bytes from the ONE renderer,
+// so at the same container width their fingerprints must
+// agree module for module. Render the standalone package at
+// each canvas scenario's measured .csp-page width; the
+// comparison itself runs below via compareScenario.
+const parityPairs = [];
+for (const name of ["canvasDesktop", "canvasMobile"]) {
+  const cw = Math.round(live[name]?.containerW ?? 0);
+  if (cw > 0) {
+    const page = await browser.newPage({ viewport: { width: cw, height: 900 } });
+    await page.goto(`http://127.0.0.1:${PORT}/index.html`);
+    await settlePage(page);
+    live[`htmlFor_${name}`] = await page.evaluate(fingerprintPage, "html");
+    parityPairs.push(name);
+    await page.close();
+  }
+}
+
 await browser.close();
 serverA.close();
 serverB.close();
@@ -417,6 +557,7 @@ if (CAPTURE) {
   const golden = {
     version: 1,
     draft: "stepprs-draft-91",
+    renderer: "unified export.ts via ShadowPreviewHost (đợt 2 re-capture: stats take the source's 3-column geometry, use-case mobile is 1 card/view, canvas fingerprints read the shadow host's data-csp-module stamps)",
     capturedAt: new Date().toISOString(),
     scenarios: {
       html1280: live.html1280,
@@ -469,16 +610,18 @@ function compareScenario(name, gold, cur) {
 for (const name of ["html1280", "html880", "html390", "canvasDesktop", "canvasMobile"]) {
   compareScenario(name, golden.scenarios[name], live[name]);
 }
+for (const name of parityPairs) {
+  compareScenario(`xparity ${name}=html`, live[`htmlFor_${name}`], live[name]);
+}
 
 // Parity Lock at the mid width — SELF-parity per surface:
 // at a ~560px box, each surface must be in the same layout
 // MODE it uses at its canonical mobile width (golden
-// canvasMobile / html390), never in its desktop mode. (The
-// two renderers legitimately differ in mobile cards-per-view
-// — export 2-up vs canvas 1-up — so the lock compares each
-// surface against its own mobile truth, not against the
-// other surface's ratio. The cards-per-view divergence
-// itself is reported to main for a source check at Stage 3.)
+// canvasMobile / html390), never in its desktop mode. (Đợt 2
+// adjudicated the old mobile cards-per-view divergence —
+// export 2-up vs canvas 1-up — to the source's answer, 1-up,
+// on the ONE renderer; the xparity checks above now also pin
+// the two surfaces to each other at matched widths.)
 {
   const gMobC = golden.scenarios.canvasMobile.modules.find((m) => m.id === "use_cases");
   const gMobH = golden.scenarios.html390.modules.find((m) => m.id === "use_cases");

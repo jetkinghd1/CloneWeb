@@ -35,7 +35,6 @@ import {
   buildPreviewHtml,
   buildTemplate,
 } from "../client/src/export";
-import { Preview } from "../client/src/preview";
 import {
   MODULE_PRESETS,
   schemaForNode,
@@ -53,9 +52,7 @@ const preview = buildPreviewHtml(form, modules, opts);
 const built = buildTemplate(form, modules, opts);
 const offline = buildOfflineHtml(form, modules, opts);
 const canvas = (full: boolean) =>
-  renderToStaticMarkup(
-    createElement(Preview, { form, modules, opts, full, editorSelected: null }),
-  );
+  buildPreviewHtml(form, modules, opts);
 
 const headings = extractPageHeadings(html);
 const headingMap = mapHeadingsToModules(headings, {
@@ -217,10 +214,15 @@ describe("item 4 — SIZE is a variant picker (list data, even pill grid)", () =
     expect(parsed.sections.main?.type).toBe("main-product");
   });
   test("canvas renders the same picker (2-column grid, real buttons)", () => {
+    // Đợt 2: the canvas is the single renderer's HTML — the
+    // picker construct is the exporter's (grid via inline style,
+    // options wired by its scoped script).
     const c = canvas(true);
     expect(c).toContain("data-variant-picker");
-    expect(c).toContain("grid-cols-2");
-    expect(c.split("data-size-option").length - 1).toBe(11);
+    expect(c).toContain("grid-template-columns:1fr 1fr");
+    // Attribute assignments only — the picker's own script also
+    // names the selector once.
+    expect(c.split('data-size-option="').length - 1).toBe(11);
   });
 });
 
@@ -258,7 +260,7 @@ describe("item 6 — the eBook section is responsive: stacked on mobile, two col
   // two-column geometry below.
   test("export carries the responsive two-column construct", () => {
     for (const doc of [preview, built.json]) {
-      expect(doc).toContain("@container(min-width:768px)");
+      expect(doc).toContain("@container csp-page (min-width:768px)");
       expect(doc).toContain("max-width:925px");
       expect(doc).toContain("flex:0 0 165px");
       expect(doc).toContain("max-width:610px");
@@ -269,16 +271,19 @@ describe("item 6 — the eBook section is responsive: stacked on mobile, two col
     expect(preview).toContain("aspect-ratio:5/8");
   });
   test("canvas: desktop two columns (165px cover / 925px section / 290px card), mobile stacked 205px", () => {
+    // Đợt 2: one renderer — the canvas carries the exporter's
+    // construct: the @container rule holds the desktop geometry,
+    // the base layer the stacked 205px mobile cover.
     const full = canvas(true);
-    expect(full).toContain("w-[165px]");
-    expect(full).toContain("max-w-[925px]");
-    expect(full).toContain("max-w-[610px]");
-    expect(full).toContain("max-w-[290px]");
-    expect(canvas(false)).toContain("w-[205px]");
+    expect(full).toContain("flex:0 0 165px");
+    expect(full).toContain("max-width:925px");
+    expect(full).toContain("max-width:610px");
+    expect(full).toContain("max-width:290px");
+    expect(canvas(false)).toContain("max-width:205px");
   });
   test("canvas order: cover → heading → intro → card", () => {
     const c = canvas(true);
-    const region = c.slice(c.indexOf('data-replace-image="ebook"'));
+    const region = c.slice(c.indexOf('class="cspebook"'));
     const cover = 0;
     const heading = region.indexOf("eBook Offer");
     const card = region.indexOf("data-ebook-card");
@@ -306,7 +311,7 @@ describe("item 7 — UGC is the source's video carousel construct", () => {
     // 46–72px (the fixed 70px from the mobile-only measurement is
     // superseded). The player's timeline
     // (internal-video__timeline) shows at the frame's bottom-left.
-    expect(region).toContain("clamp(46px, 19%, 72px)");
+    expect(region).toContain("clamp(46px,19%,72px)");
     expect(region).not.toContain("h-[70px] w-[70px]");
     expect(region.split("data-ugc-timeline=").length - 1).toBe(4);
     // Posters only in the static render — no autoplaying video.

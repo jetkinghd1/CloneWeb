@@ -31,6 +31,7 @@ import {
   headingSegmentsFor,
   headingTextFor,
   isVideoMediaUrl,
+  resolveMediaUrl,
   libraryValuesFor,
   moduleLabelEnTree,
   normalizeHex,
@@ -793,8 +794,8 @@ function featuresSection(
   }
   const body = [
     headingHtml,
-    `<style>.cspfeat-grid{display:grid;grid-template-columns:1fr 1fr;gap:24px 12px}@container(min-width:768px){.cspfeat-grid{grid-template-columns:repeat(4,1fr)}}</style>`,
-    `<div style="container-type:inline-size">`,
+    `<style>.cspfeat-grid{display:grid;grid-template-columns:1fr 1fr;gap:24px 12px}@container csp-page (min-width:768px){.cspfeat-grid{grid-template-columns:repeat(4,1fr)}}</style>`,
+    `<div style="container-type:inline-size;container-name:csp-page">`,
     `<div class="cspfeat-grid">`,
     `{% for block in section.blocks %}`,
     `<div data-feature-tile style="text-align:center;padding:0 4px" {{ block.shopify_attributes }}><div>{{ block.settings.icon_html }}</div><h3 style="margin:10px 0 6px;font-size:17px">{{ block.settings.title }}</h3><p style="margin:0;color:#444;font-size:15px">{{ block.settings.text }}</p></div>`,
@@ -1048,7 +1049,7 @@ export function buildShopifyProject(
       if (source !== url) out = out.split(url).join(source);
     }
     return [...assetNameByUrl.entries()].reduce(
-      (acc, [url, name]) => acc.split(url).join(`{{ '${name}' | asset_url }}`),
+      (acc, [url, name]) => acc.split(url).join(resolveMediaUrl(url, "shopify", name)),
       out,
     );
   };

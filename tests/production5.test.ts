@@ -29,6 +29,7 @@ import {
 import {
   buildEditorPreviewHtml,
   buildPreviewHtml,
+  buildShadowPreview,
 } from "../client/src/export";
 import {
   applyShopifyTemplateToState,
@@ -363,18 +364,23 @@ describe("3 · Global Brand & Checkout Replacer", () => {
   });
 });
 
-describe("4 · True iframe preview", () => {
+describe("4 · Editor preview surface", () => {
   const doc = buildEditorPreviewHtml(baseForm, baseModules, opts);
 
-  test("the editor document wraps modules in selectable units, buy box split in two", () => {
-    expect(doc).toContain('data-editor-unit="features"');
-    expect(doc).toContain('data-editor-unit="trust_marquee"');
-    expect(doc).toContain('data-editor-unit="gallery"');
-    expect(doc).toContain('data-editor-unit="product_details"');
+  test("the editor surface wraps modules in selectable units, buy box split in two", () => {
+    // Đợt 2: the editor canvas is the single renderer's HTML in a
+    // Shadow DOM host — selectable nodes carry the renderer's own
+    // data-csp-module / data-csp-unit stamps (the retired iframe
+    // document's data-editor-unit wrappers are gone).
+    const surface = buildShadowPreview(baseForm, baseModules, opts).html;
+    expect(surface).toContain('data-csp-module="features"');
+    expect(surface).toContain('data-csp-module="trust_marquee"');
+    expect(surface).toContain('data-csp-unit="gallery"');
+    expect(surface).toContain('data-csp-unit="product_details"');
     // On this fixture the FAQ nests inside the buy column (the
-    // source page's arrangement), so it has no standalone unit —
+    // source page's arrangement), so it has no standalone module —
     // the same placement rule as the exported page.
-    expect(doc).not.toContain('data-editor-unit="faq"');
+    expect(surface).not.toContain('data-csp-module="faq"');
   });
 
   test("the bridge script + selection CSS are embedded", () => {
@@ -384,8 +390,11 @@ describe("4 · True iframe preview", () => {
     expect(doc).toContain("restoreScroll");
   });
 
-  test("the document carries real @container rules that respond to the section width", () => {
-    expect(doc).toContain("@container(min-width:768px)");
+  test("the surface carries real @container rules that respond to the page container width", () => {
+    // Đợt 2: layout responds to the NAMED csp-page container.
+    const surface = buildShadowPreview(baseForm, baseModules, opts).html;
+    expect(surface).toContain("@container csp-page (min-width:768px)");
+    expect(surface).toContain('class="csp-page"');
   });
 
   test("editor media resolves through the app document base (editor = live preview)", () => {
@@ -582,24 +591,28 @@ describe("4 · True iframe preview", () => {
 
   test("editor source wires the mandated media path (same-document canvas + gate chip)", async () => {
     // The editor canvas renders the cloned page in the SAME
-    // document as the app, through the same <Preview> renderer
-    // the form's live preview uses (user fallback directive,
-    // 2026-11-26: base+absolute URLs, parent object URLs, Data
-    // URLs and the in-iframe blob Asset Registry ALL failed on
-    // the user's machine — the shell's CSP refuses blob: inside
-    // the nested iframe, and the Data URL document froze
-    // interaction). Media keep their relative "./blobs/…" paths
-    // and resolve against the app document; selection is event
-    // delegation over Preview's data-editor-unit /
-    // data-editor-block attributes; the gate counts naturalWidth
-    // in the document and surfaces as the "Ảnh canvas" chip.
+    // document as the app (user fallback directive, 2026-11-26:
+    // base+absolute URLs, parent object URLs, Data URLs and the
+    // in-iframe blob Asset Registry ALL failed on the user's
+    // machine). Đợt 2: the canvas is the SINGLE renderer's HTML
+    // (buildShadowPreview — the same bytes as the standalone
+    // page) mounted in an open Shadow DOM host in that document;
+    // media keep their relative "./blobs/…" paths and resolve
+    // against the app document; selection is one delegated
+    // listener over the shadow root (composedPath →
+    // data-csp-module / data-csp-unit / data-csp-block stamps);
+    // the gate counts naturalWidth through the host and surfaces
+    // as the "Ảnh canvas" chip.
     // NO iframe machinery may return: no srcDoc, no postMessage
     // bridge, no blob registry, no data-URL embedding.
     const src = await Bun.file("client/src/editor.tsx").text();
-    expect(src).toContain("<Preview");
-    expect(src).toContain("editorSelected={unitIdForSel(sel)}");
+    expect(src).toContain("ShadowPreviewHost");
+    expect(src).toContain("buildShadowPreview");
+    expect(src).toContain("editorCanvas: true");
+    expect(src).toContain("selectedUnit={unitIdForSel(sel)}");
     expect(src).toContain("onCanvasClick");
     expect(src).toContain("onCanvasDoubleClick");
+    expect(src).toContain("composedPath");
     expect(src).toContain("scanCanvasMedia");
     expect(src).toContain("naturalWidth");
     expect(src).toContain("mediaReport");
@@ -641,13 +654,14 @@ describe("4 · True iframe preview", () => {
   });
 
   test("the editor renders the canvas same-document in a 100% / 375px container (source)", async () => {
-    // Desktop/Mobile is a CONTAINER-width toggle now (Mobile =
-    // exactly 375px) around the same-document <Preview> render —
-    // the accepted trade-off for leaving the iframe behind.
+    // Desktop/Mobile is a CONTAINER-width toggle (Mobile =
+    // exactly 375px) around the shadow host; the page's own
+    // @container csp-page rules answer the width — no JS-measured
+    // layout mode remains (đợt 2 removed the canvasW derivation).
     const src = await Bun.file("client/src/editor.tsx").text();
-    expect(src).toContain("<Preview");
+    expect(src).toContain("ShadowPreviewHost");
     expect(src).toContain('w-[375px]');
-    expect(src).toContain('canvasW >= 768');
+    expect(src).not.toContain("canvasW");
     expect(src).not.toContain("<iframe");
     expect(src).not.toContain("srcDoc={");
   });

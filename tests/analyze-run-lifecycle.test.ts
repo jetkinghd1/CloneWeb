@@ -401,28 +401,35 @@ describe("T7 — a claimed verification job can never expire silently (Mục 8, 
   });
 });
 
-describe("T8 — layout mode follows the container's measured width (đợt 1 phần B)", () => {
-  test("export constructs respond to their section container, never the window", () => {
+describe("T8 — layout mode follows the page container's width (đợt 1 phần B, đợt 2 hợp nhất)", () => {
+  test("export constructs respond to the named csp-page container, never the window", () => {
     expect(exportSrc).toContain("container-type:inline-size");
-    expect(exportSrc).toContain("@container(min-width:768px){.cspebook{display:flex;");
-    expect(exportSrc).toContain("@container(min-width:768px){.cspuc-card{flex-basis:33.333%}}");
-    expect(exportSrc).toContain("@container (min-width:990px){.cspg-wrap{position:sticky;top:30px}}");
+    expect(exportSrc).toContain("container-name:csp-page");
+    expect(exportSrc).toContain("@container csp-page (min-width:768px){.cspebook{display:flex;");
+    expect(exportSrc).toContain("@container csp-page (min-width:768px){.cspuc-card{flex-basis:33.333%}}");
+    expect(exportSrc).toContain("@container csp-page (min-width:990px){.cspg-wrap{position:sticky;top:30px}}");
     expect(exportSrc).not.toContain("@media(min-width:768px)");
     expect(exportSrc).not.toContain("@media (min-width:990px)");
     // The use-case carousel's JS visible-count reads the same
-    // container the CSS queries, not window.innerWidth.
-    expect(exportSrc).toContain("w.closest('[data-csp-module]')");
+    // named container the CSS queries, not window.innerWidth.
+    expect(exportSrc).toContain("w.closest('.csp-page')");
     expect(exportSrc).not.toContain("window.innerWidth>=768?3:2");
   });
 
-  test("editor canvas derives full/compact from the measured container width", () => {
-    expect(editorSrc).toContain("canvasW >= 768");
-    expect(editorSrc).toContain("new ResizeObserver(");
+  test("editor canvas carries no JS-measured layout mode — the container answers", () => {
+    // Đợt 2: the canvas is the exporter's HTML in a shadow host;
+    // the đợt 1 canvasW/ResizeObserver derivation is deleted and
+    // layout follows the .csp-page container via @container.
+    expect(editorSrc).toContain("ShadowPreviewHost");
+    expect(editorSrc).toContain("buildShadowPreview");
+    expect(editorSrc).not.toContain("canvasW");
     expect(editorSrc).not.toContain("full={device === \"desktop\"}");
   });
 
-  test("the form's full-page preview derives its mode from its box width", () => {
-    expect(appSrc).toContain("fullBoxW >= 768");
+  test("the form's previews render the same shadow surface, no measured mode", () => {
+    expect(appSrc).toContain("ShadowPreviewHost");
+    expect(appSrc).toContain("buildShadowPreview");
+    expect(appSrc).not.toContain("fullBoxW");
     expect(appSrc).not.toContain("opts={opts} full />");
   });
 });

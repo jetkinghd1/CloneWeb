@@ -10,6 +10,7 @@ import { join } from "node:path";
 import {
   applyDraft,
   blankForm,
+  resolveMediaUrl,
   type CloneForm,
 } from "../client/src/clone-shared";
 import {
@@ -462,8 +463,11 @@ describe("swatch → gallery sync (build 10)", () => {
     expect(html).toContain('data-cset="1"');
     expect(html).toContain('data-color-option="Black"');
     expect(html).toContain("csp:color-change");
-    // Black slides start hidden; the default (Orange) set shows 2 dots.
-    expect((html.match(/data-gallery-dot=/g) ?? []).length).toBe(2);
+    // Black slides start hidden; the default (Orange) set shows
+    // 2 dots per pagination chrome — đợt 2 renders BOTH the
+    // desktop and mobile chromes (CSS picks by container), so
+    // the document carries 2 × 2 dot buttons.
+    expect((html.match(/data-gallery-dot=/g) ?? []).length).toBe(4);
   });
 
   test("rebuilt dots keep the data-gallery-dot contract (Stage-3 fix, bản 86)", () => {
@@ -525,7 +529,18 @@ describe("sticky gallery by detection (build 10)", () => {
     ).toBe(true);
   });
 
-  test("renderer: detected=false turns the pin off; an Inspector value wins; legacy drafts keep the default", () => {
+  test("detector: a sticky rule nested in @media still counts (đợt 2)", () => {
+    const css = [
+      { css: "@media screen and (min-width:990px){.product__media-wrapper{position:sticky;top:30px}}.x{color:red}" },
+    ];
+    const htmlSticky =
+      `<section><div class="product__media-wrapper"><img src="https://cdn.example.com/hero.jpg"></div></section>`;
+    expect(
+      detectStickyGallery(htmlSticky, css, "https://cdn.example.com/hero.jpg"),
+    ).toBe(true);
+  });
+
+  test("renderer: detected=false no longer kills the pin (đợt 2 precedence: not observed ≠ absent); an Inspector value wins", () => {
     const twoImgs = [
       { url: "https://cdn.example.com/a.jpg", alt: "", included: true, origin: "gallery" } as never,
       { url: "https://cdn.example.com/b.jpg", alt: "", included: true, origin: "gallery" } as never,
@@ -535,7 +550,7 @@ describe("sticky gallery by detection (build 10)", () => {
       [{ id: "gallery", enabled: true } as never],
       {} as never,
     );
-    expect(off).not.toContain("position:sticky");
+    expect(off).toContain("position:sticky");
     const on = buildPreviewHtml(
       formWith({ stickyGalleryDetected: true, images: twoImgs } as never),
       [{ id: "gallery", enabled: true } as never],
@@ -706,6 +721,24 @@ describe("mirror-time optimization policy", () => {
     expect(actions).toContain("optInfo");
   });
 });
+describe("mediaResolver modes (đợt 2)", () => {
+  const token = `./blobs/${Buffer.from("analysis-media/h1/clip.mp4").toString("base64url")}`;
+  test("editor and standalone keep the stored token verbatim", () => {
+    expect(resolveMediaUrl(token, "editor")).toBe(token);
+    expect(resolveMediaUrl(token, "standalone")).toBe(token);
+    expect(resolveMediaUrl("https://cdn.example.com/a.jpg", "editor")).toBe(
+      "https://cdn.example.com/a.jpg",
+    );
+  });
+  test("shopify rewrites to the packaged asset's asset_url ref", () => {
+    expect(resolveMediaUrl(token, "shopify", "clip.mp4")).toBe(
+      "{{ 'clip.mp4' | asset_url }}",
+    );
+    // No packaged asset (over budget / external) → token untouched.
+    expect(resolveMediaUrl(token, "shopify")).toBe(token);
+  });
+});
+
 describe("sticky buy-box gallery (desktop)", () => {
   const withGallery = (over: Partial<CloneForm>) =>
     formWith({
@@ -717,7 +750,7 @@ describe("sticky buy-box gallery (desktop)", () => {
 
   test("the gallery carries the desktop sticky rule by default", () => {
     const page = buildPreviewHtml(withGallery({}), [{ id: "gallery", enabled: true } as never], {} as never);
-    expect(page).toContain("@container (min-width:990px){.cspg-wrap{position:sticky;top:30px}}");
+    expect(page).toContain("@container csp-page (min-width:990px){.cspg-wrap{position:sticky;top:30px}}");
   });
 
   test("the schema setting can switch it off per clone", () => {

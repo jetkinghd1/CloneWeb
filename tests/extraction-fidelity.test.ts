@@ -56,7 +56,6 @@ import {
 } from "../client/src/clone-shared";
 import { buildOfflineHtml, buildPreviewHtml, money } from "../client/src/export";
 import { slotIconHtml } from "../client/src/icons";
-import { Preview } from "../client/src/preview";
 import { composeFixture, FIXTURE_PAGES } from "./fixture-compose";
 
 const STEPPRS_URL = "https://stepprs.com/products/massage";
@@ -202,15 +201,7 @@ describe("D2 — no fabricated FAQ heading; the gate sees renderer inventions", 
     );
     expect(defaultHeadingFor(form, "faq")).toBe("");
     const modules = modulesFromDetected(freshStepprs.detectedSections);
-    const markup = renderToStaticMarkup(
-      createElement(Preview, {
-        form,
-        modules,
-        opts,
-        full: true,
-        editorSelected: null,
-      }),
-    );
+    const markup = buildPreviewHtml(form, modules, opts);
     expect(markup).not.toContain("Frequently Asked Questions");
     expect(buildPreviewHtml(form, modules, opts)).not.toContain(
       "Frequently Asked Questions",

@@ -28,8 +28,7 @@ import {
   type CloneForm,
   type Draft,
 } from "../client/src/clone-shared";
-import { buildOfflineHtml, buildPreviewHtml } from "../client/src/export";
-import { Preview } from "../client/src/preview";
+import { buildOfflineHtml, buildPreviewHtml, buildShadowPreview } from "../client/src/export";
 
 const draftJson = await Bun.file(
   "tests/fixtures/stepprs-draft-48.json",
@@ -73,19 +72,13 @@ describe("real draft 48 — the intro's data shape", () => {
 });
 
 describe("real draft 48 — the intro renders as the ambient autoplay video", () => {
-  test("React canvas (Preview): intro region is an ambient <video>, not a still", () => {
-    const canvas = renderToStaticMarkup(
-      createElement(Preview, {
-        form,
-        modules,
-        opts,
-        full: true,
-        editorSelected: null,
-      }),
-    );
-    const introFrame = canvas.indexOf('data-media-frame="intro"');
+  test("editor canvas (shadow surface): intro region is an ambient <video>, not a still", () => {
+    // Đợt 2: one renderer — the canvas surface is the exporter's
+    // HTML; the intro region anchors at its module stamp.
+    const canvas = buildShadowPreview(form, modules, opts).html;
+    const introFrame = canvas.indexOf('data-csp-module="intro"');
     expect(introFrame).toBeGreaterThan(-1);
-    const introRegion = canvas.slice(introFrame, introFrame + 2000);
+    const introRegion = canvas.slice(introFrame, introFrame + 6000);
     const video = introRegion.match(/<video\b[^>]*>/);
     expect(video).not.toBeNull();
     const tag = video?.[0] ?? "";
@@ -99,7 +92,7 @@ describe("real draft 48 — the intro renders as the ambient autoplay video", ()
     expect(lower).toContain("playsinline");
     expect(lower).not.toContain("controls");
     // No click-to-play chrome and no still image in the intro frame.
-    expect(introRegion).not.toContain('data-video-play="intro"');
+    expect(introRegion).not.toContain("data-video-play");
     expect(introRegion).not.toContain(`<img src="${introPoster}"`);
   });
 
@@ -135,19 +128,11 @@ describe("real draft 48 — the playable-intro variant stays intact", () => {
   test("an intro assigned the video file itself (blob token) renders click-to-play, not ambient", () => {
     const playable: CloneForm = { ...form, introImage: introPlayer?.src ?? "" };
     expect(ambientVideoForPoster(playable, playable.introImage)).toBeUndefined();
-    const canvas = renderToStaticMarkup(
-      createElement(Preview, {
-        form: playable,
-        modules,
-        opts,
-        full: true,
-        editorSelected: null,
-      }),
-    );
-    const introFrame = canvas.indexOf('data-media-frame="intro"');
+    const canvas = buildPreviewHtml(playable, modules, opts);
+    const introFrame = canvas.indexOf('data-csp-module="intro"');
     expect(introFrame).toBeGreaterThan(-1);
-    const introRegion = canvas.slice(introFrame, introFrame + 2000);
-    expect(introRegion).toContain('data-video-play="intro"');
+    const introRegion = canvas.slice(introFrame, introFrame + 6000);
+    expect(introRegion).toContain("data-video-play");
     expect(introRegion).not.toContain("data-ambient-video");
   });
 
@@ -158,19 +143,11 @@ describe("real draft 48 — the playable-intro variant stays intact", () => {
         "https://cdn.example.com/images/plain-still.jpg",
     };
     expect(ambientVideoForPoster(orphan, orphan.introImage)).toBeUndefined();
-    const canvas = renderToStaticMarkup(
-      createElement(Preview, {
-        form: orphan,
-        modules,
-        opts,
-        full: true,
-        editorSelected: null,
-      }),
-    );
-    const introFrame = canvas.indexOf('data-media-frame="intro"');
-    const introRegion = canvas.slice(introFrame, introFrame + 2000);
+    const canvas = buildPreviewHtml(orphan, modules, opts);
+    const introFrame = canvas.indexOf('data-csp-module="intro"');
+    const introRegion = canvas.slice(introFrame, introFrame + 6000);
     expect(introRegion).toContain(
-      `<img src="https://cdn.example.com/images/plain-still.jpg"`,
+      `src="https://cdn.example.com/images/plain-still.jpg"`,
     );
     expect(introRegion).not.toContain("data-ambient-video");
   });
