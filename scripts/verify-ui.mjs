@@ -45,7 +45,7 @@ try {
 
   // The saved Stepprs project: reopen it if the dashboard lists it
   // (the app may also auto-open the newest analysis on load).
-  const reopen = page.getByRole("button", { name: "Mở lại vào form" });
+  const reopen = page.getByRole("button", { name: /Mở bản clone .* trong editor/ });
   if (await reopen.count()) {
     await reopen.first().click();
     await page.waitForLoadState("networkidle");

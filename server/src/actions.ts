@@ -8870,6 +8870,12 @@ const analysisSummary = z.object({
   source: z.enum(["shopify-json", "html"]),
   partial: z.boolean(),
   createdAt: z.string(),
+  // Dashboard card fields (Blocky UI round, 2026-11-30): the
+  // first gallery image as the card's preview and the stored
+  // gate score, both read from the saved draft — display data
+  // only, no behaviour change.
+  previewImage: z.string(),
+  gateScore: z.number().nullable(),
 });
 
 export const Actions = {
@@ -11279,10 +11285,30 @@ export const Actions = {
       return {
         analyses: rows.map((r) => {
           let partial = false;
+          let previewImage = "";
+          let gateScore: number | null = null;
           try {
-            partial =
-              (JSON.parse(r.formJson) as { partial?: unknown }).partial ===
-              true;
+            const draft = JSON.parse(r.formJson) as {
+              partial?: unknown;
+              images?: { url?: unknown; origin?: unknown }[];
+              analysisDiff?: { rounds?: unknown; score?: unknown };
+            };
+            partial = draft.partial === true;
+            const imgs = Array.isArray(draft.images) ? draft.images : [];
+            const first =
+              imgs.find(
+                (im) => im.origin !== "page" && typeof im.url === "string",
+              ) ?? imgs.find((im) => typeof im.url === "string");
+            previewImage = typeof first?.url === "string" ? first.url : "";
+            const diff = draft.analysisDiff;
+            if (
+              diff &&
+              typeof diff.rounds === "number" &&
+              diff.rounds > 0 &&
+              typeof diff.score === "number"
+            ) {
+              gateScore = diff.score;
+            }
           } catch {
             partial = false;
           }
@@ -11293,6 +11319,8 @@ export const Actions = {
             source: r.source,
             partial,
             createdAt: r.createdAt.toISOString(),
+            previewImage,
+            gateScore,
           };
         }),
       };

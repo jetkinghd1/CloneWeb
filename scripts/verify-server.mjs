@@ -33,6 +33,14 @@ const summary = {
   source: "shopify-json",
   partial: false,
   createdAt: new Date().toISOString(),
+  // Card fields (Blocky UI round): mirror the production
+  // listAnalyses shape. The preview is a ./blobs/ token (what
+  // production serves for mirrored media; the harness answers
+  // it with a 1×1 PNG) and the score is the Stepprs gate this
+  // fixture is locked to — the fixture draft itself predates
+  // the analysisDiff field.
+  previewImage: `./blobs/${Buffer.from("analysis-media/verifyharness/preview.webp").toString("base64url")}`,
+  gateScore: 96,
 };
 
 function actionData(action, args) {

@@ -604,7 +604,7 @@ function ConfirmStep({
             type="button"
             aria-label="Đúng rồi, tiếp tục chỉnh sửa"
             onClick={onContinue}
-            className="rounded-lg bg-[var(--accent)] px-5 py-2.5 font-display font-extrabold text-white transition hover:bg-[var(--accent-strong)]"
+            className="btn-primary px-5 py-2.5 font-display font-extrabold text-white"
           >
             Đúng rồi, tiếp tục
           </button>
@@ -948,7 +948,7 @@ function BrandStep({
             type="button"
             aria-label="Vào trình chỉnh sửa"
             onClick={onFinish}
-            className="rounded-lg bg-[var(--accent)] px-5 py-2.5 font-display font-extrabold text-white transition hover:bg-[var(--accent-strong)]"
+            className="btn-primary px-5 py-2.5 font-display font-extrabold text-white"
           >
             Vào trình chỉnh sửa
           </button>
@@ -958,6 +958,167 @@ function BrandStep({
   );
 }
 
+
+// Typing-effect placeholder for the link frame (Blocky UI
+// round, 2026-11-30): sample product links type themselves out
+// character by character with a caret, pause, delete, and move
+// to the next — the motion Blocky runs in its hero frame. Only
+// animates while the field is empty (active); reduced-motion
+// users get the first sample as a static placeholder.
+const SAMPLE_LINKS = [
+  "https://stepprs.com/products/massage",
+  "https://gruns.com/products/gruns-daily-gummies",
+  "https://spacegoods.com/products/rainbow-dust",
+];
+function useTypedPlaceholder(active: boolean): string {
+  const [text, setText] = useState(SAMPLE_LINKS[0] ?? "");
+  useEffect(() => {
+    if (!active) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setText(SAMPLE_LINKS[0] ?? "");
+      return;
+    }
+    let link = 0;
+    let char = 0;
+    let deleting = false;
+    let timer = 0;
+    const tick = () => {
+      const full = SAMPLE_LINKS[link] ?? "";
+      if (!deleting) {
+        char += 1;
+        setText(full.slice(0, char) + "|");
+        if (char >= full.length) {
+          deleting = true;
+          timer = window.setTimeout(tick, 1700);
+          return;
+        }
+        timer = window.setTimeout(tick, 55);
+      } else {
+        char -= 1;
+        setText(full.slice(0, Math.max(0, char)) + "|");
+        if (char <= 0) {
+          deleting = false;
+          link = (link + 1) % SAMPLE_LINKS.length;
+          timer = window.setTimeout(tick, 350);
+          return;
+        }
+        timer = window.setTimeout(tick, 25);
+      }
+    };
+    timer = window.setTimeout(tick, 400);
+    return () => window.clearTimeout(timer);
+  }, [active]);
+  return text;
+}
+
+// Blocky-style live build checklist (2026-11-30): while an
+// analysis runs, the analyzer shows the run's REAL server
+// stages as a grouped checklist with a progress percentage —
+// the shape Blocky shows while building (groups ticking in
+// real time), fed by the analysis job record
+// (init → extract → repair_round_n → mirror → save → done)
+// instead of a static "please wait" line. Percentages are the
+// stage boundaries, never a fabricated creep.
+const ANALYSIS_GROUPS = [
+  { key: "open", label: "Mở trang" },
+  { key: "read", label: "Đọc trang · liệt kê module tìm thấy" },
+  { key: "build", label: "Dựng bản clone · đối chiếu với trang gốc" },
+  { key: "media", label: "Nạp media về app" },
+  { key: "save", label: "Lưu bản clone" },
+] as const;
+
+function analysisProgress(stage: string | null | undefined): {
+  activeIdx: number;
+  pct: number;
+  detail: string;
+} {
+  if (!stage || stage === "init")
+    return { activeIdx: 0, pct: 5, detail: "" };
+  if (stage === "extract") return { activeIdx: 1, pct: 30, detail: "" };
+  const repair = /^repair_round_(\d+)$/.exec(stage);
+  if (repair)
+    return {
+      activeIdx: 2,
+      pct: 55,
+      detail: `đang tự đối chiếu — vòng ${repair[1]}`,
+    };
+  if (stage === "mirror") return { activeIdx: 3, pct: 85, detail: "" };
+  if (stage === "save") return { activeIdx: 4, pct: 96, detail: "" };
+  if (stage === "done") return { activeIdx: 5, pct: 100, detail: "" };
+  return { activeIdx: 0, pct: 5, detail: "" };
+}
+
+function AnalysisProgressChecklist({
+  stage,
+}: {
+  stage?: string | null;
+}) {
+  const { activeIdx, pct, detail } = analysisProgress(stage);
+  return (
+    <div
+      className="card-panel mt-3 border border-[var(--border)] bg-[var(--surface-alt)] p-4"
+      role="status"
+      aria-label={`Đang phân tích — ${pct}%`}
+    >
+      <div className="flex items-baseline justify-between gap-3">
+        <p className="font-display font-extrabold tracking-tight">
+          Đang dựng bản clone…
+        </p>
+        <p className="font-display text-lg font-black text-[var(--accent-strong)]">
+          {pct}%
+        </p>
+      </div>
+      <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[var(--border)]">
+        <div
+          className="h-full rounded-full transition-all duration-500"
+          style={{ width: `${pct}%`, background: "var(--accent-gradient)" }}
+        />
+      </div>
+      <ul className="mt-3 space-y-1.5 text-sm">
+        {ANALYSIS_GROUPS.map((g, i) => {
+          const done = i < activeIdx;
+          const current = i === activeIdx;
+          return (
+            <li
+              key={g.key}
+              className={`flex items-center gap-2 ${
+                done
+                  ? "text-[var(--success)]"
+                  : current
+                    ? "font-semibold text-[var(--text)]"
+                    : "text-[var(--dim)]"
+              }`}
+            >
+              <span
+                aria-hidden
+                className={
+                  done
+                    ? "font-bold"
+                    : current
+                      ? "inline-block h-2 w-2 shrink-0 animate-pulse rounded-full"
+                      : ""
+                }
+                style={
+                  current && !done
+                    ? { background: "var(--accent-gradient)" }
+                    : undefined
+                }
+              >
+                {done ? "✓" : current ? "" : "○"}
+              </span>
+              {g.label}
+              {current && detail && (
+                <span className="font-normal text-[var(--dim)]">
+                  — {detail}
+                </span>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
 
 // One id per analyze run: the server records the run's lifecycle
 // under it (analysis_jobs) and late results are applied only while
@@ -1259,6 +1420,19 @@ export function App() {
     },
   });
 
+  const typedPlaceholder = useTypedPlaceholder(urlInput.trim().length === 0);
+
+  // Live stage feed for the build checklist: poll the run's
+  // job record while an analysis is in flight (direct or
+  // recovering). Stops by itself when neither is active.
+  const jobPoll = useQuery({
+    queryKey: ["analysisJob", activeRunIdRef.current],
+    queryFn: () =>
+      api.getAnalysisJob({ runId: activeRunIdRef.current ?? "" }),
+    enabled: analyze.isPending || analyzeRecovering,
+    refetchInterval: 2500,
+  });
+
   const reopen = useMutation({
     mutationFn: (id: number) => api.getAnalysis({ id }),
     onSuccess: (res) => {
@@ -1482,7 +1656,7 @@ export function App() {
       <main className="mx-auto max-w-[1440px] px-4 pb-16 pt-6 sm:px-6">
         {/* Headline + analyzer */}
         <div className="max-w-3xl">
-          <h1 className="font-display text-3xl font-black leading-tight sm:text-4xl">
+          <h1 className="font-display text-3xl font-black leading-tight tracking-tight sm:text-4xl">
             Dán link — app tự{" "}
             <span className="text-[var(--accent-strong)]">đọc trang</span> và
             điền form clone bên dưới
@@ -1560,24 +1734,28 @@ export function App() {
           </span>
         </div>
 
-        {/* Analyzer bar */}
+        {/* Analyzer bar — Blocky-style link frame (2026-11-30):
+            one 16px-radius frame, the label above it, the input
+            borderless inside, the gradient primary button INSIDE
+            the frame at the right edge, and the border turning
+            orange while the field is focused. */}
         <section
           aria-label="Phân tích trang từ link"
-          className="mt-5 rounded-xl border-2 border-[var(--accent)] bg-[var(--surface)] p-4 sm:p-5"
+          className="card-panel mt-5 border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5"
         >
           <label
             htmlFor="analyze-url"
-            className="mb-2 block font-display text-lg font-extrabold"
+            className="mb-2 block font-display text-lg font-extrabold tracking-tight"
           >
             Link trang mẫu muốn clone
           </label>
-          <div className="flex flex-col gap-2 sm:flex-row">
+          <div className="flex flex-col gap-2 rounded-2xl border-2 border-[var(--border)] bg-[var(--surface-alt)] p-2 transition-colors focus-within:border-[var(--accent)] sm:flex-row sm:items-center">
             <input
               id="analyze-url"
               {...FIELDS.analyzeUrl.url}
-              className={`${inputCls} flex-1 text-base`}
+              className="min-w-0 flex-1 bg-transparent px-3 py-2 text-base text-[var(--text)] placeholder:text-[#5b6672] focus:outline-none"
               value={urlInput}
-              placeholder="https://shop.com/products/ten-san-pham"
+              placeholder={typedPlaceholder}
               onChange={(e) => setUrlInput(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter") startAnalyze();
@@ -1587,13 +1765,13 @@ export function App() {
               type="button"
               onClick={startAnalyze}
               disabled={analyze.isPending || analyzeRecovering}
-              className="rounded-lg bg-[var(--accent)] px-6 py-2.5 font-display text-base font-extrabold text-white hover:bg-[var(--accent-strong)] disabled:opacity-60"
+              className="btn-primary shrink-0 px-6 py-2.5 font-display text-base"
             >
               {analyze.isPending
                 ? "Đang đọc trang…"
                 : analyzeRecovering
                   ? "Đang chờ kết quả…"
-                  : "Phân tích trang → điền form"}
+                  : "Phân tích trang"}
             </button>
           </div>
           {urlError && (
@@ -1601,11 +1779,8 @@ export function App() {
               {urlError}
             </p>
           )}
-          {analyze.isPending && (
-            <p className="mt-2 text-sm text-[var(--dim)]" role="status">
-              Đang kết nối tới trang, đọc nội dung và trích xuất vào form —
-              thường mất 15–40 giây…
-            </p>
+          {(analyze.isPending || analyzeRecovering) && (
+            <AnalysisProgressChecklist stage={jobPoll.data?.job?.stage} />
           )}
           {analyzeRecovering && (
             <p className="mt-2 text-sm text-[var(--dim)]" role="status">
@@ -1698,7 +1873,7 @@ export function App() {
               design tokens and the media-mirror tally. Shown for
               fresh analyses and reopened saved ones alike. */}
           {lastAnalysis && !analyze.isPending && !analyzeRecovering && (
-            <div className="mt-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-sm">
+            <div className="card-panel mt-3 border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-sm">
               <p className="font-bold">
                 Đối chiếu với trang gốc
                 {lastAnalysis.diff.rounds > 0
@@ -1836,7 +2011,7 @@ export function App() {
             {history.isPending ? (
               <p className="mt-2 text-sm text-[var(--dim)]">Đang tải…</p>
             ) : history.data && history.data.analyses.length > 0 ? (
-              <ul className="mt-2 divide-y divide-[var(--border)]">
+              <ul className="mt-3 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
                 {history.data.analyses
                   .filter((a) => {
                     const q = dashQuery.trim().toLowerCase();
@@ -1846,54 +2021,89 @@ export function App() {
                       a.url.toLowerCase().includes(q)
                     );
                   })
-                  .map((a) => (
-                  <li
-                    key={a.id}
-                    className="flex flex-wrap items-center gap-2 py-2"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate font-semibold">
-                        {a.pageTitle}
-                        {a.partial && (
-                          <span className="ml-2 rounded-full border border-[#f59e0b] px-2 py-0.5 align-middle text-[11px] font-bold text-[#fbbf24]">
-                            Chưa đầy đủ
+                  .map((a) => {
+                    let host = a.url;
+                    try {
+                      host = new URL(a.url).hostname.replace(/^www\./, "");
+                    } catch {
+                      /* keep the raw URL as the card title */
+                    }
+                    return (
+                      <li
+                        key={a.id}
+                        className="card-panel group overflow-hidden border border-[var(--border)] bg-[var(--surface-alt)]"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => reopen.mutate(a.id)}
+                          disabled={reopen.isPending}
+                          aria-label={`Mở bản clone ${a.pageTitle} trong editor`}
+                          className="block w-full text-left"
+                        >
+                          <span className="relative block aspect-[4/3] overflow-hidden bg-[var(--surface)]">
+                            {a.previewImage ? (
+                              <img
+                                src={a.previewImage}
+                                alt=""
+                                loading="lazy"
+                                className="h-full w-full object-cover"
+                              />
+                            ) : (
+                              <span className="flex h-full items-center justify-center px-4 text-center text-sm text-[var(--dim)]">
+                                {a.pageTitle}
+                              </span>
+                            )}
+                            {a.partial && (
+                              <span className="absolute left-2 top-2 rounded-full border border-[#f59e0b] bg-black/70 px-2 py-0.5 text-[11px] font-bold text-[#fbbf24]">
+                                Chưa đầy đủ
+                              </span>
+                            )}
+                            <span className="absolute right-2 top-2 rounded-full bg-black/70 px-2.5 py-1 text-xs font-bold text-white opacity-0 transition-opacity group-hover:opacity-100">
+                              Mở editor ↗
+                            </span>
                           </span>
-                        )}
-                      </p>
-                      <p className="truncate text-xs text-[var(--dim)]">
-                        {a.url} ·{" "}
-                        {new Date(a.createdAt).toLocaleString("vi-VN")} ·{" "}
-                        {a.source === "shopify-json"
-                          ? "Shopify JSON"
-                          : "HTML"}
-                        {a.partial
-                          ? " · phân tích chưa đầy đủ, nên phân tích lại"
-                          : ""}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => reopen.mutate(a.id)}
-                      disabled={reopen.isPending}
-                      className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm font-semibold hover:border-[var(--accent)]"
-                    >
-                      Mở lại vào form
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => duplicate.mutate(a.id)}
-                      disabled={duplicate.isPending}
-                      aria-label={`Nhân bản dự án ${a.pageTitle}`}
-                      className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm font-semibold hover:border-[var(--accent)]"
-                    >
-                      Nhân bản
-                    </button>
-                    <RemoveBtn
-                      label={`Xoá bản phân tích ${a.pageTitle}`}
-                      onClick={() => remove.mutate(a.id)}
-                    />
-                  </li>
-                ))}
+                          <span className="block px-4 pb-1 pt-3">
+                            <span className="block truncate font-display text-base font-extrabold tracking-tight">
+                              {host}
+                            </span>
+                            <span className="mt-0.5 block truncate text-sm text-[var(--dim)]">
+                              {a.pageTitle}
+                            </span>
+                            <span className="mt-1 block text-xs text-[var(--dim)]">
+                              {new Date(a.createdAt).toLocaleDateString(
+                                "vi-VN",
+                              )}{" "}
+                              ·{" "}
+                              {typeof a.gateScore === "number"
+                                ? `Điểm cổng ${a.gateScore}/100`
+                                : a.partial
+                                  ? "Phân tích chưa đầy đủ"
+                                  : "Chưa có điểm cổng"}{" "}
+                              ·{" "}
+                              {a.source === "shopify-json"
+                                ? "Shopify JSON"
+                                : "HTML"}
+                            </span>
+                          </span>
+                        </button>
+                        <span className="flex gap-2 px-4 pb-4 pt-2">
+                          <button
+                            type="button"
+                            onClick={() => duplicate.mutate(a.id)}
+                            disabled={duplicate.isPending}
+                            aria-label={`Nhân bản dự án ${a.pageTitle}`}
+                            className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm font-semibold hover:border-[var(--accent)]"
+                          >
+                            Nhân bản
+                          </button>
+                          <RemoveBtn
+                            label={`Xoá bản phân tích ${a.pageTitle}`}
+                            onClick={() => remove.mutate(a.id)}
+                          />
+                        </span>
+                      </li>
+                    );
+                  })}
               </ul>
             ) : (
               <p className="mt-2 text-sm text-[var(--dim)]">
@@ -1972,7 +2182,7 @@ export function App() {
               type="button"
               onClick={() => setShowFullPreview(true)}
               aria-label="Mở xem full trang"
-              className="ml-auto flex min-h-10 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-[13px] font-bold text-white transition hover:bg-[var(--accent-strong)] lg:hidden"
+              className="btn-primary ml-auto flex min-h-10 items-center gap-1.5 px-3 py-1.5 text-[13px] font-bold text-white lg:hidden"
             >
               👁 Full trang
             </button>
@@ -2071,7 +2281,7 @@ export function App() {
                   <button
                     type="button"
                     onClick={() => setShowFullPreview(true)}
-                    className="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-sm font-bold text-white hover:bg-[var(--accent-strong)]"
+                    className="btn-primary px-3 py-1.5 text-sm font-bold text-white"
                   >
                     ⛶ Xem full trang
                   </button>
@@ -2178,7 +2388,7 @@ export function App() {
               type="button"
               onClick={() => setShowFullPreview(false)}
               aria-label="Đóng xem full trang"
-              className="shrink-0 rounded-lg bg-[var(--accent)] px-4 py-2 font-display font-extrabold text-white hover:bg-[var(--accent-strong)]"
+              className="btn-primary shrink-0 px-4 py-2 font-display font-extrabold text-white"
             >
               ✕ Đóng
             </button>
