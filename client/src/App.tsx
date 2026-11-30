@@ -2011,7 +2011,7 @@ export function App() {
             {history.isPending ? (
               <p className="mt-2 text-sm text-[var(--dim)]">Đang tải…</p>
             ) : history.data && history.data.analyses.length > 0 ? (
-              <ul className="mt-3 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+              <ul className="mt-3 grid gap-5 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5">
                 {history.data.analyses
                   .filter((a) => {
                     const q = dashQuery.trim().toLowerCase();
@@ -2063,13 +2063,13 @@ export function App() {
                             </span>
                           </span>
                           <span className="block px-4 pb-1 pt-3">
-                            <span className="block truncate font-display text-base font-extrabold tracking-tight">
+                            <span className="block truncate font-display text-[21px] font-extrabold tracking-tight">
                               {host}
                             </span>
-                            <span className="mt-0.5 block truncate text-sm text-[var(--dim)]">
+                            <span className="mt-0.5 block truncate text-[18px] text-[var(--dim)]">
                               {a.pageTitle}
                             </span>
-                            <span className="mt-1 block text-xs text-[var(--dim)]">
+                            <span className="mt-1 block text-base text-[var(--dim)]">
                               {new Date(a.createdAt).toLocaleDateString(
                                 "vi-VN",
                               )}{" "}
@@ -2092,7 +2092,7 @@ export function App() {
                             onClick={() => duplicate.mutate(a.id)}
                             disabled={duplicate.isPending}
                             aria-label={`Nhân bản dự án ${a.pageTitle}`}
-                            className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm font-semibold hover:border-[var(--accent)]"
+                            className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-base font-semibold hover:border-[var(--accent)]"
                           >
                             Nhân bản
                           </button>
