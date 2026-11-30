@@ -508,6 +508,7 @@ export const formDraftSchema = z.object({
   // analyses saved before the measurement carry none and the
   // renderer uses the archetype's neutral split.
   ebookMediaPct: z.number().min(10).max(90).optional(),
+  ebookMediaSide: z.enum(["left", "right"]).optional(),
   ctaHeadline: z.string().max(200),
   ctaSubtext: z.string().max(300),
   faqs: z
@@ -3599,6 +3600,31 @@ export function extractImageWithTextSplit(
   if (!media) return null;
   const pct = Number.parseFloat(media.slice("media-item-width:".length));
   return Number.isFinite(pct) && pct >= 10 && pct <= 90 ? pct : null;
+}
+
+/** The IR measurement behind draft.ebookMediaSide: Dawn
+ *  image-with-text declares media position with the grid
+ *  modifier `image-with-text__grid--reverse` (media renders on
+ *  the RIGHT); no modifier = media left. Measured from the
+ *  grid element enclosing the given image; a grid belonging to
+ *  an earlier section (before the section's own id anchor) is
+ *  not attributed. Null when no grid encloses the image. */
+export function extractImageWithTextSide(
+  html: string,
+  imageUrl: string | undefined,
+): "left" | "right" | null {
+  if (!html || !imageUrl) return null;
+  const found = findImgTag(html, imageUrl);
+  if (!found || found.index < 0) return null;
+  const start = Math.max(0, found.index - 20000);
+  const before = html.slice(start, found.index);
+  const grids = [...before.matchAll(/image-with-text__grid[^"]*/gi)];
+  const grid = grids[grids.length - 1];
+  if (!grid || grid.index == null) return null;
+  const anchors = [...before.matchAll(/id="image-with-text-[A-Za-z0-9_-]+"/gi)];
+  const anchor = anchors[anchors.length - 1];
+  if (anchor && anchor.index != null && grid.index < anchor.index) return null;
+  return /--reverse/i.test(grid[0]) ? "right" : "left";
 }
 
 /** The IR measurement behind draft.ugcPlayPx: a video play
@@ -8485,6 +8511,8 @@ export function buildDeterministicDraft(
   // from the page's own declarations — never fitted constants.
   const splitPctDet = extractImageWithTextSplit(html, draft.ebookImage);
   if (splitPctDet != null) draft.ebookMediaPct = splitPctDet;
+  const sideDet = extractImageWithTextSide(html, draft.ebookImage);
+  if (sideDet != null) draft.ebookMediaSide = sideDet;
   const playPxDet = extractUgcPlayPx(html);
   if (playPxDet != null) draft.ugcPlayPx = playPxDet;
   const mqPxDet = extractMarqueeFontPx(html);
@@ -10500,6 +10528,8 @@ export const Actions = {
         draft.sourceConstructsJson = buildSourceConstructsJson(pageHtml, draft);
         const splitPctInf = extractImageWithTextSplit(pageHtml, draft.ebookImage);
         if (splitPctInf != null) draft.ebookMediaPct = splitPctInf;
+        const sideInf = extractImageWithTextSide(pageHtml, draft.ebookImage);
+        if (sideInf != null) draft.ebookMediaSide = sideInf;
         const playPxInf = extractUgcPlayPx(pageHtml);
         if (playPxInf != null) draft.ugcPlayPx = playPxInf;
         const mqPxInf = extractMarqueeFontPx(pageHtml);

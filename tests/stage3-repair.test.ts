@@ -19,6 +19,7 @@ import { describe, expect, test } from "bun:test";
 import { blankForm, type CloneForm } from "../client/src/clone-shared";
 import { marqueeStripHtml, sectionHtml } from "../client/src/export";
 import {
+  extractImageWithTextSide,
   extractImageWithTextSplit,
   extractMarqueeFontPx,
   extractUgcPlayPx,
@@ -84,6 +85,16 @@ describe("stage3 repair — ugc chrome", () => {
     expect(html).not.toContain("next.disabled");
     expect(html).toContain("((n%len)+len)%len");
   });
+
+  test("counterfactual: the toggle colour follows the form's measured accent", () => {
+    // Gemini's mutation example: a page whose accent measures
+    // #00AA44 must render a #00AA44 toggle with no code change —
+    // the colour is IR (design tokens), never a fitted constant.
+    const other = ugcForm();
+    other.accentHex = "#00AA44";
+    const rendered = sectionHtml("ugc", other, {}) ?? "";
+    expect(rendered).toContain("background:#00AA44");
+  });
 });
 
 describe("stage3 repair — IR extractors (oracle rule)", () => {
@@ -102,6 +113,34 @@ describe("stage3 repair — IR extractors (oracle rule)", () => {
     // A page without the construct measures nothing (no default
     // is smuggled in at the extractor layer).
     expect(extractImageWithTextSplit("<html><body></body></html>", token)).toBeNull();
+  });
+
+  test("ebook media side is measured from the grid modifier", async () => {
+    const fixture = await Bun.file("tests/fixtures/stepprs-massage.html").text();
+    // The fixture's ebook grid carries no --reverse → left.
+    expect(
+      extractImageWithTextSide(
+        fixture,
+        "https://stepprs.com/cdn/shop/files/Stepprs_eBook_-_Foot_Health_Mastery_Your_Guide_to_Happy_Feet.jpg",
+      ),
+    ).toBe("left");
+    // Counterfactual source: the same construct with the
+    // --reverse modifier measures "right".
+    const reversed = `<div class="image-with-text__grid grid image-with-text__grid--reverse"><img src="https://cdn.example.com/book.jpg"></div>`;
+    expect(extractImageWithTextSide(reversed, "https://cdn.example.com/book.jpg")).toBe("right");
+    expect(extractImageWithTextSide("<p>no construct</p>", "https://cdn.example.com/book.jpg")).toBeNull();
+  });
+
+  test("counterfactual ebook: a measured right side flips the desktop row", () => {
+    const base = blankForm();
+    base.ebookTitle = "Guide";
+    base.ebookText = "A free guide.";
+    base.ebookImage = "https://cdn.example.com/book.jpg";
+    const right = sectionHtml("ebook", { ...base, ebookMediaSide: "right" as const }, {}) ?? "";
+    expect(right).toContain("flex-direction:row-reverse");
+    const unset = sectionHtml("ebook", base, {}) ?? "";
+    expect(unset).toContain(".cspebook{display:flex");
+    expect(unset).not.toContain("flex-direction:row-reverse");
   });
 
   test("play-toggle size is measured only when the page declares it", () => {

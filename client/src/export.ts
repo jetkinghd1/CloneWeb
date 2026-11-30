@@ -2192,7 +2192,12 @@ export function sectionHtml(
       // the source content is --mobile-center, so the stacked
       // layout centres its text.
       const ebookPct = Math.min(85, Math.max(15, form.ebookMediaPct ?? 50));
-      const ebookStyle = `<style>.cspebook{margin:0 auto}.cspebook-cover{margin:0 auto 18px}.cspebook-cover img{max-width:100%}.cspebook-main{text-align:center}.cspebook-cardwrap{max-width:430px;margin:0 auto}@container csp-page (min-width:768px){.cspebook{display:flex;gap:0;align-items:flex-start}.cspebook-cover{flex:0 0 ${ebookPct}%;max-width:${ebookPct}%;min-width:0;margin:0}.cspebook-main{flex:1;min-width:0;text-align:left}.cspebook-cardwrap{max-width:290px;margin:0}}</style>`;
+      // Media position is IR too (form.ebookMediaSide, measured
+      // from the section's grid --reverse modifier): "right"
+      // flips the desktop row; absent = the archetype's default
+      // flow (media left).
+      const ebookDir = form.ebookMediaSide === "right" ? ";flex-direction:row-reverse" : "";
+      const ebookStyle = `<style>.cspebook{margin:0 auto}.cspebook-cover{margin:0 auto 18px}.cspebook-cover img{max-width:100%}.cspebook-main{text-align:center}.cspebook-cardwrap{max-width:430px;margin:0 auto}@container csp-page (min-width:768px){.cspebook{display:flex;gap:0;align-items:flex-start${ebookDir}}.cspebook-cover{flex:0 0 ${ebookPct}%;max-width:${ebookPct}%;min-width:0;margin:0}.cspebook-main{flex:1;min-width:0;text-align:left}.cspebook-cardwrap{max-width:290px;margin:0}}</style>`;
       const coverWrap = coverHtml
         ? `<div class="cspebook-cover">${coverHtml}</div>`
         : "";

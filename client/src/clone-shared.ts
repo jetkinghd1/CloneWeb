@@ -618,6 +618,10 @@ export interface CloneForm {
   // declared styles. Absent = not measurable on that page; the
   // renderer then uses the archetype's neutral split.
   ebookMediaPct?: number;
+  // Measured media position of the same section (Dawn declares
+  // it via the grid --reverse modifier). Absent = the
+  // archetype's default flow (media left).
+  ebookMediaSide?: "left" | "right";
   ctaHeadline: string;
   ctaSubtext: string;
   faqs: {
@@ -3501,6 +3505,7 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
     ebookTitle: keep(draft.ebookTitle, base.ebookTitle, emptyStr),
     ebookText: keep(draft.ebookText, base.ebookText, emptyStr),
     ebookMediaPct: draft.ebookMediaPct ?? base.ebookMediaPct,
+    ebookMediaSide: draft.ebookMediaSide ?? base.ebookMediaSide,
     ugcPlayPx: draft.ugcPlayPx ?? base.ugcPlayPx,
     ctaHeadline: keep(draft.ctaHeadline, base.ctaHeadline, emptyStr),
     ctaSubtext: keep(draft.ctaSubtext, base.ctaSubtext, emptyStr),
