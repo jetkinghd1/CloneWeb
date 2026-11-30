@@ -50,9 +50,20 @@ try {
     await reopen.first().click();
     await page.waitForLoadState("networkidle");
   }
+  // A card click now opens the editor itself — that is the
+  // label's promise (fixed 2026-11-30: the click used to load
+  // silently into the form). The "Sửa trực quan" button remains
+  // the entry when the form was seeded without a card click, so
+  // accept whichever surface appears first.
   const editorBtn = page.getByRole("button", { name: /Sửa trực quan/ });
-  await editorBtn.first().waitFor({ state: "visible", timeout: 20000 });
-  await editorBtn.first().click();
+  for (let i = 0; i < 40; i++) {
+    if ((await page.locator("[data-rail-node]").count()) > 0) break;
+    if (await editorBtn.first().isVisible().catch(() => false)) {
+      await editorBtn.first().click();
+      break;
+    }
+    await page.waitForTimeout(500);
+  }
   await page.waitForSelector("[data-rail-node]", { timeout: 20000 });
   await page.waitForTimeout(600);
   await page.screenshot({ path: join(OUT, "02-editor.png") });

@@ -32,7 +32,12 @@ const summary = {
   pageTitle: draft.productName || "Massage Insoles",
   source: "shopify-json",
   partial: false,
-  createdAt: new Date().toISOString(),
+  // Deliberately OLD: a FRESH newest analysis now completes its
+  // landing on seed by opening wizard step 2 (interrupted-landing
+  // fix, 2026-11-30 — gated by scripts/verify-wizard-landing.mjs).
+  // This harness models a clone saved long ago, which must seed
+  // silently or every UI flow would start behind the wizard modal.
+  createdAt: "2026-11-20T08:00:00.000Z",
   // Card fields (Blocky UI round): mirror the production
   // listAnalyses shape. The preview is a ./blobs/ token (what
   // production serves for mirrored media; the harness answers

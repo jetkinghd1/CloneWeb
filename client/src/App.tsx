@@ -18,6 +18,7 @@ blankForm,
 defaultModules,
 insoleAirSample,
 isGalleryImage,
+isFreshAnalysisLanding,
 isUnconfirmedResultError,
 layoutSummaryVi,
 modulesFromDetected,
@@ -1299,6 +1300,22 @@ export function App() {
     };
   }
 
+  // Snapshot the source page's palette for wizard step 3: the
+  // accent currently in force plus the page's own product colour
+  // hexes, filled out with neutrals to a 4-swatch strip.
+  function snapshotSourceSwatches(colors: { hex: string }[]) {
+    const srcPool = [
+      accentRef.current,
+      ...colors.map((c) => c.hex),
+      "#1C1C1E",
+      "#F5F2EE",
+      "#FFFFFF",
+    ]
+      .map((h) => normalizeHex(h, ""))
+      .filter((h) => h !== "");
+    setSourceSwatches([...new Set(srcPool)].slice(0, 4));
+  }
+
   // The full "a fresh analysis just landed" application, shared by
   // the analyze mutation's success and by the recovery poll below
   // (which loads the server-saved row when the mutation's response
@@ -1316,19 +1333,7 @@ export function App() {
     setModules(modulesFromDetected(res.draft.detectedSections));
     setLastAnalysis(summarizeAnalysis(res));
     setAnalyzeError("");
-    // Snapshot the source page's palette for wizard step 3: the
-    // accent currently in force plus the page's own product colour
-    // hexes, filled out with neutrals to a 4-swatch strip.
-    const srcPool = [
-      accentRef.current,
-      ...res.draft.colors.map((c) => c.hex),
-      "#1C1C1E",
-      "#F5F2EE",
-      "#FFFFFF",
-    ]
-      .map((h) => normalizeHex(h, ""))
-      .filter((h) => h !== "");
-    setSourceSwatches([...new Set(srcPool)].slice(0, 4));
+    snapshotSourceSwatches(res.draft.colors);
     setWizardStep(2);
     queryClient.invalidateQueries({ queryKey: ["analyses"] });
   }
@@ -1433,9 +1438,27 @@ export function App() {
     refetchInterval: 2500,
   });
 
+  const reopenSeqRef = useRef(0);
+  function reopenAnalysis(
+    id: number,
+    opts?: { seedWizard?: boolean; openEditor?: boolean },
+  ) {
+    const seq = ++reopenSeqRef.current;
+    reopen.mutate({ id, seq, ...opts });
+  }
+
   const reopen = useMutation({
-    mutationFn: (id: number) => api.getAnalysis({ id }),
-    onSuccess: (res) => {
+    mutationFn: (v: {
+      id: number;
+      seq: number;
+      seedWizard?: boolean;
+      openEditor?: boolean;
+    }) => api.getAnalysis({ id: v.id }),
+    onSuccess: (res, v) => {
+      // A newer reopen (seed, card click, auto-verify) superseded
+      // this one while it was in flight: drop the stale load
+      // instead of applying it over the newer one.
+      if (v.seq !== reopenSeqRef.current) return;
       setCurrentAnalysisId(res.id);
       formSeededRef.current = true;
       setForm((f) => applyDraft(f, res.draft, res.url));
@@ -1443,6 +1466,26 @@ export function App() {
       setUrlInput(res.url);
       setLastAnalysis(summarizeAnalysis(res));
       setHistoryError("");
+      // Interrupted-landing completion (2026-11-30): only the
+      // history-seed load passes seedWizard, and only when the
+      // seeded row is FRESH (isFreshAnalysisLanding) — its live
+      // landing was lost to an app remount mid-run, so finish it
+      // here exactly like applyFreshAnalysis does. Dashboard
+      // card clicks and the auto-verify refresh pass no flag and
+      // never pop the wizard.
+      if (v.seedWizard) {
+        snapshotSourceSwatches(res.draft.colors);
+        setWizardStep(2);
+      }
+      // Dashboard cards promise "Mở editor" in their label and
+      // hover pill: a card click lands IN the editor (user
+      // report, 2026-11-30 — the click used to load silently
+      // into the form, indistinguishable from nothing happening).
+      // The seed load and the auto-verify refresh share this
+      // mutation and pass no flag: they must NOT open the editor
+      // (the auto-verify path opens it itself once its job is
+      // claimed and applied).
+      if (v.openEditor) setShowEditor(true);
     },
     onError: (e) =>
       setHistoryError(
@@ -1478,7 +1521,7 @@ export function App() {
       // mid-run. The server-side claim stays atomic regardless.
       nextClaimAfterRef.current = Date.now() + 180_000;
       setAutoVerifyJob(job);
-      reopen.mutate(job.analysisId);
+      reopenAnalysis(job.analysisId);
     };
     const poll = async () => {
       if (stopped || Date.now() < nextClaimAfterRef.current) return;
@@ -1541,7 +1584,9 @@ export function App() {
     const newest = history.data?.analyses[0];
     if (!newest) return;
     formSeededRef.current = true;
-    reopen.mutate(newest.id);
+    reopenAnalysis(newest.id, {
+      seedWizard: isFreshAnalysisLanding(newest.createdAt, Date.now()),
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [history.data]);
 
@@ -1819,6 +1864,16 @@ export function App() {
                 className="mt-2 rounded-lg bg-[#f59e0b] px-4 py-2 font-display font-extrabold text-black hover:bg-[#fbbf24] disabled:opacity-60"
               >
                 Phân tích lại
+              </button>{" "}
+              <button
+                type="button"
+                onClick={() => {
+                  snapshotSourceSwatches(form.colors);
+                  setWizardStep(2);
+                }}
+                className="mt-2 rounded-lg border border-[#f59e0b] px-4 py-2 font-display font-extrabold text-[#fbbf24] hover:bg-[#f59e0b] hover:text-black"
+              >
+                Kiểm tra sản phẩm →
               </button>
             </div>
           )}
@@ -1864,6 +1919,18 @@ export function App() {
                 trước + file xuất là code tự chứa (HTML/CSS/JS viết riêng
                 cho app này), dán vào section custom-liquid của theme
                 Dawn/Horizon là chạy.
+              </p>
+              <p className="mt-2">
+                <button
+                  type="button"
+                  className="btn-primary px-4 py-2 text-sm"
+                  onClick={() => {
+                    snapshotSourceSwatches(form.colors);
+                    setWizardStep(2);
+                  }}
+                >
+                  Kiểm tra sản phẩm →
+                </button>
               </p>
             </div>
           )}
@@ -2035,8 +2102,10 @@ export function App() {
                       >
                         <button
                           type="button"
-                          onClick={() => reopen.mutate(a.id)}
-                          disabled={reopen.isPending}
+                          onClick={() => reopenAnalysis(a.id, { openEditor: true })}
+                          disabled={
+                            reopen.isPending && reopen.variables?.id === a.id
+                          }
                           aria-label={`Mở bản clone ${a.pageTitle} trong editor`}
                           className="block w-full text-left"
                         >
@@ -2058,9 +2127,16 @@ export function App() {
                                 Chưa đầy đủ
                               </span>
                             )}
-                            <span className="absolute right-2 top-2 rounded-full bg-black/70 px-2.5 py-1 text-xs font-bold text-white opacity-0 transition-opacity group-hover:opacity-100">
-                              Mở editor ↗
-                            </span>
+                            {reopen.isPending &&
+                            reopen.variables?.id === a.id ? (
+                              <span className="absolute right-2 top-2 rounded-full bg-black/70 px-2.5 py-1 text-xs font-bold text-white">
+                                Đang mở…
+                              </span>
+                            ) : (
+                              <span className="absolute right-2 top-2 rounded-full bg-black/70 px-2.5 py-1 text-xs font-bold text-white opacity-0 transition-opacity group-hover:opacity-100">
+                                Mở editor ↗
+                              </span>
+                            )}
                           </span>
                           <span className="block px-4 pb-1 pt-3">
                             <span className="block truncate font-display text-[21px] font-extrabold tracking-tight">

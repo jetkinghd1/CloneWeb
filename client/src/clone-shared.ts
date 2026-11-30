@@ -1021,6 +1021,34 @@ export function shouldApplyRunResult(
   );
 }
 
+// A saved analysis younger than this counts as a landing the
+// user may have missed. The wizard opens ONLY in
+// applyFreshAnalysis (mutation success / recovery): if the app
+// remounts while a run is in flight — the user reloads the page,
+// or the shell swaps in a freshly published build (builds 12–14
+// shipped the same morning) — the in-flight mutation and its
+// landing die with the old mount, while the server still saves
+// the row. The remounted app then seeds that row into the form
+// and the result panel, but the wizard never opens and the
+// panel offers no way back into steps 2/3 (user report,
+// 2026-11-30, build 14: panel showed "Đã đọc xong · 96/100"
+// for bản 91, wizard absent). When the seed load finds the
+// newest analysis this fresh, it completes the interrupted
+// landing by opening wizard step 2; older rows seed silently,
+// exactly as before.
+export const FRESH_LANDING_WINDOW_MS = 15 * 60_000;
+
+export function isFreshAnalysisLanding(
+  createdAt: string,
+  nowMs: number,
+): boolean {
+  const t = Date.parse(createdAt);
+  if (!Number.isFinite(t)) return false;
+  const age = nowMs - t;
+  // 60s clock-skew allowance, mirroring findRecoveredAnalysis.
+  return age >= -60_000 && age <= FRESH_LANDING_WINDOW_MS;
+}
+
 export async function pollForRecoveredAnalysis<
   T extends AnalysisSummaryLite,
 >(opts: {

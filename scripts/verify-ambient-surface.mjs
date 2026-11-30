@@ -47,7 +47,9 @@ const summary = {
   pageTitle: draft.productName || "Massage Insoles",
   source: "shopify-json",
   partial: false,
-  createdAt: new Date().toISOString(),
+  // Deliberately OLD — see scripts/verify-server.mjs (a fresh
+  // seed would open wizard step 2 over this surface).
+  createdAt: "2026-11-20T08:00:00.000Z",
 };
 function actionData(action) {
   switch (action) {

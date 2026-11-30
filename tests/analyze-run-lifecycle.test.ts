@@ -12,6 +12,8 @@ import { describe, expect, test } from "bun:test";
 import { getTableConfig } from "drizzle-orm/sqlite-core";
 import { analysisJobs } from "../server/src/schema";
 import {
+  FRESH_LANDING_WINDOW_MS,
+  isFreshAnalysisLanding,
   pollForRecoveredAnalysis,
   shouldApplyRunResult,
   type AnalysisJobLite,
@@ -279,5 +281,74 @@ describe("T4 — shouldApplyRunResult: only the active run applies", () => {
         "shouldApplyRunResult(activeRunIdRef.current, v.runId)",
       ).length - 1,
     ).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe("T5 — isFreshAnalysisLanding: the interrupted-landing window (2026-11-30)", () => {
+  const NOW = Date.parse("2026-11-30T08:37:00.000Z");
+  const iso = (ms: number) => new Date(ms).toISOString();
+
+  test("a just-saved analysis counts as a missed landing", () => {
+    expect(isFreshAnalysisLanding(iso(NOW - 60_000), NOW)).toBe(true);
+    expect(isFreshAnalysisLanding(iso(NOW - 14 * 60_000), NOW)).toBe(true);
+  });
+
+  test("the window boundary is exact", () => {
+    expect(
+      isFreshAnalysisLanding(iso(NOW - FRESH_LANDING_WINDOW_MS), NOW),
+    ).toBe(true);
+    expect(
+      isFreshAnalysisLanding(iso(NOW - FRESH_LANDING_WINDOW_MS - 1_000), NOW),
+    ).toBe(false);
+  });
+
+  test("an old saved clone seeds silently", () => {
+    expect(isFreshAnalysisLanding(iso(NOW - 2 * 3_600_000), NOW)).toBe(false);
+    expect(isFreshAnalysisLanding("2026-11-20T08:00:00.000Z", NOW)).toBe(false);
+  });
+
+  test("clock skew: slightly-in-the-future still counts, far-future does not", () => {
+    expect(isFreshAnalysisLanding(iso(NOW + 30_000), NOW)).toBe(true);
+    expect(isFreshAnalysisLanding(iso(NOW + 10 * 60_000), NOW)).toBe(false);
+  });
+
+  test("an unparseable timestamp never pops the wizard", () => {
+    expect(isFreshAnalysisLanding("", NOW)).toBe(false);
+    expect(isFreshAnalysisLanding("not-a-date", NOW)).toBe(false);
+  });
+
+  test("App wires the seed load through it and the panel offers re-entry", () => {
+    expect(appSrc).toContain(
+      "seedWizard: isFreshAnalysisLanding(newest.createdAt, Date.now())",
+    );
+    expect(appSrc).toContain("if (v.seedWizard)");
+    // The result panels (success + partial) are the user's way
+    // back into steps 2/3 when a landing was lost (remount) or
+    // the wizard was closed: one re-entry button per panel.
+    expect(appSrc).toContain('className="btn-primary px-4 py-2 text-sm"');
+    expect(appSrc).toContain("border-[#f59e0b] px-4 py-2");
+    expect(
+      appSrc.split("snapshotSourceSwatches(form.colors)").length - 1,
+    ).toBe(2);
+  });
+});
+
+describe("T6 — dashboard card click opens the editor; the seed never does (2026-11-30)", () => {
+  test("reopen carries an explicit openEditor flag, applied only when set", () => {
+    expect(appSrc).toContain("if (v.openEditor) setShowEditor(true);");
+    expect(appSrc).toContain(
+      "reopenAnalysis(a.id, { openEditor: true })",
+    );
+    // The auto-verify refresh reopens without the flag.
+    expect(appSrc).toContain("reopenAnalysis(job.analysisId);");
+  });
+
+  test("a superseded reopen is dropped, never applied over the newer one", () => {
+    expect(appSrc).toContain("if (v.seq !== reopenSeqRef.current) return;");
+  });
+
+  test("only the clicked card locks, with a visible Đang mở sign", () => {
+    expect(appSrc).toContain("reopen.variables?.id === a.id");
+    expect(appSrc).toContain("Đang mở…");
   });
 });
