@@ -1596,6 +1596,61 @@ export function genericBlocksHtml(form: CloneForm): string {
   return `${usedCarouselCss ? GENERIC_CAROUSEL_CSS : ""}${rendered}${declared}`;
 }
 
+// One ticker strip's HTML (Archetype wave 1): the strip renders the
+// items it is GIVEN — the module's own strip passes form.marqueeItems,
+// each anchored repeat passes its own strip's items, so strips with
+// different phrases no longer share one content set. Captured items
+// win verbatim; the derived guarantee/shipping/checkout items are
+// the fallback when a strip carries no captured items.
+export function marqueeStripHtml(
+  form: CloneForm,
+  rawItems: string[],
+): string | null {
+  const captured = (rawItems ?? []).map((s) => s.trim()).filter(Boolean);
+  const items =
+    captured.length > 0
+      ? captured
+      : [
+          form.guaranteeDays ? `${form.guaranteeDays}-Day Money-Back Guarantee` : "",
+          form.shippingNote,
+          "Secure Checkout",
+          form.stats[0]?.value ? `${form.stats[0].value} ${form.stats[0].label}` : "",
+        ].filter(Boolean);
+  if (items.length === 0) return null;
+  const seq = items.map((t) => esc(t)).join(" &nbsp;•&nbsp; ");
+  const mqStyle = moduleStyleFor(form, "trust_marquee");
+  // Strips are spliced raw (repeated ticker instances, no
+  // sectionWrap), so the strip carries the module stamp itself —
+  // the editor overlay selects the module by it.
+  return `<div data-marquee-strip data-csp-module="trust_marquee" style="background:${mqStyle.bg.trim() ? esc(mqStyle.bg.trim()) : "#111"};color:#fff;overflow:hidden;padding:${mqStyle.padTop}px 0 ${mqStyle.padBottom}px;font:600 13px system-ui,sans-serif;white-space:nowrap;text-align:${mqStyle.align}"><div style="display:inline-block;padding-left:100%;animation:csp-marquee 22s linear infinite">${seq} &nbsp;•&nbsp; ${seq}</div><style>@keyframes csp-marquee{to{transform:translateX(-100%)}}</style></div>`;
+}
+
+// The anchored repeat strips a page's marquee module splices in
+// (Archetype wave 1): when the form carries per-strip data, every
+// strip after the first renders with its OWN items at its own
+// anchor; older forms fall back to the marqueeAfter/marqueeBefore
+// anchor lists sharing the module's items. A repeat whose own
+// items render nothing is dropped from the list.
+export function marqueeRepeats(
+  form: CloneForm,
+): { html: string; after?: string; before?: string }[] {
+  const strips = form.marqueeStrips ?? [];
+  if (strips.length > 1) {
+    const out: { html: string; after?: string; before?: string }[] = [];
+    for (const s of strips.slice(1)) {
+      const html = marqueeStripHtml(form, s.items ?? []);
+      if (html) out.push({ html, after: s.after, before: s.before });
+    }
+    return out;
+  }
+  const html = marqueeStripHtml(form, form.marqueeItems ?? []);
+  if (!html) return [];
+  return [
+    ...(form.marqueeAfter ?? []).map((after) => ({ html, after })),
+    ...(form.marqueeBefore ?? []).map((before) => ({ html, before })),
+  ];
+}
+
 export function sectionHtml(
   id: string,
   form: CloneForm,
@@ -1630,27 +1685,10 @@ export function sectionHtml(
     case "product_details":
       return sectionWrap(form, "product_details", buyBoxColumnHtml(form, ""));
     case "trust_marquee": {
-      // The page's own announcement messages win when captured
-      // (verbatim); derived items are the fallback.
-      const captured = (form.marqueeItems ?? [])
-        .map((s) => s.trim())
-        .filter(Boolean);
-      const items =
-        captured.length > 0
-          ? captured
-          : [
-              form.guaranteeDays ? `${form.guaranteeDays}-Day Money-Back Guarantee` : "",
-              form.shippingNote,
-              "Secure Checkout",
-              form.stats[0]?.value ? `${form.stats[0].value} ${form.stats[0].label}` : "",
-            ].filter(Boolean);
-      if (items.length === 0) return null;
-      const seq = items.map((t) => esc(t)).join(" &nbsp;•&nbsp; ");
-      const mqStyle = moduleStyleFor(form, "trust_marquee");
-      // Đợt 2: strips are spliced raw (repeated ticker instances,
-      // no sectionWrap), so the strip carries the module stamp
-      // itself — the editor overlay selects the module by it.
-      return `<div data-marquee-strip data-csp-module="trust_marquee" style="background:${mqStyle.bg.trim() ? esc(mqStyle.bg.trim()) : "#111"};color:#fff;overflow:hidden;padding:${mqStyle.padTop}px 0 ${mqStyle.padBottom}px;font:600 13px system-ui,sans-serif;white-space:nowrap;text-align:${mqStyle.align}"><div style="display:inline-block;padding-left:100%;animation:csp-marquee 22s linear infinite">${seq} &nbsp;•&nbsp; ${seq}</div><style>@keyframes csp-marquee{to{transform:translateX(-100%)}}</style></div>`;
+      // The module's own strip = the first strip's items
+      // (form.marqueeItems); anchored repeats render their own
+      // strips via marqueeStripHtml at the splice sites.
+      return marqueeStripHtml(form, form.marqueeItems ?? []);
     }
     case "promo_banner": {
       const promo = form.promoImage?.trim();
@@ -1721,6 +1759,12 @@ export function sectionHtml(
       // gate on either button). Rendered WITHOUT container-type
       // (see sectionWrap): the bar is position:fixed and must
       // pin to the viewport, never to its section wrapper.
+      // Empty-module guard (Archetype wave 1): an analysis that
+      // read NO sticky bar on the source keeps the module in the
+      // tree flagged, but no bar is painted. Legacy forms carry
+      // no flag (undefined) — module presence then implies the
+      // bar was warranted under the old drop rule, so it renders.
+      if (form.stickyBar === false) return null;
       const thumb = galleryImages(form)[0];
       const labels = pageLabels(form);
       const btnLabel = labels.addToCart;
@@ -1817,6 +1861,10 @@ export function sectionHtml(
       );
     }
     case "difference": {
+      // Empty-module guard (Archetype wave 1): with no before/after
+      // image the module stays in the tree flagged, but paints no
+      // heading + empty slider shell.
+      if (!form.beforeImage.trim() && !form.afterImage.trim()) return null;
       // Heading + comparison slider ONLY — the sample's construct.
       // (A previous build's Before/After bullet lists here were an
       // invented block — the "After" lines came from the page's
@@ -2143,8 +2191,8 @@ export function buildTemplate(
   // instance's place on the source page — the template models
   // exactly those places, no fixed count).
   if (modules.some((m) => m.id === "trust_marquee" && m.enabled)) {
-    const stripHtml = sectionHtml("trust_marquee", form, opts);
-    if (stripHtml !== null) {
+    const repeats = marqueeRepeats(form);
+    if (repeats.length > 0) {
       const keyFor = (anchorId: string): string | null => {
         const cands =
           anchorId === "product_details"
@@ -2155,23 +2203,28 @@ export function buildTemplate(
         for (const c of cands) if (order.includes(c)) return c;
         return null;
       };
-      const inserts: { at: number }[] = [];
-      (form.marqueeAfter ?? []).forEach((anchorId) => {
-        const k = keyFor(anchorId);
-        if (k) inserts.push({ at: order.indexOf(k) + 1 });
+      const inserts: { at: number; html: string; n: number }[] = [];
+      repeats.forEach((r, n) => {
+        if (r.after) {
+          const k = keyFor(r.after);
+          if (k) inserts.push({ at: order.indexOf(k) + 1, html: r.html, n });
+        } else if (r.before) {
+          const k = keyFor(r.before);
+          if (k) inserts.push({ at: order.indexOf(k), html: r.html, n });
+        }
       });
-      (form.marqueeBefore ?? []).forEach((anchorId) => {
-        const k = keyFor(anchorId);
-        if (k) inserts.push({ at: order.indexOf(k) });
-      });
+      // Descending by position so earlier splices never shift later
+      // targets; ties (two strips between the same pair of modules)
+      // splice in reverse source order so the final order matches
+      // the source page's.
       inserts
-        .sort((a, b) => b.at - a.at)
-        .forEach(({ at }, n) => {
+        .sort((a, b) => b.at - a.at || b.n - a.n)
+        .forEach(({ at, html }, n) => {
           const key = `clone_trust_marquee_rep_${n + 1}`;
           sections[key] = {
             type: "custom-liquid",
             settings: {
-              custom_liquid: `${constructComment("Trust Marquee")}\n${stripHtml}`,
+              custom_liquid: `${constructComment("Trust Marquee")}\n${html}`,
               color_scheme: "scheme-1",
               padding_top: 0,
               padding_bottom: 0,
@@ -2505,26 +2558,29 @@ function buildPreviewParts(
   // where it sits — no fixed count). Anchors pointing at the buy
   // box or at a nested module resolve to the buy-box part.
   if (modules.some((m) => m.id === "trust_marquee" && m.enabled)) {
-    const stripHtml = sectionHtml("trust_marquee", form, opts);
-    if (stripHtml !== null) {
-      const inserts: { at: number }[] = [];
+    const repeats = marqueeRepeats(form);
+    if (repeats.length > 0) {
+      const inserts: { at: number; html: string; n: number }[] = [];
       const resolveIdx = (anchorId: string) => {
         const direct = partIds.indexOf(anchorId);
         if (direct >= 0) return direct;
         return partIds.indexOf("buy_box");
       };
-      (form.marqueeAfter ?? []).forEach((anchorId) => {
-        const idx = resolveIdx(anchorId);
-        if (idx >= 0) inserts.push({ at: idx + 1 });
+      repeats.forEach((r, n) => {
+        if (r.after) {
+          const idx = resolveIdx(r.after);
+          if (idx >= 0) inserts.push({ at: idx + 1, html: r.html, n });
+        } else if (r.before) {
+          const idx = resolveIdx(r.before);
+          if (idx >= 0) inserts.push({ at: idx, html: r.html, n });
+        }
       });
-      (form.marqueeBefore ?? []).forEach((anchorId) => {
-        const idx = resolveIdx(anchorId);
-        if (idx >= 0) inserts.push({ at: idx });
-      });
+      // Same ordering rule as the template splice: descending
+      // position, ties in reverse source order.
       inserts
-        .sort((a, b) => b.at - a.at)
-        .forEach(({ at }) => {
-          parts.splice(at, 0, stripHtml);
+        .sort((a, b) => b.at - a.at || b.n - a.n)
+        .forEach(({ at, html }) => {
+          parts.splice(at, 0, html);
           partIds.splice(at, 0, "trust_marquee");
         });
     }

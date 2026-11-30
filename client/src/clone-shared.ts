@@ -734,6 +734,13 @@ export interface CloneForm {
   // page carries a countdown-timer app block (an app part).
   urgencyText?: string;
   hasCountdown?: boolean;
+  // Whether the source page carries a sticky add-to-cart bar
+  // (deterministic read). The sticky_bar module now stays in the
+  // tree even when this is false (Archetype wave 1: flag, don't
+  // drop) — the renderer paints the bar only when this is true.
+  // Absent on legacy forms: presence of the module then implies
+  // the bar was warranted under the old drop rule.
+  stickyBar?: boolean;
   // Payment icons are Shopify-native (the theme renders them from
   // the shop's enabled providers), so the clone NEVER models or
   // renders a payment-icons row. The field stays in the data shape
@@ -775,6 +782,17 @@ export interface CloneForm {
   // the source page. Empty = the strip appears only at the top.
   marqueeAfter?: string[];
   marqueeBefore?: string[];
+  // Every ticker strip on the source page, in DOM order, each with
+  // its OWN items and anchor (Archetype wave 1). The first strip's
+  // items are marqueeItems; strips after the first render as
+  // anchored repeats carrying their own items. Absent on clones
+  // saved before the field existed — the renderers then fall back
+  // to the marqueeAfter/marqueeBefore lists with shared items.
+  marqueeStrips?: {
+    items: string[];
+    after?: string;
+    before?: string;
+  }[];
   // User-renamed module labels (the settings panel's Rename action),
   // keyed by module id; unset keeps the standard section name.
   moduleLabels?: Record<string, string>;
@@ -2917,6 +2935,10 @@ export function blankForm(): CloneForm {
     upsellImage: "",
     urgencyText: "",
     hasCountdown: false,
+    // A hand-built form's sticky_bar module renders (the user added
+    // it deliberately); analyses overwrite this with the
+    // deterministic read via applyDraft.
+    stickyBar: true,
     paymentIcons: false,
     hsaNote: "",
     ugcHeading: "",
@@ -2927,6 +2949,7 @@ export function blankForm(): CloneForm {
     headingRecords: {},
     marqueeAfter: [],
     marqueeBefore: [],
+    marqueeStrips: [],
     reviewSummary: null,
     fullReviews: [],
     footerNewsletter: "",
@@ -3596,6 +3619,7 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
     upsellBadge: keep(draft.upsellBadge ?? "", base.upsellBadge ?? "", emptyStr),
     urgencyText: keep(draft.urgencyText ?? "", base.urgencyText ?? "", emptyStr),
     hasCountdown: draft.hasCountdown ?? base.hasCountdown ?? false,
+    stickyBar: draft.stickyBar ?? base.stickyBar ?? false,
     paymentIcons: draft.paymentIcons ?? base.paymentIcons ?? false,
     hsaNote: keep(draft.hsaNote ?? "", base.hsaNote ?? "", emptyStr),
     ugcHeading: keep(draft.ugcHeading ?? "", base.ugcHeading ?? "", emptyStr),
@@ -3628,6 +3652,11 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
     marqueeBefore: keep(
       draft.marqueeBefore ?? [],
       base.marqueeBefore ?? [],
+      emptyArr,
+    ),
+    marqueeStrips: keep(
+      draft.marqueeStrips ?? [],
+      base.marqueeStrips ?? [],
       emptyArr,
     ),
     ugcImages: keep(

@@ -759,6 +759,12 @@ export const formDraftSchema = z.object({
   // carry defaults so analyses saved before they existed still parse.
   // The announcement marquee's own messages, verbatim (emoji included).
   marqueeItems: z.array(z.string().max(120)).max(8).default([]),
+  // Source-construct evidence JSON (Archetype wave 1): declared
+  // markup/CSS facts for the eBook cover, before/after images and
+  // marquee strips + fetch facts, recorded at analysis time by
+  // buildSourceConstructsJson so fidelity disputes settle from
+  // stored data. Empty when no page HTML was available.
+  sourceConstructsJson: z.string().max(12_000).default(""),
   // Promo/giveaway banner image above the buy box ("" = the page has
   // no such banner section).
   promoImage: z.string().max(2048).default(""),
@@ -853,6 +859,22 @@ export const formDraftSchema = z.object({
   // positions come from the page's own markup, per page.
   marqueeAfter: z.array(z.enum(MODULE_IDS)).max(10).default([]),
   marqueeBefore: z.array(z.enum(MODULE_IDS)).max(10).default([]),
+  // Every ticker strip on the source page, in DOM order, each with
+  // its OWN items and its anchor module (Archetype wave 1). The
+  // first strip's items are marqueeItems (the module's content);
+  // the rest render as anchored repeats with their own items.
+  // marqueeAfter/marqueeBefore stay as the derived anchor lists
+  // for older drafts and the editor.
+  marqueeStrips: z
+    .array(
+      z.object({
+        items: z.array(z.string().max(120)).max(8),
+        after: z.enum(MODULE_IDS).optional(),
+        before: z.enum(MODULE_IDS).optional(),
+      }),
+    )
+    .max(8)
+    .default([]),
   // UGC gallery: the section's own heading verbatim + its media. On
   // the sample the section is a VIDEO slider: `url` is the video's
   // poster face, `video` the source video file itself.
@@ -913,6 +935,13 @@ export const formDraftSchema = z.object({
     .max(5)
     .default([]),
   detectedSections: z.array(z.enum(MODULE_IDS)).max(28),
+  // Modules that ARE in detectedSections but whose required
+  // content the pipeline could not fill (Archetype wave 1: the
+  // phantom-drop gate is gone — an unfilled module stays in the
+  // tree and is flagged here + as a gate warning, never silently
+  // removed). Renderers return null for empty content, so a flagged
+  // module shows in the editor tree but paints no empty frame.
+  emptyModules: z.array(z.enum(MODULE_IDS)).max(28).default([]),
   // `.default([])` keeps analyses saved before layout hints existed
   // parseable when reopened from the history.
   layoutHints: z.array(layoutHint).max(24).default([]),
@@ -2318,39 +2347,100 @@ function mainSectionStart(html: string): number {
   return h1 >= 0 ? h1 : Math.floor(html.length / 3);
 }
 
-// Announcement-marquee messages, verbatim (emoji are part of the
-// page's own text). Only the strip above the buy box counts — pages
-// repeat ticker strips mid-page with different items, and the clone's
-// marquee module models the top one.
-export function extractMarqueeItems(html: string): string[] {
+// ---------------------------------------------------------------------
+// Marquee / ticker strips (Archetype wave 1, 2026-11-30): a page can
+// carry SEVERAL ticker strips — an announcement strip up top and more
+// strips anchored between body sections — and each strip has its OWN
+// phrases (Stepprs: a sale strip, a black guarantee strip, an orange
+// benefit strip, two more sale strips). The v1 extractor read only
+// the pre-<main> region through 3 hard-coded class tokens and
+// returned the first strip's items, so every mid-page strip was
+// invisible to it. v2 scans the WHOLE page for item elements of the
+// ticker/marquee/announcement class families, clusters them by
+// document offset into strips, and keeps each strip's distinct items
+// verbatim (emoji are part of the text). A cluster qualifies as a
+// strip when it carries >= 2 distinct phrases or one phrase repeated
+// >= 3 times (the loop copies) — a single static announcement line
+// does not.
+// ---------------------------------------------------------------------
+
+export interface MarqueeStrip {
+  items: string[];
+  /** Char offset of the strip's first item in the source HTML. */
+  offset: number;
+}
+
+export function extractMarqueeStrips(html: string): MarqueeStrip[] {
   if (!html) return [];
-  // Strip style/script first: the ticker's CSS rules mention the
-  // item class too and would otherwise be read as messages.
-  const region = html
-    .slice(0, mainSectionStart(html))
-    .replace(/<style[\s\S]*?<\/style>/gi, " ")
-    .replace(/<script[\s\S]*?<\/script>/gi, " ");
-  const out: string[] = [];
-  for (const chunk of region.split(/horizontal-ticker__item|announcement-bar__message|marquee__item/i).slice(1)) {
-    // The split lands inside the item's opening tag (its class list
-    // continues past the token) — drop everything up to the tag's
-    // end before reading text.
-    const afterTag = chunk.slice(chunk.indexOf(">") + 1);
-    const text = htmlToText(afterTag.slice(0, 400))
+  // Blank style/script first: the ticker's CSS rules mention the
+  // item class too and would otherwise be read as messages. The
+  // blanking is LENGTH-PRESERVING (spaces, not removal) so every
+  // offset stays in original-document coordinates — the heading
+  // offsets extractMarqueePositions anchors against live there.
+  const blank = (m: string) => " ".repeat(m.length);
+  const noCss = html
+    .replace(/<style[\s\S]*?<\/style>/gi, blank)
+    .replace(/<script[\s\S]*?<\/script>/gi, blank);
+  // Candidate item elements: an opening tag whose class names a
+  // ticker/marquee/announcement family AND an __item/__message part
+  // (horizontal-ticker__item, ticker__item, marquee__item,
+  // announcement-bar__message, ...). Opening tags are short, so this
+  // pass stays cheap on MB-sized pages; each item's inner text is
+  // then read from a bounded slice up to its own close tag.
+  const openRe = /<([a-z0-9]+)[^>]*?class=(?:"([^"]*)"|'([^']*)')[^>]*>/gi;
+  const hits: { offset: number; text: string }[] = [];
+  for (const m of noCss.matchAll(openRe)) {
+    const cls = m[2] ?? m[3] ?? "";
+    if (!/(?:ticker|marquee|announcement)/i.test(cls)) continue;
+    if (!/__(?:item|message)\b/i.test(cls)) continue;
+    const tag = (m[1] ?? "").toLowerCase();
+    const start = (m.index ?? 0) + m[0].length;
+    const rest = noCss.slice(start, start + 2000);
+    const close = rest.search(new RegExp(`</${tag}>`, "i"));
+    const inner = close >= 0 ? rest.slice(0, close) : (rest.split("<")[0] ?? "");
+    const text = htmlToText(inner)
       .split("\n")
       .map((s) => s.trim())
-      .filter(Boolean)[0];
-    if (!text) continue;
-    const item = text.slice(0, 120);
-    if (item.length < 3) continue;
-    // Residue of the split landing in a class list / attribute can
-    // survive as a "message" ("--uppercase", "style=…") — real
-    // announcement messages never look like that.
-    if (/^-|[=>"]/.test(item)) continue;
-    if (!out.includes(item)) out.push(item);
-    if (out.length >= 8) break;
+      .find((s) => s.length > 0);
+    if (!text || text.length > 120 || text.length < 3) continue;
+    hits.push({ offset: m.index ?? 0, text });
   }
-  return out;
+  if (hits.length === 0) return [];
+  // Cluster by offset: one strip's items repeat every few hundred
+  // chars (the loop copies); distinct strips sit far apart.
+  const clusters: { offset: number; texts: string[] }[] = [];
+  let last = -Infinity;
+  for (const h of hits) {
+    if (clusters.length === 0 || h.offset - last > 4000) {
+      clusters.push({ offset: h.offset, texts: [] });
+    }
+    clusters[clusters.length - 1]!.texts.push(h.text);
+    last = h.offset;
+  }
+  const strips: MarqueeStrip[] = [];
+  for (const c of clusters) {
+    const seen = new Set<string>();
+    const items: string[] = [];
+    for (const t of c.texts) {
+      const key = t.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      items.push(t);
+      if (items.length >= 8) break;
+    }
+    if (items.length >= 2 || c.texts.length >= 3) {
+      strips.push({ items, offset: c.offset });
+    }
+  }
+  return strips;
+}
+
+// Announcement-marquee messages, verbatim (emoji are part of the
+// page's own text): the DISTINCT messages of the FIRST strip on the
+// page — the trust_marquee module's own content. The remaining
+// strips ride in draft.marqueeStrips and render at their anchors.
+export function extractMarqueeItems(html: string): string[] {
+  return extractMarqueeStrips(html)[0]?.items ?? [];
 }
 
 // --- Testimonial / quote-card avatars --------------------------------
@@ -3281,6 +3371,273 @@ export function alignLayoutHintsWithRecords(
 // directly precedes it — or, when the heading before it belongs to
 // a section the clone does not model (a review-app section, say),
 // to the module whose heading directly follows it.
+// Per-strip anchors (Archetype wave 1): every extracted strip is
+// anchored to the module whose heading directly precedes it on the
+// source page (after), or — when that heading belongs to no mapped
+// module — to the next mapped module it precedes (before). The
+// anchoring rule is v1's, unchanged; v1 derived its clusters from
+// raw class-token matches anywhere in the document (including
+// <style> text, which produced phantom anchors on pages whose real
+// items its extractor could not read), while v2 anchors the REAL
+// strips extractMarqueeStrips found.
+export interface AnchoredMarqueeStrip {
+  items: string[];
+  after?: string;
+  before?: string;
+}
+
+export function anchorMarqueeStrips(
+  strips: MarqueeStrip[],
+  headings: PageHeading[],
+  mapped: Map<string, PageHeading>,
+): AnchoredMarqueeStrip[] {
+  const mappedList = [...mapped.entries()]
+    .map(([mod, h]) => ({ mod, offset: h.offset }))
+    .sort((a, b) => a.offset - b.offset);
+  const headingModuleAt = new Map<number, string>();
+  for (const [mod, h] of mapped) headingModuleAt.set(h.offset, mod);
+  return strips.map((s) => {
+    const out: AnchoredMarqueeStrip = { items: s.items };
+    const prevHeadings = headings.filter((h) => h.offset < s.offset);
+    const prev = prevHeadings[prevHeadings.length - 1];
+    const prevMod = prev ? headingModuleAt.get(prev.offset) : undefined;
+    if (prevMod) {
+      out.after = prevMod;
+      return out;
+    }
+    const next = mappedList.find((x) => x.offset > s.offset);
+    if (next) out.before = next.mod;
+    return out;
+  });
+}
+
+// ---------------------------------------------------------------------
+// Source-construct evidence (Archetype wave 1, 2026-11-30): every
+// analysis records, on the draft itself, WHAT the source page's own
+// markup declares for the constructs whose fidelity is disputed by
+// eye — the eBook cover element, the before/after images, each
+// marquee strip's first item — plus fetch facts (raw HTML length,
+// ticker item hits). The server has no DOM, so this is DECLARED
+// evidence only: the element's own tag/attributes and the CSS rules
+// in the page's <style> blocks that name its classes (layout props
+// only). Never computed styles, never guessed values: a construct
+// that cannot be located is recorded as absent, so the next
+// fidelity dispute is settled from stored data instead of another
+// round of screenshot estimates.
+// ---------------------------------------------------------------------
+
+export interface SourceConstructEvidence {
+  kind: "ebook_cover" | "before_after" | "marquee_strip";
+  /** The element's opening tag, verbatim, truncated. */
+  tag: string;
+  /** Images only: the nearest preceding opening tag — the frame
+   *  wrapper whose declared style (e.g. a padding-bottom aspect
+   *  box) defines how the image is presented. */
+  parentTag?: string;
+  /** Set when the construct is painted via CSS background-image
+   *  instead of an <img>: the image URL from the inline style.
+   *  Recorded so the img-vs-background question settles from the
+   *  stored analysis, not from an accessibility tree (which hides
+   *  alt="" images and cannot see backgrounds either way). */
+  backgroundImage?: string;
+  /** Declared layout declarations naming the element's classes. */
+  css: string[];
+  /** marquee_strip only: the strip's item count. */
+  items?: number;
+}
+
+const CONSTRUCT_CSS_PROPS =
+  /^(width|height|min-width|max-width|min-height|max-height|object-fit|object-position|aspect-ratio|font-size|font-weight|color|background|background-color|position|display|flex|flex-basis|transform|overflow|white-space)$/;
+
+function cssRulesForClasses(
+  styleText: string,
+  classes: string[],
+): string[] {
+  if (!classes.length || !styleText) return [];
+  const out: string[] = [];
+  const ruleRe = /([^{}]+)\{([^{}]*)\}/g;
+  for (const m of styleText.matchAll(ruleRe)) {
+    const selector = (m[1] ?? "").trim();
+    if (!selector || selector.length > 200) continue;
+    const hit = classes.some((c) =>
+      new RegExp(`\\.${c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(
+        selector,
+      ),
+    );
+    if (!hit) continue;
+    for (const decl of (m[2] ?? "").split(";")) {
+      const [prop, ...rest] = decl.split(":");
+      const p = (prop ?? "").trim().toLowerCase();
+      if (!CONSTRUCT_CSS_PROPS.test(p)) continue;
+      out.push(`${p}:${rest.join(":").trim()}`);
+      if (out.length >= 12) return out;
+    }
+  }
+  return out;
+}
+
+function classListOf(tag: string): string[] {
+  const m = tag.match(/class=(?:"([^"]*)"|'([^']*)')/i);
+  return (m?.[1] ?? m?.[2] ?? "").split(/\s+/).filter(Boolean);
+}
+
+export function extractSourceConstructs(
+  html: string,
+  pick: { ebookImage?: string; beforeImage?: string; afterImage?: string },
+): {
+  htmlLength: number;
+  tickerItemHits: number;
+  constructs: SourceConstructEvidence[];
+} {
+  const empty = { htmlLength: html?.length ?? 0, tickerItemHits: 0, constructs: [] as SourceConstructEvidence[] };
+  if (!html) return empty;
+  const styleText = [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)]
+    .map((m) => m[1] ?? "")
+    .join("\n")
+    .slice(0, 400_000);
+  const constructs: SourceConstructEvidence[] = [];
+  // Image elements by the file the draft extracted: the tag the
+  // source itself serves for that file is the construct evidence.
+  const imgTagFor = (
+    url: string | undefined,
+  ): { tag: string; parentTag?: string; index: number } | null => {
+    if (!url) return null;
+    const key = fileKeyOf(url); // already lowercased
+    if (!key) return null;
+    for (const m of html.matchAll(/<img[^>]*>/gi)) {
+      // Case-insensitive: the draft's URL and the page's src can
+      // differ in case (CDN host variants, escaped captures).
+      if (!(m[0] ?? "").toLowerCase().includes(key)) continue;
+      const tag = (m[0] ?? "").slice(0, 500);
+      const before = html.slice(Math.max(0, (m.index ?? 0) - 400), m.index ?? 0);
+      const parents = [...before.matchAll(/<[a-z0-9]+[^>]*>/gi)];
+      const parent = parents[parents.length - 1]?.[0];
+      return {
+        tag,
+        index: m.index ?? 0,
+        ...(parent ? { parentTag: parent.slice(0, 300) } : {}),
+      };
+    }
+    return null;
+  };
+  // Background-image constructs near an anchor: some themes paint
+  // the cover / before-after layers as CSS backgrounds instead of
+  // <img> elements. Scan the anchor's <section> window for the
+  // first element whose INLINE style declares background-image and
+  // record it (element tag + image URL + background-size when the
+  // same style declares it). Absence is recorded as absence — the
+  // stored evidence then says "img construct, no background in
+  // section", which is itself the answer.
+  const bgImageNear = (
+    anchor: number,
+  ): { tag: string; url: string; css: string[] } | null => {
+    if (anchor < 0) return null;
+    const start = Math.max(html.lastIndexOf("<section", anchor), anchor - 3000, 0);
+    const endTag = html.indexOf("</section>", anchor);
+    const end = endTag >= 0 ? endTag : anchor + 5000;
+    const win = html.slice(start, end);
+    for (const m of win.matchAll(/<[a-z0-9]+[^>]*?>/gi)) {
+      const tag = m[0] ?? "";
+      const style = tag.match(/style=(?:"([^"]*)"|'([^']*)')/i);
+      const styleTextInline = style?.[1] ?? style?.[2] ?? "";
+      const bg = styleTextInline.match(
+        /background-image\s*:\s*url\(\s*["']?([^"')]+)["']?\s*\)/i,
+      );
+      if (!bg?.[1]) continue;
+      const css: string[] = [];
+      const size = styleTextInline.match(/background-size\s*:\s*([^;]+)/i);
+      if (size?.[1]) css.push(`background-size:${size[1].trim()}`);
+      const pos = styleTextInline.match(/background-position\s*:\s*([^;]+)/i);
+      if (pos?.[1]) css.push(`background-position:${pos[1].trim()}`);
+      return { tag: tag.slice(0, 500), url: bg[1].slice(0, 300), css };
+    }
+    return null;
+  };
+  const anchorFor = (url: string | undefined, imgIndex?: number): number => {
+    if (imgIndex !== undefined) return imgIndex;
+    if (!url) return -1;
+    const key = fileKeyOf(url);
+    return key ? html.toLowerCase().indexOf(key) : -1;
+  };
+  const ebookImg = imgTagFor(pick.ebookImage);
+  if (ebookImg) {
+    constructs.push({
+      kind: "ebook_cover",
+      tag: ebookImg.tag,
+      ...(ebookImg.parentTag ? { parentTag: ebookImg.parentTag } : {}),
+      css: cssRulesForClasses(styleText, classListOf(ebookImg.tag)),
+    });
+  }
+  const ebookBg = bgImageNear(anchorFor(pick.ebookImage, ebookImg?.index));
+  if (ebookBg) {
+    constructs.push({
+      kind: "ebook_cover",
+      tag: ebookBg.tag,
+      backgroundImage: ebookBg.url,
+      css: ebookBg.css,
+    });
+  }
+  for (const url of [pick.beforeImage, pick.afterImage]) {
+    const found = imgTagFor(url);
+    if (found) {
+      constructs.push({
+        kind: "before_after",
+        tag: found.tag,
+        ...(found.parentTag ? { parentTag: found.parentTag } : {}),
+        css: cssRulesForClasses(styleText, classListOf(found.tag)),
+      });
+    }
+    const bg = bgImageNear(anchorFor(url, found?.index));
+    if (bg) {
+      constructs.push({
+        kind: "before_after",
+        tag: bg.tag,
+        backgroundImage: bg.url,
+        css: bg.css,
+      });
+    }
+  }
+  // Marquee strips: the first item element of each strip + hits.
+  const strips = extractMarqueeStrips(html);
+  let tickerItemHits = 0;
+  for (const m of html.matchAll(
+    /<[a-z0-9]+[^>]*?class=(?:"[^"]*(?:ticker|marquee|announcement)[^"]*"|'[^']*(?:ticker|marquee|announcement)[^']*')[^>]*>/gi,
+  )) {
+    if (/__(?:item|message)\b/i.test(m[0])) tickerItemHits++;
+  }
+  for (const s of strips) {
+    const probe = html.slice(s.offset, s.offset + 600);
+    const tag = (probe.match(/<[a-z0-9]+[^>]*>/i)?.[0] ?? "").slice(0, 500);
+    if (tag) {
+      constructs.push({
+        kind: "marquee_strip",
+        tag,
+        css: cssRulesForClasses(styleText, classListOf(tag)),
+        items: s.items.length,
+      });
+    }
+  }
+  return { htmlLength: html.length, tickerItemHits, constructs };
+}
+
+/** The JSON blob stored on the draft (sourceConstructsJson). */
+export function buildSourceConstructsJson(
+  html: string,
+  draft: FormDraft,
+): string {
+  if (!html) return "";
+  try {
+    const ev = extractSourceConstructs(html, {
+      ebookImage: draft.ebookImage,
+      beforeImage: draft.beforeImage,
+      afterImage: draft.afterImage,
+    });
+    return JSON.stringify(ev).slice(0, 12_000);
+  } catch {
+    return "";
+  }
+}
+
 export function extractMarqueePositions(
   html: string,
   headings: PageHeading[],
@@ -3289,35 +3646,16 @@ export function extractMarqueePositions(
   const after: string[] = [];
   const before: string[] = [];
   if (!html) return { after, before };
-  const offsets: number[] = [];
-  for (const m of html.matchAll(
-    /horizontal-ticker__item|announcement-bar__message|marquee__item/gi,
-  )) {
-    if (typeof m.index === "number") offsets.push(m.index);
-  }
-  if (offsets.length === 0) return { after, before };
-  const clusters: number[] = [];
-  let last = -Infinity;
-  for (const o of offsets) {
-    if (o - last > 4000) clusters.push(o);
-    last = o;
-  }
-  if (clusters.length <= 1) return { after, before };
-  const mappedList = [...mapped.entries()]
-    .map(([mod, h]) => ({ mod, offset: h.offset }))
-    .sort((a, b) => a.offset - b.offset);
-  const headingModuleAt = new Map<number, string>();
-  for (const [mod, h] of mapped) headingModuleAt.set(h.offset, mod);
-  for (const c of clusters.slice(1)) {
-    const prevHeadings = headings.filter((h) => h.offset < c);
-    const prev = prevHeadings[prevHeadings.length - 1];
-    const prevMod = prev ? headingModuleAt.get(prev.offset) : undefined;
-    if (prevMod) {
-      if (!after.includes(prevMod)) after.push(prevMod);
-      continue;
+  const strips = extractMarqueeStrips(html);
+  if (strips.length <= 1) return { after, before };
+  // The first strip is the module itself; every later strip is a
+  // repeat anchored after (preferred) or before a neighbour module.
+  for (const s of anchorMarqueeStrips(strips, headings, mapped).slice(1)) {
+    if (s.after) {
+      if (!after.includes(s.after)) after.push(s.after);
+    } else if (s.before) {
+      if (!before.includes(s.before)) before.push(s.before);
     }
-    const next = mappedList.find((x) => x.offset > c);
-    if (next && !before.includes(next.mod)) before.push(next.mod);
   }
   return { after, before };
 }
@@ -4443,15 +4781,19 @@ export function assembleDetectedSections(
   return normalizeDetectedSections(out);
 }
 
-/** Required-content predicates for the phantom guard: a module
- *  whose content the pipeline could not fill must not be
- *  assembled into the render — an empty comparison card or an
- *  empty before/after frame is worse than no module, and the
- *  gate flags exactly these as phantom_module after the fact.
- *  Assembly now applies the same test BEFORE the fact
- *  (2026-11-28, generalizing the hand-wired sale_banner /
- *  use_cases drops): gate-flagged-phantom modules are never
- *  assembled empty. Modules without a predicate pass through. */
+/** Required-content predicates: a module whose content the
+ *  pipeline could not fill must not RENDER an empty frame — an
+ *  empty comparison card or an empty before/after frame is worse
+ *  than no module — and the renderers enforce that by returning
+ *  null for empty content. Until 2026-11-30 assembly ALSO removed
+ *  such modules from detectedSections entirely (the phantom-drop
+ *  gate), which deleted them silently: the Stepprs marquee module
+ *  vanished from the tree even though the source page demonstrably
+ *  has ticker strips, because its items had not been read. The
+ *  Archetype plan (user-approved 2026-11-30) removes the drop:
+ *  an unfilled module STAYS in detectedSections, is recorded in
+ *  draft.emptyModules, and surfaces as an `empty_module` coverage
+ *  warning at the gate. Modules without a predicate pass through. */
 const MODULE_CONTENT_REQUIREMENTS: Record<
   string,
   (d: FormDraft) => boolean
@@ -4472,16 +4814,17 @@ const MODULE_CONTENT_REQUIREMENTS: Record<
   expert: (d) => Boolean(d.expertQuote || d.expertImage),
   ebook: (d) => Boolean(d.ebookTitle || d.ebookImage),
   intro: (d) => Boolean(d.introHeading || d.introImage || d.introText),
-  trust_marquee: (d) => d.marqueeItems.length > 0,
+  trust_marquee: (d) =>
+    d.marqueeItems.length > 0 || (d.marqueeStrips ?? []).length > 0,
   use_cases: (d) => d.useCases.length > 0,
   cta: (d) => Boolean(d.ctaHeadline || d.ctaSubtext),
 };
 
-export function dropPhantomModules(draft: FormDraft): FormDraft {
-  draft.detectedSections = draft.detectedSections.filter((s) => {
+export function flagEmptyModules(draft: FormDraft): FormDraft {
+  draft.emptyModules = draft.detectedSections.filter((s) => {
     const req = MODULE_CONTENT_REQUIREMENTS[s];
-    return !req || req(draft);
-  }) as FormDraft["detectedSections"];
+    return req ? !req(draft) : false;
+  }) as FormDraft["emptyModules"];
   return draft;
 }
 
@@ -5153,6 +5496,7 @@ function basicDraft(facts: ShopifyFacts): FormDraft {
     comparisonRival: "",
     comparisonTitle: "",
     marqueeItems: [],
+    sourceConstructsJson: "",
     introHeading: "",
     introText: "",
     headingHighlights: {},
@@ -5160,6 +5504,7 @@ function basicDraft(facts: ShopifyFacts): FormDraft {
     headingAbsent: [],
     marqueeAfter: [],
     marqueeBefore: [],
+    marqueeStrips: [],
     promoImage: "",
     promoAlt: "",
     testimonialsHeading: "",
@@ -5277,6 +5622,7 @@ function basicDraft(facts: ShopifyFacts): FormDraft {
     statsHeading: "",
     statsCta: "",
     detectedSections: ["gallery", "product_details"],
+    emptyModules: [],
     layoutHints: computeLayoutHints(
       "",
       ["gallery", "product_details"],
@@ -7154,6 +7500,18 @@ export function compareDraftWithSource(
       );
     }
   }
+  // Empty-module coverage warnings (Archetype wave 1): a module
+  // the pipeline detected but could not fill stays in the tree
+  // (flagged at assembly in draft.emptyModules) — the warning is
+  // the visible record, replacing the old silent phantom-drop.
+  for (const s of draft.emptyModules ?? []) {
+    push(
+      "warning",
+      "empty_module",
+      `Module ${s} được nhận diện nhưng chưa trích được nội dung — đã giữ trong cây module kèm cảnh báo này thay vì xoá lặng.`,
+      s,
+    );
+  }
   const commonInv = inv.sections.filter((s) => detected.has(s));
   const commonDraft = (draft.detectedSections as string[]).filter((s) =>
     inv.sections.includes(s),
@@ -7751,6 +8109,9 @@ export function buildDeterministicDraft(
   const faqQuestions = extractFaqQuestions(html);
   draft.faqs = faqQuestions.map((q) => ({ q, a: "" }));
   draft.marqueeItems = extractMarqueeItems(html).slice(0, 8);
+  draft.marqueeStrips = extractMarqueeStrips(html).map((s) => ({
+    items: s.items.slice(0, 8),
+  }));
   draft.promoImage = promo?.url ?? "";
   draft.promoAlt = promo?.alt ?? "";
   draft.upsellTitle = upsell?.title ?? "";
@@ -7931,6 +8292,18 @@ export function buildDeterministicDraft(
   const marqueePos = extractMarqueePositions(html, pageHeadings, headingMap);
   draft.marqueeAfter = marqueePos.after as FormDraft["marqueeAfter"];
   draft.marqueeBefore = marqueePos.before as FormDraft["marqueeBefore"];
+  // Anchor every strip (the positions lists above stay as the
+  // derived summary for older consumers).
+  draft.marqueeStrips = anchorMarqueeStrips(
+    extractMarqueeStrips(html),
+    pageHeadings,
+    headingMap,
+  ).map((s) => ({
+    items: s.items.slice(0, 8),
+    ...(s.after ? { after: s.after as FormDraft["marqueeStrips"][number]["after"] } : {}),
+    ...(s.before ? { before: s.before as FormDraft["marqueeStrips"][number]["before"] } : {}),
+  }));
+  draft.sourceConstructsJson = buildSourceConstructsJson(html, draft);
   draft.titleStyle = extractTitleStyle(html, draft.productName);
   draft.layoutHints = alignLayoutHintsWithRecords(
     computeLayoutHints(
@@ -9495,13 +9868,16 @@ export const Actions = {
       let ucSlides: UseCaseSlide[] | null = null;
       if (pageHtml) {
         draft.marqueeItems = extractMarqueeItems(pageHtml);
+        draft.marqueeStrips = extractMarqueeStrips(pageHtml).map((s) => ({
+          items: s.items.slice(0, 8),
+        }));
         // The marquee module can only enter the section list via
         // foundRegions (assembleDetectedSections has no other
         // route for it in this path) — register it whenever its
         // items were actually read, or a page with a real
         // announcement marquee loses the module silently and the
         // gate reports missing_module:trust_marquee (2026-11-28).
-        if (draft.marqueeItems.length > 0) {
+        if (draft.marqueeItems.length > 0 || draft.marqueeStrips.length > 0) {
           foundRegions.add("trust_marquee");
         }
         // Source video players, SANITIZED to URL + poster only
@@ -9546,8 +9922,8 @@ export const Actions = {
         // Image-with-Text paragraph into five slides on a page with
         // no use-case construct at all (FeetyFirst F1). The
         // construct's labels replace the list; no construct clears
-        // it, and the phantom module is dropped after assembly
-        // below (same pattern as sale_banner).
+        // it, and an unfilled module is flagged (not dropped) after
+        // assembly below (same pattern as sale_banner).
         ucSlides = extractUseCaseSlides(pageHtml, url);
         draft.useCases = ucSlides.map((s) => s.label);
         // The profession-reviews carousel under the UGC section,
@@ -9795,11 +10171,13 @@ export const Actions = {
           ) as FormDraft["detectedSections"];
         }
       }
-      // The phantom guard (general): any module whose required
-      // content the fills above could not produce leaves the
-      // assembly now, instead of rendering an empty frame the
-      // gate would flag as a phantom afterwards.
-      dropPhantomModules(draft);
+      // Empty-module flagging (Archetype wave 1, replacing the
+      // phantom-drop): any module whose required content the fills
+      // above could not produce STAYS in the assembly and is
+      // recorded in draft.emptyModules — the gate surfaces it as
+      // an empty_module coverage warning, and renderers paint no
+      // empty frame for it.
+      flagEmptyModules(draft);
       // Layout hints: merge whatever the inference pass proposed with the
       // deterministic read of the page HTML (slider/carousel/grid facts),
       // computed against the final detected sections + media counts.
@@ -9925,6 +10303,16 @@ export const Actions = {
         const mq = extractMarqueePositions(pageHtml, headings, mapped);
         draft.marqueeAfter = mq.after as FormDraft["marqueeAfter"];
         draft.marqueeBefore = mq.before as FormDraft["marqueeBefore"];
+        draft.marqueeStrips = anchorMarqueeStrips(
+          extractMarqueeStrips(pageHtml),
+          headings,
+          mapped,
+        ).map((s) => ({
+          items: s.items.slice(0, 8),
+          ...(s.after ? { after: s.after as FormDraft["marqueeStrips"][number]["after"] } : {}),
+          ...(s.before ? { before: s.before as FormDraft["marqueeStrips"][number]["before"] } : {}),
+        }));
+        draft.sourceConstructsJson = buildSourceConstructsJson(pageHtml, draft);
         // Per-frame images by SECTION POSITION (the rule the user
         // set after finding the expert photo and eBook cover
         // missing): each frame takes the image inside the source
@@ -10315,7 +10703,7 @@ export const Actions = {
                     }),
                   ) as FormDraft["detectedSections"],
                 };
-                draft = dropPhantomModules(draft);
+                draft = flagEmptyModules(draft);
               }
             }
           } catch {

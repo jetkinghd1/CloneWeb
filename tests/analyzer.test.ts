@@ -22,6 +22,8 @@ import {
   dominantHeadingPair,
   extractHeadingScales,
   extractMarqueeItems,
+  extractMarqueeStrips,
+  extractSourceConstructs,
   extractMediaFromHtml,
   extractProfessionReviews,
   extractPromoBanner,
@@ -147,6 +149,94 @@ describe("page regions beyond the original 15 modules", () => {
       "⌛ OFFER ENDS SOON",
       "🎁 FREE E-BOOK",
     ]);
+  });
+
+  // Archetype wave 1 (2026-11-30): the v1 extractor saw only the
+  // first strip; the page carries FIVE ticker strips and each has
+  // its own phrases — the black guarantee strip and the orange
+  // benefit strip were invisible to v1 (mid-page, past <main>).
+  test("marquee strips v2: every strip on the page, each with its own items", () => {
+    const strips = extractMarqueeStrips(html);
+    expect(strips.length).toBe(5);
+    expect(strips[0]!.items).toEqual([
+      "🔥 SAVE UP TO 75%",
+      "💸 EARLY BLACK FRIDAY SALE",
+      "💥 OUR BIGGEST SALE EVER",
+      "⌛ OFFER ENDS SOON",
+      "🎁 FREE E-BOOK",
+    ]);
+    expect(strips[1]!.items).toEqual([
+      "🌍 Tracked & Shipped Fast",
+      "😊 1,000,000+ Happy Customers",
+      "🛡️ 90-Day Money Back Guarantee",
+    ]);
+    expect(strips[2]!.items).toEqual([
+      "🧡 Relief from pain, strain & discomfort",
+      "🧡 Arch support & massage points",
+      "🧡 Temperature regulation & ventilation",
+      "🧡 Boost in self-confidence",
+      "🧡 Removes bad odor",
+    ]);
+    expect(strips[3]!.items).toEqual([
+      "🔥 SAVE UP TO 75%",
+      "💸 EARLY BLACK FRIDAY SALE",
+      "⌛ OFFER ENDS SOON",
+      "💥 OUR BIGGEST SALE EVER",
+      "🎁 FREE E-BOOK",
+    ]);
+    expect(strips[4]!.items).toEqual(strips[3]!.items);
+    for (let i = 1; i < strips.length; i++) {
+      expect(strips[i]!.offset).toBeGreaterThan(strips[i - 1]!.offset);
+    }
+  });
+
+  test("marquee strips v2: a single static announcement line is not a strip", () => {
+    const doc = `<div class="announcement-bar"><p class="announcement-bar__message">Free shipping today</p></div>`;
+    expect(extractMarqueeStrips(doc)).toEqual([]);
+  });
+
+  // Source-construct evidence (Archetype wave 1): the analysis
+  // records the source's own declared construct for the disputed
+  // modules, so fidelity questions settle from stored data. On
+  // this page the eBook media is a Dawn image-with-text --adapt
+  // frame (natural aspect — NOT the clone's old 5:8 crop frame)
+  // and the before/after pair rides a comparison-slider
+  // overlay/underlay construct.
+  test("source constructs: fetch facts + declared evidence for ebook/BA/marquee", () => {
+    const ev = extractSourceConstructs(html, {
+      ebookImage:
+        "https://stepprs.com/cdn/shop/files/Stepprs_eBook_-_Foot_Health_Mastery_Your_Guide_to_Happy_Feet.jpg",
+      beforeImage: "https://stepprs.com/cdn/shop/files/Left_1.jpg",
+      afterImage: "https://stepprs.com/cdn/shop/files/Right_1.jpg",
+    });
+    expect(ev.htmlLength).toBe(html.length);
+    expect(ev.tickerItemHits).toBe(196);
+    const ebook = ev.constructs.find((c) => c.kind === "ebook_cover");
+    expect(ebook?.parentTag).toContain("image-with-text__media--adapt");
+    const ba = ev.constructs.filter((c) => c.kind === "before_after");
+    expect(ba.length).toBe(2);
+    expect(ba[0]?.parentTag).toContain("comparison-slider__overlay");
+    expect(ba[1]?.parentTag).toContain("comparison-slider__underlay");
+    const strips = ev.constructs.filter((c) => c.kind === "marquee_strip");
+    expect(strips.map((s) => s.items)).toEqual([5, 3, 5, 5, 5]);
+  });
+
+  // Background-image constructs: when a theme paints the cover as
+  // a CSS background (no <img> for the file anywhere), the evidence
+  // records the background construct with its URL + declared size —
+  // the img-vs-background question settles from the stored data.
+  test("source constructs: background-image cover is recorded when no <img> exists", () => {
+    const doc = `<section class="ebook"><div class="cover" style="background-image: url('https://cdn.example.com/files/cover-bg.jpg'); background-size: cover; aspect-ratio: 5/8"></div><h2>Free eBook</h2></section>`;
+    const ev = extractSourceConstructs(doc, {
+      ebookImage: "https://shop.example.com/cdn/shop/files/cover-bg.jpg",
+    });
+    const bg = ev.constructs.find((c) => c.kind === "ebook_cover" && c.backgroundImage);
+    expect(bg?.backgroundImage).toBe("https://cdn.example.com/files/cover-bg.jpg");
+    expect(bg?.css).toContain("background-size:cover");
+    // And no img construct is fabricated for a file with no <img>.
+    expect(
+      ev.constructs.some((c) => c.kind === "ebook_cover" && !c.backgroundImage),
+    ).toBe(false);
   });
 
   test("promo banner: the giveaway creative above the buy box", () => {

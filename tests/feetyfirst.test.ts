@@ -18,7 +18,7 @@ import {
   buildDeterministicDraft,
   buildSourceInventory,
   compareDraftWithSource,
-  dropPhantomModules,
+  flagEmptyModules,
   extractBeforeAfterPair,
   extractComparisonTable,
   extractFeatureCards,
@@ -291,7 +291,13 @@ describe("feetyfirst — corrected ground truth", () => {
     ).toEqual([]);
   });
 
-  test("phantom guard: a module whose required content is empty leaves the assembly", () => {
+  // SUPERSEDED SEMANTICS (Archetype wave 1, user-approved
+  // 2026-11-30): the phantom-drop gate is gone. A module whose
+  // required content is empty now STAYS in detectedSections and is
+  // recorded in emptyModules (the gate turns that into an
+  // empty_module coverage warning; renderers paint no empty
+  // frame). This test previously pinned the drop itself.
+  test("empty-module flagging: an unfilled module stays in the tree, flagged", () => {
     const empty = structuredClone(draft);
     empty.comparisonRows = [];
     empty.beforeImage = "";
@@ -305,11 +311,15 @@ describe("feetyfirst — corrected ground truth", () => {
       "features",
       "faq",
     ] as typeof empty.detectedSections;
-    const guarded = dropPhantomModules(empty);
-    expect(guarded.detectedSections).not.toContain("comparison");
-    expect(guarded.detectedSections).not.toContain("difference");
-    expect(guarded.detectedSections).not.toContain("features");
+    const guarded = flagEmptyModules(empty);
+    expect(guarded.detectedSections).toContain("comparison");
+    expect(guarded.detectedSections).toContain("difference");
+    expect(guarded.detectedSections).toContain("features");
     expect(guarded.detectedSections).toContain("faq");
+    expect(guarded.emptyModules).toEqual(
+      expect.arrayContaining(["comparison", "difference", "features"]),
+    );
+    expect(guarded.emptyModules).not.toContain("faq");
   });
 
   test("mirror: generic-block media is planned, rewritten, and rescanned (protocol-relative included)", () => {
