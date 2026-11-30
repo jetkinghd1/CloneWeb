@@ -263,6 +263,9 @@ export interface PassACandidate {
   quantityCue: boolean;
   priceDelta: boolean;
   selectionControl: boolean;
+  /** The app declares the tiers' selection model as data
+   *  attributes (quantity + machine price per member). */
+  appConfigCue: boolean;
   subscriptionCue: boolean;
   constructBonus: boolean;
   /** Disqualifier codes that fired (−70 each). */
@@ -318,6 +321,24 @@ function scoreCluster(
   const constructBonus = [container, ...ancestors(container, 3)].some(
     (n) => n.tag === "quantity-breaks" || CONSTRUCT_RE.test(classIdOf(n)),
   );
+  // App-config cue (Tier 1 platform evidence): the app declares
+  // each tier's selection model as data attributes — quantity AND
+  // a machine-readable price, on the member or inside its subtree
+  // (the theme's tier card wraps the app's config element). A
+  // cluster of ≥2 such members is enumerable + priced by the app,
+  // which is selection evidence of the same strength as a radio
+  // input: the tiers are the app's own declared options even
+  // though the click wiring is JS.
+  const hasAppConfig = (mm: HNode): boolean =>
+    [mm, ...walk(mm)].some(
+      (n) =>
+        "data-quantity" in n.attrs &&
+        ("data-bundle-cents" in n.attrs ||
+          "data-orig-cents" in n.attrs ||
+          "data-price-cents" in n.attrs ||
+          "data-price" in n.attrs),
+    );
+  const appConfigCue = members.filter(hasAppConfig).length >= 2;
 
   const disqualifiers: string[] = [];
   // Priced size/colour variant pickers — even when their prices
@@ -384,7 +405,9 @@ function scoreCluster(
   let confidence = 0;
   if (quantityCue) confidence += 30;
   if (priceDelta) confidence += 25;
-  if (selectionControl) confidence += 20;
+  // One selection-evidence slot (+20): a real radio/checkbox, OR
+  // the app's own declarative tier config standing in for it.
+  if (selectionControl || appConfigCue) confidence += 20;
   if (subscriptionCue) confidence += 15;
   if (constructBonus) confidence += 15;
   confidence -= 70 * disqualifiers.length;
@@ -396,6 +419,7 @@ function scoreCluster(
     quantityCue,
     priceDelta,
     selectionControl,
+    appConfigCue,
     subscriptionCue,
     constructBonus,
     disqualifiers,
