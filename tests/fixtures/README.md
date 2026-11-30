@@ -31,6 +31,19 @@ Draft fixtures (saved analyzer output, not page captures):
   layout at 1482/880/390px — the draft whose verify page showed
   the sliced-media defect (dimension attributes defeating CSS
   aspect-ratio) fixed the same evening.
+- `stepprs-draft-91.json` — production analysis id 91 of the same
+  page (2026-11-30, saved from `app.db` unedited): the draft the
+  freeze gate (`verify:freeze`) fingerprints on both renderers;
+  the draft whose production rendering showed the 2026-11-30
+  layout-mode recurrence (canvas running its desktop layout in
+  a ~560px container).
+- `frozen-modules.json` — Golden Fingerprints captured by
+  `verify:freeze --capture` from draft 91 on the pre-fix code
+  whose canonical-width rendering was verified correct by
+  measurement (standalone 1280/880/390 + editor canvas desktop
+  and 375px container). Re-capture ONLY from a state verified
+  correct the same way; the gate's Parity Lock is self-relative
+  (each surface vs its own mobile mode) and needs no capture.
 - `stepprs-draft-77.json` — production analysis id 77 of the same
   page (2026-11-28, saved from `app.db` unedited): the first
   draft carrying the extracted `priceFormat`, the full Tier 1

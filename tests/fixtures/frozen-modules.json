@@ -1,0 +1,1440 @@
+{
+ "version": 1,
+ "draft": "stepprs-draft-91",
+ "capturedAt": "2026-11-30T02:29:11.888Z",
+ "scenarios": {
+  "html1280": {
+   "containerW": 1280,
+   "modules": [
+    {
+     "id": "promo_banner",
+     "order": 0,
+     "wRatio": 1,
+     "h": 252,
+     "imgCount": 1,
+     "aspects": [
+      5
+     ],
+     "textHash": "811c9dc5",
+     "textLen": 0,
+     "prices": []
+    },
+    {
+     "id": "product_details",
+     "order": 1,
+     "wRatio": 1,
+     "h": 1995,
+     "imgCount": 16,
+     "aspects": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0.67,
+      1,
+      1,
+      1
+     ],
+     "textHash": "82c12583",
+     "textLen": 1591,
+     "prices": [
+      "$22.00",
+      "$44.00",
+      "$22",
+      "$22.00",
+      "$44.00",
+      "$52.80",
+      "$17.60",
+      "$44.00",
+      "$92.40",
+      "$13.20",
+      "$44.00",
+      "$165",
+      "$11.00",
+      "$44.00"
+     ]
+    },
+    {
+     "id": "sticky_bar",
+     "order": 2,
+     "wRatio": 1,
+     "h": 16,
+     "imgCount": 1,
+     "aspects": [
+      1
+     ],
+     "textHash": "cb16455",
+     "textLen": 54,
+     "prices": [
+      "$22.00",
+      "$44.00"
+     ]
+    },
+    {
+     "id": "countdown",
+     "order": 3,
+     "wRatio": 1,
+     "h": 153,
+     "imgCount": 0,
+     "aspects": [],
+     "textHash": "292be510",
+     "textLen": 66,
+     "prices": []
+    },
+    {
+     "id": "intro",
+     "order": 4,
+     "wRatio": 1,
+     "h": 570,
+     "imgCount": 0,
+     "aspects": [],
+     "textHash": "22886ca8",
+     "textLen": 144,
+     "prices": []
+    },
+    {
+     "id": "difference",
+     "order": 5,
+     "wRatio": 1,
+     "h": 851,
+     "imgCount": 2,
+     "aspects": [
+      0.95,
+      0.95
+     ],
+     "textHash": "47c64faf",
+     "textLen": 39,
+     "prices": []
+    },
+    {
+     "id": "features",
+     "order": 6,
+     "wRatio": 1,
+     "h": 153,
+     "imgCount": 0,
+     "aspects": [],
+     "textHash": "ec3d467f",
+     "textLen": 266,
+     "prices": []
+    },
+    {
+     "id": "use_cases",
+     "order": 7,
+     "wRatio": 1,
+     "h": 595,
+     "imgCount": 7,
+     "aspects": [
+      0.8,
+      0.8,
+      0.8,
+      0.8,
+      0.8,
+      0.8,
+      0.8
+     ],
+     "textHash": "2a203dd1",
+     "textLen": 90,
+     "prices": [],
+     "ucAxis": "h",
+     "ucSlideRatio": 0.286
+    },
+    {
+     "id": "ugc",
+     "order": 8,
+     "wRatio": 1,
+     "h": 941,
+     "imgCount": 4,
+     "aspects": [
+      0.83,
+      0.83,
+      0.83,
+      0.83
+     ],
+     "textHash": "65012c24",
+     "textLen": 43,
+     "prices": []
+    },
+    {
+     "id": "reviews",
+     "order": 9,
+     "wRatio": 1,
+     "h": 776,
+     "imgCount": 5,
+     "aspects": [
+      1,
+      1,
+      1,
+      1,
+      1
+     ],
+     "textHash": "bfe481f0",
+     "textLen": 1296,
+     "prices": []
+    },
+    {
+     "id": "stats",
+     "order": 10,
+     "wRatio": 1,
+     "h": 516,
+     "imgCount": 0,
+     "aspects": [],
+     "textHash": "f49ef6b1",
+     "textLen": 334,
+     "prices": []
+    },
+    {
+     "id": "comparison",
+     "order": 11,
+     "wRatio": 1,
+     "h": 528,
+     "imgCount": 0,
+     "aspects": [],
+     "textHash": "3b5ea1e6",
+     "textLen": 167,
+     "prices": []
+    },
+    {
+     "id": "expert",
+     "order": 12,
+     "wRatio": 1,
+     "h": 1054,
+     "imgCount": 1,
+     "aspects": [
+      1
+     ],
+     "textHash": "a67b6d89",
+     "textLen": 515,
+     "prices": []
+    },
+    {
+     "id": "ebook",
+     "order": 13,
+     "wRatio": 1,
+     "h": 627,
+     "imgCount": 1,
+     "aspects": [
+      0.63
+     ],
+     "textHash": "195d2870",
+     "textLen": 322,
+     "prices": [],
+     "ebTwoCol": true,
+     "ebCoverRatio": 0.178
+    },
+    {
+     "id": "cta",
+     "order": 14,
+     "wRatio": 1,
+     "h": 217,
+     "imgCount": 0,
+     "aspects": [],
+     "textHash": "a9424142",
+     "textLen": 233,
+     "prices": [
+      "$22.00"
+     ]
+    },
+    {
+     "id": "generic_block",
+     "order": 15,
+     "wRatio": 1,
+     "h": 32,
+     "imgCount": 5,
+     "aspects": [
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "textHash": "811c9dc5",
+     "textLen": 0,
+     "prices": []
+    },
+    {
+     "id": "footer",
+     "order": 16,
+     "wRatio": 1,
+     "h": 393,
+     "imgCount": 0,
+     "aspects": [],
+     "textHash": "202b4795",
+     "textLen": 186,
+     "prices": []
+    }
+   ]
+  },
+  "html880": {
+   "containerW": 880,
+   "modules": [
+    {
+     "id": "promo_banner",
+     "order": 0,
+     "wRatio": 1,
+     "h": 202,
+     "imgCount": 1,
+     "aspects": [
+      5
+     ],
+     "textHash": "811c9dc5",
+     "textLen": 0,
+     "prices": []
+    },
+    {
+     "id": "product_details",
+     "order": 1,
+     "wRatio": 1,
+     "h": 2118,
+     "imgCount": 16,
+     "aspects": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0.67,
+      1,
+      1,
+      1
+     ],
+     "textHash": "82c12583",
+     "textLen": 1591,
+     "prices": [
+      "$22.00",
+      "$44.00",
+      "$22",
+      "$22.00",
+      "$44.00",
+      "$52.80",
+      "$17.60",
+      "$44.00",
+      "$92.40",
+      "$13.20",
+      "$44.00",
+      "$165",
+      "$11.00",
+      "$44.00"
+     ]
+    },
+    {
+     "id": "sticky_bar",
+     "order": 2,
+     "wRatio": 1,
+     "h": 16,
+     "imgCount": 1,
+     "aspects": [
+      1
+     ],
+     "textHash": "cb16455",
+     "textLen": 54,
+     "prices": [
+      "$22.00",
+      "$44.00"
+     ]
+    },
+    {
+     "id": "countdown",
+     "order": 3,
+     "wRatio": 1,
+     "h": 153,
+     "imgCount": 0,
+     "aspects": [],
+     "textHash": "292be510",
+     "textLen": 66,
+     "prices": []
+    },
+    {
+     "id": "intro",
+     "order": 4,
+     "wRatio": 1,
+     "h": 444,
+     "imgCount": 0,
+     "aspects": [],
+     "textHash": "22886ca8",
+     "textLen": 144,
+     "prices": []
+    },
+    {
+     "id": "difference",
+     "order": 5,
+     "wRatio": 1,
+     "h": 851,
+     "imgCount": 2,
+     "aspects": [
+      0.95,
+      0.95
+     ],
+     "textHash": "47c64faf",
+     "textLen": 39,
+     "prices": []
+    },
+    {
+     "id": "features",
+     "order": 6,
+     "wRatio": 1,
+     "h": 176,
+     "imgCount": 0,
+     "aspects": [],
+     "textHash": "ec3d467f",
+     "textLen": 266,
+     "prices": []
+    },
+    {
+     "id": "use_cases",
+     "order": 7,
+     "wRatio": 1,
+     "h": 490,
+     "imgCount": 7,
+     "aspects": [
+      0.8,
+      0.8,
+      0.8,
+      0.8,
+      0.8,
+      0.8,
+      0.8
+     ],
+     "textHash": "2a203dd1",
+     "textLen": 90,
+     "prices": [],
+     "ucAxis": "h",
+     "ucSlideRatio": 0.321
+    },
+    {
+     "id": "ugc",
+     "order": 8,
+     "wRatio": 1,
+     "h": 808,
+     "imgCount": 4,
+     "aspects": [
+      0.83,
+      0.83,
+      0.83,
+      0.83
+     ],
+     "textHash": "65012c24",
+     "textLen": 43,
+     "prices": []
+    },
+    {
+     "id": "reviews",
+     "order": 9,
+     "wRatio": 1,
+     "h": 776,
+     "imgCount": 5,
+     "aspects": [
+      1,
+      1,
+      1,
+      1,
+      1
+     ],
+     "textHash": "bfe481f0",
+     "textLen": 1296,
+     "prices": []
+    },
+    {
+     "id": "stats",
+     "order": 10,
+     "wRatio": 1,
+     "h": 516,
+     "imgCount": 0,
+     "aspects": [],
+     "textHash": "f49ef6b1",
+     "textLen": 334,
+     "prices": []
+    },
+    {
+     "id": "comparison",
+     "order": 11,
+     "wRatio": 1,
+     "h": 528,
+     "imgCount": 0,
+     "aspects": [],
+     "textHash": "3b5ea1e6",
+     "textLen": 167,
+     "prices": []
+    },
+    {
+     "id": "expert",
+     "order": 12,
+     "wRatio": 1,
+     "h": 1054,
+     "imgCount": 1,
+     "aspects": [
+      1
+     ],
+     "textHash": "a67b6d89",
+     "textLen": 515,
+     "prices": []
+    },
+    {
+     "id": "ebook",
+     "order": 13,
+     "wRatio": 1,
+     "h": 627,
+     "imgCount": 1,
+     "aspects": [
+      0.63
+     ],
+     "textHash": "195d2870",
+     "textLen": 322,
+     "prices": [],
+     "ebTwoCol": true,
+     "ebCoverRatio": 0.195
+    },
+    {
+     "id": "cta",
+     "order": 14,
+     "wRatio": 1,
+     "h": 217,
+     "imgCount": 0,
+     "aspects": [],
+     "textHash": "a9424142",
+     "textLen": 233,
+     "prices": [
+      "$22.00"
+     ]
+    },
+    {
+     "id": "generic_block",
+     "order": 15,
+     "wRatio": 1,
+     "h": 32,
+     "imgCount": 5,
+     "aspects": [
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "textHash": "811c9dc5",
+     "textLen": 0,
+     "prices": []
+    },
+    {
+     "id": "footer",
+     "order": 16,
+     "wRatio": 1,
+     "h": 393,
+     "imgCount": 0,
+     "aspects": [],
+     "textHash": "202b4795",
+     "textLen": 186,
+     "prices": []
+    }
+   ]
+  },
+  "html390": {
+   "containerW": 390,
+   "modules": [
+    {
+     "id": "promo_banner",
+     "order": 0,
+     "wRatio": 1,
+     "h": 104,
+     "imgCount": 1,
+     "aspects": [
+      5
+     ],
+     "textHash": "811c9dc5",
+     "textLen": 0,
+     "prices": []
+    },
+    {
+     "id": "product_details",
+     "order": 1,
+     "wRatio": 1,
+     "h": 2557,
+     "imgCount": 16,
+     "aspects": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0.67,
+      1,
+      1,
+      1
+     ],
+     "textHash": "82c12583",
+     "textLen": 1591,
+     "prices": [
+      "$22.00",
+      "$44.00",
+      "$22",
+      "$22.00",
+      "$44.00",
+      "$52.80",
+      "$17.60",
+      "$44.00",
+      "$92.40",
+      "$13.20",
+      "$44.00",
+      "$165",
+      "$11.00",
+      "$44.00"
+     ]
+    },
+    {
+     "id": "sticky_bar",
+     "order": 2,
+     "wRatio": 1,
+     "h": 16,
+     "imgCount": 1,
+     "aspects": [
+      1
+     ],
+     "textHash": "cb16455",
+     "textLen": 54,
+     "prices": [
+      "$22.00",
+      "$44.00"
+     ]
+    },
+    {
+     "id": "countdown",
+     "order": 3,
+     "wRatio": 1,
+     "h": 153,
+     "imgCount": 0,
+     "aspects": [],
+     "textHash": "292be510",
+     "textLen": 66,
+     "prices": []
+    },
+    {
+     "id": "intro",
+     "order": 4,
+     "wRatio": 1,
+     "h": 563,
+     "imgCount": 0,
+     "aspects": [],
+     "textHash": "22886ca8",
+     "textLen": 144,
+     "prices": []
+    },
+    {
+     "id": "difference",
+     "order": 5,
+     "wRatio": 1,
+     "h": 567,
+     "imgCount": 2,
+     "aspects": [
+      0.95,
+      0.95
+     ],
+     "textHash": "47c64faf",
+     "textLen": 39,
+     "prices": []
+    },
+    {
+     "id": "features",
+     "order": 6,
+     "wRatio": 1,
+     "h": 344,
+     "imgCount": 0,
+     "aspects": [],
+     "textHash": "ec3d467f",
+     "textLen": 266,
+     "prices": []
+    },
+    {
+     "id": "use_cases",
+     "order": 7,
+     "wRatio": 1,
+     "h": 415,
+     "imgCount": 7,
+     "aspects": [
+      0.8,
+      0.8,
+      0.8,
+      0.8,
+      0.8,
+      0.8,
+      0.8
+     ],
+     "textHash": "2a203dd1",
+     "textLen": 90,
+     "prices": [],
+     "ucAxis": "h",
+     "ucSlideRatio": 0.459
+    },
+    {
+     "id": "ugc",
+     "order": 8,
+     "wRatio": 1,
+     "h": 609,
+     "imgCount": 4,
+     "aspects": [
+      0.83,
+      0.83,
+      0.83,
+      0.83
+     ],
+     "textHash": "65012c24",
+     "textLen": 43,
+     "prices": []
+    },
+    {
+     "id": "reviews",
+     "order": 9,
+     "wRatio": 1,
+     "h": 717,
+     "imgCount": 5,
+     "aspects": [
+      1,
+      1,
+      1,
+      1,
+      1
+     ],
+     "textHash": "bfe481f0",
+     "textLen": 1296,
+     "prices": []
+    },
+    {
+     "id": "stats",
+     "order": 10,
+     "wRatio": 1,
+     "h": 571,
+     "imgCount": 0,
+     "aspects": [],
+     "textHash": "f49ef6b1",
+     "textLen": 334,
+     "prices": []
+    },
+    {
+     "id": "comparison",
+     "order": 11,
+     "wRatio": 1,
+     "h": 680,
+     "imgCount": 0,
+     "aspects": [],
+     "textHash": "3b5ea1e6",
+     "textLen": 167,
+     "prices": []
+    },
+    {
+     "id": "expert",
+     "order": 12,
+     "wRatio": 1,
+     "h": 951,
+     "imgCount": 1,
+     "aspects": [
+      1
+     ],
+     "textHash": "a67b6d89",
+     "textLen": 515,
+     "prices": []
+    },
+    {
+     "id": "ebook",
+     "order": 13,
+     "wRatio": 1,
+     "h": 944,
+     "imgCount": 1,
+     "aspects": [
+      0.63
+     ],
+     "textHash": "195d2870",
+     "textLen": 322,
+     "prices": [],
+     "ebTwoCol": false,
+     "ebCoverRatio": 0.573
+    },
+    {
+     "id": "cta",
+     "order": 14,
+     "wRatio": 1,
+     "h": 346,
+     "imgCount": 0,
+     "aspects": [],
+     "textHash": "a9424142",
+     "textLen": 233,
+     "prices": [
+      "$22.00"
+     ]
+    },
+    {
+     "id": "generic_block",
+     "order": 15,
+     "wRatio": 1,
+     "h": 32,
+     "imgCount": 5,
+     "aspects": [
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "textHash": "811c9dc5",
+     "textLen": 0,
+     "prices": []
+    },
+    {
+     "id": "footer",
+     "order": 16,
+     "wRatio": 1,
+     "h": 484,
+     "imgCount": 0,
+     "aspects": [],
+     "textHash": "202b4795",
+     "textLen": 186,
+     "prices": []
+    }
+   ]
+  },
+  "canvasDesktop": {
+   "containerW": 800,
+   "modules": [
+    {
+     "id": "promo_banner",
+     "order": 0,
+     "wRatio": 1,
+     "h": 186,
+     "imgCount": 1,
+     "aspects": [
+      5
+     ],
+     "textHash": "811c9dc5",
+     "textLen": 0,
+     "prices": []
+    },
+    {
+     "id": "gallery",
+     "order": 1,
+     "wRatio": 1,
+     "h": 2210,
+     "imgCount": 16,
+     "aspects": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0.67,
+      1,
+      1,
+      1
+     ],
+     "textHash": "647eda15",
+     "textLen": 1577,
+     "prices": [
+      "$22.00",
+      "$44.00",
+      "$22",
+      "$22.00",
+      "$44.00",
+      "$52.80",
+      "$17.60",
+      "$44.00",
+      "$92.40",
+      "$13.20",
+      "$44.00",
+      "$165",
+      "$11.00",
+      "$44.00"
+     ]
+    },
+    {
+     "id": "upsell",
+     "order": 2,
+     "wRatio": 0.441,
+     "h": 178,
+     "imgCount": 1,
+     "aspects": [
+      0.67
+     ],
+     "textHash": "d52903f8",
+     "textLen": 103,
+     "prices": []
+    },
+    {
+     "id": "faq",
+     "order": 3,
+     "wRatio": 0.441,
+     "h": 383,
+     "imgCount": 0,
+     "aspects": [],
+     "textHash": "e004866a",
+     "textLen": 171,
+     "prices": []
+    },
+    {
+     "id": "testimonials",
+     "order": 4,
+     "wRatio": 0.441,
+     "h": 236,
+     "imgCount": 3,
+     "aspects": [
+      1,
+      1,
+      1
+     ],
+     "textHash": "c6afa250",
+     "textLen": 422,
+     "prices": []
+    },
+    {
+     "id": "sticky_bar",
+     "order": 5,
+     "wRatio": 1,
+     "h": 66,
+     "imgCount": 1,
+     "aspects": [
+      1
+     ],
+     "textHash": "cb16455",
+     "textLen": 54,
+     "prices": [
+      "$22.00",
+      "$44.00"
+     ]
+    },
+    {
+     "id": "countdown",
+     "order": 6,
+     "wRatio": 1,
+     "h": 148,
+     "imgCount": 0,
+     "aspects": [],
+     "textHash": "3084c8f8",
+     "textLen": 62,
+     "prices": []
+    },
+    {
+     "id": "intro",
+     "order": 7,
+     "wRatio": 1,
+     "h": 404,
+     "imgCount": 0,
+     "aspects": [],
+     "textHash": "22886ca8",
+     "textLen": 144,
+     "prices": []
+    },
+    {
+     "id": "difference",
+     "order": 8,
+     "wRatio": 1,
+     "h": 717,
+     "imgCount": 2,
+     "aspects": [
+      0.95,
+      0.95
+     ],
+     "textHash": "47c64faf",
+     "textLen": 39,
+     "prices": []
+    },
+    {
+     "id": "features",
+     "order": 9,
+     "wRatio": 1,
+     "h": 212,
+     "imgCount": 0,
+     "aspects": [],
+     "textHash": "ec3d467f",
+     "textLen": 266,
+     "prices": []
+    },
+    {
+     "id": "use_cases",
+     "order": 10,
+     "wRatio": 1,
+     "h": 452,
+     "imgCount": 7,
+     "aspects": [
+      0.8,
+      0.8,
+      0.8,
+      0.8,
+      0.8,
+      0.8,
+      0.8
+     ],
+     "textHash": "2a203dd1",
+     "textLen": 90,
+     "prices": [],
+     "ucAxis": "h",
+     "ucSlideRatio": 0.32
+    },
+    {
+     "id": "ugc",
+     "order": 11,
+     "wRatio": 1,
+     "h": 747,
+     "imgCount": 4,
+     "aspects": [
+      0.83,
+      0.83,
+      0.83,
+      0.83
+     ],
+     "textHash": "65012c24",
+     "textLen": 43,
+     "prices": []
+    },
+    {
+     "id": "reviews",
+     "order": 12,
+     "wRatio": 1,
+     "h": 776,
+     "imgCount": 5,
+     "aspects": [
+      1,
+      1,
+      1,
+      1,
+      1
+     ],
+     "textHash": "bfe481f0",
+     "textLen": 1296,
+     "prices": []
+    },
+    {
+     "id": "stats",
+     "order": 13,
+     "wRatio": 1,
+     "h": 490,
+     "imgCount": 0,
+     "aspects": [],
+     "textHash": "f49ef6b1",
+     "textLen": 334,
+     "prices": []
+    },
+    {
+     "id": "comparison",
+     "order": 14,
+     "wRatio": 1,
+     "h": 518,
+     "imgCount": 0,
+     "aspects": [],
+     "textHash": "3b5ea1e6",
+     "textLen": 167,
+     "prices": []
+    },
+    {
+     "id": "expert",
+     "order": 15,
+     "wRatio": 1,
+     "h": 991,
+     "imgCount": 1,
+     "aspects": [
+      1
+     ],
+     "textHash": "a67b6d89",
+     "textLen": 515,
+     "prices": []
+    },
+    {
+     "id": "ebook",
+     "order": 16,
+     "wRatio": 1,
+     "h": 628,
+     "imgCount": 1,
+     "aspects": [
+      0.63
+     ],
+     "textHash": "195d2870",
+     "textLen": 322,
+     "prices": [],
+     "ebTwoCol": true,
+     "ebCoverRatio": 0.206
+    },
+    {
+     "id": "cta",
+     "order": 17,
+     "wRatio": 1,
+     "h": 196,
+     "imgCount": 0,
+     "aspects": [],
+     "textHash": "23beb9f6",
+     "textLen": 231,
+     "prices": [
+      "$22.00"
+     ]
+    },
+    {
+     "id": "generic_block",
+     "order": 18,
+     "wRatio": 1,
+     "h": 4326,
+     "imgCount": 12,
+     "aspects": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "textHash": "c92d67a0",
+     "textLen": 67,
+     "prices": []
+    },
+    {
+     "id": "footer",
+     "order": 19,
+     "wRatio": 1,
+     "h": 347,
+     "imgCount": 0,
+     "aspects": [],
+     "textHash": "202b4795",
+     "textLen": 186,
+     "prices": []
+    }
+   ]
+  },
+  "canvasMobile": {
+   "containerW": 375,
+   "modules": [
+    {
+     "id": "promo_banner",
+     "order": 0,
+     "wRatio": 1,
+     "h": 101,
+     "imgCount": 1,
+     "aspects": [
+      5
+     ],
+     "textHash": "811c9dc5",
+     "textLen": 0,
+     "prices": []
+    },
+    {
+     "id": "gallery",
+     "order": 1,
+     "wRatio": 1,
+     "h": 1633,
+     "imgCount": 12,
+     "aspects": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+     ],
+     "textHash": "bbc02c32",
+     "textLen": 878,
+     "prices": [
+      "$22.00",
+      "$44.00",
+      "$22",
+      "$22.00",
+      "$44.00",
+      "$52.80",
+      "$17.60",
+      "$44.00",
+      "$92.40",
+      "$13.20",
+      "$44.00",
+      "$165",
+      "$11.00",
+      "$44.00"
+     ]
+    },
+    {
+     "id": "sticky_bar",
+     "order": 2,
+     "wRatio": 1,
+     "h": 95,
+     "imgCount": 1,
+     "aspects": [
+      1
+     ],
+     "textHash": "cb16455",
+     "textLen": 54,
+     "prices": [
+      "$22.00",
+      "$44.00"
+     ]
+    },
+    {
+     "id": "upsell",
+     "order": 3,
+     "wRatio": 1,
+     "h": 210,
+     "imgCount": 1,
+     "aspects": [
+      0.67
+     ],
+     "textHash": "d52903f8",
+     "textLen": 103,
+     "prices": []
+    },
+    {
+     "id": "faq",
+     "order": 4,
+     "wRatio": 1,
+     "h": 383,
+     "imgCount": 0,
+     "aspects": [],
+     "textHash": "e004866a",
+     "textLen": 171,
+     "prices": []
+    },
+    {
+     "id": "testimonials",
+     "order": 5,
+     "wRatio": 1,
+     "h": 236,
+     "imgCount": 3,
+     "aspects": [
+      1,
+      1,
+      1
+     ],
+     "textHash": "c6afa250",
+     "textLen": 422,
+     "prices": []
+    },
+    {
+     "id": "countdown",
+     "order": 6,
+     "wRatio": 1,
+     "h": 148,
+     "imgCount": 0,
+     "aspects": [],
+     "textHash": "3084c8f8",
+     "textLen": 62,
+     "prices": []
+    },
+    {
+     "id": "intro",
+     "order": 7,
+     "wRatio": 1,
+     "h": 509,
+     "imgCount": 0,
+     "aspects": [],
+     "textHash": "22886ca8",
+     "textLen": 144,
+     "prices": []
+    },
+    {
+     "id": "difference",
+     "order": 8,
+     "wRatio": 1,
+     "h": 476,
+     "imgCount": 2,
+     "aspects": [
+      0.95,
+      0.95
+     ],
+     "textHash": "47c64faf",
+     "textLen": 39,
+     "prices": []
+    },
+    {
+     "id": "features",
+     "order": 9,
+     "wRatio": 1,
+     "h": 364,
+     "imgCount": 0,
+     "aspects": [],
+     "textHash": "ec3d467f",
+     "textLen": 266,
+     "prices": []
+    },
+    {
+     "id": "use_cases",
+     "order": 10,
+     "wRatio": 1,
+     "h": 548,
+     "imgCount": 7,
+     "aspects": [
+      0.8,
+      0.8,
+      0.8,
+      0.8,
+      0.8,
+      0.8,
+      0.8
+     ],
+     "textHash": "2a203dd1",
+     "textLen": 90,
+     "prices": [],
+     "ucAxis": "h",
+     "ucSlideRatio": 0.915
+    },
+    {
+     "id": "ugc",
+     "order": 11,
+     "wRatio": 1,
+     "h": 550,
+     "imgCount": 4,
+     "aspects": [
+      0.83,
+      0.83,
+      0.83,
+      0.83
+     ],
+     "textHash": "65012c24",
+     "textLen": 43,
+     "prices": []
+    },
+    {
+     "id": "reviews",
+     "order": 12,
+     "wRatio": 1,
+     "h": 730,
+     "imgCount": 5,
+     "aspects": [
+      1,
+      1,
+      1,
+      1,
+      1
+     ],
+     "textHash": "bfe481f0",
+     "textLen": 1296,
+     "prices": []
+    },
+    {
+     "id": "stats",
+     "order": 13,
+     "wRatio": 1,
+     "h": 519,
+     "imgCount": 0,
+     "aspects": [],
+     "textHash": "f49ef6b1",
+     "textLen": 334,
+     "prices": []
+    },
+    {
+     "id": "comparison",
+     "order": 14,
+     "wRatio": 1,
+     "h": 581,
+     "imgCount": 0,
+     "aspects": [],
+     "textHash": "3b5ea1e6",
+     "textLen": 167,
+     "prices": []
+    },
+    {
+     "id": "expert",
+     "order": 15,
+     "wRatio": 1,
+     "h": 780,
+     "imgCount": 1,
+     "aspects": [
+      1
+     ],
+     "textHash": "a67b6d89",
+     "textLen": 515,
+     "prices": []
+    },
+    {
+     "id": "ebook",
+     "order": 16,
+     "wRatio": 1,
+     "h": 903,
+     "imgCount": 1,
+     "aspects": [
+      0.63
+     ],
+     "textHash": "195d2870",
+     "textLen": 322,
+     "prices": [],
+     "ebTwoCol": false,
+     "ebCoverRatio": 0.547
+    },
+    {
+     "id": "cta",
+     "order": 17,
+     "wRatio": 1,
+     "h": 250,
+     "imgCount": 0,
+     "aspects": [],
+     "textHash": "23beb9f6",
+     "textLen": 231,
+     "prices": [
+      "$22.00"
+     ]
+    },
+    {
+     "id": "generic_block",
+     "order": 18,
+     "wRatio": 1,
+     "h": 2201,
+     "imgCount": 12,
+     "aspects": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+     ],
+     "textHash": "c92d67a0",
+     "textLen": 67,
+     "prices": []
+    },
+    {
+     "id": "footer",
+     "order": 19,
+     "wRatio": 1,
+     "h": 417,
+     "imgCount": 0,
+     "aspects": [],
+     "textHash": "202b4795",
+     "textLen": 186,
+     "prices": []
+    }
+   ]
+  }
+ }
+}
