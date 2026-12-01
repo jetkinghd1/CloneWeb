@@ -693,6 +693,19 @@ export const formDraftSchema = z.object({
   // first-class module claimed, provenance "source"). All defaulted
   // so analyses saved before Wave 0 parse unchanged.
   coverageJson: z.string().max(100_000).default(""),
+  // Wave 0 (2026-12-01): the evidence envelope — per-field-group
+  // provenance for the core IR values (split-media layout,
+  // marquee strips, color gallery, countdown presence), as a
+  // JSON string like coverageJson. Shape:
+  // { splitMedia?: {pct, side, provenance, source},
+  //   marquee?: {count, provenance, source},
+  //   colorGallery?: {sets, provenance, source},
+  //   countdown?: {present, provenance, source} }
+  // provenance ∈ observed | inferred | unknown | observed_absent.
+  // A fallback constant (the 50% split, an empty gallery) is
+  // ALWAYS stamped unknown — never allowed to masquerade as a
+  // measurement in gates or UI (anti-vacuity rule).
+  evidenceJson: z.string().max(4000).default(""),
   hydrationRequired: z.boolean().default(false),
   hydrationReason: z.string().max(300).default(""),
   suspectedScripts: z.array(z.string().max(300)).max(20).default([]),
@@ -1072,6 +1085,232 @@ export type AnalysisStepStatus = z.infer<
 >[number];
 
 export type FormDraft = z.infer<typeof formDraftSchema>;
+
+// ---------------------------------------------------------------------------
+// Write-path cap normalization (Wave 0 item 4, 2026-12-01).
+//
+// Draft 104 (a real CloudSole analysis) was saved but could never
+// be reopened: an overlay wrote a 101-char diagnostic string into
+// bundleDiagWarnings, whose response-schema cap is 80 — the row
+// reached the DB unparsed (overlays mutate the draft AFTER the
+// builders' own schema parse), and getAnalysis's parse then threw
+// on every open. The fix is at the WRITE path, not the validator:
+// every capped string / string-array in the draft is normalized
+// to the schema's own caps before serialization. The caps are
+// DERIVED from formDraftSchema itself (zod max_length checks), so
+// they can never drift from the schema they protect; a field the
+// introspection cannot read is left untouched, never guessed.
+// getAnalysis applies the same normalization to stored rows as a
+// legacy migration (alongside the existing shape migrations), so
+// rows written before this fix open again — the schema itself is
+// NOT loosened anywhere.
+interface DraftFieldCap {
+  stringMax?: number;
+  itemStringMax?: number;
+  maxItems?: number;
+  itemObjectCaps?: Map<string, number>;
+}
+
+function zodMaxLength(t: unknown): number | undefined {
+  const checks = (t as { def?: { checks?: unknown[] } })?.def?.checks ?? [];
+  for (const c of checks) {
+    const d = (c as { _zod?: { def?: { check?: string; maximum?: number } } })
+      ?._zod?.def;
+    if (d?.check === "max_length" && typeof d.maximum === "number")
+      return d.maximum;
+  }
+  return undefined;
+}
+
+function zodUnwrap(t: unknown): { type?: string; element?: unknown; shape?: Record<string, unknown> } {
+  let cur = t as { def?: { type?: string; innerType?: unknown; element?: unknown; shape?: Record<string, unknown> } };
+  while (
+    cur?.def &&
+    (cur.def.type === "default" ||
+      cur.def.type === "optional" ||
+      cur.def.type === "nullable") &&
+    cur.def.innerType
+  ) {
+    cur = cur.def.innerType as typeof cur;
+  }
+  return {
+    type: cur?.def?.type,
+    element: cur?.def?.element,
+    shape: cur?.def?.shape,
+  };
+}
+
+function draftFieldCaps(): Map<string, DraftFieldCap> {
+  const out = new Map<string, DraftFieldCap>();
+  for (const [name, field] of Object.entries(formDraftSchema.shape)) {
+    const u = zodUnwrap(field);
+    if (u.type === "string") {
+      const m = zodMaxLength(
+        (field as { def?: { innerType?: unknown } }).def?.innerType ?? field,
+      );
+      if (m !== undefined) out.set(name, { stringMax: m });
+    } else if (u.type === "array") {
+      const cap: DraftFieldCap = {};
+      const arrMax = zodMaxLength(
+        (field as { def?: { innerType?: unknown } }).def?.innerType ?? field,
+      );
+      if (arrMax !== undefined) cap.maxItems = arrMax;
+      const el = zodUnwrap(u.element);
+      if (el.type === "string") {
+        const im = zodMaxLength(u.element);
+        if (im !== undefined) cap.itemStringMax = im;
+      } else if (el.type === "object" && el.shape) {
+        const objCaps = new Map<string, number>();
+        for (const [k, v] of Object.entries(el.shape)) {
+          if (zodUnwrap(v).type === "string") {
+            const im = zodMaxLength(
+              (v as { def?: { innerType?: unknown } }).def?.innerType ?? v,
+            );
+            if (im !== undefined) objCaps.set(k, im);
+          }
+        }
+        if (objCaps.size > 0) cap.itemObjectCaps = objCaps;
+      }
+      if (
+        cap.maxItems !== undefined ||
+        cap.itemStringMax !== undefined ||
+        cap.itemObjectCaps
+      )
+        out.set(name, cap);
+    }
+  }
+  return out;
+}
+
+const DRAFT_FIELD_CAPS = draftFieldCaps();
+
+/** Clamp every capped field of a draft-shaped record to the
+ *  response schema's caps, in place. Safe on partial/legacy
+ *  records: unknown fields and uncapped values pass through. */
+export function normalizeDraftCaps(rec: Record<string, unknown>): void {
+  for (const [name, cap] of DRAFT_FIELD_CAPS) {
+    const v = rec[name];
+    if (v === undefined || v === null) continue;
+    if (cap.stringMax !== undefined && typeof v === "string") {
+      if (v.length > cap.stringMax) rec[name] = v.slice(0, cap.stringMax);
+    } else if (Array.isArray(v)) {
+      let arr = v;
+      if (cap.itemStringMax !== undefined) {
+        arr = arr.map((s) =>
+          typeof s === "string" && s.length > cap.itemStringMax!
+            ? s.slice(0, cap.itemStringMax)
+            : s,
+        );
+      }
+      if (cap.itemObjectCaps) {
+        for (const item of arr) {
+          if (item && typeof item === "object") {
+            const o = item as Record<string, unknown>;
+            for (const [k, m] of cap.itemObjectCaps) {
+              if (typeof o[k] === "string" && (o[k] as string).length > m)
+                o[k] = (o[k] as string).slice(0, m);
+            }
+          }
+        }
+      }
+      if (cap.maxItems !== undefined && arr.length > cap.maxItems)
+        arr = arr.slice(0, cap.maxItems);
+      rec[name] = arr;
+    }
+  }
+}
+
+/** The ONLY way an analysis draft may be serialized for storage:
+ *  caps normalized first, so a stored row always parses back
+ *  through formDraftSchema. */
+export function serializeDraft(draft: FormDraft): string {
+  normalizeDraftCaps(draft as unknown as Record<string, unknown>);
+  return JSON.stringify(draft);
+}
+
+// ---------------------------------------------------------------------------
+// Wave 0 evidence envelope (items 1+3, 2026-12-01).
+//
+// Every core IR value travels with its provenance so gates and
+// UI can tell a measurement from a fallback. Rules:
+// - splitMedia: the extractor reading the page's own CSS
+//   declarations is `inferred` (source css-declaration); when no
+//   declaration was measured, the renderer's neutral 50 is
+//   stamped `unknown` — it is NOT a measurement (this is the
+//   eBook 35-vs-50 defect class, closed structurally).
+// - marquee: strips extracted verbatim from the fetched DOM are
+//   `observed` (server-dom); zero strips after the structural
+//   whole-page scan ran is `observed_absent` — the scan is
+//   structural (candidate elements + item/text thresholds), not
+//   a single class-token probe.
+// - colorGallery: sets derived from the product JSON's media
+//   structure are `observed` (product-json); zero sets after the
+//   JSON was scanned is `observed_absent`; no JSON at all is
+//   `unknown` (the gallery sets were never measurable).
+// - countdown: a detector hit is `inferred` (static-markup
+//   detector, confidence in the draft's own fields); no hit
+//   after the detector scanned the fetched page is
+//   `observed_absent`; unscanned is `unknown`.
+export interface EvidenceScanInputs {
+  splitMeasured: boolean;
+  marqueeScanned: boolean;
+  colorJsonScanned: boolean;
+  countdownScanned: boolean;
+}
+
+export function stampEvidence(
+  draft: FormDraft,
+  scan: EvidenceScanInputs,
+): void {
+  const ev: Record<string, unknown> = {};
+  ev.splitMedia = {
+    pct: draft.ebookMediaPct ?? 50,
+    side: draft.ebookMediaSide ?? "left",
+    provenance: scan.splitMeasured ? "inferred" : "unknown",
+    source: scan.splitMeasured ? "css-declaration" : "renderer-default",
+  };
+  const strips = draft.marqueeStrips?.length ?? 0;
+  ev.marquee = {
+    count: strips,
+    provenance:
+      strips > 0
+        ? "observed"
+        : scan.marqueeScanned
+          ? "observed_absent"
+          : "unknown",
+    source:
+      strips > 0
+        ? "server-dom"
+        : scan.marqueeScanned
+          ? "structural-scan"
+          : "unscanned",
+  };
+  const sets = (draft.colorGallery ?? []).reduce(
+    (n, g) => n + (g.images?.length ? 1 : 0),
+    0,
+  );
+  ev.colorGallery = {
+    sets,
+    provenance:
+      sets > 0
+        ? "observed"
+        : scan.colorJsonScanned
+          ? "observed_absent"
+          : "unknown",
+    source: scan.colorJsonScanned ? "product-json" : "no-product-json",
+  };
+  const cdPresent = !!draft.hasCountdown;
+  ev.countdown = {
+    present: cdPresent,
+    provenance: cdPresent
+      ? "inferred"
+      : scan.countdownScanned
+        ? "observed_absent"
+        : "unknown",
+    source: cdPresent ? "countdown-detector" : "countdown-detector-scan",
+  };
+  draft.evidenceJson = JSON.stringify(ev);
+}
 
 const COLOR_HEX: Record<string, string> = {
   orange: "#F97316",
@@ -5993,6 +6232,7 @@ function basicDraft(facts: ShopifyFacts): FormDraft {
     countdownDiagReason: "",
     countdownWarnings: [],
     coverageJson: "",
+    evidenceJson: "",
     hydrationRequired: false,
     hydrationReason: "",
     suspectedScripts: [],
@@ -7817,6 +8057,32 @@ export function compareDraftWithSource(
       "countdown",
     );
   }
+  // Wave 0 anti-vacuity (2026-12-01): the inventory PROVES the
+  // source carries a countdown (independent sentinel), and the
+  // draft HAS an evidence envelope, but the envelope says the
+  // pipeline's own countdown state is `unknown` — it could not
+  // determine what it cloned. A capability the source provably
+  // has may never ride on an unknown: hard gate failure. (Drafts
+  // without an envelope are pre-Wave-0 artifacts; the checks
+  // above judge them as before.)
+  if (inv.countdownSentinelPositive && draft.evidenceJson) {
+    let cdProv = "";
+    try {
+      cdProv =
+        (JSON.parse(draft.evidenceJson) as { countdown?: { provenance?: string } })
+          .countdown?.provenance ?? "";
+    } catch {
+      cdProv = "";
+    }
+    if (cdProv === "unknown") {
+      push(
+        "critical",
+        "evidence_unknown",
+        "Trang nguồn có countdown (sentinel độc lập xác nhận) nhưng bằng chứng của bản clone ghi trạng thái countdown là UNKNOWN — pipeline không xác định được nó đã clone gì; không được tính là đạt.",
+        "countdown",
+      );
+    }
+  }
   // Stage 0.5 hydration verdict: the buy box was claimed by
   // hydration, so the clone is BY CONSTRUCTION a verified-facts
   // skeleton + stubs — the page-level partial flag rides here as a
@@ -8767,6 +9033,12 @@ export function buildDeterministicDraft(
   if (playPxDet != null) draft.ugcPlayPx = playPxDet;
   const mqPxDet = extractMarqueeFontPx(html);
   if (mqPxDet != null) draft.marqueeFontPx = mqPxDet;
+  stampEvidence(draft, {
+    splitMeasured: splitPctDet != null,
+    marqueeScanned: true,
+    colorJsonScanned: facts != null,
+    countdownScanned: true,
+  });
   draft.titleStyle = extractTitleStyle(html, draft.productName);
   draft.layoutHints = alignLayoutHintsWithRecords(
     computeLayoutHints(
@@ -10809,6 +11081,12 @@ export const Actions = {
         if (playPxInf != null) draft.ugcPlayPx = playPxInf;
         const mqPxInf = extractMarqueeFontPx(pageHtml);
         if (mqPxInf != null) draft.marqueeFontPx = mqPxInf;
+        stampEvidence(draft, {
+          splitMeasured: splitPctInf != null,
+          marqueeScanned: true,
+          colorJsonScanned: true,
+          countdownScanned: true,
+        });
         // Per-frame images by SECTION POSITION (the rule the user
         // set after finding the expert photo and eBook cover
         // missing): each frame takes the image inside the source
@@ -11491,7 +11769,7 @@ export const Actions = {
             url,
             pageTitle,
             source,
-            formJson: JSON.stringify(draft),
+            formJson: serializeDraft(draft),
           })
           .returning({ id: schema.analyses.id });
         savedId = early[0]?.id ?? null;
@@ -11921,7 +12199,7 @@ export const Actions = {
             .set({
               pageTitle,
               source,
-              formJson: JSON.stringify(draft),
+              formJson: serializeDraft(draft),
             })
             .where(eq(schema.analyses.id, savedId));
         } else {
@@ -11931,7 +12209,7 @@ export const Actions = {
               url,
               pageTitle,
               source,
-              formJson: JSON.stringify(draft),
+              formJson: serializeDraft(draft),
             })
             .returning({ id: schema.analyses.id });
           finalId = inserted[0]?.id ?? null;
@@ -12089,7 +12367,7 @@ export const Actions = {
           url,
           pageTitle: built.pageTitle,
           source: "html",
-          formJson: JSON.stringify(draft),
+          formJson: serializeDraft(draft),
         })
         .returning({ id: schema.analyses.id });
       const id = inserted[0]?.id;
@@ -12181,7 +12459,7 @@ export const Actions = {
           url,
           pageTitle: built.pageTitle,
           source: "html",
-          formJson: JSON.stringify(draft),
+          formJson: serializeDraft(draft),
         })
         .returning({ id: schema.analyses.id });
       const id = inserted[0]?.id;
@@ -12331,6 +12609,14 @@ export const Actions = {
         }
         raw.reviewSummary = null;
         raw.fullReviews = [];
+        // Legacy migration (Wave 0 item 4): rows written before
+        // write-path cap normalization can carry over-cap
+        // diagnostic strings (draft 104: a 101-char bundle warning
+        // vs the schema's 80) and fail this parse on every open.
+        // Clamp them to the schema's own caps — the same repair
+        // the other legacy migrations above perform; the schema
+        // itself is unchanged.
+        normalizeDraftCaps(raw);
         draft = formDraftSchema.parse(raw);
       } catch {
         throw new Error("Bản phân tích đã lưu bị hỏng, không mở lại được.");
@@ -12469,6 +12755,7 @@ export const Actions = {
         }
         raw.reviewSummary = null;
         raw.fullReviews = [];
+        normalizeDraftCaps(raw);
         draft = formDraftSchema.parse(raw);
       } catch {
         throw new Error("Bản phân tích đã lưu bị hỏng, không mở lại được.");

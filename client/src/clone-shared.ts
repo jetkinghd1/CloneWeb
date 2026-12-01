@@ -556,6 +556,8 @@ export interface CloneForm {
   // {score{total,tier1,tier2,tier3,hydration,ignored,nativePct},
   // assignments, unknownCandidates} — parse via coverageFromForm.
   coverageJson?: string;
+  // Wave 0 evidence envelope (JSON string) — see server schema.
+  evidenceJson?: string;
   hydrationRequired?: boolean;
   hydrationReason?: string;
   suspectedScripts?: string[];
@@ -1808,6 +1810,54 @@ export interface CoverageData {
   unknownCandidates: unknown[];
 }
 
+/** Wave 0 evidence envelope: the provenance each core IR value
+ *  carries through the pipeline, so a fallback can never again
+ *  masquerade as a measurement. observed = measured on the real
+ *  page (Companion geometry / verbatim DOM content);
+ *  inferred = derived from the page's static CSS/declarations;
+ *  unknown = neutral fallback, NOT a measurement;
+ *  observed_absent = an independent structural scan ran over the
+ *  fetched page and the construct is genuinely not there. */
+export type Provenance =
+  | "observed"
+  | "inferred"
+  | "unknown"
+  | "observed_absent";
+
+export interface DraftEvidence {
+  splitMedia?: {
+    pct: number;
+    side: string;
+    provenance: Provenance;
+    source: string;
+  };
+  marquee?: { count: number; provenance: Provenance; source: string };
+  colorGallery?: {
+    sets: number;
+    provenance: Provenance;
+    source: string;
+  };
+  countdown?: {
+    present: boolean;
+    provenance: Provenance;
+    source: string;
+  };
+}
+
+/** Parse the form's evidenceJson; null when absent/corrupt
+ *  (legacy drafts carry no envelope — consumers must treat that
+ *  as unknown, never as measured). */
+export function parseEvidence(form: CloneForm): DraftEvidence | null {
+  const raw = (form.evidenceJson ?? "").trim();
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw) as DraftEvidence;
+    return v && typeof v === "object" ? v : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Parse the form's coverageJson (the Library Coverage payload the
  *  analyzer stored as a JSON string). Null when absent or malformed
  *  — the editor then shows no coverage line at all. */
@@ -2913,6 +2963,7 @@ export function blankForm(): CloneForm {
     bundleTiers: [{ qty: "1", label: "", discountPct: "0" }],
     ...countdownFormDefaults(),
     coverageJson: "",
+    evidenceJson: "",
     hydrationRequired: false,
     hydrationReason: "",
     suspectedScripts: [],
@@ -3402,6 +3453,7 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
     countdownDiagReason: wd.countdownDiagReason ?? base.countdownDiagReason,
     countdownWarnings: wd.countdownWarnings ?? base.countdownWarnings,
     coverageJson: wd.coverageJson ?? base.coverageJson,
+    evidenceJson: wd.evidenceJson ?? base.evidenceJson,
     hydrationRequired: wd.hydrationRequired ?? base.hydrationRequired ?? false,
     hydrationReason: wd.hydrationReason ?? base.hydrationReason,
     suspectedScripts: wd.suspectedScripts ?? base.suspectedScripts,

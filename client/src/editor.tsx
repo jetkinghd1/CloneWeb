@@ -54,6 +54,7 @@ libraryValuesFor,
 moveItem,
 normalizeHex,
 pageLabels,
+parseEvidence,
 removeAt,
 stepStatusLabel,
 swatchTypeForColorName,
@@ -1392,6 +1393,8 @@ const UNVERIFIED_REASON_VI: Record<string, string> = {
     "Bản ghi nguồn không đọc được nội dung mục này (mẫu rỗng) nên chưa đối chiếu được — ghi lại manifest nguồn rồi chạy lại",
   count_scope_mismatch:
     "Hai phía đếm khác phạm vi (nguồn đếm toàn trang, clone đếm trong các module đã clone) nên số lượng không đối chiếu trực tiếp được",
+  vacuous_both_absent:
+    "Cả nguồn lẫn clone đều không có mục này — không có gì để đối chiếu, mục được bỏ qua chứ không tính là đạt (chống PASS oan khi cả hai phía cùng mù)",
 };
 
 function VerifyCheckRow({
@@ -5919,6 +5922,14 @@ export function EditorView({
               rows={3}
               onChange={(v) => onPatch({ ebookText: v })}
             />
+            {parseEvidence(form)?.splitMedia?.provenance === "unknown" && (
+              <p className="rounded-md border border-dashed border-[#b7791f] bg-[#fdf6e0] px-2.5 py-1.5 text-[12px] leading-snug text-[#7a5410]">
+                <span className="font-bold">Chưa đo:</span> tỉ lệ
+                ảnh/chữ của khối split này chưa đo được từ trang
+                nguồn — bản clone đang dùng tỉ lệ mặc định an toàn
+                50/50, không phải số đo của trang mẫu.
+              </p>
+            )}
             {headingSizes("ebook")}
           </div>
         );

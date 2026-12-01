@@ -397,7 +397,12 @@ export type UnverifiedReason =
   | "bridge_not_running"
   | "bridge_upload_failed"
   | "bridge_transport_interrupted"
-  | "probe_error";
+  | "probe_error"
+  // Wave 0 anti-vacuity (2026-12-01): both sides report the
+  // construct ABSENT (0 === 0). That is no evidence of parity —
+  // the check is skipped, never a PASS (the report-117 class:
+  // two blind detectors agreeing on nothing).
+  | "vacuous_both_absent";
 
 /** Transport failure code → panel reason code (same fact, the
  *  panel's vocabulary). */
@@ -914,20 +919,23 @@ function computeParityChecks(
       reason: "count_scope_mismatch",
       evidence: `Nguồn đếm toàn trang: ${manifest.videos.length} video · clone đếm trong các module đã clone: ${t.videos.length} — khác phạm vi đếm; video đang chạy: nguồn ${srcPlaying ? "có" : "không"}, clone ${clonePlaying ? "có" : "không"}`,
     });
+  } else if (manifest.videos.length === 0) {
+    // Anti-vacuity: 0 === 0 is not parity evidence.
+    out.push({
+      id: "parity_videos",
+      label: "Parity · video",
+      state: "UNVERIFIED",
+      reason: "vacuous_both_absent",
+      evidence: "Cả nguồn lẫn clone đều không có video — bỏ qua, không tính đạt",
+    });
   } else {
     const srcPlaying = manifest.videos.some((v) => v.playing);
     const clonePlaying = t.videos.some((v) => v.isPlaying);
     out.push({
       id: "parity_videos",
       label: "Parity · video",
-      state:
-        manifest.videos.length === 0 || srcPlaying === clonePlaying
-          ? "VERIFIED_PASS"
-          : "VERIFIED_FAIL",
-      evidence:
-        manifest.videos.length === 0
-          ? "Cả nguồn lẫn clone đều không có video"
-          : `Nguồn ${srcPlaying ? "có" : "không có"} video đang chạy · clone ${clonePlaying ? "có" : "không có"}`,
+      state: srcPlaying === clonePlaying ? "VERIFIED_PASS" : "VERIFIED_FAIL",
+      evidence: `Nguồn ${srcPlaying ? "có" : "không có"} video đang chạy · clone ${clonePlaying ? "có" : "không có"}`,
     });
   }
   // countdown
@@ -940,7 +948,7 @@ function computeParityChecks(
       evidence: `Nguồn ${srcCd.present ? "có" : "không có"} countdown · clone ${t.countdown.present ? "có" : "không có"}`,
     });
   } else if (!srcCd.present) {
-    out.push({ id: "parity_countdown", label: "Parity · countdown", state: "VERIFIED_PASS", evidence: "Cả hai đều không có countdown" });
+    out.push({ id: "parity_countdown", label: "Parity · countdown", state: "UNVERIFIED", reason: "vacuous_both_absent", evidence: "Cả hai đều không có countdown — bỏ qua, không tính đạt" });
   } else if (
     // The source capture read the timer element but got no text
     // (the SBF bar's digits were unreadable to it, 2026-11-28:
@@ -979,7 +987,7 @@ function computeParityChecks(
       evidence: `Nguồn ${manifest.gallery.present ? "có" : "không có"} gallery · clone ${t.gallery.present ? "có" : "không có"}`,
     });
   } else if (!manifest.gallery.present) {
-    out.push({ id: "parity_gallery", label: "Parity · gallery", state: "VERIFIED_PASS", evidence: "Cả hai đều không có gallery" });
+    out.push({ id: "parity_gallery", label: "Parity · gallery", state: "UNVERIFIED", reason: "vacuous_both_absent", evidence: "Cả hai đều không có gallery — bỏ qua, không tính đạt" });
   } else if (
     // The manifest's slide count is page-wide (every carousel on
     // the source page — 297 on Stepprs) while the probe counts
@@ -1012,7 +1020,7 @@ function computeParityChecks(
   }
   // accordions
   if (manifest.accordions.itemCount === 0 && !t.accordion.present) {
-    out.push({ id: "parity_accordion", label: "Parity · accordion", state: "VERIFIED_PASS", evidence: "Cả hai đều không có accordion" });
+    out.push({ id: "parity_accordion", label: "Parity · accordion", state: "UNVERIFIED", reason: "vacuous_both_absent", evidence: "Cả hai đều không có accordion — bỏ qua, không tính đạt" });
   } else if (manifest.accordions.itemCount !== t.accordion.itemCount) {
     // Same scope problem as gallery/videos: the manifest counts
     // every <details>/[aria-expanded] on the source page, the
@@ -1081,7 +1089,17 @@ function computeParityChecks(
   {
     const srcStrips = manifest.marqueeStrips ?? null;
     const cloneStrips = t.marqueeStrips ?? null;
-    if (srcStrips && cloneStrips) {
+    if (srcStrips && cloneStrips && srcStrips.length === 0 && cloneStrips.length === 0) {
+      // Anti-vacuity: both scans ran and both found nothing —
+      // there is nothing to compare; skip, never PASS.
+      out.push({
+        id: "parity_marquee",
+        label: "Parity · dải chữ chạy",
+        state: "UNVERIFIED",
+        reason: "vacuous_both_absent",
+        evidence: "Nguồn 0 dải · clone 0 dải — bỏ qua, không tính đạt",
+      });
+    } else if (srcStrips && cloneStrips) {
       const norm = (s: string) =>
         s.toLowerCase().replace(/\s+/g, " ").trim();
       const tokens = (s: string) =>
@@ -1103,6 +1121,17 @@ function computeParityChecks(
         label: "Parity · dải chữ chạy",
         state: pass ? "VERIFIED_PASS" : "VERIFIED_FAIL",
         evidence: `Nguồn ${srcStrips.length} dải · clone ${cloneStrips.length} dải · khớp nội dung ${matched}/${srcStrips.length}`,
+      });
+    } else if (!manifest.marqueePresent && !t.marqueePresent) {
+      // Legacy records without strip samples, both sides absent:
+      // the exact report-117 shape — two blind detectors agreeing
+      // on nothing is NOT a pass.
+      out.push({
+        id: "parity_marquee",
+        label: "Parity · dải chữ chạy",
+        state: "UNVERIFIED",
+        reason: "vacuous_both_absent",
+        evidence: "Nguồn không có marquee · clone không có (bản ghi cũ — chỉ so hiện diện, chưa có mẫu dải) — bỏ qua, không tính đạt",
       });
     } else {
       out.push({
