@@ -61,6 +61,7 @@ import {
   modulesFromDetected,
 } from "../client/src/clone-shared.ts";
 import { buildLocalPreviewFiles } from "../client/src/shopify-export.ts";
+import { buildDeterministicDraft } from "../server/src/actions.ts";
 
 const root = join(import.meta.dir, "..");
 const CAPTURE = process.argv.includes("--capture");
@@ -646,6 +647,42 @@ for (const name of parityPairs) {
     !!he && he.ebTwoCol === false,
     `html@${midContainerW} twoCol=${he?.ebTwoCol}`,
   );
+}
+
+// ── Wave 3 (2026-12-01): GLOBAL OUTLINE INVARIANT ──────────
+// The heading/section outline sequence of every standard
+// draft must not change order. The Wave-0-era heading
+// inversion (a module firm-placed by canonical order starved
+// an earlier module of its heading) showed an outline can
+// silently reorder while every module still renders — this
+// assert pins the full detected-section sequence of the five
+// standard captures against tests/fixtures/standard-outlines
+// .json. Changing the pin is a deliberate, reviewed act.
+{
+  const outlines = JSON.parse(
+    readFileSync(join(root, "tests", "fixtures", "standard-outlines.json"), "utf8"),
+  );
+  const pages = {
+    stepprs: ["stepprs-massage.html", "https://stepprs.com/products/massage", "stepprs-massage.json"],
+    bloom: ["bloom-energy-sticks.html", "https://bloomnu.com/products/energy-sticks", "bloom-energy-sticks.json"],
+    mudwtr: ["mudwtr-home.html", "https://mudwtr.com/", null],
+    feetyfirst: ["feetyfirst-cloud-insoles.html", "https://feetyfirst.com/products/cloud-insoles", "feetyfirst-cloud-insoles.js.json"],
+    cloudsole: ["cloudsole-insoles.html", "https://shopcloudsole.com/products/cloudsole-insoles", null],
+  };
+  for (const [name, [file, url, jsonFile]] of Object.entries(pages)) {
+    const html = readFileSync(join(root, "tests", "fixtures", file), "utf8");
+    const productJsonRaw = jsonFile
+      ? readFileSync(join(root, "tests", "fixtures", jsonFile), "utf8")
+      : undefined;
+    const built = buildDeterministicDraft(html, url, { productJsonRaw });
+    const live = JSON.stringify(built.draft.detectedSections);
+    const pinned = JSON.stringify(outlines[name]);
+    check(
+      `outline invariant: ${name}`,
+      live === pinned,
+      live === pinned ? "" : `live=${live} pinned=${pinned}`,
+    );
+  }
 }
 
 console.log(failures.length === 0 ? "\nFREEZE GATE: PASS" : `\nFREEZE GATE: FAIL (${failures.length})`);

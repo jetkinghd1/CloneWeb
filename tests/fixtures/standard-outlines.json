@@ -1,0 +1,60 @@
+{
+  "stepprs": [
+    "trust_marquee",
+    "promo_banner",
+    "gallery",
+    "product_details",
+    "sticky_bar",
+    "upsell",
+    "countdown",
+    "comparison",
+    "stats",
+    "difference",
+    "expert",
+    "ebook",
+    "intro",
+    "use_cases",
+    "ugc",
+    "generic_block",
+    "footer"
+  ],
+  "bloom": [
+    "gallery",
+    "product_details",
+    "faq",
+    "intro",
+    "generic_block"
+  ],
+  "mudwtr": [
+    "trust_marquee",
+    "faq",
+    "intro",
+    "generic_block"
+  ],
+  "feetyfirst": [
+    "trust_marquee",
+    "gallery",
+    "product_details",
+    "sticky_bar",
+    "comparison",
+    "difference",
+    "features",
+    "faq",
+    "countdown",
+    "intro",
+    "generic_block",
+    "footer"
+  ],
+  "cloudsole": [
+    "gallery",
+    "product_details",
+    "comparison",
+    "stats",
+    "features",
+    "faq",
+    "countdown",
+    "intro",
+    "generic_block",
+    "footer"
+  ]
+}
