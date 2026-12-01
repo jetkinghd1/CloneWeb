@@ -1150,7 +1150,64 @@ function accentFromCss(css: string): string {
       if (hex) return hex;
     }
   }
-  return "";
+  // Role-named custom properties (bench round, 2026-12-01):
+  // bundle apps embed their OWN token block as CSS variables
+  // named by ROLE, not by the theme's accent-1 vocabulary —
+  // e.g. --<app>-selected-tier-border, --<app>-radio-color,
+  // --<app>-selected-radio-color all carrying the widget's
+  // interactive accent (FeetyFirst's block: #20414f, while the
+  // theme-var pass found nothing and the accent fell back to
+  // the neutral palette). The pass keys on the ROLE words
+  // (selected / radio / accent) inside the property name —
+  // never on a vendor prefix — in priority order: a
+  // selected-state colour first, then a radio colour, then
+  // any accent-named property.
+  const decls = [...css.matchAll(/(--[A-Za-z0-9-]+)\s*:\s*([^;]+);/g)].map(
+    (m) => ({ name: m[1] ?? "", value: m[2] ?? "" }),
+  );
+  // Candidates: role word (selected / radio / accent /
+  // primary) + a colour-bearing suffix (color / border / bg).
+  // A lone candidate is weak evidence — a selected tier's BG
+  // is a surface (often white), while its BORDER and the
+  // radio colour carry the accent. So the winner is by
+  // CONSENSUS: the hex named by the most role vars wins;
+  // ties break toward selected/radio over accent/primary,
+  // then document order.
+  const candidates: { hex: string; strong: boolean; index: number }[] = [];
+  decls.forEach((d, index) => {
+    const role = /selected|radio|accent|primary/i.test(d.name);
+    if (!role) return;
+    if (!/color|border|bg|background/i.test(d.name)) return;
+    const hex = cssColorToHexDetect(d.value);
+    if (!hex) return;
+    candidates.push({
+      hex,
+      strong: /selected|radio/i.test(d.name),
+      index,
+    });
+  });
+  if (candidates.length === 0) return "";
+  const tally = new Map<string, { count: number; strong: number; first: number }>();
+  for (const c of candidates) {
+    const t = tally.get(c.hex) ?? { count: 0, strong: 0, first: c.index };
+    t.count += 1;
+    if (c.strong) t.strong += 1;
+    tally.set(c.hex, t);
+  }
+  let best = "";
+  let bestKey: [number, number, number] = [-1, -1, Number.MAX_SAFE_INTEGER];
+  for (const [hex, t] of tally) {
+    const key: [number, number, number] = [t.count, t.strong, -t.first];
+    if (
+      key[0] > bestKey[0] ||
+      (key[0] === bestKey[0] && key[1] > bestKey[1]) ||
+      (key[0] === bestKey[0] && key[1] === bestKey[1] && key[2] > bestKey[2])
+    ) {
+      best = hex;
+      bestKey = key;
+    }
+  }
+  return best;
 }
 
 function tintOf(hex: string): string {

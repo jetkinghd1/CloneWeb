@@ -6966,6 +6966,19 @@ export interface SourceInventory {
   // complete); low-confidence records only block the gate when the
   // CSS was actually supposed to be available.
   headingCssAvailable?: boolean;
+  // Stylesheet fetch completeness for this inventory (bench
+  // round, 2026-12-01): how many of the page's stylesheet
+  // files the fetch ATTEMPTED vs how many actually ARRIVED.
+  // headingCssComplete is true only when every attempted file
+  // arrived (or none was attempted — all CSS is inline then).
+  // The gate uses it to classify an unresolved heading record:
+  // incomplete fetch → the cause is "CSS unreadable" (warning
+  // heading_css_unreadable); complete fetch → a genuine
+  // extraction gap (critical heading_needs_review). Undefined
+  // = completeness unknown → the gate keeps the critical
+  // (fail-closed).
+  stylesheetFetch?: { attempted: number; fetched: number };
+  headingCssComplete?: boolean;
   // Modules whose heading assignment is FIRM (verbatim/construct
   // match — order-independent; see mapHeadingsDetailed). The gate
   // demands a draft record only for these; positional (step-3)
@@ -7298,6 +7311,7 @@ export function buildSourceInventory(
   baseUrl: string,
   descriptionText = "",
   stylesheets?: HeadingStylesheetInput[],
+  stylesheetFetch?: { attempted: number; fetched: number },
 ): SourceInventory {
   const inv: SourceInventory = {
     sections: [],
@@ -7497,10 +7511,22 @@ export function buildSourceInventory(
     });
     inv.headingFirmModules = [...detailed.firm];
     inv.headingCssAvailable = stylesheets !== undefined;
+    inv.stylesheetFetch = stylesheetFetch;
+    inv.headingCssComplete =
+      stylesheetFetch === undefined
+        ? undefined
+        : stylesheetFetch.attempted === 0 ||
+          stylesheetFetch.fetched >= stylesheetFetch.attempted;
     detailedIntro = detailed.map.get("intro")?.text;
   } catch {
     inv.headingRecords = {};
     inv.headingCssAvailable = stylesheets !== undefined;
+    inv.stylesheetFetch = stylesheetFetch;
+    inv.headingCssComplete =
+      stylesheetFetch === undefined
+        ? undefined
+        : stylesheetFetch.attempted === 0 ||
+          stylesheetFetch.fetched >= stylesheetFetch.attempted;
   }
   // One mapping mechanism on both sides (2026-11-28): the
   // inventory's intro heading comes from the SAME detailed
@@ -8186,10 +8212,36 @@ export function compareDraftWithSource(
       "countdown",
     );
   } else if (draft.countdownGateStatus === "flag_uncertain") {
+    // Name the ACTUAL uncertain components (bench round,
+    // 2026-12-01): the old message always blamed the end
+    // time, but the flag also fires on neutral TOKENS — on
+    // FeetyFirst the end was measured at high confidence
+    // (data_attr) while the colours genuinely live in the
+    // app's external JS/CSS, absent from the static HTML.
+    // A specific reason keeps the flag honest instead of
+    // sending the user to re-check the wrong thing.
+    const cdParts: string[] = [];
+    if (
+      draft.countdownTokenSource === "neutral" ||
+      draft.countdownTokenSource === "atc_button_fallback"
+    ) {
+      cdParts.push(
+        "màu/tokens không có trong HTML tĩnh (app vẽ bằng JS/CSS ngoài) nên dùng bảng màu dự phòng",
+      );
+    }
+    if (
+      draft.countdownEndSource === "static_digits_inferred" ||
+      draft.countdownEndSource === "fallback_default" ||
+      draft.countdownEndConfidence === "low"
+    ) {
+      cdParts.push(
+        `thời điểm kết thúc suy luận (nguồn: ${draft.countdownEndSource || "?"}, tin cậy: ${draft.countdownEndConfidence || "?"})`,
+      );
+    }
     push(
       "warning",
       "countdown_uncertain",
-      `Countdown đã clone nhưng thời điểm kết thúc còn chưa chắc chắn (nguồn suy luận: ${draft.countdownEndSource || "?"}) — xác nhận trong trình sửa trước khi xuất.`,
+      `Countdown đã clone nhưng còn chưa chắc chắn: ${cdParts.length > 0 ? cdParts.join("; ") : `nguồn suy luận: ${draft.countdownEndSource || "?"}`} — xác nhận trong trình sửa trước khi xuất.`,
       "countdown",
     );
   }
@@ -8599,11 +8651,33 @@ export function compareDraftWithSource(
       (inv.headingCssAvailable && (src.needsReview || mine.needsReview)) ||
       mine.spans.some((s) => s.accentFallback)
     ) {
-      pushHeading(
-        "heading_needs_review",
-        `Heading của module ${mod} (“${src.text.slice(0, 60)}”) có giá trị typography chưa resolve chắc chắn từ CSS trang nguồn (biến CSS không đọc được, stylesheet bị chặn, hoặc đoạn highlight phải dùng màu accent dự phòng) — cần kiểm tra lại, cổng không cho qua im lặng.`,
-        mod,
-      );
+      // Classification (bench round, 2026-12-01): WHY the
+      // values stayed unresolved decides the severity. When
+      // the stylesheet fetch was INCOMPLETE (files attempted
+      // but blocked/skipped), the declaring CSS may simply
+      // never have arrived — that is "CSS unreadable", a
+      // warning naming the fetch, not a blind critical. Only
+      // when the fetch was complete (or its completeness is
+      // unknown — fail-closed) does an unresolved record stay
+      // a critical extraction gap.
+      if (inv.headingCssComplete === false && inv.stylesheetFetch) {
+        const key = `${mod}|heading_css_unreadable`;
+        if (!pushedHeading.has(key)) {
+          pushedHeading.add(key);
+          push(
+            "warning",
+            "heading_css_unreadable",
+            `Heading của module ${mod} (“${src.text.slice(0, 60)}”): typography chưa resolve được vì CSS nguồn KHÔNG ĐỌC ĐỦ — fetch stylesheet chỉ về ${inv.stylesheetFetch.fetched}/${inv.stylesheetFetch.attempted} file (phần còn lại bị chặn/bỏ qua), nên không phân biệt được “CSS không khai báo” với “chưa đọc tới”. Kiểm tra lại khi fetch được đủ CSS.`,
+            mod,
+          );
+        }
+      } else {
+        pushHeading(
+          "heading_needs_review",
+          `Heading của module ${mod} (“${src.text.slice(0, 60)}”) có giá trị typography chưa resolve chắc chắn từ CSS trang nguồn (biến CSS không đọc được, stylesheet bị chặn, hoặc đoạn highlight phải dùng màu accent dự phòng) — cần kiểm tra lại, cổng không cho qua im lặng.`,
+          mod,
+        );
+      }
     }
     if (src.spans.length !== mine.spans.length) {
       pushHeading(
@@ -10403,6 +10477,7 @@ export const Actions = {
         // (bounded: ≤3 files), shared with the comparison gate so
         // its heading inventory resolves against the same CSS.
         stylesheets: HeadingStylesheetInput[];
+        stylesheetFetch: { attempted: number; fetched: number };
       }> => {
       // Fast path: Shopify's structured product endpoints. THREE
       // attempts, in order: the classic .js endpoint, the .json
@@ -10607,6 +10682,7 @@ export const Actions = {
       // bundle pipeline, the heading resolver and the gate's
       // inventory); stays empty when the page fetch had no HTML.
       let fetchedStylesheets: HeadingStylesheetInput[] = [];
+      let stylesheetAttempted = 0;
       try {
       // Post-process: trustworthy Shopify facts win over model guesses, and
       // every color gets a valid hex.
@@ -10989,6 +11065,7 @@ export const Actions = {
               return [];
             }
           })();
+        stylesheetAttempted = pageStylesheets.length;
         fetchedStylesheets = pageStylesheets.filter(
           (s): s is { url: string; css: string } => s.css !== null,
         );
@@ -11512,6 +11589,10 @@ export const Actions = {
         coverageUnaccounted,
         coverageCandidates,
         stylesheets: fetchedStylesheets,
+        stylesheetFetch: {
+          attempted: stylesheetAttempted,
+          fetched: fetchedStylesheets.length,
+        },
       };
       };
 
@@ -11928,6 +12009,7 @@ export const Actions = {
             url,
             current.descriptionText,
             current.stylesheets ?? [],
+            current.stylesheetFetch,
           );
           // Wave 0: the coverage pipeline's unaccounted regions
           // (computed in this pass's map step) join the inventory

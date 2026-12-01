@@ -9,7 +9,15 @@
 // (static fallback) on the raw-capture path: Tier 1 ALSO needs
 // the widget's design tokens resolved, and those live in the
 // app's external stylesheet, which only the production path
-// supplies. Two wider bonus changes (member-class construct
+// supplies. [SUPERSEDED 2026-12-01, bench round Mục 6: the
+// premise was falsified for this page — the widget's tokens
+// live in its OWN inline token block (role-named custom
+// properties: --<app>-selected-tier-border, --<app>-radio-
+// color, …), which accentFromCss now reads by consensus, so
+// the tokens resolve on the raw-capture path too and the
+// model renders Tier 1 with reason preset_match. The test
+// below pins the new, measured outcome.] Two wider bonus
+// changes (member-class construct
 // bonus, singular quantity-break regex) were tried and REVERTED
 // in this wave: they flipped Pass A's winner-take-all candidate
 // selection to a looser cluster that scraped worse — a scoring
@@ -39,8 +47,14 @@ test("feetyfirst bundle: app-config cue lifts confidence 55 → 75, tiers intact
     "Value Pack",
     "Multi-Shoe Pack",
   ]);
-  expect(model?.renderTier).toBe(2);
-  expect(model?.diagnostics.reason).toBe("static_fallback");
+  // Tier 1 + preset_match since the bench round's Mục 6 fix
+  // (see the header note): the accent resolves from the
+  // widget's inline role-named token block (#20414f), so the
+  // static-fallback tier no longer applies to this page.
+  expect(model?.renderTier).toBe(1);
+  expect(model?.diagnostics.reason).toBe("preset_match");
+  expect(model?.tokens.accent.toLowerCase()).toBe("#20414f");
+  expect(model?.diagnostics.tokenSource).toBe("inline_css");
 });
 
 test("app-config cue: synthetic app-declared tiers score the selection slot", () => {

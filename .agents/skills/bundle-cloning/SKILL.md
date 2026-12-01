@@ -571,3 +571,16 @@ code app sau").
   error-prone). The React BundleRenderer preview does not
   listen yet (declared gap); canvas/standalone/Shopify all
   render through the fragment.
+- **Role-named token blocks (2026-12-01, FeetyFirst):** bundle
+  apps embed their own design tokens as CSS custom properties
+  named by ROLE (`--<app>-selected-tier-border`,
+  `--<app>-radio-color`, `--<app>-selected-radio-color`), not
+  by the theme's accent-1 vocabulary — the theme-var pass
+  found nothing and the accent fell back to the neutral
+  palette with `uncertain_tokens`. `accentFromCss` now runs a
+  second pass over role-named declarations (selected / radio
+  / accent / primary + color|border|bg) and picks the winner
+  by CONSENSUS (the hex named by the most role vars), because
+  a selected tier's BG is a surface (often white) while its
+  BORDER and the radio colour carry the accent. Key on role
+  words only — never on a vendor prefix.

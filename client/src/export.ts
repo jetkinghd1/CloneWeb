@@ -1216,7 +1216,7 @@ export function detailsBlockHtml(
         })
         .join("");
       const syncScript = hasSets
-        ? `<script>(function(){var w=document.currentScript.parentElement;if(!w)return;var opts=w.querySelectorAll('[data-color-option]');function paint(sel){opts.forEach(function(o){o.style.outline=o===sel?'2px solid ${accent}':'';o.style.outlineOffset='2px';});}opts.forEach(function(o){o.addEventListener('click',function(){paint(o);document.dispatchEvent(new CustomEvent('csp:color-change',{detail:{name:o.getAttribute('data-color-option'),label:${JSON.stringify(labels.color)}}));});});})();</script>`
+        ? `<script>(function(){var w=document.currentScript.parentElement;if(!w)return;var opts=w.querySelectorAll('[data-color-option]');function paint(sel){opts.forEach(function(o){o.style.outline=o===sel?'2px solid ${accent}':'';o.style.outlineOffset='2px';});}opts.forEach(function(o){o.addEventListener('click',function(){paint(o);document.dispatchEvent(new CustomEvent('csp:color-change',{detail:{name:o.getAttribute('data-color-option'),label:${JSON.stringify(labels.color)}}}));});});})();</script>`
         : "";
       return `<p style="margin:10px 0 4px;font-weight:700">${esc(labels.color)}</p><div style="display:flex;gap:8px">${swatchHtml}</div>${syncScript}`;
     }

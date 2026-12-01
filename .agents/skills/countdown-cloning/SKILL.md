@@ -334,3 +334,13 @@ inferred-price UX); strict CI hard-fails until confirmed.
   capture: conf 95, Tier 1, D/H/M/S, announcement_bar.
   Pinned by `tests/g-round-2026-12-01.test.ts` (fixture
   `tests/fixtures/cloudsole-insoles.html`).
+- **Uncertainty reasons must name the component (2026-12-01,
+  FeetyFirst/Vairo):** `flag_uncertain` fires on EITHER an
+  inferred end OR fallback tokens; the gate message used to
+  always blame the end time. On FeetyFirst the end was
+  measured at high confidence (data_attr, evergreen 900s)
+  while the colours live in the app's external JS/CSS —
+  absent from static HTML — so tokens stay `neutral` as an
+  honest limit. The gate item now enumerates the actual
+  uncertain components (tokens and/or end) from the draft's
+  recorded sources; keep the flag, fix the reason.
