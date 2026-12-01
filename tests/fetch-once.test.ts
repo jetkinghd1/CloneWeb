@@ -84,8 +84,13 @@ describe("F2 — actions.ts wiring: page HTML goes through fetch-once, Shopify r
 
   test("extractOnce reads the page HTML via fetchPageText, not a raw fetchText", () => {
     const extractAt = actionsSrc.indexOf("const extractOnce");
+    // Deadline round (2026-12-01): the page fetch now starts as
+    // a promise BEFORE the Shopify attempt chain (concurrent
+    // legs) and is awaited after it — still through the
+    // fetch-once wrapper, never a raw fetchText. This search
+    // string follows the new shape; the intent is unchanged.
     const htmlFetchAt = actionsSrc.indexOf(
-      "const r = await fetchPageText(url);",
+      "return { ok: true as const, r: await fetchPageText(url) };",
       extractAt,
     );
     expect(htmlFetchAt).toBeGreaterThan(extractAt);

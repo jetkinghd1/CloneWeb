@@ -558,6 +558,8 @@ export interface CloneForm {
   coverageJson?: string;
   // Wave 0 evidence envelope (JSON string) — see server schema.
   evidenceJson?: string;
+  // Phase timings of the producing analysis run (JSON string).
+  timingJson?: string;
   hydrationRequired?: boolean;
   hydrationReason?: string;
   suspectedScripts?: string[];
@@ -2983,6 +2985,7 @@ export function blankForm(): CloneForm {
     ...countdownFormDefaults(),
     coverageJson: "",
     evidenceJson: "",
+    timingJson: "",
     hydrationRequired: false,
     hydrationReason: "",
     suspectedScripts: [],
@@ -3473,6 +3476,7 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
     countdownWarnings: wd.countdownWarnings ?? base.countdownWarnings,
     coverageJson: wd.coverageJson ?? base.coverageJson,
     evidenceJson: wd.evidenceJson ?? base.evidenceJson,
+    timingJson: wd.timingJson ?? base.timingJson,
     hydrationRequired: wd.hydrationRequired ?? base.hydrationRequired ?? false,
     hydrationReason: wd.hydrationReason ?? base.hydrationReason,
     suspectedScripts: wd.suspectedScripts ?? base.suspectedScripts,

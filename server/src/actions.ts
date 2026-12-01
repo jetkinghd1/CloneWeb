@@ -706,6 +706,11 @@ export const formDraftSchema = z.object({
   // ALWAYS stamped unknown — never allowed to masquerade as a
   // measurement in gates or UI (anti-vacuity rule).
   evidenceJson: z.string().max(4000).default(""),
+  // Phase timings of the analysis run that produced this draft
+  // (deadline round, 2026-12-01): {fetchMs, inferenceMs, mapMs,
+  // mirrorMs, rounds, totalMs} — the production evidence for
+  // where the action budget goes on large pages.
+  timingJson: z.string().max(500).default(""),
   hydrationRequired: z.boolean().default(false),
   hydrationReason: z.string().max(300).default(""),
   suspectedScripts: z.array(z.string().max(300)).max(20).default([]),
@@ -6396,6 +6401,7 @@ function basicDraft(facts: ShopifyFacts): FormDraft {
     countdownWarnings: [],
     coverageJson: "",
     evidenceJson: "",
+    timingJson: "",
     hydrationRequired: false,
     hydrationReason: "",
     suspectedScripts: [],
@@ -6434,6 +6440,19 @@ const MAX_ANALYZE_ATTEMPTS = 3;
 // slow page cannot burn the whole UI wait window (~4 minutes) in
 // repair rounds and die before the mirror + save ever happen.
 const ANALYZE_REPAIR_BUDGET_MS = 150_000;
+
+// Deadline round (2026-12-01): a repair round's FRESH extract
+// (full fetch chain + a new inference call) may only start
+// while the run is inside the same budget — starting one late
+// spends the remaining action budget on serial fetches and an
+// inference call the runtime refuses to start, and its failure
+// note used to overwrite the first pass's extract status.
+export function shouldRunFreshExtract(
+  elapsedMs: number,
+  budgetMs: number = ANALYZE_REPAIR_BUDGET_MS,
+): boolean {
+  return elapsedMs < budgetMs;
+}
 
 function isDegradedDraft(draft: FormDraft, hadHtml: boolean): boolean {
   if (draft.detectedSections.length <= 1) return true;
@@ -10478,6 +10497,13 @@ export const Actions = {
         // its heading inventory resolves against the same CSS.
         stylesheets: HeadingStylesheetInput[];
         stylesheetFetch: { attempted: number; fetched: number };
+        // Phase timings of this pass (deadline round, 2026-12-01).
+        timings: { fetchMs: number; inferenceMs: number; mapMs: number };
+        // Repair-pass note (set only by targetedFix): a fresh
+        // extract that was skipped or whose inference failed —
+        // reported on the pipeline's retry step, never allowed
+        // to overwrite the first pass's extractNote.
+        repairNote?: string;
       }> => {
       // Fast path: Shopify's structured product endpoints. THREE
       // attempts, in order: the classic .js endpoint, the .json
@@ -10490,6 +10516,30 @@ export const Actions = {
       // degrading to the HTML path (the production run of
       // 2026-11-26 did exactly that — source "html", all step
       // statuses green, and only the degraded result gave it away).
+      // Deadline round (2026-12-01): phase timings for this
+      // pass, returned on the result and recorded on the saved
+      // draft (timingJson) — the production evidence for where
+      // the action budget goes.
+      const phaseStart = Date.now();
+      let fetchMs = 0;
+      let inferenceMs = 0;
+      // The page fetch and the Shopify endpoint chain are
+      // INDEPENDENT legs, but they used to run serially: up to
+      // three 20s-timeout attempts, THEN the page fetch — on a
+      // slow or bot-challenging store the serial sum could eat
+      // the whole pre-inference budget and the runtime refused
+      // to even START the inference call ("Space action
+      // deadline is too close", production drafts 111–113).
+      // The page fetch now starts immediately and runs
+      // concurrently with the attempts; it is fetch-once
+      // memoized, so repair passes reuse the same promise.
+      const pageFetchPromise = (async () => {
+        try {
+          return { ok: true as const, r: await fetchPageText(url) };
+        } catch (e) {
+          return { ok: false as const, e };
+        }
+      })();
       let facts: ShopifyFacts | null = null;
       let shopifyNote = "";
       // The per-attempt Shopify failures, kept separately from
@@ -10561,8 +10611,15 @@ export const Actions = {
       // detection pipeline: a 403/429 here means the bundle verdict
       // is "blocked — needs review", never "no bundle".
       let pageStatus = 0;
-      try {
-        const r = await fetchPageText(url);
+      // Await the page fetch STARTED ABOVE (it ran concurrently
+      // with the Shopify attempts). The outcome handling is
+      // unchanged from the serial version.
+      const pageOutcome = await pageFetchPromise;
+      if (!pageOutcome.ok) {
+        pageText = "";
+        htmlFetchFailed = `Không tải được HTML của trang: ${stepErrorMessage(pageOutcome.e)}`;
+      } else {
+        const r = pageOutcome.r;
         pageStatus = r.status;
         if (r.ok) {
           pageHtml = r.text;
@@ -10574,10 +10631,8 @@ export const Actions = {
         } else {
           htmlFetchFailed = `Trang nguồn trả HTTP ${r.status} khi tải HTML của trang (có thể chặn bot 403/429).`;
         }
-      } catch (e) {
-        pageText = "";
-        htmlFetchFailed = `Không tải được HTML của trang: ${stepErrorMessage(e)}`;
       }
+      fetchMs = Date.now() - phaseStart;
       const fetchNote = [
         htmlFetchFailed && facts
           ? `${htmlFetchFailed} Đã tiếp tục bằng dữ liệu Shopify JSON.`
@@ -10631,6 +10686,7 @@ export const Actions = {
 
       let draft: FormDraft;
       let extractNote = "";
+      const inferenceStart = Date.now();
       try {
         const shopifyBlock = facts
           ? [
@@ -10667,7 +10723,9 @@ export const Actions = {
         extractNote = `Trích xuất bằng AI lỗi (${stepErrorMessage(e)}) — đã dùng bản trích xuất cơ bản từ dữ liệu Shopify JSON.`;
         draft = basicDraft(facts);
       }
+      inferenceMs = Date.now() - inferenceStart;
 
+      const mapStart = Date.now();
       // Step 3 (module assembly) runs inside its OWN try/catch
       // (pipeline hardening): the deterministic mappers below read
       // unfamiliar page shapes, and one choking must not kill the
@@ -11593,6 +11651,11 @@ export const Actions = {
           attempted: stylesheetAttempted,
           fetched: fetchedStylesheets.length,
         },
+        timings: {
+          fetchMs,
+          inferenceMs,
+          mapMs: Date.now() - mapStart,
+        },
       };
       };
 
@@ -11842,6 +11905,20 @@ export const Actions = {
           missingMods.has("expert") ||
           missingMods.has("ebook");
         if (needsInference) {
+          // Deadline gate: never START a fresh full extract
+          // once the run's repair budget is spent — the serial
+          // fetch chain plus a refused inference call would
+          // burn what budget remains and fix nothing. The skip
+          // is recorded on the retry step (fail-closed), and
+          // the deterministic fills above still stand.
+          if (!shouldRunFreshExtract(Date.now() - analyzeStartedAt)) {
+            return {
+              ...current,
+              draft,
+              pageHtml,
+              repairNote: `Đã bỏ qua lượt trích xuất lại ở vòng sửa: lượt chạy đã dùng quá ngân sách ${Math.round(ANALYZE_REPAIR_BUDGET_MS / 1000)} giây — giữ bản nháp tốt nhất đã có.`,
+            };
+          }
           try {
             const fresh = await extractOnce();
             const f = fresh.draft;
@@ -11890,7 +11967,23 @@ export const Actions = {
                 ) as FormDraft["detectedSections"],
               };
             }
-            return { ...fresh, draft, pageHtml: fresh.pageHtml || pageHtml };
+            // The extract step describes the FIRST pass: a
+            // repair pass's extract outcome never overwrites
+            // it (production draft 108 read extract=false
+            // although its content came from a successful
+            // first pass, because this return spread the
+            // fresh result's metadata). A fresh extract whose
+            // own inference failed is reported on the retry
+            // step via repairNote instead.
+            return {
+              ...fresh,
+              draft,
+              pageHtml: fresh.pageHtml || pageHtml,
+              extractNote: current.extractNote,
+              repairNote: fresh.extractNote
+                ? `Lượt trích xuất lại ở vòng sửa không gọi được AI (${fresh.extractNote}) — các trường còn trống được điền từ bản trích xuất cơ bản của lượt đó.`
+                : current.repairNote,
+            };
           } catch {
             // Keep the current draft for this round.
           }
@@ -11913,6 +12006,7 @@ export const Actions = {
         mapError: string;
         gateError: string;
         coverageCandidates: UnknownComponentCandidate[];
+        timings?: { fetchMs: number; inferenceMs: number; mapMs: number };
       }[] = [];
       // Video-loss evidence (item 1): the newest prior saved
       // analysis of this same URL — if it carried videos, the
@@ -11973,6 +12067,13 @@ export const Actions = {
             const prev = candidates[candidates.length - 1];
             if (prev) {
               current = await targetedFix(current, gateCriticals(prev.gate));
+              // A repair pass's extract outcome (skipped for
+              // budget, or its inference failed) is recorded on
+              // the retry step — never on the extract step,
+              // which describes the first pass.
+              if (current.repairNote && !retryError) {
+                retryError = current.repairNote;
+              }
             }
           }
         } catch (e) {
@@ -12036,6 +12137,7 @@ export const Actions = {
           mapError: current.mapError || sanitizeError,
           gateError: gateError ?? "",
           coverageCandidates: current.coverageCandidates,
+          timings: current.timings,
         });
         // A broken gate ends the loop: the fallback verdict is a
         // warning, which never triggers another round anyway.
@@ -12136,6 +12238,7 @@ export const Actions = {
       // also unreachable.
       // -------------------------------------------------------------
       await setStage("mirror");
+      const mirrorStart = Date.now();
       let mirrorError = "";
       try {
         const targets = planMediaMirror(draft);
@@ -12520,6 +12623,18 @@ export const Actions = {
         draft.partialNote = `${baseNote} ${hotNote}`.slice(0, 600);
       }
 
+      // Phase timings of the whole run (deadline round,
+      // 2026-12-01): the extract phases of the BEST candidate
+      // plus this run's mirror time, round count and total —
+      // the production record of where the action budget went.
+      draft.timingJson = JSON.stringify({
+        fetchMs: bestCand.timings?.fetchMs ?? 0,
+        inferenceMs: bestCand.timings?.inferenceMs ?? 0,
+        mapMs: bestCand.timings?.mapMs ?? 0,
+        mirrorMs: Date.now() - mirrorStart,
+        rounds: bestCand.gate.rounds,
+        totalMs: Date.now() - analyzeStartedAt,
+      });
       // Per-step health of the whole run, recorded on the draft so
       // the result UI and the editor can show exactly which step
       // degraded, with the verbatim message (pipeline hardening).
