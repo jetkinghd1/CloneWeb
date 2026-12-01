@@ -540,9 +540,21 @@ describe("computeVerificationReport — parity", () => {
       },
     ];
     const r = compute({ telemetry: t });
-    const chk = r.parityChecks.find((c) => c.id === "parity_rolebox")!;
+    const chk = r.parityChecks.find((c) => c.id === "parity_geometry")!;
     expect(chk.state).toBe("VERIFIED_FAIL");
     expect(chk.evidence).toContain("navControls");
+  });
+
+  test("geometry parity: a source section with no clone counterpart → UNVERIFIED, never a silent pass", () => {
+    const m = goodManifest();
+    m.roleBoxes = [
+      ...m.roleBoxes!,
+      { key: "extra", headingHash: "ffff0000", viewportWidth: 1440, moduleAR: 0.4 },
+    ];
+    const r = compute({ manifest: m });
+    const chk = r.parityChecks.find((c) => c.id === "parity_geometry")!;
+    expect(chk.state).toBe("UNVERIFIED");
+    expect(chk.evidence).toContain("VACUOUS_SKIP");
   });
 
   test("rolebox parity: role missing in clone → VERIFIED_FAIL; legacy records → UNVERIFIED", () => {
@@ -551,13 +563,13 @@ describe("computeVerificationReport — parity", () => {
       { key: "s1", headingHash: "abcd1234", viewportWidth: 1440, moduleAR: 0.5 },
     ];
     const r = compute({ telemetry: t });
-    expect(r.parityChecks.find((c) => c.id === "parity_rolebox")!.state).toBe("VERIFIED_FAIL");
+    expect(r.parityChecks.find((c) => c.id === "parity_geometry")!.state).toBe("VERIFIED_FAIL");
     const m2 = goodManifest();
     delete m2.roleBoxes;
     const t2 = goodTelemetry();
     delete t2.roleBoxes;
     const r2 = compute({ manifest: m2, telemetry: t2 });
-    const chk2 = r2.parityChecks.find((c) => c.id === "parity_rolebox")!;
+    const chk2 = r2.parityChecks.find((c) => c.id === "parity_geometry")!;
     expect(chk2.state).toBe("UNVERIFIED");
     expect(chk2.reason).toBe("vacuous_both_absent");
   });

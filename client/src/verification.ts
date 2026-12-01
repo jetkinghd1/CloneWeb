@@ -1162,27 +1162,29 @@ function computeParityChecks(
       });
     }
   }
-  // role-box geometry — the STRUCTURAL parity (2026-12-01):
+  // parity_geometry — the STRUCTURAL parity (2026-12-01):
   // instead of one whitelist assertion per remembered defect,
   // the six-role rendered geometry of every paired section is
-  // diffed source vs clone (thresholds in rolebox.ts). A role
-  // the source has and the clone lacks is a HARD FAIL
-  // (missing_clone); both sides empty is VACUOUS, never a pass.
+  // diffed source vs clone (thresholds in rolebox.ts), with a
+  // per-module verdict. A role the source has and the clone
+  // lacks is a HARD FAIL (missing_clone); a module that
+  // cannot be anchored on one side is UNVERIFIED, never a
+  // silent pass; both sides empty is VACUOUS.
   {
     const srcBoxes = manifest.roleBoxes ?? null;
     const cloneBoxes = t.roleBoxes ?? null;
     if (srcBoxes && cloneBoxes && srcBoxes.length === 0 && cloneBoxes.length === 0) {
       out.push({
-        id: "parity_rolebox",
+        id: "parity_geometry",
         label: "Parity · hình học vai trò (role-box)",
         state: "UNVERIFIED",
         reason: "vacuous_both_absent",
-        evidence: "Nguồn 0 section · clone 0 section — bỏ qua, không tính đạt",
+        evidence: "Nguồn 0 section · clone 0 section — VACUOUS_SKIP, không tính đạt",
       });
     } else if (srcBoxes && cloneBoxes) {
       if (srcBoxes.length > 0 && cloneBoxes.length === 0) {
         out.push({
-          id: "parity_rolebox",
+          id: "parity_geometry",
           label: "Parity · hình học vai trò (role-box)",
           state: "VERIFIED_FAIL",
           evidence: `Nguồn ${srcBoxes.length} section · clone 0 section — clone không render section nào đo được`,
@@ -1190,26 +1192,46 @@ function computeParityChecks(
       } else {
         const diffs = diffRoleBoxes(srcBoxes, cloneBoxes);
         const bad = diffs.filter((d) => d.status === "fail" || d.status === "missing_clone");
+        const unpaired = diffs.filter((d) => d.status === "unpaired");
+        // Per-module verdicts: FAIL modules name their role
+        // deltas; clean paired modules count as PASS; modules
+        // present on both sides with no diff entry and no
+        // unpaired marker are the PASS set.
+        const badKeys = new Set(bad.map((d) => d.key));
+        const unpairedKeys = new Set(unpaired.map((d) => d.key));
+        const moduleVerdicts: string[] = [];
+        for (const key of badKeys) {
+          const roles = bad
+            .filter((d) => d.key === key)
+            .map((d) => `${d.role}: ${d.detail}`)
+            .join("; ");
+          moduleVerdicts.push(`${key}: FAIL (${roles})`);
+        }
+        for (const key of unpairedKeys) {
+          if (!badKeys.has(key)) moduleVerdicts.push(`${key}: VACUOUS_SKIP (không neo được)`);
+        }
+        const passCount = srcBoxes.filter((s) => !badKeys.has(s.key) && !unpairedKeys.has(s.key)).length;
+        const state = bad.length > 0 ? "VERIFIED_FAIL" : unpaired.length > 0 ? "UNVERIFIED" : "VERIFIED_PASS";
         out.push({
-          id: "parity_rolebox",
+          id: "parity_geometry",
           label: "Parity · hình học vai trò (role-box)",
-          state: bad.length === 0 ? "VERIFIED_PASS" : "VERIFIED_FAIL",
+          state,
+          ...(state === "UNVERIFIED" ? { reason: "vacuous_both_absent" as const } : {}),
           evidence:
-            bad.length === 0
-              ? `Khớp hình học ${srcBoxes.length} section nguồn · ${cloneBoxes.length} section clone — không vai trò nào lệch quá ngưỡng`
-              : bad
-                  .slice(0, 3)
-                  .map((d) => `${d.key}/${d.role}: ${d.detail}`)
-                  .join(" · ") + (bad.length > 3 ? ` · +${bad.length - 3} lệch nữa` : ""),
+            [
+              ...moduleVerdicts.slice(0, 4),
+              ...(moduleVerdicts.length > 4 ? [`+${moduleVerdicts.length - 4} module nữa`] : []),
+              `${passCount} module PASS · ${srcBoxes.length} section nguồn · ${cloneBoxes.length} section clone`,
+            ].join(" · "),
         });
       }
     } else {
       out.push({
-        id: "parity_rolebox",
+        id: "parity_geometry",
         label: "Parity · hình học vai trò (role-box)",
         state: "UNVERIFIED",
         reason: "vacuous_both_absent",
-        evidence: "Chưa có role-box ở một trong hai phía (Companion < 1.8.0 hoặc probe cũ) — bỏ qua, không tính đạt",
+        evidence: "Chưa có role-box ở một trong hai phía (Companion < 1.8.0 hoặc probe cũ) — VACUOUS_SKIP, không tính đạt",
       });
     }
   }

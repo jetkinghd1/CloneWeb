@@ -398,21 +398,28 @@ for (const width of WIDTHS) {
   // a false standard — card constructs (expert photo+quote
   // card, review cards) legitimately carry text inside the
   // media frame (source fillH 0.6-ish, faithfully cloned).
-  // Fill is a DIFF metric: its general gate is parity_rolebox
+  // Fill is a DIFF metric: its general gate is parity_geometry
   // (source vs clone). The sandbox asserts it only on the
   // split-media validation case below (the eBook section),
   // where the archetype's standard IS frame == content.
   const ebRb = rbFind("ebook");
-  check(
-    `[${width}px] role-box: eBook media frame hugs its content (fillH >= 0.9)`,
-    !!ebRb && !!ebRb.media && ebRb.media.fillH >= 0.9,
-    ebRb?.media ? `fillH=${ebRb.media.fillH.toFixed(2)} fillW=${ebRb.media.fillW.toFixed(2)}` : "ebook media not measured",
-  );
-  check(
-    `[${width}px] role-box: eBook media content keeps its natural ratio`,
-    !!ebRb && !!ebRb.media && Math.abs(ebRb.media.contentAR - ebRb.media.naturalAR) / Math.max(0.01, ebRb.media.naturalAR) <= 0.05,
-    ebRb?.media ? `contentAR=${ebRb.media.contentAR.toFixed(2)} natural=${ebRb.media.naturalAR.toFixed(2)}` : "ebook media not measured",
-  );
+  // The fill standard is asserted at side-by-side widths
+  // only: when the split STACKS (390px), the frame rule
+  // climbs into the stacked row on BOTH sides alike (the
+  // row box becomes the frame), so fillH there is a diff
+  // metric for parity_geometry, not an absolute standard.
+  if (width >= 880) {
+    check(
+      `[${width}px] role-box: eBook media frame hugs its content (fillH >= 0.9)`,
+      !!ebRb && !!ebRb.media && ebRb.media.fillH >= 0.9,
+      ebRb?.media ? `fillH=${ebRb.media.fillH.toFixed(2)} fillW=${ebRb.media.fillW.toFixed(2)}` : "ebook media not measured",
+    );
+    check(
+      `[${width}px] role-box: eBook media content keeps its natural ratio`,
+      !!ebRb && !!ebRb.media && Math.abs(ebRb.media.contentAR - ebRb.media.naturalAR) / Math.max(0.01, ebRb.media.naturalAR) <= 0.05,
+      ebRb?.media ? `contentAR=${ebRb.media.contentAR.toFixed(2)} natural=${ebRb.media.naturalAR.toFixed(2)}` : "ebook media not measured",
+    );
+  }
   check(`[${width}px] no duplicated media in page tail`, m.tailDupes.length === 0, m.tailDupes.slice(0, 3).join(" | "));
   await page.close();
 }

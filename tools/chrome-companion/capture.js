@@ -555,7 +555,7 @@
         }
         break;
       }
-      if (nr.width <= cr.width * 1.1 && nr.height <= cr.height * 1.35) {
+      if (nr.width <= cr.width * 1.1) {
         frame = node;
         node = node.parentElement;
         continue;

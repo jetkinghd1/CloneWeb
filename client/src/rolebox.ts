@@ -144,7 +144,19 @@ export function measureRoleBoxes(doc: any): RoleBoxSection[] {
         }
         break;
       }
-      if (nr.width <= cr.width * 1.1 && nr.height <= cr.height * 1.35) {
+      // Width-only hug (Gemini's rule): an ancestor no
+      // wider than the content is part of the media's own
+      // column — INCLUDING when it is taller than the
+      // content, which is precisely the stretched-frame
+      // defect the fill ratio must see. (The earlier
+      // two-dimensional hug capped the climb by height and
+      // went blind to exactly that class — caught when the
+      // sandbox stretch counterfactual stayed green.) A
+      // side-by-side row stops the climb via isMultiColRow
+      // above; a STACKED container (mobile) is climbed
+      // into on both sides alike, so the diff stays
+      // like-for-like.
+      if (nr.width <= cr.width * 1.1) {
         frame = node;
         node = node.parentElement;
         continue;
@@ -384,7 +396,7 @@ export function measureRoleBoxes(doc: any): RoleBoxSection[] {
   return out;
 }
 
-export type RoleDiffStatus = "pass" | "fail" | "missing_clone" | "clone_only";
+export type RoleDiffStatus = "pass" | "fail" | "missing_clone" | "clone_only" | "unpaired";
 export interface RoleDiffEntry {
   key: string;
   pairing: "hash" | "positional";
@@ -434,6 +446,18 @@ export function diffRoleBoxes(source: RoleBoxSection[], clone: RoleBoxSection[])
     const uc = unpairedClone[i]!;
     if (widthClass(us.viewportWidth) !== widthClass(uc.viewportWidth)) continue;
     pairs.push({ s: us, c: uc, pairing: "positional" });
+  }
+  // Anchoring rule (main, 2026-12-01): a module that cannot
+  // be anchored on one side gets NO verdict from silence —
+  // it is reported `unpaired`, which the gate surfaces as
+  // UNVERIFIED, never as a pass.
+  const pairedSource = new Set(pairs.map((p) => p.s));
+  const pairedClone = new Set(pairs.map((p) => p.c));
+  for (const s of source) {
+    if (!pairedSource.has(s)) entries.push({ key: s.key, pairing: "hash", role: "module", status: "unpaired", detail: "source section has no clone counterpart to diff against" });
+  }
+  for (const c of clone) {
+    if (!pairedClone.has(c)) entries.push({ key: c.key, pairing: "hash", role: "module", status: "unpaired", detail: "clone section has no source counterpart to diff against" });
   }
   const T = ROLEBOX_THRESHOLDS;
   for (const { s, c, pairing } of pairs) {

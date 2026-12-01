@@ -36,11 +36,29 @@ const REGISTRY: RegistryEntry[] = [
   { field: "marqueeFontPx", consumerToken: "marqueeFontPx" },
 ];
 
+/** The lint's matching rule, shared by the real assertions
+ *  and the self-test below: a field is DEAD when its consumer
+ *  token does not appear in the renderer source. */
+function deadFields(registry: RegistryEntry[], rendererSrc: string): string[] {
+  return registry.filter((e) => !rendererSrc.includes(e.consumerToken)).map((e) => e.field);
+}
+
 describe("No Dead IR Fields lint", () => {
   test("every registered measured field has a live renderer consumer", () => {
-    for (const e of REGISTRY) {
-      expect(exportSrc, `${e.field} must be consumed (${e.consumerToken})`).toContain(e.consumerToken);
-    }
+    expect(deadFields(REGISTRY, exportSrc)).toEqual([]);
+  });
+
+  test("self-test: a fake observed field nobody reads turns the lint red, and so does a removed consumer", () => {
+    // A measured field with a consumer token that exists
+    // nowhere must be flagged — this is the exact failure the
+    // lint exists to catch (a future field added to the
+    // envelope with no renderer consumption).
+    const withFake = [...REGISTRY, { field: "splitMedia.fakeObservedField", consumerToken: "__no_renderer_reads_this__" }];
+    expect(deadFields(withFake, exportSrc)).toEqual(["splitMedia.fakeObservedField"]);
+    // And if a real consumer disappears from the renderer,
+    // its field is flagged too.
+    const doctored = exportSrc.replaceAll("splitEv?.aspect", "splitEv?.removedAspect");
+    expect(deadFields(REGISTRY, doctored)).toEqual(["splitMedia.aspect"]);
   });
 
   test("the registry covers EVERY key the splitMedia envelope can carry", () => {

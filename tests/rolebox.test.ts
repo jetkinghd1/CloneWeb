@@ -77,10 +77,15 @@ describe("rolebox diff — anti-vacuity", () => {
     expect(diffRoleBoxes([section({})], [section({})])).toEqual([]);
   });
 
-  test("width classes never pair (desktop source vs mobile clone)", () => {
+  test("width classes never pair (desktop source vs mobile clone) — both sides report unpaired", () => {
     const s = section({ media: { ...MEDIA_OK } });
     const c = section({ viewportWidth: 390 });
-    expect(diffRoleBoxes([s], [c])).toEqual([]);
+    const d = diffRoleBoxes([s], [c]);
+    // No cross-class pairing, and no silence either: each
+    // side's module is reported unpaired (→ UNVERIFIED at
+    // the gate), per the anchoring rule.
+    expect(d).toHaveLength(2);
+    expect(d.every((e) => e.status === "unpaired")).toBe(true);
   });
 
   test("pairing is by heading hash, not by order", () => {

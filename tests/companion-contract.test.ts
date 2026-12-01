@@ -24,6 +24,7 @@ const manifest = JSON.parse(
 };
 const swSrc = await Bun.file("tools/chrome-companion/sw.js").text();
 const relaySrc = await Bun.file("tools/chrome-companion/relay.js").text();
+const captureSrc = await Bun.file("tools/chrome-companion/capture.js").text();
 
 const COMMANDS = [
   "bridge:health",
@@ -60,6 +61,20 @@ describe("companion manifest", () => {
     // rolebox.ts) the Stage-3 diff compares against the
     // clone. The pin tracks the CURRENT shipped version.
     expect(manifest.version).toBe("1.8.0");
+  });
+
+  test("roleBoxes schema (1.8.0): capture records the six-role geometry into BOTH manifest shapes", () => {
+    // The manifest contract for parity_geometry: the success
+    // shape and the capture-error shape both carry roleBoxes
+    // (an absent field on old captures reads as a legacy
+    // record, never as an empty measurement).
+    expect(captureSrc).toContain("function captureRoleBoxes()");
+    expect(captureSrc).toContain("roleBoxes: captureRoleBoxes(),");
+    expect(captureSrc).toContain("roleBoxes: [],");
+    // The six roles' field names the diff consumes.
+    for (const field of ["moduleAR", "fillH", "fillW", "frameAR", "contentAR", "naturalAR", "mediaTextHRatio", "prevCx", "nextCx", "headingHash", "sectionId"]) {
+      expect(captureSrc, `roleBoxes must carry ${field}`).toContain(field);
+    }
   });
 
   test("self-reattach permissions (1.4.0): scripting + shell hosts", () => {
