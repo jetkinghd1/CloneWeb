@@ -46,6 +46,7 @@ type ModuleState,
 } from "./clone-shared";
 import { slotIconHtml } from "./icons";
 import { formatPriceDisplay } from "./price-format";
+import { BUILD_ID } from "./build-info";
 import { bundleStandaloneHtml } from "./modules/bundle/exporter";
 import { bundleDataFromForm } from "./modules/bundle/schema";
 import { purifyBundleHtml } from "./modules/bundle/purify";
@@ -3083,6 +3084,7 @@ export function buildPreviewHtml(
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="csp-build-id" content="${BUILD_ID}">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(form.brand)} — ${esc(form.productName)}</title>${lcpPreloadLink(form)}${form.customCss?.trim() ? `\n<style>\n${form.customCss.trim()}\n</style>` : ""}
 </head>
@@ -3244,6 +3246,7 @@ export function buildEditorPreviewHtml(
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="csp-build-id" content="${BUILD_ID}">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(form.brand)} — ${esc(form.productName)}</title>${lcpPreloadLink(form)}${form.customCss?.trim() ? `\n<style>\n${form.customCss.trim()}\n</style>` : ""}
 <style>${EDITOR_BRIDGE_CSS}</style>
@@ -3341,6 +3344,7 @@ export function buildOfflineHtml(
 <html lang="vi">
 <head>
 <meta charset="utf-8">
+<meta name="csp-build-id" content="${BUILD_ID}">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Bản offline — ${esc(form.brand)} ${esc(form.productName)}</title>
 <style>

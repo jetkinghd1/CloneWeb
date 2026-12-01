@@ -51,4 +51,24 @@ writeFileSync(
     "",
   ].join("\n"),
 );
-console.log(`build-stamp: BUILD_ID = ${buildId} (HEAD ${sha})`);
+// Self-verification (Reset Directive 4): the written stamp is
+// re-read and compared against a FRESH rev-parse — a stamp that
+// does not describe HEAD at stamp time is a defect, and this
+// script fails loudly instead of shipping it (the hand-carried
+// stale-stamp class: live 33 vs committed 29 · b1243fe).
+const written = readFileSync(outFile, "utf8");
+const freshSha = execFileSync("git", ["rev-parse", "--short", "HEAD"], {
+  cwd: root,
+  encoding: "utf8",
+}).trim();
+if (
+  freshSha !== sha ||
+  !written.includes(`export const BUILD_SHA = "${sha}";`) ||
+  !written.includes(`export const BUILD_ID = "${buildId}";`)
+) {
+  console.error(
+    `build-stamp: SELF-CHECK FAILED — written stamp does not match HEAD (${freshSha})`,
+  );
+  process.exit(1);
+}
+console.log(`build-stamp: BUILD_ID = ${buildId} (HEAD ${sha}) — self-check OK`);

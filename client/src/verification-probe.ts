@@ -378,6 +378,24 @@ function verificationProbeMain(measureRoleBoxesFn?: any): void {
             telemetry.roleBoxes = measureRoleBoxesFn(doc);
           }
         });
+        // Version locks + conservation span (Reset P1.4 tail /
+        // Directive 4): the verified package's own BUILD_ID
+        // stamp and the clone page's total main height ride the
+        // telemetry — the report compares the stamp against the
+        // verifying tab, and the server enforces the spanY
+        // ratio when the report is saved.
+        step("span", function () {
+          const meta = doc.querySelector('meta[name="csp-build-id"]');
+          telemetry.packageBuildId = meta
+            ? String(meta.getAttribute("content") || "") || null
+            : null;
+          const main = doc.querySelector("main") || doc.body;
+          telemetry.spanY = main
+            ? Math.round(
+                Math.max(main.scrollHeight || 0, main.offsetHeight || 0),
+              ) || null
+            : null;
+        });
         // Layout section (đợt 2 vòng 3): geometry of the two
         // constructs whose production layout the sandbox never
         // reproduced (eBook flex + Before/After), measured HERE

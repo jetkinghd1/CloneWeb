@@ -102,6 +102,15 @@ export interface CloneProbeTelemetry {
    *  the same six-role measurement the Companion records on
    *  the source — parity_rolebox diffs the two. */
   roleBoxes?: import("./rolebox").RoleBoxSection[];
+  /** Total rendered height of the clone page's <main> (Reset
+   *  P1.4 tail): feeds the Conservation-of-Mass spanY ratio on
+   *  the server when the report is saved. Null when unmeasured. */
+  spanY?: number | null;
+  /** BUILD_ID stamped into the verified standalone package by
+   *  the app that generated it (meta[name=csp-build-id]). The
+   *  version lock compares it against the verifying tab's own
+   *  BUILD_ID — a stale package can no longer pass as current. */
+  packageBuildId?: string | null;
   marqueePresent: boolean;
   /** Per-strip text samples (G1, 2026-12-01): the first
    *  ~120 chars of each rendered strip's first group. Absent
@@ -344,6 +353,10 @@ export interface SourceBehaviorManifest {
   url: string;
   capturedAt: string;
   source: "chrome-companion";
+  /** Manifest schema version (Reset P1.4, Companion 1.9.0 stamps
+   *  "2.0"). Absent on every pre-Reset capture — the version lock
+   *  treats a missing or older version as STALE (fail-closed). */
+  schemaVersion?: string;
   videos: {
     playing: boolean;
     muted: boolean;
@@ -451,12 +464,99 @@ export interface VerificationCheck {
   needsCodeFix?: boolean;
 }
 
+// ---------------------------------------------------------------------
+// Version locks (Reset Directive 4, rulebook §4): Stage 3 fails
+// CLOSED. A stale source manifest or a build mismatch is a
+// BLOCKED state of its own — never a silent PASS, never a quiet
+// UNVERIFIED folded into the counts.
+// ---------------------------------------------------------------------
+
+/** The manifest schema version the current probe set requires
+ *  (Companion 1.9.0 stamps "2.0" since Reset P1.4). */
+export const CURRENT_MANIFEST_SCHEMA_VERSION = "2.0";
+
+export type VersionLockBlock =
+  | { state: "BLOCKED_STALE_MANIFEST"; detail: string }
+  | { state: "BLOCKED_BUILD_MISMATCH"; detail: string };
+
+function schemaVersionParts(v: string): number[] {
+  return v.split(".").map((p) => Number.parseInt(p, 10) || 0);
+}
+
+function schemaVersionBelow(v: string, floor: string): boolean {
+  const a = schemaVersionParts(v);
+  const b = schemaVersionParts(floor);
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const x = a[i] ?? 0;
+    const y = b[i] ?? 0;
+    if (x !== y) return x < y;
+  }
+  return false;
+}
+
+/**
+ * The version-lock decision, pure and unit-tested:
+ * - a stored manifest whose schemaVersion is missing or below
+ *   the current probe version, or which lacks roleBoxes, blocks
+ *   as BLOCKED_STALE_MANIFEST (the Build-32 lesson: verification
+ *   "passed" against a stale 1.7.0 manifest with no roleBoxes);
+ * - the verifying tab's BUILD_ID differing from the BUILD_ID
+ *   stamped into the verified package blocks as
+ *   BLOCKED_BUILD_MISMATCH (repo SHA ↔ live BUILD_ID freshness
+ *   is enforced at verify time by the stamp-freshness test; the
+ *   bridge BUILD_ID is the package stamp the probe reads back
+ *   from the bridge-served page itself).
+ * No manifest at all is NOT a block (parity already reports
+ * no_source_runtime_snapshot); an unreadable package stamp is
+ * not a block either — only a positive mismatch is.
+ */
+export function evaluateVersionLocks(input: {
+  manifest: SourceBehaviorManifest | null;
+  appBuildId?: string | null;
+  packageBuildId?: string | null;
+}): VersionLockBlock | null {
+  const m = input.manifest;
+  if (m) {
+    const v = typeof m.schemaVersion === "string" ? m.schemaVersion : "";
+    if (!v || schemaVersionBelow(v, CURRENT_MANIFEST_SCHEMA_VERSION)) {
+      return {
+        state: "BLOCKED_STALE_MANIFEST",
+        detail: `Manifest nguồn có schemaVersion "${v || "(thiếu)"}" < "${CURRENT_MANIFEST_SCHEMA_VERSION}" — ghi lại manifest bằng Companion hiện tại rồi kiểm chứng lại.`,
+      };
+    }
+    if (!Array.isArray(m.roleBoxes) || m.roleBoxes.length === 0) {
+      return {
+        state: "BLOCKED_STALE_MANIFEST",
+        detail:
+          "Manifest nguồn thiếu roleBoxes (bản ghi cũ, trước Companion 1.9.0) — ghi lại manifest rồi kiểm chứng lại.",
+      };
+    }
+  }
+  const app = (input.appBuildId ?? "").trim();
+  const pkg = (input.packageBuildId ?? "").trim();
+  if (app && pkg && app !== pkg) {
+    return {
+      state: "BLOCKED_BUILD_MISMATCH",
+      detail: `BUILD_ID của tab đang kiểm chứng (${app}) khác BUILD_ID đóng dấu trong gói bản xem (${pkg}) — một trong hai phía đã cũ; nạp lại app và đẩy lại bản xem rồi kiểm chứng lại.`,
+    };
+  }
+  return null;
+}
+
 export interface VerificationReport {
   runId: string;
   analysisId: number | null;
   sourceUrl: string;
   generatedAt: string;
   bridgeOnline: boolean;
+  /** Version-lock verdict (Reset Directive 4): non-null = the
+   *  whole run is BLOCKED (stale manifest / build mismatch) and
+   *  no check count in this report may be read as a PASS. */
+  blocked?: VersionLockBlock | null;
+  /** The clone's measured span (probe telemetry), carried so
+   *  the server can enforce the conservation spanY ratio when
+   *  the report is saved. */
+  clonedSpanY?: number | null;
   checks: VerificationCheck[];
   parityChecks: VerificationCheck[];
   patchesApplied: { type: string; description: string }[];
@@ -635,6 +735,9 @@ export function computeVerificationReport(input: {
    *  reached at all (supersedes the generic bridge_offline). */
   bridgeUnreachableReason?: UnverifiedReason;
   manifest: SourceBehaviorManifest | null;
+  /** The verifying tab's own BUILD_ID (Reset Directive 4) —
+   *  compared against the verified package's stamp. */
+  appBuildId?: string | null;
   expected: VerificationExpectation;
   /** App-document diagnostics (đợt 2 vòng 3) — carried verbatim
    *  into the report on every path, including bridge-offline. */
@@ -646,6 +749,12 @@ export function computeVerificationReport(input: {
     sourceUrl: input.sourceUrl,
     generatedAt: new Date().toISOString(),
     bridgeOnline: input.bridgeOnline,
+    blocked: evaluateVersionLocks({
+      manifest: input.manifest,
+      appBuildId: input.appBuildId ?? null,
+      packageBuildId: input.telemetry?.packageBuildId ?? null,
+    }),
+    clonedSpanY: input.telemetry?.spanY ?? null,
     checks: [],
     parityChecks: [],
     patchesApplied: [],
@@ -1231,7 +1340,7 @@ function computeParityChecks(
         label: "Parity · hình học vai trò (role-box)",
         state: "UNVERIFIED",
         reason: "vacuous_both_absent",
-        evidence: "Chưa có role-box ở một trong hai phía (Companion < 1.8.0 hoặc probe cũ) — VACUOUS_SKIP, không tính đạt",
+        evidence: "Chưa có role-box ở một trong hai phía (manifest thiếu roleBoxes — Companion < 1.9.0 / schemaVersion < 2.0 — hoặc probe cũ) — VACUOUS_SKIP, không tính đạt",
       });
     }
   }

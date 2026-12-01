@@ -32,6 +32,7 @@
 #   GET  / , /<path>        -> phuc vu file trong current\
 #   GET  /verify/ , /verify/<path> -> phuc vu file trong verify\
 #
+# v2.3 (2026-12-02) Cache-Control: no-store tren moi response (Reset Directive 1/4).
 # v2.2 (2026-11-30) them CANVAS (Loi A — canvas song tren trang
 # cau noi, app chi la control plane):
 #   POST /canvas   -> nhu /preview nhung ghi vao canvas\ va mo
@@ -118,6 +119,10 @@ $MimeTypes = @{
 }
 
 function Add-CorsHeaders($Response, $Request) {
+    # Cache-Control: no-store (Reset Directive 1/4): a cached
+    # package must never masquerade as the current build — the
+    # browser re-fetches every bridge response, every time.
+    try { $Response.Headers.Add('Cache-Control', 'no-store') } catch {}
     # Trang editor chay o origin cong khai (muse.ai) va goi xuong
     # bridge loopback nay. Chrome chan loi goi cong khai -> loopback
     # (CORS + Private Network Access) neu preflight thieu bat ky
@@ -265,7 +270,7 @@ try {
     exit 1
 }
 
-Write-Host "Cau noi Local Preview v2.2 dang chay o http://127.0.0.1:4173 — de nguyen cua so nay khi dung. Dong cua so de tat."
+Write-Host "Cau noi Local Preview v2.3 dang chay o http://127.0.0.1:4173 — de nguyen cua so nay khi dung. Dong cua so de tat."
 Write-Host "Thu muc luu ban xem: $Root"
 Write-Host "Thu muc luu ban kiem chung: $VerifyRoot"
 Write-Host "Thu muc luu canvas: $CanvasRoot"
@@ -290,7 +295,7 @@ while ($listener.IsListening) {
         }
 
         if ($method -eq 'GET' -and $path -eq '/health') {
-            Send-Json $res $req 200 '{"ok":true,"app":"clone-studio-preview-bridge","version":2,"release":"2.2","capabilities":["preview","verify","telemetry","manifest","canvas"]}'
+            Send-Json $res $req 200 '{"ok":true,"app":"clone-studio-preview-bridge","version":2,"release":"2.3","capabilities":["preview","verify","telemetry","manifest","canvas"]}'
             continue
         }
 

@@ -112,12 +112,13 @@ export function VideoAssignField({
     >
       <div className="flex items-center gap-3">
         {poster ? (
-          <img
-            src={poster}
-            alt=""
-            className="h-14 w-14 shrink-0 rounded-lg object-cover"
-            loading="lazy"
-          />
+          <span
+            aria-hidden
+            data-shell-media-placeholder
+            className="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg bg-[#232d3d] text-lg"
+          >
+            🎬
+          </span>
         ) : (
           <span
             aria-hidden
@@ -256,12 +257,13 @@ export function ImagePicker({
     >
       <div className="flex items-center gap-3">
         {hasValue ? (
-          <img
-            src={value}
-            alt=""
-            className="h-14 w-14 shrink-0 rounded-lg object-cover"
-            loading="lazy"
-          />
+          <span
+            aria-hidden
+            data-shell-media-placeholder
+            className="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg bg-[#232d3d] text-lg"
+          >
+            🖼
+          </span>
         ) : (
           <span
             aria-hidden

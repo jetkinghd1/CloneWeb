@@ -9030,7 +9030,9 @@ export function evaluateConservation(
  *  record on draft.sourceMassJson and, on failure, caps the
  *  gate at 55 with a named critical item (the handler's
  *  existing critical flow then forces partial + note). */
-export function applyConservationGate(
+export const CONSERVATION_SCORE_CAP = 55;
+
+function applyConservationGate(
   draft: FormDraft,
   gate: AnalysisDiff,
   mass: SourceMass,
@@ -9081,7 +9083,7 @@ export function applyConservationGate(
       module: "",
       message: `Bảo toàn khối lượng (Conservation-of-Mass) THẤT BẠI: ${parts.join("; ")}. Điểm bị chặn ở 55 và bản nháp đánh dấu partial — không thể đạt điểm cao khi nội dung nguồn chưa được tính đủ.`,
     });
-    gate.score = Math.min(gate.score, 55);
+    gate.score = Math.min(gate.score, CONSERVATION_SCORE_CAP);
   }
   return verdict;
 }
@@ -13877,6 +13879,74 @@ export const Actions = {
         .where(eq(schema.analyses.id, args.analysisId))
         .limit(1);
       if (!parent[0]) throw new Error("Không tìm thấy dự án của báo cáo kiểm chứng.");
+      // Conservation spanY enforcement (Reset P1.4 tail, wired
+      // in 1B): the analysis-time gate cannot know the clone's
+      // rendered height; the Stage-3 report carries it
+      // (report.clonedSpanY, measured by the probe on the
+      // bridge-served clone). When both spans exist, the span
+      // ratio finally enforces END-TO-END: a clone shorter
+      // than 75% of the source's span caps the SAVED draft at
+      // 55 exactly like an analysis-time conservation failure
+      // (sourceMassJson rewritten with the span verdict +
+      // analysisDiff score capped, through the single write
+      // path). Missing spans on either side = a legitimate
+      // no-op, never a fabricated verdict.
+      const clonedSpanY = (parsed as { clonedSpanY?: unknown }).clonedSpanY;
+      if (typeof clonedSpanY === "number" && clonedSpanY > 0) {
+        const rows = await db
+          .select({ formJson: schema.analyses.formJson })
+          .from(schema.analyses)
+          .where(eq(schema.analyses.id, args.analysisId))
+          .limit(1);
+        const formJson = rows[0]?.formJson;
+        if (typeof formJson === "string" && formJson.length > 2) {
+          const draft = JSON.parse(formJson) as FormDraft;
+          let rec: {
+            source?: { regionIds?: string[]; wordMass?: number; mediaMass?: number; spanY?: number | null };
+            missingRegions?: string[];
+            capped?: boolean;
+          } | null = null;
+          try {
+            rec = draft.sourceMassJson ? JSON.parse(draft.sourceMassJson) : null;
+          } catch {
+            rec = null;
+          }
+          const srcSpan = rec?.source?.spanY ?? null;
+          if (rec && rec.source && typeof srcSpan === "number" && srcSpan > 0) {
+            const mass: SourceMass = {
+              regionIds: rec.source.regionIds ?? [],
+              wordMass: rec.source.wordMass ?? 0,
+              mediaMass: rec.source.mediaMass ?? 0,
+              spanY: srcSpan,
+              origin: "manifest",
+            };
+            const verdict = evaluateConservation(
+              draft,
+              mass,
+              rec.missingRegions ?? [],
+              clonedSpanY,
+            );
+            const next = {
+              ...rec,
+              clonedSpanY,
+              spanYRatio: verdict.spanYRatio,
+              capped: verdict.ok ? (rec.capped ?? false) : true,
+              spanEnforcedAt: new Date().toISOString(),
+            };
+            draft.sourceMassJson = JSON.stringify(next);
+            if (!verdict.ok && draft.analysisDiff.score > CONSERVATION_SCORE_CAP) {
+              draft.analysisDiff = {
+                ...draft.analysisDiff,
+                score: CONSERVATION_SCORE_CAP,
+              };
+            }
+            await db
+              .update(schema.analyses)
+              .set({ formJson: serializeDraft(draft) })
+              .where(eq(schema.analyses.id, args.analysisId));
+          }
+        }
+      }
       const inserted = await db
         .insert(schema.verificationReports)
         .values({

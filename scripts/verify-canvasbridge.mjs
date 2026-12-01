@@ -233,7 +233,7 @@ async function main() {
       const json = (obj, status = 200) =>
         new Response(JSON.stringify(obj), { status, headers: cors(req, { "content-type": "application/json" }) });
       if (path === "/health") {
-        return json({ ok: true, app: "clone-studio-preview-bridge", version: 2, release: "2.2", capabilities: ["preview", "verify", "telemetry", "manifest", "canvas"] });
+        return json({ ok: true, app: "clone-studio-preview-bridge", version: 2, release: "2.3", capabilities: ["preview", "verify", "telemetry", "manifest", "canvas"] });
       }
       if (path === "/__gate") {
         return json({

@@ -19,16 +19,29 @@ export function SlotIcon({
   const img = slot.iconImage.trim();
   const w = clampIconWidth(slot.iconWidth);
   if (img) {
+    // Architecture D (Reset 1B): the shell never renders clone
+    // media — an image-icon slot shows a labelled placeholder
+    // here; the image itself renders on the bridge canvas and
+    // in the export (icons.ts slotIconHtml).
     return (
-      <img
+      <span
         data-icon-image
-        src={img}
-        alt=""
-        width={w}
-        height={w}
-        style={{ width: w, height: w, objectFit: "contain", flex: "none" }}
-        loading="lazy"
-      />
+        data-shell-media-placeholder
+        aria-hidden
+        style={{
+          width: w,
+          height: w,
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: "center",
+          flex: "none",
+          background: "#232d3d",
+          borderRadius: 4,
+          fontSize: Math.max(10, Math.floor(w * 0.55)),
+        }}
+      >
+        🖼
+      </span>
     );
   }
   // A preserved source glyph ("glyph:<char>") renders as the

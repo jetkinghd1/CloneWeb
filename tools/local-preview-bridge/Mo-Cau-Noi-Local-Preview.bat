@@ -1,5 +1,5 @@
 @echo off
-title Clone Studio Pro - Cau noi Local Preview v2.2
+title Clone Studio Pro - Cau noi Local Preview v2.3
 cd /d "%~dp0"
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0bridge.ps1"
 echo.

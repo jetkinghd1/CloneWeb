@@ -560,6 +560,13 @@ export interface CloneForm {
   evidenceJson?: string;
   // Phase timings of the producing analysis run (JSON string).
   timingJson?: string;
+  // Architectural Reset P1.2/P1.4 (server schema fields, carried
+  // through the form so an editor save never drops them):
+  // schemaTruncations = the audit list of any trim a save was
+  // forced into (empty in the uncapped regime); sourceMassJson =
+  // the Conservation-of-Mass record (source totals + verdict).
+  schemaTruncations?: string[];
+  sourceMassJson?: string;
   hydrationRequired?: boolean;
   hydrationReason?: string;
   suspectedScripts?: string[];
@@ -2998,6 +3005,8 @@ export function blankForm(): CloneForm {
     coverageJson: "",
     evidenceJson: "",
     timingJson: "",
+    schemaTruncations: [],
+    sourceMassJson: "",
     hydrationRequired: false,
     hydrationReason: "",
     suspectedScripts: [],
@@ -3489,6 +3498,8 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
     coverageJson: wd.coverageJson ?? base.coverageJson,
     evidenceJson: wd.evidenceJson ?? base.evidenceJson,
     timingJson: wd.timingJson ?? base.timingJson,
+    schemaTruncations: wd.schemaTruncations ?? base.schemaTruncations ?? [],
+    sourceMassJson: wd.sourceMassJson ?? base.sourceMassJson ?? "",
     hydrationRequired: wd.hydrationRequired ?? base.hydrationRequired ?? false,
     hydrationReason: wd.hydrationReason ?? base.hydrationReason,
     suspectedScripts: wd.suspectedScripts ?? base.suspectedScripts,

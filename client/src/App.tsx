@@ -398,12 +398,19 @@ function ConfirmStep({
           <div className="min-w-0">
             <div className="relative overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface-alt)]">
               {main ? (
-                <img
+                <div
                   data-confirm-main
-                  src={main.url}
-                  alt={main.alt || form.productName}
-                  className="block aspect-square w-full object-cover"
-                />
+                  data-shell-media-placeholder
+                  role="img"
+                  aria-label={main.alt || form.productName}
+                  className="flex aspect-square w-full flex-col items-center justify-center gap-1 bg-[#232d3d] text-[#aeb6c2]"
+                >
+                  <span aria-hidden className="text-3xl">🖼</span>
+                  <span className="px-3 text-center text-[11px] leading-tight">
+                    Ảnh hiển thị trên canvas cầu nối — shell không
+                    render media (Architecture D)
+                  </span>
+                </div>
               ) : (
                 <div
                   data-plain-frame
@@ -417,7 +424,7 @@ function ConfirmStep({
               )}
             </div>
             <div className="mt-2 flex gap-1.5 overflow-x-auto pb-1">
-              {entries.map(({ im, i }, pos) => (
+              {entries.map(({ i }, pos) => (
                 <span key={i} className="relative shrink-0">
                   <button
                     type="button"
@@ -430,12 +437,13 @@ function ConfirmStep({
                         : "ring-transparent hover:ring-[#5b6672]"
                     }`}
                   >
-                    <img
-                      src={im.url}
-                      alt={im.alt || `Ảnh ${pos + 1}`}
-                      className="block h-14 w-14 rounded-md object-cover"
-                      loading="lazy"
-                    />
+                    <span
+                      aria-hidden
+                      data-shell-media-placeholder
+                      className="flex h-14 w-14 items-center justify-center rounded-md bg-[#232d3d] text-[13px] font-bold text-[#aeb6c2]"
+                    >
+                      {pos + 1}
+                    </span>
                   </button>
                   <button
                     type="button"
@@ -2266,18 +2274,12 @@ export function App() {
                           className="flex w-full items-start gap-3 text-left"
                         >
                           <span className="relative block aspect-[4/3] w-[76px] shrink-0 overflow-hidden rounded-lg bg-[var(--surface)]">
-                            {a.previewImage ? (
-                              <img
-                                src={a.previewImage}
-                                alt=""
-                                loading="lazy"
-                                className="h-full w-full object-cover"
-                              />
-                            ) : (
-                              <span className="flex h-full items-center justify-center px-1 text-center text-[10px] leading-tight text-[var(--dim)]">
-                                {a.pageTitle}
-                              </span>
-                            )}
+                            <span
+                              data-shell-media-placeholder
+                              className="flex h-full items-center justify-center px-1 text-center text-[10px] leading-tight text-[var(--dim)]"
+                            >
+                              {a.pageTitle}
+                            </span>
                             {reopen.isPending &&
                               reopen.variables?.id === a.id && (
                                 <span className="absolute inset-0 flex items-center justify-center bg-black/70 text-[10px] font-bold text-white">

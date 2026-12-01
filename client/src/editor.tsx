@@ -2801,6 +2801,7 @@ export function EditorView({
             unverifiedReasonForBridgeFailure(caps.unreachableReason),
           telemetry: null,
           manifest,
+          appBuildId: BUILD_ID,
           expected,
           appCanvas,
         });
@@ -2849,6 +2850,7 @@ export function EditorView({
           ),
           telemetry: null,
           manifest,
+          appBuildId: BUILD_ID,
           expected,
           appCanvas,
         });
@@ -2877,6 +2879,7 @@ export function EditorView({
         telemetry,
         telemetryMissingReason: "telemetry_timeout",
         manifest,
+        appBuildId: BUILD_ID,
         expected,
         appCanvas,
       });
@@ -3467,11 +3470,13 @@ export function EditorView({
               {s.type === "image_picker" &&
               typeof cur === "string" &&
               cur.trim() ? (
-                <img
-                  src={cur}
-                  alt=""
-                  className="h-8 w-8 shrink-0 rounded-md border border-[#d2d5d9] object-cover"
-                />
+                <span
+                  aria-hidden
+                  data-shell-media-placeholder
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[#d2d5d9] bg-[#232d3d] text-xs"
+                >
+                  🖼
+                </span>
               ) : null}
               <input
                 aria-label={label}
@@ -6237,12 +6242,13 @@ export function EditorView({
               >
                 <div className="flex items-center gap-3">
                   {im.url ? (
-                    <img
-                      src={im.url}
-                      alt={im.alt ?? ""}
-                      className="h-12 w-12 shrink-0 rounded-lg object-cover"
-                      loading="lazy"
-                    />
+                    <span
+                      aria-hidden
+                      data-shell-media-placeholder
+                      className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-[#232d3d] text-base"
+                    >
+                      🖼
+                    </span>
                   ) : (
                     <span
                       aria-hidden
@@ -7228,9 +7234,11 @@ export function EditorView({
         >
           {verifyBusy
             ? "Đang kiểm chứng…"
-            : verifyReport
-              ? `Kiểm chứng: ✓ ${[...verifyReport.checks, ...verifyReport.parityChecks].filter((c) => c.state === "VERIFIED_PASS").length} · ✗ ${[...verifyReport.checks, ...verifyReport.parityChecks].filter((c) => c.state === "VERIFIED_FAIL").length} · ? ${[...verifyReport.checks, ...verifyReport.parityChecks].filter((c) => c.state === "UNVERIFIED").length}`
-              : "Kiểm chứng: chưa chạy"}
+            : verifyReport?.blocked
+              ? "Kiểm chứng: ⛔ BỊ CHẶN"
+              : verifyReport
+                ? `Kiểm chứng: ✓ ${[...verifyReport.checks, ...verifyReport.parityChecks].filter((c) => c.state === "VERIFIED_PASS").length} · ✗ ${[...verifyReport.checks, ...verifyReport.parityChecks].filter((c) => c.state === "VERIFIED_FAIL").length} · ? ${[...verifyReport.checks, ...verifyReport.parityChecks].filter((c) => c.state === "UNVERIFIED").length}`
+                : "Kiểm chứng: chưa chạy"}
         </button>
         <button
           type="button"
@@ -7527,6 +7535,18 @@ export function EditorView({
               {verifyBusy ? "Đang kiểm chứng…" : "Chạy lại"}
             </button>
           </div>
+          {verifyReport?.blocked && (
+            <p
+              role="alert"
+              className="mt-1.5 rounded-md border border-[#b42318] bg-[#fef3f2] px-2.5 py-1.5 text-[12.5px] font-semibold text-[#b42318]"
+            >
+              {verifyReport.blocked.state === "BLOCKED_STALE_MANIFEST"
+                ? "⛔ BỊ CHẶN — MANIFEST NGUỒN ĐÃ CŨ (BLOCKED_STALE_MANIFEST): "
+                : "⛔ BỊ CHẶN — LỆCH BẢN DỰNG (BLOCKED_BUILD_MISMATCH): "}
+              {verifyReport.blocked.detail} Kết quả lần này KHÔNG
+              được tính là đạt, dù các mục bên dưới hiện gì đi nữa.
+            </p>
+          )}
           {verifyBusy && !verifyReport && (
             <p className="mt-1 text-[12px] text-[#6d7175]">
               Đang đóng gói bản clone, đẩy qua cầu nối và chờ đầu dò
@@ -7828,12 +7848,13 @@ export function EditorView({
             </p>
             <div className="mt-2 flex items-center gap-2.5 rounded-lg border border-[#e3e3e3] p-2">
               {previewThumb ? (
-                <img
-                  src={previewThumb.url}
-                  alt=""
-                  className="h-10 w-10 shrink-0 rounded-md object-cover"
-                  loading="lazy"
-                />
+                <span
+                  aria-hidden
+                  data-shell-media-placeholder
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-[#232d3d] text-sm"
+                >
+                  🖼
+                </span>
               ) : (
                 <span
                   aria-hidden
@@ -8196,6 +8217,139 @@ export function EditorView({
                 className="rounded-lg border border-[#d2d5d9] bg-white px-3.5 py-2 text-sm font-semibold text-[#202223] hover:bg-[#f6f6f7]"
               >
                 Đẩy bản mới nhất
+              </button>
+            </div>
+          </div>
+          {/* Draft Overview (Architecture D, Reset 1B): the
+              center column is the control plane's summary —
+              module inventory, coverage audit, media manifest
+              counts, the Conservation-of-Mass verdict and the
+              export actions. The clone itself is NEVER rendered
+              here; it lives on the bridge canvas. */}
+          <div
+            data-draft-overview
+            className="mx-auto mt-3 max-w-[720px] rounded-xl border border-[#d2d5d9] bg-white p-4 shadow"
+          >
+            <h2 className="text-[15px] font-bold text-[#202223]">
+              Tổng quan bản nháp
+            </h2>
+            <div className="mt-2">
+              <p className="text-[12px] font-bold uppercase tracking-wide text-[#6d7175]">
+                Module ({modules.filter((m) => m.enabled).length}/
+                {modules.length} đang bật)
+              </p>
+              <div className="mt-1 flex flex-wrap gap-1">
+                {modules.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setSel(m.id)}
+                    aria-pressed={sel === m.id}
+                    className={`rounded-full border px-2 py-0.5 text-[11.5px] font-medium transition ${
+                      sel === m.id
+                        ? "border-[#202223] bg-[#202223] text-white"
+                        : "border-[#d2d5d9] bg-white text-[#202223] hover:bg-[#f6f6f7]"
+                    } ${m.enabled ? "" : "opacity-45"}`}
+                  >
+                    {moduleLabel(m.id)}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <dl className="mt-3 space-y-1 text-[12.5px] leading-relaxed text-[#202223]">
+              <div className="flex gap-2">
+                <dt className="w-[110px] shrink-0 font-semibold text-[#6d7175]">Độ phủ</dt>
+                <dd>
+                  {coverage
+                    ? `${coverage.score.nativePct}% native · ${coverage.assignments.length} vùng đã gán · ${coverage.unknownCandidates.length} vùng chưa rõ`
+                    : "Chưa có dữ liệu độ phủ"}
+                  {form.analysisDiff
+                    ? ` · Đối chiếu: ${form.analysisDiff.score}/100`
+                    : ""}
+                </dd>
+              </div>
+              <div className="flex gap-2">
+                <dt className="w-[110px] shrink-0 font-semibold text-[#6d7175]">Media</dt>
+                <dd>
+                  {form.images.length} ảnh · {form.videos.length} video ·{" "}
+                  {(form.ugcImages ?? []).length} thẻ UGC ·{" "}
+                  {(form.colorGallery ?? []).reduce(
+                    (n, g) => n + g.images.length,
+                    0,
+                  )}{" "}
+                  ảnh thư viện màu
+                </dd>
+              </div>
+              <div className="flex gap-2">
+                <dt className="w-[110px] shrink-0 font-semibold text-[#6d7175]">Bảo toàn khối</dt>
+                <dd>
+                  {(() => {
+                    let rec: {
+                      capped?: boolean;
+                      wordRatio?: number;
+                      mediaRatio?: number;
+                      spanYRatio?: number | null;
+                      missingRegions?: string[];
+                    } | null = null;
+                    try {
+                      rec = form.sourceMassJson
+                        ? JSON.parse(form.sourceMassJson)
+                        : null;
+                    } catch {
+                      rec = null;
+                    }
+                    if (!rec) return "Chưa có bản ghi Conservation-of-Mass";
+                    const pct = (r?: number | null) =>
+                      typeof r === "number"
+                        ? `${Math.round(r * 100)}%`
+                        : "—";
+                    return (
+                      <>
+                        <span
+                          className={
+                            rec.capped
+                              ? "font-bold text-[#b42318]"
+                              : "font-bold text-[#1d7a4f]"
+                          }
+                        >
+                          {rec.capped
+                            ? "BỊ CHẶN Ở 55 ĐIỂM"
+                            : "ĐẠT — khối lượng bảo toàn"}
+                        </span>
+                        {` · chữ ${pct(rec.wordRatio)} · media ${pct(rec.mediaRatio)} · chiều cao ${pct(rec.spanYRatio)}`}
+                        {rec.missingRegions &&
+                        rec.missingRegions.length > 0
+                          ? ` · Vùng thiếu: ${rec.missingRegions.join(", ")}`
+                          : ""}
+                      </>
+                    );
+                  })()}
+                </dd>
+              </div>
+            </dl>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => void pushCanvas(true)}
+                className="btn-primary px-3.5 py-2 text-sm font-bold text-white"
+              >
+                Mở Live Preview (127.0.0.1:4173)
+              </button>
+              <button
+                type="button"
+                onClick={() => void exportZip()}
+                disabled={zipBusy}
+                className="rounded-lg border border-[#d2d5d9] bg-white px-3.5 py-2 text-sm font-semibold text-[#202223] hover:bg-[#f6f6f7] disabled:opacity-50"
+              >
+                {zipBusy ? "Đang đóng gói…" : "Export to Shopify (.zip)"}
+              </button>
+              <button
+                type="button"
+                onClick={() => void exportMediaZip()}
+                disabled={mediaBusy}
+                className="rounded-lg border border-[#d2d5d9] bg-white px-3.5 py-2 text-sm font-semibold text-[#202223] hover:bg-[#f6f6f7] disabled:opacity-50"
+              >
+                {mediaBusy ? "Đang gom media…" : "Download Clean Media (.zip)"}
               </button>
             </div>
           </div>

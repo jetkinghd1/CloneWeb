@@ -7,6 +7,7 @@
 // source (build-number.txt), the Editor rendering, and the
 // rule's presence in the project rulebook.
 import { describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 
 const buildInfo = await Bun.file("client/src/build-info.ts").text();
 const editorSrc = await Bun.file("client/src/editor.tsx").text();
@@ -41,6 +42,45 @@ describe("build stamp", () => {
     expect(editorSrc).toContain("{BUILD_ID}");
     expect(editorSrc).toContain("console.info");
     expect(editorSrc).toContain("build ${BUILD_ID}");
+  });
+
+  test("the stamp is FRESH for HEAD: BUILD_SHA is an ancestor with no code drift after it (Reset Directive 4)", () => {
+    // The stale-stamp class (live 33 vs committed 29 · b1243fe)
+    // dies here: the committed stamp must describe the newest
+    // CODE state. BUILD_SHA must be an ancestor of HEAD, and no
+    // commit after it may touch code paths (client/src,
+    // server/src, scripts, tools) — stamp-only commits
+    // (build-info.ts / build-number.txt) are exempt by
+    // construction. Fix when red: npm run stamp (or stamp:bump
+    // at publish) and commit the refreshed stamp.
+    const m = /export const BUILD_SHA = "([0-9a-f]{7,})";/.exec(buildInfo);
+    expect(m).not.toBeNull();
+    const sha = m![1];
+    const git = (args: string[]) =>
+      execFileSync("git", args, { encoding: "utf8" }).trim();
+    expect(() =>
+      git(["merge-base", "--is-ancestor", sha, "HEAD"]),
+    ).not.toThrow();
+    const drift = git([
+      "diff",
+      "--name-only",
+      `${sha}..HEAD`,
+      "--",
+      "client/src",
+      "server/src",
+      "scripts",
+      "tools",
+      ":!client/src/build-info.ts",
+    ]);
+    expect(drift).toBe("");
+    const numberDrift = git([
+      "diff",
+      "--name-only",
+      `${sha}..HEAD`,
+      "--",
+      "build-number.txt",
+    ]);
+    expect(numberDrift).toBe("");
   });
 
   test("the rule itself is recorded, byte-identical in both rulebooks", () => {
