@@ -1309,18 +1309,23 @@ export function headingHashOf(text: string): string {
 /** The shopify-section id of the section wrapping an image:
  *  the last `id="shopify-section-…"` opening before the
  *  image's own occurrence (sections do not nest in Shopify
- *  markup). The image is matched by its filename token so
- *  query-string variants still hit. */
+ *  markup). The image is located through findImgTag — the
+ *  ONE locator every split/section measurement shares — so a
+ *  MIRRORED draft field (a "./blobs/…" token whose key keeps
+ *  a truncated, re-extensioned filename) anchors exactly like
+ *  a source URL. The first version of this helper matched the
+ *  raw filename token with indexOf and went blind the moment
+ *  the mirror rewrote the field (production draft 109,
+ *  2026-12-01: split evidence unknown despite a valid
+ *  Companion probe for the section). */
 export function shopifySectionIdForImage(
   html: string,
   imageUrl: string,
 ): string | null {
   if (!imageUrl) return null;
-  const token = imageUrl.split("/").pop()?.split("?")[0] ?? "";
-  if (!token) return null;
-  const idx = html.indexOf(token);
-  if (idx < 0) return null;
-  const before = html.slice(Math.max(0, idx - 300_000), idx);
+  const found = findImgTag(html, imageUrl);
+  if (!found || found.index < 0) return null;
+  const before = html.slice(Math.max(0, found.index - 300_000), found.index);
   const re = /id="shopify-section-([^"]+)"/g;
   let m: RegExpExecArray | null;
   let last: string | null = null;
@@ -11274,34 +11279,37 @@ export const Actions = {
           ...(s.after ? { after: s.after as FormDraft["marqueeStrips"][number]["after"] } : {}),
           ...(s.before ? { before: s.before as FormDraft["marqueeStrips"][number]["before"] } : {}),
         }));
+        // A trust_marquee CLAIM with no measured content is not
+        // a detection: when the structural strip extraction
+        // finds nothing AND the draft carries no marquee items,
+        // the module's presence was never measured (the
+        // inference pass can claim a strip the page does not
+        // have — production draft 108, CloudSole: module
+        // present, strips [], evidence observed_absent, gate
+        // empty_module). Reconcile the claim away; a strip the
+        // extractor genuinely found (any items at all) keeps
+        // the module, empty-flagged as before.
+        if (
+          draft.detectedSections.includes("trust_marquee") &&
+          draft.marqueeStrips.length === 0 &&
+          (draft.marqueeItems ?? []).length === 0
+        ) {
+          draft.detectedSections = draft.detectedSections.filter(
+            (s) => s !== "trust_marquee",
+          ) as FormDraft["detectedSections"];
+        }
         draft.sourceConstructsJson = buildSourceConstructsJson(pageHtml, draft);
-        const splitPctInf = extractImageWithTextSplit(pageHtml, draft.ebookImage);
-        if (splitPctInf != null) draft.ebookMediaPct = splitPctInf;
-        const sideInf = extractImageWithTextSide(pageHtml, draft.ebookImage);
-        if (sideInf != null) draft.ebookMediaSide = sideInf;
         const playPxInf = extractUgcPlayPx(pageHtml);
         if (playPxInf != null) draft.ugcPlayPx = playPxInf;
         const mqPxInf = extractMarqueeFontPx(pageHtml);
         if (mqPxInf != null) draft.marqueeFontPx = mqPxInf;
-        // Wave 1 precedence (see resolveSplitMedia): valid
-        // Companion geometry from the saved manifest beats the
-        // static-CSS inference for the split.
-        const splitResInf = resolveSplitMedia({
-          probes: savedLayoutProbes,
-          sectionId: shopifySectionIdForImage(pageHtml, draft.ebookImage),
-          headingText: draft.ebookTitle,
-          inferredPct: splitPctInf,
-          inferredSide: sideInf,
-        });
-        applySplitResolution(draft, splitResInf);
-        if (splitResInf.provenance === "unknown" && sideInf != null)
-          draft.ebookMediaSide = sideInf;
-        stampEvidence(draft, {
-          split: splitResInf,
-          marqueeScanned: true,
-          colorJsonScanned: true,
-          countdownScanned: true,
-        });
+        // NOTE: the split resolution + evidence stamp run
+        // AFTER the per-frame section-image assignments below,
+        // not here — they anchor on draft.ebookImage, which
+        // only the assignment gives its measured source URL
+        // (production draft 109: resolution ran on the
+        // inference pass's unanchored value and every tier
+        // missed, evidence unknown).
         // Per-frame images by SECTION POSITION (the rule the user
         // set after finding the expert photo and eBook cover
         // missing): each frame takes the image inside the source
@@ -11386,16 +11394,61 @@ export const Actions = {
               "i",
             )
           : /pain-free|introduc|meet\s/i;
+        // The intro module is real when its heading was
+        // MEASURED on the page (extractIntroSection above) —
+        // the inference pass's module list can miss it while
+        // the heading is right there (production draft 108,
+        // CloudSole: heading "JUST ADD CLOUDSOLE" measured,
+        // "intro" absent from detectedSections, so the media
+        // assignment never ran and the gate flagged the
+        // module missing). A measured heading activates the
+        // assignment AND completes the module list, through
+        // the same extractSectionMedia binding the
+        // deterministic path uses.
+        const introMeasured = draft.introHeading.trim().length > 0;
+        if (introMeasured && !draft.detectedSections.includes("intro")) {
+          draft.detectedSections = normalizeDetectedSections([
+            ...draft.detectedSections,
+            "intro",
+          ]) as FormDraft["detectedSections"];
+        }
         assignSectionImage(
           "intro",
           introHeadingRe,
           (img) => {
             draft.introImage = img;
           },
-          draft.detectedSections.includes("intro"),
+          draft.detectedSections.includes("intro") || introMeasured,
           true,
         );
         draft.mediaGaps = gaps;
+        // Split resolution + evidence stamp — AFTER the
+        // section-image assignments, anchoring on the
+        // measured source URL they just bound (see the note
+        // at the marquee block above).
+        const splitPctInf = extractImageWithTextSplit(pageHtml, draft.ebookImage);
+        if (splitPctInf != null) draft.ebookMediaPct = splitPctInf;
+        const sideInf = extractImageWithTextSide(pageHtml, draft.ebookImage);
+        if (sideInf != null) draft.ebookMediaSide = sideInf;
+        // Wave 1 precedence (see resolveSplitMedia): valid
+        // Companion geometry from the saved manifest beats the
+        // static-CSS inference for the split.
+        const splitResInf = resolveSplitMedia({
+          probes: savedLayoutProbes,
+          sectionId: shopifySectionIdForImage(pageHtml, draft.ebookImage),
+          headingText: draft.ebookTitle,
+          inferredPct: splitPctInf,
+          inferredSide: sideInf,
+        });
+        applySplitResolution(draft, splitResInf);
+        if (splitResInf.provenance === "unknown" && sideInf != null)
+          draft.ebookMediaSide = sideInf;
+        stampEvidence(draft, {
+          split: splitResInf,
+          marqueeScanned: true,
+          colorJsonScanned: true,
+          countdownScanned: true,
+        });
       }
       if (!pageTitle) pageTitle = draft.productName || url;
       // FAQ order follows the source document, not the inference
