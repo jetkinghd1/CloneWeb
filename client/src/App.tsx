@@ -2234,7 +2234,7 @@ export function App() {
             {history.isPending ? (
               <p className="mt-2 text-sm text-[var(--dim)]">Đang tải…</p>
             ) : history.data && history.data.analyses.length > 0 ? (
-              <ul className="mt-3 grid gap-5 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-5">
+              <ul className="mt-3 grid gap-x-6 gap-y-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                 {history.data.analyses
                   .filter((a) => {
                     const q = dashQuery.trim().toLowerCase();
@@ -2254,7 +2254,7 @@ export function App() {
                     return (
                       <li
                         key={a.id}
-                        className="card-panel group overflow-hidden border border-[var(--border)] bg-[var(--surface-alt)]"
+                        className="group rounded-xl p-2 transition hover:bg-[var(--surface-alt)]"
                       >
                         <button
                           type="button"
@@ -2263,9 +2263,9 @@ export function App() {
                             reopen.isPending && reopen.variables?.id === a.id
                           }
                           aria-label={`Mở bản clone ${a.pageTitle} trong editor`}
-                          className="block w-full text-left"
+                          className="flex w-full items-start gap-3 text-left"
                         >
-                          <span className="relative block aspect-[4/3] overflow-hidden bg-[var(--surface)]">
+                          <span className="relative block aspect-[4/3] w-[76px] shrink-0 overflow-hidden rounded-lg bg-[var(--surface)]">
                             {a.previewImage ? (
                               <img
                                 src={a.previewImage}
@@ -2274,34 +2274,25 @@ export function App() {
                                 className="h-full w-full object-cover"
                               />
                             ) : (
-                              <span className="flex h-full items-center justify-center px-4 text-center text-sm text-[var(--dim)]">
+                              <span className="flex h-full items-center justify-center px-1 text-center text-[10px] leading-tight text-[var(--dim)]">
                                 {a.pageTitle}
                               </span>
                             )}
-                            {a.partial && (
-                              <span className="absolute left-2 top-2 rounded-full border border-[#f59e0b] bg-black/70 px-2 py-0.5 text-[11px] font-bold text-[#fbbf24]">
-                                Chưa đầy đủ
-                              </span>
-                            )}
                             {reopen.isPending &&
-                            reopen.variables?.id === a.id ? (
-                              <span className="absolute right-2 top-2 rounded-full bg-black/70 px-2.5 py-1 text-xs font-bold text-white">
-                                Đang mở…
-                              </span>
-                            ) : (
-                              <span className="absolute right-2 top-2 rounded-full bg-black/70 px-2.5 py-1 text-xs font-bold text-white opacity-0 transition-opacity group-hover:opacity-100">
-                                Mở editor ↗
-                              </span>
-                            )}
+                              reopen.variables?.id === a.id && (
+                                <span className="absolute inset-0 flex items-center justify-center bg-black/70 text-[10px] font-bold text-white">
+                                  Đang mở…
+                                </span>
+                              )}
                           </span>
-                          <span className="block px-4 pb-1 pt-3">
-                            <span className="block truncate font-display text-[21px] font-extrabold tracking-tight">
+                          <span className="block min-w-0 flex-1">
+                            <span className="block truncate font-display text-[17px] font-extrabold leading-snug tracking-tight">
                               {host}
                             </span>
-                            <span className="mt-0.5 block truncate text-[18px] text-[var(--dim)]">
+                            <span className="mt-0.5 block truncate text-[13px] text-[var(--dim)]">
                               {a.pageTitle}
                             </span>
-                            <span className="mt-1 block text-base text-[var(--dim)]">
+                            <span className="mt-1 block text-xs text-[var(--dim)]">
                               {new Date(a.createdAt).toLocaleDateString(
                                 "vi-VN",
                               )}{" "}
@@ -2310,21 +2301,29 @@ export function App() {
                                 ? `Điểm cổng ${a.gateScore}/100`
                                 : a.partial
                                   ? "Phân tích chưa đầy đủ"
-                                  : "Chưa có điểm cổng"}{" "}
-                              ·{" "}
+                                  : "Chưa có điểm cổng"}
+                              {a.partial &&
+                                typeof a.gateScore === "number" && (
+                                  <span className="font-semibold text-[#fbbf24]">
+                                    {" "}
+                                    · Chưa đầy đủ
+                                  </span>
+                                )}
+                            </span>
+                            <span className="block text-xs text-[var(--dim)]">
                               {a.source === "shopify-json"
                                 ? "Shopify JSON"
                                 : "HTML"}
                             </span>
                           </span>
                         </button>
-                        <span className="flex gap-2 px-4 pb-4 pt-2">
+                        <span className="mt-1.5 flex gap-1.5 pl-[88px]">
                           <button
                             type="button"
                             onClick={() => duplicate.mutate(a.id)}
                             disabled={duplicate.isPending}
                             aria-label={`Nhân bản dự án ${a.pageTitle}`}
-                            className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-base font-semibold hover:border-[var(--accent)]"
+                            className="rounded-md border border-[var(--border)] px-2.5 py-1 text-xs font-semibold hover:border-[var(--accent)]"
                           >
                             Nhân bản
                           </button>
