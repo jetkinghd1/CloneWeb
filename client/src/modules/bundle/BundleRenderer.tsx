@@ -24,11 +24,12 @@
 // express. Tier 3 renders a diagnostic card (BundleDiagnosticCard)
 // — it never pretends to be the widget.
 
-import { useState, type CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import {
   bundleBoldWeight,
   formatBundleMoney,
   selectedTierIndex,
+  syncNestedVariantColor,
   type BundleData,
   type BundleModel,
   type BundleTextStyle,
@@ -111,6 +112,27 @@ export function BundleRenderer({
     setInnerSel(i);
     onSelect?.(i);
   };
+  // Swatch sync (residual item, 2026-12-01): the buy-box color
+  // pick broadcasts csp:color-change ({ name, label }) — the
+  // exported fragment rewrites each tier's nested-variant line
+  // with it; this React preview now follows the same contract
+  // via the shared syncNestedVariantColor rewrite. The pick is
+  // display state only; the underlying tier data never mutates.
+  const [pickedColor, setPickedColor] = useState<{
+    label: string;
+    name: string;
+  } | null>(null);
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const onColor = (e: Event) => {
+      const d = (e as CustomEvent).detail as
+        | { name?: string; label?: string }
+        | undefined;
+      if (d?.name && d?.label) setPickedColor({ label: d.label, name: d.name });
+    };
+    document.addEventListener("csp:color-change", onColor);
+    return () => document.removeEventListener("csp:color-change", onColor);
+  }, []);
 
   if (data.renderTier === 2 && data.fallbackHtml) {
     return (
@@ -451,7 +473,13 @@ export function BundleRenderer({
                                 : "border-[#d5dbe1] text-[#5b6672]"
                             }`}
                           >
-                            {v}
+                            {pickedColor
+                              ? syncNestedVariantColor(
+                                  v,
+                                  pickedColor.label,
+                                  pickedColor.name,
+                                )
+                              : v}
                           </span>
                         ))}
                       </span>

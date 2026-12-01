@@ -62,6 +62,69 @@ describe("G5b — intro media from the adjacent media-only section", () => {
   });
 });
 
+describe("Residual 1 — deterministic path binds intro media on the measured heading", () => {
+  test("CloudSole deterministic draft: intro image is the adjacent section's photo", async () => {
+    const { buildDeterministicDraft } = await import("../server/src/actions");
+    const r = buildDeterministicDraft(
+      cloudsole,
+      "https://shopcloudsole.com/products/cloudsole-insoles",
+      {},
+    );
+    expect(r.draft.introHeading).toBe("JUST ADD CLOUDSOLE");
+    expect(r.draft.introImage).toContain("CloudStep_15.png");
+  });
+  test("Stepprs deterministic draft: intro binding unchanged", async () => {
+    const { buildDeterministicDraft } = await import("../server/src/actions");
+    const html = readFileSync("tests/fixtures/stepprs-massage.html", "utf8");
+    const json = readFileSync("tests/fixtures/stepprs-massage.json", "utf8");
+    const r = buildDeterministicDraft(html, "https://stepprs.com/products/massage", {
+      productJsonRaw: json,
+    });
+    expect(r.draft.introImage).toContain("0000000000.jpg");
+  });
+});
+
+describe("Residual 3 — CloudSole audit: comparison + stats were extractor misses", () => {
+  test("split header/body comparison table reads whole", async () => {
+    const { extractComparisonTable } = await import("../server/src/actions");
+    const c = extractComparisonTable(cloudsole);
+    expect(c).not.toBeNull();
+    expect(c!.rival).toBe("Others");
+    expect(c!.title).toBe("What Makes CloudSole Special");
+    expect(c!.rows.map((r) => r.label)).toEqual([
+      "Shock-Absorbing",
+      "Odor-free",
+      "Patented Tech",
+      "Heals as you wear",
+    ]);
+    expect(c!.rows.every((r) => r.ours && !r.theirs)).toBe(true);
+  });
+  test("counterfactual: the borrowed rival label follows the page, not a constant", async () => {
+    const { extractComparisonTable } = await import("../server/src/actions");
+    const mutated = cloudsole.replace(
+      '<p class="bigtext">Others</p>',
+      '<p class="bigtext">Rival Brands</p>',
+    );
+    expect(extractComparisonTable(mutated)!.rival).toBe("Rival Brands");
+  });
+  test("progress-ring survey stats read with their statements + heading", async () => {
+    const { extractStats, extractStatsMeta } = await import(
+      "../server/src/actions"
+    );
+    const stats = extractStats(cloudsole);
+    expect(stats.map((s) => s.value)).toEqual(["78%", "89%", "97%"]);
+    expect(stats[0]!.label).toContain("heel pain disappeared");
+    expect(extractStatsMeta(cloudsole).heading).toBe(
+      "Your Future Is Soreness-Free!",
+    );
+  });
+  test("counterfactual: a ring's value follows its aria-valuenow", async () => {
+    const { extractStats } = await import("../server/src/actions");
+    const mutated = cloudsole.replace('aria-valuenow=" 78"', 'aria-valuenow=" 64"');
+    expect(extractStats(mutated)[0]!.value).toBe("64%");
+  });
+});
+
 describe("G6a — GIF is motion media for the mirror cap", () => {
   test("caps by file nature, not plan kind alone", () => {
     expect(mirrorMaxBytes("image", "https://x/cdn/files/anim.gif")).toBe(20_000_000);
@@ -114,6 +177,37 @@ describe("G6b — countdown nests only on a MEASURED buy_box placement", () => {
     expect(html.indexOf(URGENCY)).toBeLessThan(html.indexOf(FAQ));
     // Exactly one urgency strip: nested, not duplicated standalone.
     expect(html.split(URGENCY).length - 1).toBe(1);
+  });
+});
+
+describe("Residual 2 — React BundleRenderer follows the swatch pick", () => {
+  test("shared rewrite: the tier line's color segment follows the pick", async () => {
+    const { syncNestedVariantColor } = await import(
+      "../client/src/modules/bundle/schema"
+    );
+    const line = "#1 — Color: Orange · Size: XS";
+    expect(syncNestedVariantColor(line, "Color", "Black")).toBe(
+      "#1 — Color: Black · Size: XS",
+    );
+    expect(syncNestedVariantColor(line, "Color", "Grey")).toBe(
+      "#1 — Color: Grey · Size: XS",
+    );
+    // No matching label / empty value / empty inputs: untouched.
+    expect(syncNestedVariantColor(line, "Size", "M")).toBe(
+      "#1 — Color: Orange · Size: M",
+    );
+    expect(syncNestedVariantColor("Size: XS", "Color", "Black")).toBe("Size: XS");
+    expect(syncNestedVariantColor(line, "", "Black")).toBe(line);
+    expect(syncNestedVariantColor(line, "Color", "")).toBe(line);
+  });
+  test("renderer registers the csp:color-change listener with cleanup", () => {
+    const src = readFileSync(
+      "client/src/modules/bundle/BundleRenderer.tsx",
+      "utf8",
+    );
+    expect(src).toContain('addEventListener("csp:color-change"');
+    expect(src).toContain('removeEventListener("csp:color-change"');
+    expect(src).toContain("syncNestedVariantColor");
   });
 });
 

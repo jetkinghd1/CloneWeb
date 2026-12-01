@@ -825,3 +825,30 @@ export function bundleDiagnosticModel(
     secondary_surfaces: [],
   };
 }
+
+/** Swatch → tier variant-line sync (shared logic): rewrite the
+ *  "<label>: <value>" segment of a nested-variant line to the
+ *  picked color name, preserving surrounding spacing and the
+ *  rest of the line ("#1 — Color: Orange · Size: XS" → "…Color:
+ *  Black · Size: XS"). String-based, no regex — the SAME
+ *  algorithm the exported fragment's serialized script runs
+ *  (exporter.ts); this pure form backs the React renderer
+ *  (BundleRenderer) and the unit tests. A line without the
+ *  label, or with an empty value segment, is returned as-is. */
+export function syncNestedVariantColor(
+  line: string,
+  label: string,
+  name: string,
+): string {
+  if (!label || !name) return line;
+  const needle = `${label}:`.toLowerCase();
+  const i = line.toLowerCase().indexOf(needle);
+  if (i < 0) return line;
+  const v = i + needle.length;
+  let end = line.indexOf("·", v);
+  if (end < 0) end = line.length;
+  const seg = line.slice(v, end);
+  const trimmed = seg.trim();
+  if (!trimmed) return line;
+  return line.slice(0, v) + seg.replace(trimmed, name) + line.slice(end);
+}

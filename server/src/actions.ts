@@ -1634,12 +1634,37 @@ export function extractComparisonTable(html: string): {
     // text ("Others" on the sample); the product column is usually a
     // logo image, so only the rival label is worth capturing.
     const headerCells = cellsOf(trs[0] ?? "");
-    const rival =
-      headerCells.length >= 3
+    // Split header/body tables (audit, 2026-12-01): some themes
+    // render the comparison as TWO tables — a one-row header table
+    // (blank | logo | "Others") and a body table whose FIRST row is
+    // already data. When the first row's value cells resolve to
+    // Yes/No verdicts it is data, not a header: every row counts,
+    // and the rival label is borrowed from the preceding one-row
+    // table when one sits right before this one.
+    const firstRowIsData =
+      headerCells.length >= 3 &&
+      cellYesNo(headerCells[1] ?? "") !== null &&
+      cellYesNo(headerCells[2] ?? "") !== null;
+    let rival =
+      headerCells.length >= 3 && !firstRowIsData
         ? htmlToText(headerCells[2] ?? "").split("\n")[0]?.trim() ?? ""
         : "";
+    if (firstRowIsData) {
+      const beforeTables = [
+        ...html
+          .slice(Math.max(0, (tm.index ?? 0) - 2500), tm.index ?? 0)
+          .matchAll(/<table[\s\S]*?<\/table>/gi),
+      ];
+      const prev = beforeTables[beforeTables.length - 1]?.[0] ?? "";
+      const prevTrs = [...prev.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)];
+      if (prevTrs.length === 1) {
+        const pc = cellsOf(prevTrs[0]?.[1] ?? "");
+        if (pc.length >= 3)
+          rival = htmlToText(pc[2] ?? "").split("\n")[0]?.trim() ?? "";
+      }
+    }
     const rows: { label: string; ours: boolean; theirs: boolean }[] = [];
-    for (const tr of trs.slice(1)) {
+    for (const tr of firstRowIsData ? trs : trs.slice(1)) {
       const cells = cellsOf(tr);
       if (cells.length < 3) continue;
       const label = htmlToText(cells[0] ?? "")
@@ -1654,8 +1679,13 @@ export function extractComparisonTable(html: string): {
     }
     // A table only counts as THE comparison table when it is marked
     // as one or at least 3 of its rows carry readable Yes/No pairs —
-    // a size chart (the sample's other table) has neither.
-    if (rows.length >= 3 && (isComparisonTable || rows.length >= 4)) {
+    // a size chart (the sample's other table) has neither. A rival
+    // label borrowed from a split header table is itself marking
+    // evidence (the page declared the competitor column).
+    if (
+      rows.length >= 3 &&
+      (isComparisonTable || rows.length >= 4 || rival !== "")
+    ) {
       if (!best || rows.length > best.rows.length) {
         // The section's own heading: the last heading before the
         // table, within the same section-sized window (on the sample
@@ -3250,6 +3280,34 @@ export function mapHeadingsDetailed(
     ) {
       boundsTrustworthy = false;
       break;
+    }
+  }
+  // Orphan-candidate inversion signal (audit, 2026-12-01): the
+  // placed chain can look internally consistent while the
+  // CANONICAL order itself inverts against the document for the
+  // remaining modules — CloudSole: comparison is canonical-before
+  // intro but its section sits AFTER the intro section in the
+  // document, so the lower bound from its (firm, verbatim) claim
+  // discarded the intro's real heading ("JUST ADD CLOUDSOLE") and
+  // the fill landed on "Testimonials". When the earliest
+  // remaining module has an unused candidate BELOW its lower
+  // bound, that candidate has no possible owner among the
+  // already-satisfied earlier modules — the bound is discarding
+  // it on a false order premise, so fall back to document-order
+  // consumption like the placed-chain inversion above.
+  if (boundsTrustworthy && remaining.length > 0) {
+    const firstMod = remaining[0]!;
+    const mi = detIdx.get(firstMod) ?? 0;
+    let lo = -1;
+    for (const [m2, h2] of out) {
+      if (m2 === "faq") continue;
+      if ((detIdx.get(m2) ?? 0) < mi) lo = Math.max(lo, h2.offset);
+    }
+    if (
+      lo >= 0 &&
+      candidates.some((h) => !used.has(h) && h.offset <= lo)
+    ) {
+      boundsTrustworthy = false;
     }
   }
   let floor = -1;
@@ -4895,6 +4953,33 @@ export function extractStats(
     if (pct && /%$/.test(pct)) out.push({ value: pct, label });
     if (out.length >= 6) break;
   }
+  if (out.length >= 2) return out;
+  // Strategy 2 — progress-ring survey stats (audit, 2026-12-01):
+  // the same construct in ARIA clothing — an element with
+  // role="progressbar" carrying its percentage in aria-valuenow
+  // (or a --value/--percentage custom property), paired with the
+  // statement text that follows it inside its item (CloudSole's
+  // video-with-text section: 78/89/97 rings + "Said …" lines).
+  // Structural signals only; the BEM strategy above stays first
+  // so pages it already reads are byte-identical.
+  for (const m of html.matchAll(/<[a-z][^>]*\srole="progressbar"[^>]*>/gi)) {
+    const tag = m[0];
+    const raw =
+      tag.match(/aria-valuenow\s*=\s*"?\s*(\d+(?:\.\d+)?)/i)?.[1] ??
+      tag.match(/--(?:value|percentage)\s*:\s*(\d+(?:\.\d+)?)/i)?.[1];
+    if (!raw) continue;
+    const after = html.slice((m.index ?? 0) + tag.length, (m.index ?? 0) + tag.length + 900);
+    const labelHtml =
+      after.match(/<[^>]*class="[^"]*\btext\b[^"]*"[^>]*>([\s\S]*?)<\/[a-z]+>/i)?.[1] ??
+      after.match(/<p[^>]*>([\s\S]*?)<\/p>/i)?.[1] ??
+      "";
+    const label = htmlToText(labelHtml).replace(/\s+/g, " ").trim().slice(0, 120);
+    if (!label) continue;
+    const value = `${raw}%`;
+    if (!out.some((s) => s.value === value && s.label === label))
+      out.push({ value, label });
+    if (out.length >= 6) break;
+  }
   return out;
 }
 
@@ -4907,8 +4992,20 @@ export function extractStatsMeta(html: string): {
   cta: string;
 } {
   if (!html) return { heading: "", cta: "" };
-  const rowIdx = html.indexOf("results__row");
-  if (rowIdx < 0) return { heading: "", cta: "" };
+  let rowIdx = html.indexOf("results__row");
+  if (rowIdx < 0) {
+    // Progress-ring stats (extractStats strategy 2): the heading
+    // is the last h1/h2 before the first ring in its section.
+    const ringIdx = html.search(/<[a-z][^>]*\srole="progressbar"/i);
+    if (ringIdx < 0) return { heading: "", cta: "" };
+    let heading = "";
+    const before = html.slice(Math.max(0, ringIdx - 12000), ringIdx);
+    for (const m of before.matchAll(/<h[123][^>]*>([\s\S]*?)<\/h[123]>/gi)) {
+      const t = htmlToText(m[1] ?? "").trim();
+      if (t) heading = t;
+    }
+    return { heading: heading.slice(0, 200), cta: "" };
+  }
   let heading = "";
   const before = html.slice(Math.max(0, rowIdx - 12000), rowIdx);
   for (const m of before.matchAll(/<h[12][^>]*>([\s\S]*?)<\/h[12]>/gi)) {
@@ -8616,6 +8713,33 @@ export function buildDeterministicDraft(
   if (introSection) {
     draft.introHeading = introSection.heading;
     if (introSection.text) draft.introText = introSection.text;
+  }
+  // Intro media, second pass on the MEASURED heading (residual
+  // item, 2026-12-01): the first binding above searches with a
+  // fixed keyword regex (pain-free|introduc|meet) — an intro
+  // whose heading carries none of those words (CloudSole: "JUST
+  // ADD CLOUDSOLE") never locates its section, so its media
+  // stayed unbound on the deterministic path while the
+  // production overlay (which anchors on the draft's own intro
+  // heading) bound it. When the first pass left the frame empty
+  // and a heading WAS measured, re-run the SAME section-media
+  // mechanism anchored on that heading — including its
+  // adjacent media-only-section adoption. An existing binding
+  // is never overridden (Stepprs is byte-identical).
+  if (!draft.introImage && draft.introHeading.trim()) {
+    const headingRe = new RegExp(
+      draft.introHeading
+        .trim()
+        .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+        .replace(/\s+/g, "\\s+"),
+      "i",
+    );
+    const m2 = extractSectionMedia(html, url, headingRe);
+    draft.introImage =
+      m2.image ||
+      (m2.video && !m2.videoDecorative ? m2.video : "") ||
+      m2.poster ||
+      m2.video;
   }
   const marqueePos = extractMarqueePositions(html, pageHeadings, headingMap);
   draft.marqueeAfter = marqueePos.after as FormDraft["marqueeAfter"];
