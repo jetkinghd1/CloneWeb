@@ -467,6 +467,45 @@ describe("computeVerificationReport — parity", () => {
       r.parityChecks.find((c) => c.id === "parity_countdown")!.state,
     ).toBe("VERIFIED_FAIL");
   });
+
+  // G1 (2026-12-01): marquee parity compares REAL strip
+  // samples — never again a hollow PASS from two blind
+  // detectors (report 117: source ran 4 ticker strips, the
+  // manifest said none, the clone probe saw none of its own
+  // rendered strips, and the check passed on false === false).
+  test("marquee parity: equal strip counts + matching content → PASS with counts", () => {
+    const m = goodManifest();
+    m.marqueeStrips = ["SALE UP TO 50% OFF TODAY", "Free shipping worldwide on all orders"];
+    const t = goodTelemetry();
+    t.marqueeStrips = ["sale up to 50% off today • sale up to 50% off today", "Free shipping worldwide on all orders"];
+    const r = compute({ manifest: m, telemetry: t });
+    const mq = r.parityChecks.find((c) => c.id === "parity_marquee")!;
+    expect(mq.state).toBe("VERIFIED_PASS");
+    expect(mq.evidence).toContain("2 dải");
+  });
+
+  test("marquee parity: source strips the clone lacks → FAIL (the report-117 shape, inverted)", () => {
+    const m = goodManifest();
+    m.marqueeStrips = ["SALE", "Free shipping", "30 day returns", "Secure checkout"];
+    const t = goodTelemetry();
+    t.marqueePresent = false;
+    t.marqueeStrips = [];
+    const r = compute({ manifest: m, telemetry: t });
+    const mq = r.parityChecks.find((c) => c.id === "parity_marquee")!;
+    expect(mq.state).toBe("VERIFIED_FAIL");
+    expect(mq.evidence).toContain("4 dải");
+  });
+
+  test("marquee parity: same count, different content → FAIL", () => {
+    const m = goodManifest();
+    m.marqueeStrips = ["Alpha beta gamma delta"];
+    const t = goodTelemetry();
+    t.marqueeStrips = ["Completely unrelated words here"];
+    const r = compute({ manifest: m, telemetry: t });
+    expect(
+      r.parityChecks.find((c) => c.id === "parity_marquee")!.state,
+    ).toBe("VERIFIED_FAIL");
+  });
 });
 
 describe("price format signatures", () => {

@@ -13,9 +13,16 @@
 // via the exit hook + a stale-pid check on acquire).
 
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const LOCK_PATH = join(import.meta.dir, ".verify-gates.lock");
+// Portable script dir: import.meta.dir is Bun-only — verify:ui
+// runs this module under plain node, where it is undefined
+// (first full-chain run of the lock died on exactly that).
+const LOCK_PATH = join(
+  dirname(fileURLToPath(import.meta.url)),
+  ".verify-gates.lock",
+);
 const WAIT_MS = 180_000;
 const POLL_MS = 500;
 

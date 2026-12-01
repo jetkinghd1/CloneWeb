@@ -551,3 +551,23 @@ code app sau").
   dot-thousands signature + a comma-thousands US case locked side
   by side) + the live-page pipeline check (draft score 84,
   format exact, 2026-11-28).
+- **Cross-sell rails are not tier sets (CloudSole, 2026-12-01):**
+  a "frequently bought together" rail of DIFFERENT products
+  (Recovery Slides, Foot Roller, Toe Separators…) was read as
+  qty tiers 1–5 of the page product. Guard in
+  `applyBundleModelToDraft`: when >= 2 tiers carry distinct
+  product-name labels that are neither the product's own title
+  nor quantity phrases (pack/pair/buy/qty/bundle/set/#x), the
+  tier set is dropped, gate stays flag_ambiguous, reason
+  `cross_sell_rail_not_tiers`. Pack-named tiers (FeetyFirst:
+  Starter / Value Pack / Multi-Shoe Pack) are unaffected.
+  Pinned by `tests/g5-guards.test.ts`.
+- **Swatch → tier variant-line sync (FeetyFirst, 2026-12-01):**
+  the buy-box swatch broadcast (`csp:color-change`) now also
+  carries the color option's label; the bundle fragment's
+  script rewrites each tier's nested-variant line segment
+  "<label>: <value>" to the picked color (string-based, no
+  regex — layered escaping through the TS template proved
+  error-prone). The React BundleRenderer preview does not
+  listen yet (declared gap); canvas/standalone/Shopify all
+  render through the fragment.

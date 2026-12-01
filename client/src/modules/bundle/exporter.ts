@@ -136,7 +136,14 @@ export function bundleCustomLiquid(
   const headerHtml = data.header
     ? `<div class="csp-bundle-header"><span class="rule"></span><span class="txt">${esc(data.header)}</span><span class="rule"></span></div>`
     : "";
-  const script = `<script>(function(){var r=document.currentScript.parentElement;if(!r)return;var ts=r.querySelectorAll('[data-bundle-tier]');ts.forEach(function(b){b.addEventListener('click',function(){ts.forEach(function(x){x.classList.remove('is-selected');x.setAttribute('aria-pressed','false');});b.classList.add('is-selected');b.setAttribute('aria-pressed','true');});});})();</script>`;
+  // Tier selection + swatch sync (G6c, 2026-12-01): a buy-box
+  // color pick broadcasts csp:color-change with the color
+  // option's label; each tier's nested-variant line rewrites
+  // its "<label>: <value>" segment to the picked color, the
+  // way the source widget's per-tier variant pickers follow
+  // the main picker. Plain page APIs only (serialized-code
+  // discipline) — textContent, no setAttribute.
+  const script = `<script>(function(){var r=document.currentScript.parentElement;if(!r)return;var ts=r.querySelectorAll('[data-bundle-tier]');ts.forEach(function(b){b.addEventListener('click',function(){ts.forEach(function(x){x.classList.remove('is-selected');x.setAttribute('aria-pressed','false');});b.classList.add('is-selected');b.setAttribute('aria-pressed','true');});});document.addEventListener('csp:color-change',function(e){var d=e&&e.detail;if(!d||!d.name||!d.label)return;var needle=(String(d.label)+':').toLowerCase();r.querySelectorAll('.csp-bundle-variants span').forEach(function(s){var t=s.textContent;var i=t.toLowerCase().indexOf(needle);if(i<0)return;var v=i+needle.length;var end=t.indexOf('\\u00B7',v);if(end<0)end=t.length;var seg=t.slice(v,end);var trimmed=seg.trim();if(!trimmed)return;s.textContent=t.slice(0,v)+seg.replace(trimmed,String(d.name))+t.slice(end);});});})();</script>`;
   return `<div id="${esc(scope)}" class="csp-bundle" data-csp-bundle><style>${css}</style>${headerHtml}<div class="csp-bundle-tiers${anyFloating ? " has-floating" : ""}">${tiersHtml}</div>${script}</div>`;
 }
 

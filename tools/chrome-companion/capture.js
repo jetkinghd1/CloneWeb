@@ -276,6 +276,62 @@
     };
   }
 
+  // Marquee/ticker capture (G1, 2026-12-01): the old check
+  // matched only class*='marquee' — the construct family that
+  // actually occurs on product pages is the TICKER (Dawn's
+  // horizontal-ticker, announcement bars): a container whose
+  // class names the family (ticker|marquee|announcement) and
+  // which holds repeated item elements (__item/__message) —
+  // the same structural signature the analyzer's strip
+  // extractor uses. Records presence + per-strip text samples
+  // (first items, ~160 chars) so parity compares real content,
+  // not two blind booleans.
+  var marqueeCache = null;
+  function captureMarquee() {
+    if (marqueeCache) return marqueeCache;
+    var strips = [];
+    var seen = {};
+    var candidates = document.querySelectorAll(
+      "[class*='ticker' i], [class*='marquee' i], [class*='announcement' i], [data-marquee]",
+    );
+    candidates.forEach(function (el) {
+      var cls = String(el.className || "");
+      if (!/(ticker|marquee|announcement)/i.test(cls) && !el.hasAttribute("data-marquee")) return;
+      var items = el.querySelectorAll(
+        "[class*='__item'], [class*='__message'], [data-marquee-item]",
+      );
+      var text = String(el.textContent || "").replace(/\s+/g, " ").trim();
+      if (items.length < 2 && text.length < 30) return;
+      // Outermost candidate wins: skip elements nested inside
+      // an already-recorded strip.
+      var p = el.parentElement;
+      var nested = false;
+      while (p) {
+        if (p.__cspMarqueeStrip) { nested = true; break; }
+        p = p.parentElement;
+      }
+      if (nested) return;
+      el.__cspMarqueeStrip = true;
+      var sample = "";
+      if (items.length > 0) {
+        var parts = [];
+        for (var i = 0; i < Math.min(items.length, 8); i++) {
+          parts.push(String(items[i].textContent || "").replace(/\s+/g, " ").trim());
+        }
+        sample = parts.join(" • ");
+      } else {
+        sample = text;
+      }
+      sample = sample.slice(0, 160);
+      if (sample && !seen[sample]) {
+        seen[sample] = true;
+        strips.push(sample);
+      }
+    });
+    marqueeCache = { present: strips.length > 0, strips: strips.slice(0, 8) };
+    return marqueeCache;
+  }
+
   function capture() {
     var cd = findCountdown();
     var cdText0 = null;
@@ -308,9 +364,8 @@
             priceSamples: prices.priceSamples,
             currencySymbol: prices.currencySymbol,
             priceFormat: prices.priceFormat,
-            marqueePresent: !!document.querySelector(
-              "[class*='marquee' i], [data-marquee]",
-            ),
+            marqueePresent: captureMarquee().present,
+            marqueeStrips: captureMarquee().strips,
           };
         });
       })
@@ -332,6 +387,7 @@
           currencySymbol: "",
           priceFormat: null,
           marqueePresent: false,
+          marqueeStrips: [],
           captureError: String((err && err.message) || err).slice(0, 300),
         };
       });

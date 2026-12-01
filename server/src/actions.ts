@@ -1921,6 +1921,16 @@ export function draftHasSizeChart(draft: FormDraft): boolean {
 // instead (no expander anywhere in the clone). A benefit counts as description copy when its
 // normalised text appears in the product description text. Pure +
 // exported for the test suite.
+/** A review-rating HISTOGRAM row ("5 stars: 3598 (84%)") is
+ *  review statistics, never a product benefit (G5e, 2026-12-01
+ *  — CloudSole's whole benefits list was the histogram of its
+ *  review app). Tight shape: star count + colon + vote count +
+ *  percentage; a genuine benefit line ("Rated 5 stars for
+ *  comfort") does not match. */
+export function isRatingDistributionLine(line: string): boolean {
+  return /^\s*\d{1,2}\s+stars?\s*:\s*\d[\d.,]*\s*\(\d{1,3}\s*%\)/i.test(line);
+}
+
 export function splitDescriptionBenefits(
   benefits: readonly string[],
   descriptionText: string,
@@ -1931,6 +1941,7 @@ export function splitDescriptionBenefits(
   const kept: string[] = [];
   const moved: string[] = [];
   for (const b of benefits) {
+    if (isRatingDistributionLine(b)) continue;
     const nb = norm(b);
     if (nb.length >= 12 && desc.includes(nb)) moved.push(b);
     else kept.push(b);
@@ -4723,7 +4734,7 @@ export function extractSectionMedia(
   // The section's own photo sits after its heading; an image before
   // the heading inside the same section block is the fallback (some
   // themes place the media column first in DOM order).
-  const image =
+  let image =
     imgs.find((x) => x.at >= regionHeadingAt)?.url ?? imgs[0]?.url ?? "";
   let poster = "";
   const vm = region.match(/<video[^>]*\sposter=["']([^"']+)["']/i);
@@ -4767,6 +4778,41 @@ export function extractSectionMedia(
           /\bloop\b/i.test(attrs) &&
           !/\bcontrols\b/i.test(attrs);
         break;
+      }
+    }
+  }
+  // Adjacent media-only section (G5b, 2026-12-01): some themes
+  // split the intro construct across sibling sections — a
+  // media-only section (a custom-image / banner section with
+  // no heading and almost no text) IMMEDIATELY BEFORE the
+  // heading's own section, which itself carries no media
+  // (CloudSole: Custom-Image → rich_text "JUST ADD CLOUDSOLE").
+  // When the heading's region has no media of its own, adopt
+  // the preceding media-only section's first image as the
+  // section's media. A preceding section with its own heading
+  // or real copy is a different construct and never adopted.
+  if (!image && !poster && !video && start > 0) {
+    const prevMarkers = markers.filter((mk) => mk < start);
+    const prevStart = prevMarkers[prevMarkers.length - 1];
+    if (prevStart == null) return {
+      image, poster, video, videoDecorative,
+      hasMedia: false, headingFound: true,
+    };
+    const prev = html.slice(prevStart, start);
+    const prevText = htmlToText(
+      prev.replace(/<script[\s\S]*?<\/script>/gi, "").replace(/<style[\s\S]*?<\/style>/gi, ""),
+    ).replace(/\s+/g, " ").trim();
+    if (!/<h[123][\s>]/i.test(prev) && prevText.length < 120) {
+      const pm = /<img[^>]*\s(?:data-src|src)=["']([^"']+)["']/i.exec(prev);
+      const raw = (pm?.[1] ?? "").trim();
+      const file = (raw.split("?")[0] ?? "").split("/").pop() ?? "";
+      if (
+        raw &&
+        !raw.startsWith("data:") &&
+        !SECTION_CHROME_FILE.test(file) &&
+        /\.(?:jpe?g|png|webp|gif|avif)(?:$|\?)/i.test(raw)
+      ) {
+        image = resolveUrl(raw, pageUrl) ?? "";
       }
     }
   }
@@ -5561,7 +5607,17 @@ export function parseShopifyJson(raw: string): ShopifyFacts | null {
             (x): x is { c: string; i: number } => typeof x.i === "number",
           )
           .sort((a, b) => a.i - b.i);
-        if (cuts.length >= 2 && cuts[0]?.i === 0) {
+        // The runs partition the gallery wherever they start:
+        // images before the first cut belong to no set, which
+        // the renderer treats as SHARED (visible under every
+        // color). The earlier guards (first cut at index 0,
+        // some set of >= 2) rejected the tail-featured layout
+        // — one dedicated image per color at the gallery's end
+        // (G6c, 2026-12-01: FeetyFirst — 3 colors, featured
+        // images at positions 7/8/9, no variant_ids; the
+        // swatch click then changed nothing). A single-image
+        // set is meaningful: it is that color's own photo.
+        if (cuts.length >= 2) {
           const sets: Record<string, string[]> = {};
           cuts.forEach((cut, idx) => {
             sets[cut.c] = imageUrls.slice(
@@ -5569,7 +5625,7 @@ export function parseShopifyJson(raw: string): ShopifyFacts | null {
               cuts[idx + 1]?.i ?? imageUrls.length,
             );
           });
-          if (Object.values(sets).some((s) => s.length >= 2)) {
+          if (Object.values(sets).some((s) => s.length >= 1)) {
             colorMedia = sets;
           }
         }
@@ -6523,6 +6579,40 @@ export function applyBundleModelToDraft(
   draft.bundleHasInferredPrices = model.tiers.some(
     (t) => t.inferredPrice === true && t.priceConfirmed !== true,
   );
+  // Same-product evidence guard (G5c, 2026-12-01): a quantity
+  // break sells THE SAME product in every tier — its labels
+  // are quantity phrases ("2 Pairs", "Value Pack") or the
+  // product's own title. A rail of DIFFERENT products (each
+  // card titled with its own product name, none of them a
+  // quantity phrase) is a cross-sell rail, never a tier set:
+  // drop the fabricated tiers, keep the ambiguous flag with
+  // the reason recorded. (CloudSole: "Recovery Slides",
+  // "Massaging Foot Roller", "Toe Separators", "Foot Massage
+  // Mat" were read as qty 2–5 of the insoles.)
+  if (model.tiers.length >= 2) {
+    const normT = (s: string) =>
+      s.toLowerCase().replace(/[^a-z0-9à-ỹ\s]/gi, " ").replace(/\s+/g, " ").trim();
+    const qtyPhrased = (s: string) =>
+      /\b(pack|pairs?|buy|qty|quantity|bundle|set of|x\s*\d|\d+\s*x)\b/i.test(s);
+    const title = normT(draft.productName ?? "");
+    const labels = model.tiers
+      .map((t) => (t.title ?? "").trim())
+      .filter((s) => s.length > 0);
+    const foreign = labels.filter(
+      (s) => normT(s) !== title && !qtyPhrased(s),
+    );
+    if (labels.length >= 2 && foreign.length >= 2) {
+      draft.bundleTiers = [];
+      draft.bundleGateStatus = "flag_ambiguous";
+      draft.bundleDiagReason = "cross_sell_rail_not_tiers";
+      draft.bundleDiagWarnings = [
+        ...draft.bundleDiagWarnings,
+        "cross_sell_rail: tier candidates are distinct products, not quantities of one product — tiers dropped",
+      ].slice(0, 12);
+      draft.bundleFallbackHtml = "";
+      return draft;
+    }
+  }
   if (model.tiers.length > 0) {
     draft.bundleTiers = model.tiers.slice(0, 5).map((t) => ({
       qty: Math.max(1, Math.min(99, t.qty || 1)),
@@ -8383,7 +8473,9 @@ export function buildDeterministicDraft(
     ],
     facts?.descriptionText ?? "",
   );
-  const buyBoxBenefits = extractBuyBoxBenefits(html);
+  const buyBoxBenefits = extractBuyBoxBenefits(html).filter(
+    (b) => !isRatingDistributionLine(b),
+  );
   draft.benefits = (
     buyBoxBenefits.length >= 2 ? buyBoxBenefits : benefitSplit.benefits
   ).slice(0, 8);
@@ -8850,6 +8942,25 @@ export function htmlMediaKind(url: string): "image" | "video" {
 function widthParamOf(url: string): number {
   const m = /[?&]width=(\d+)/i.exec(url);
   return m ? Number(m[1] ?? 0) : 0;
+}
+
+/** Mirror download caps: still images 8MB, motion media
+ *  20MB. An animated GIF is MOTION media even when the plan
+ *  carries it as an "image" target (it sits in an <img> frame
+ *  in the gallery) — capping it as a still image fails real
+ *  files (G6a, 2026-12-01: FeetyFirst's 10.5MB gallery GIF was
+ *  the one unmirrored file of 29 while a smaller GIF passed).
+ *  GIFs pass the optimizer through untouched, so the motion
+ *  cap is the only change they need. */
+export function mirrorMaxBytes(
+  kind: "image" | "video",
+  url: string,
+  contentType?: string,
+): number {
+  if (kind === "video") return 20_000_000;
+  if (/\.gif(?:\?|#|$)/i.test(url)) return 20_000_000;
+  if (contentType && /image\/gif/i.test(contentType)) return 20_000_000;
+  return 8_000_000;
 }
 
 export function planMediaMirror(draft: FormDraft): MirrorTarget[] {
@@ -10068,7 +10179,9 @@ export const Actions = {
       // in and dropped the short lines entirely on different runs),
       // while the rendered block is exact.
       if (pageHtml) {
-        const detBenefits = extractBuyBoxBenefits(pageHtml);
+        const detBenefits = extractBuyBoxBenefits(pageHtml).filter(
+          (b) => !isRatingDistributionLine(b),
+        );
         if (detBenefits.length >= 2) {
           draft.benefits = detBenefits;
           draft.benefitIcons = extractBuyBoxBenefitIcons(pageHtml).slice(
@@ -10327,7 +10440,11 @@ export const Actions = {
           // the two arrays are index-aligned.
           const keptPairs = draft.benefits
             .map((b, i) => ({ b, icon: draft.benefitIcons[i] ?? "" }))
-            .filter(({ b }) => !trustLabels.has(b.trim().toLowerCase()));
+            .filter(
+              ({ b }) =>
+                !trustLabels.has(b.trim().toLowerCase()) &&
+                !isRatingDistributionLine(b),
+            );
           draft.benefits = keptPairs.map((p) => p.b);
           draft.benefitIcons = keptPairs.map((p) => p.icon);
         }
@@ -11312,8 +11429,7 @@ export const Actions = {
                   }
                   const ct = res.contentType;
                   let buf = new Uint8Array(res.body);
-                  const maxBytes =
-                    t.kind === "video" ? 20_000_000 : 8_000_000;
+                  const maxBytes = mirrorMaxBytes(t.kind, t.url, ct);
                   if (buf.byteLength === 0 || buf.byteLength > maxBytes) {
                     results.set(t.url, null);
                     return;

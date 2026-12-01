@@ -316,3 +316,21 @@ inferred-price UX); strict CI hard-fails until confirmed.
 - Pinned by: `tests/feetyfirst.test.ts` +
   `tests/unit/countdown-detect.spec.ts` (Tier 3 facts,
   unknown-app empty mount, synthetic data-* MM:SS model).
+- **Promo copy inside the timer bar (CloudSole, 2026-12-01):** a
+  theme-native countdown section whose bar also carries promo
+  copy ("Cyber Monday Ends:" + "Up to 60% OFF" + labelled
+  Days/Hrs/Mins/Secs cells) scored 0: the stat_counter
+  disqualifier fired on the "%" and URGENCY_RE required
+  "ends in". Rules now: (1) stat_counter never fires when the
+  candidate is a descending labelled cluster AND carries a
+  semantic countdown marker — a self-labelled timer is not a
+  stat counter masquerading as one; (2) "Ends:" (colon-
+  terminated) is urgency copy — the trailing boundary is
+  (?![a-z]), not \b, which can never match after a colon;
+  (3) placement checks the candidate's OWN section wrapper
+  first: `shopify-section-group-header-group` in the 3000
+  chars before the candidate = announcement_bar, outranking
+  cart-drawer markup earlier in the header DOM. Result on the
+  capture: conf 95, Tier 1, D/H/M/S, announcement_bar.
+  Pinned by `tests/g-round-2026-12-01.test.ts` (fixture
+  `tests/fixtures/cloudsole-insoles.html`).

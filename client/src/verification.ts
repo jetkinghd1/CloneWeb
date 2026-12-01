@@ -98,6 +98,11 @@ export interface CloneProbeTelemetry {
   failedRequests: string[];
   priceSamples: string[];
   marqueePresent: boolean;
+  /** Per-strip text samples (G1, 2026-12-01): the first
+   *  ~120 chars of each rendered strip's first group. Absent
+   *  on probes older than the G1 fix — parity then falls back
+   *  to the presence-only comparison. */
+  marqueeStrips?: string[];
   /** Layout section (đợt 2 vòng 3): geometry of the two
    *  constructs whose production layout the sandbox could not
    *  reproduce (eBook flex, Before/After), measured in the
@@ -361,6 +366,13 @@ export interface SourceBehaviorManifest {
   currencySymbol: string;
   priceFormat: PriceFormat | null;
   marqueePresent: boolean;
+  /** Per-strip text samples recorded by Companion 1.6.0+
+   *  (G1, 2026-12-01): one entry per marquee/ticker strip the
+   *  capture actually found on the source page, holding the
+   *  strip's first items. Absent on manifests captured before
+   *  the structural ticker detection — parity then falls back
+   *  to presence-only and says so in the evidence. */
+  marqueeStrips?: string[];
 }
 
 // ---------------------------------------------------------------------
@@ -1058,16 +1070,52 @@ function computeParityChecks(
           : `Clone lệch định dạng nguồn — “${bad[0]}” vs mẫu nguồn “${manifest.priceSamples[0]}”`,
     });
   }
-  // marquee
-  out.push({
-    id: "parity_marquee",
-    label: "Parity · dải chữ chạy",
-    state:
-      manifest.marqueePresent === t.marqueePresent
-        ? "VERIFIED_PASS"
-        : "VERIFIED_FAIL",
-    evidence: `Nguồn ${manifest.marqueePresent ? "có" : "không có"} marquee · clone ${t.marqueePresent ? "có" : "không có"}`,
-  });
+  // marquee — REAL comparison when both sides recorded strip
+  // samples (G1, 2026-12-01: the old presence-only check
+  // VERIFIED_PASSed report 117 with "source has no marquee ·
+  // clone has none" while the source page ran 4 ticker strips
+  // and the clone rendered all 4 — both detectors were blind:
+  // the Companion matched only class*='marquee' (the source's
+  // construct is horizontal-ticker) and the clone probe never
+  // matched the renderer's data-marquee-strip markup).
+  {
+    const srcStrips = manifest.marqueeStrips ?? null;
+    const cloneStrips = t.marqueeStrips ?? null;
+    if (srcStrips && cloneStrips) {
+      const norm = (s: string) =>
+        s.toLowerCase().replace(/\s+/g, " ").trim();
+      const tokens = (s: string) =>
+        new Set(norm(s).split(/[^a-z0-9à-ỹ]+/i).filter((w) => w.length > 1));
+      const matched = srcStrips.filter((src) => {
+        const st = tokens(src);
+        if (st.size === 0) return false;
+        return cloneStrips.some((cl) => {
+          const ct = tokens(cl);
+          let hit = 0;
+          for (const w of st) if (ct.has(w)) hit++;
+          return hit / st.size >= 0.6;
+        });
+      }).length;
+      const pass =
+        srcStrips.length === cloneStrips.length && matched === srcStrips.length;
+      out.push({
+        id: "parity_marquee",
+        label: "Parity · dải chữ chạy",
+        state: pass ? "VERIFIED_PASS" : "VERIFIED_FAIL",
+        evidence: `Nguồn ${srcStrips.length} dải · clone ${cloneStrips.length} dải · khớp nội dung ${matched}/${srcStrips.length}`,
+      });
+    } else {
+      out.push({
+        id: "parity_marquee",
+        label: "Parity · dải chữ chạy",
+        state:
+          manifest.marqueePresent === t.marqueePresent
+            ? "VERIFIED_PASS"
+            : "VERIFIED_FAIL",
+        evidence: `Nguồn ${manifest.marqueePresent ? "có" : "không có"} marquee · clone ${t.marqueePresent ? "có" : "không có"} (bản ghi cũ — chỉ so hiện diện, chưa có mẫu dải)`,
+      });
+    }
+  }
   return out;
 }
 

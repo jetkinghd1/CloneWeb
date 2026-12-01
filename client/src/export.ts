@@ -529,7 +529,8 @@ function galleryCarouselHtml(form: CloneForm, opts: ExportOptions): string {
     : "";
   const thumbsCss = showThumbs
     ? `
-.cspg-thumbs{display:flex;gap:6px;margin-top:8px;overflow-x:auto;padding-bottom:2px}
+.cspg-thumbs{display:flex;gap:6px;margin-top:8px;overflow-x:auto;padding-bottom:2px;scrollbar-width:none}
+.cspg-thumbs::-webkit-scrollbar{display:none}
 .cspg-thumb{flex:none;width:${typeof gv.thumbnail_width === "number" ? (gv.thumbnail_width as number) : 64}px;height:${typeof gv.thumbnail_width === "number" ? (gv.thumbnail_width as number) : 64}px;border-radius:${typeof gv.thumbnail_radius === "number" ? (gv.thumbnail_radius as number) : 0}px;border:0;padding:0;overflow:hidden;cursor:pointer;opacity:.65;background:#eef1f4}
 .cspg-thumb img{width:100%;height:100%;object-fit:cover;display:block}
 .cspg-thumb.on{opacity:1;outline:2px solid ${accent};outline-offset:1px}`
@@ -961,7 +962,7 @@ function testimonialsInnerHtml(
     .join("");
   // Navigation: drag/swipe the scroll-snap strip (mouse drag via
   // drag-to-scroll) + clickable dots. No arrow buttons.
-  return `<span id="${REVIEWS_ANCHOR_ID}" style="display:block;scroll-margin-top:30px"></span><div data-tm-carousel style="background:${accent};border-radius:16px;padding:20px 16px">${form.testimonialsHeading?.trim() ? `<h2 style="color:#fff;text-align:center;font-size:${moduleStyleFor(form, "testimonials").titlePxDesktop}px;margin:0 0 14px;font-weight:800">${esc(form.testimonialsHeading.trim())}</h2>` : ""}<div data-tm-strip style="display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:4px;cursor:grab">${cards}</div>${items.length > 1 ? `<div style="display:flex;gap:6px;justify-content:center;margin-top:10px">${dots}</div><script>(function(){var w=document.currentScript.parentElement;if(!w)return;var strip=w.querySelector('[data-tm-strip]');var dots=w.querySelectorAll('[data-tm-dot]');function paint(){var k=strip.clientWidth?Math.round(strip.scrollLeft/strip.clientWidth):0;dots.forEach(function(d,j){d.style.background=j===k?'#1c1c1e':'rgba(255,255,255,.65)';});}dots.forEach(function(d,k){d.addEventListener('click',function(){strip.scrollTo({left:k*strip.clientWidth,behavior:'smooth'});});});strip.addEventListener('scroll',paint,{passive:true});var sx=null,sl=0;strip.addEventListener('pointerdown',function(e){if(e.target.closest('button'))return;e.preventDefault();try{strip.setPointerCapture(e.pointerId);}catch(_){}sx=e.clientX;sl=strip.scrollLeft;});strip.addEventListener('pointermove',function(e){if(sx===null)return;strip.scrollLeft=sl-(e.clientX-sx);});function up(){sx=null;}strip.addEventListener('pointerup',up);strip.addEventListener('pointercancel',up);})();</script>` : ""}</div>`;
+  return `<span id="${REVIEWS_ANCHOR_ID}" style="display:block;scroll-margin-top:30px"></span><div data-tm-carousel style="background:${accent};border-radius:16px;padding:20px 16px">${form.testimonialsHeading?.trim() ? `<h2 style="color:#fff;text-align:center;font-size:${moduleStyleFor(form, "testimonials").titlePxDesktop}px;margin:0 0 14px;font-weight:800">${esc(form.testimonialsHeading.trim())}</h2>` : ""}<style>[data-tm-strip]{scrollbar-width:none}[data-tm-strip]::-webkit-scrollbar{display:none}</style><div data-tm-strip style="display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:4px;cursor:grab">${cards}</div>${items.length > 1 ? `<div style="display:flex;gap:6px;justify-content:center;margin-top:10px">${dots}</div><script>(function(){var w=document.currentScript.parentElement;if(!w)return;var strip=w.querySelector('[data-tm-strip]');var dots=w.querySelectorAll('[data-tm-dot]');function paint(){var k=strip.clientWidth?Math.round(strip.scrollLeft/strip.clientWidth):0;dots.forEach(function(d,j){d.style.background=j===k?'#1c1c1e':'rgba(255,255,255,.65)';});}dots.forEach(function(d,k){d.addEventListener('click',function(){strip.scrollTo({left:k*strip.clientWidth,behavior:'smooth'});});});strip.addEventListener('scroll',paint,{passive:true});var sx=null,sl=0;strip.addEventListener('pointerdown',function(e){if(e.target.closest('button'))return;e.preventDefault();try{strip.setPointerCapture(e.pointerId);}catch(_){}sx=e.clientX;sl=strip.scrollLeft;});strip.addEventListener('pointermove',function(e){if(sx===null)return;strip.scrollLeft=sl-(e.clientX-sx);});function up(){sx=null;}strip.addEventListener('pointerup',up);strip.addEventListener('pointercancel',up);})();</script>` : ""}</div>`;
 }
 
 // The cross-sell card's inner markup, shared by the standalone
@@ -1215,7 +1216,7 @@ export function detailsBlockHtml(
         })
         .join("");
       const syncScript = hasSets
-        ? `<script>(function(){var w=document.currentScript.parentElement;if(!w)return;var opts=w.querySelectorAll('[data-color-option]');function paint(sel){opts.forEach(function(o){o.style.outline=o===sel?'2px solid ${accent}':'';o.style.outlineOffset='2px';});}opts.forEach(function(o){o.addEventListener('click',function(){paint(o);document.dispatchEvent(new CustomEvent('csp:color-change',{detail:{name:o.getAttribute('data-color-option')}}));});});})();</script>`
+        ? `<script>(function(){var w=document.currentScript.parentElement;if(!w)return;var opts=w.querySelectorAll('[data-color-option]');function paint(sel){opts.forEach(function(o){o.style.outline=o===sel?'2px solid ${accent}':'';o.style.outlineOffset='2px';});}opts.forEach(function(o){o.addEventListener('click',function(){paint(o);document.dispatchEvent(new CustomEvent('csp:color-change',{detail:{name:o.getAttribute('data-color-option'),label:${JSON.stringify(labels.color)}}));});});})();</script>`
         : "";
       return `<p style="margin:10px 0 4px;font-weight:700">${esc(labels.color)}</p><div style="display:flex;gap:8px">${swatchHtml}</div>${syncScript}`;
     }
@@ -2662,6 +2663,28 @@ function buildPreviewParts(
   const upsellNestedHtml = upsellNested
     ? upsellInnerHtml(form, accent)
     : null;
+  // Countdown placement is a MEASURED parameter (G6b, 2026-12-01):
+  // when the detector placed the source timer inside the buy box
+  // (form.countdownPlacement === "buy_box"), the clone nests it
+  // in the buy column like the other in-cluster constructs —
+  // the module's position in the detected order does not
+  // override the measured placement (FeetyFirst: placement
+  // buy_box, order after FAQ → the clone shipped the timer as
+  // a late standalone section under the FAQ). The measurement
+  // only exists when a cloned countdown model is present
+  // (countdownRenderTier >= 1): a legacy form carries the
+  // field's DEFAULT "buy_box" without any measurement, and
+  // nesting on a default would move a timer the source keeps
+  // standalone (Stepprs fixture form: tier 0, order after the
+  // buy column — generation order tests pin that position).
+  const countdownEnabled = enabledIds.includes("countdown");
+  const countdownNestedHtml =
+    countdownEnabled &&
+    mainOrderIdx >= 0 &&
+    (form.countdownRenderTier ?? 0) >= 1 &&
+    (form.countdownPlacement ?? "") === "buy_box"
+      ? sectionHtml("countdown", form, opts)
+      : null;
   for (const mod of modules) {
     if (!mod.enabled) continue;
     if (mod.id === "gallery" || mod.id === "product_details") {
@@ -2675,7 +2698,7 @@ function buildPreviewParts(
       if (mod.id !== firstBuyId) continue;
       const galleryHtml =
         form.codeOverrides?.["gallery"] ?? galleryCarouselHtml(form, opts);
-      const slots = `${upsellNestedHtml ? `<div data-csp-unit="upsell" style="margin-top:22px">${upsellNestedHtml}</div>` : ""}${faqNestedHtml ? `<div data-csp-unit="faq" style="margin-top:22px">${faqNestedHtml}</div>` : ""}${testimonialsNestedHtml ? `<div data-csp-unit="testimonials" style="margin-top:22px">${testimonialsNestedHtml}</div>` : ""}`;
+      const slots = `${countdownNestedHtml ? `<div data-csp-unit="countdown" style="margin-top:22px">${countdownNestedHtml}</div>` : ""}${upsellNestedHtml ? `<div data-csp-unit="upsell" style="margin-top:22px">${upsellNestedHtml}</div>` : ""}${faqNestedHtml ? `<div data-csp-unit="faq" style="margin-top:22px">${faqNestedHtml}</div>` : ""}${testimonialsNestedHtml ? `<div data-csp-unit="testimonials" style="margin-top:22px">${testimonialsNestedHtml}</div>` : ""}`;
       const columnHtml =
         form.codeOverrides?.["product_details"] ??
         buyBoxColumnHtml(form, slots);
@@ -2690,8 +2713,9 @@ function buildPreviewParts(
       continue;
     }
     if (mod.id === "countdown") {
-      // The countdown part itself is emitted by the generic branch
-      // below.
+      // Nested into the buy column when its measured placement
+      // is the buy box (see countdownNestedHtml above).
+      if (countdownNestedHtml !== null) continue;
       const html = sectionHtml(mod.id, form, opts);
       if (html !== null) {
         parts.push(html);

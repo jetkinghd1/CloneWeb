@@ -158,6 +158,7 @@ function verificationProbeMain(): void {
     failedRequests: collected.failed,
     priceSamples: [],
     marqueePresent: false,
+    marqueeStrips: [],
     layout: null,
     paint: null,
     // Per-section measurement failures (2026-11-28): a step that
@@ -333,9 +334,35 @@ function verificationProbeMain(): void {
             }
           }
           telemetry.priceSamples = samples;
-          telemetry.marqueePresent = !!doc.querySelector(
-            ".csp-marquee-track, [data-marquee], [class*='marquee' i]",
+          // G1 (2026-12-01): the renderer marks its strips
+          // with data-marquee-strip / data-marquee-track — the
+          // old selector (.csp-marquee-track, [data-marquee],
+          // class*='marquee') matched NONE of that markup, so
+          // the clone side reported "no marquee" while strips
+          // rendered. Record per-strip text samples (first
+          // group's text) for the real parity comparison.
+          var stripEls = doc.querySelectorAll(
+            "[data-marquee-strip], [data-marquee-track], .csp-marquee-track, [data-marquee], [class*='marquee' i]",
           );
+          var seenStrips: any = {};
+          var stripTexts: string[] = [];
+          stripEls.forEach(function (el: any) {
+            var strip = el.closest
+              ? el.closest("[data-marquee-strip]") || el
+              : el;
+            if (seenStrips[strip.className + "|" + (strip.textContent || "").slice(0, 40)]) return;
+            seenStrips[strip.className + "|" + (strip.textContent || "").slice(0, 40)] = true;
+            var group = strip.querySelector
+              ? strip.querySelector("[data-marquee-track] > span") || strip
+              : strip;
+            var txt = String(group.textContent || "")
+              .replace(/\s+/g, " ")
+              .trim()
+              .slice(0, 120);
+            if (txt) stripTexts.push(txt);
+          });
+          telemetry.marqueeStrips = stripTexts.slice(0, 8);
+          telemetry.marqueePresent = stripTexts.length > 0;
         });
         // Layout section (đợt 2 vòng 3): geometry of the two
         // constructs whose production layout the sandbox never

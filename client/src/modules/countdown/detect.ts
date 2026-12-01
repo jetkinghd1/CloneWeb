@@ -61,8 +61,11 @@ const UNIT_ORDER: Record<CountdownUnitKind, number> = {
 const UNIT_LABEL_RE =
   /\b(days?|hours?|hrs?|minutes?|mins?|seconds?|secs?)\b/i;
 
+// The trailing boundary is (?![a-z]) rather than \b: the
+// "Ends:" alternative ends on a colon (a non-word char), where
+// \b can never match before a following space.
 const URGENCY_RE =
-  /\b(?:ends?\s+in|sale\s+ends|offer\s+ends|expires?|expiring|limited\s+time|flash\s+sale|hurry|order\s+within|exclusive\s+sale|deal\s+ends|ending\s+soon|last\s+chance|today\s+only|countdown)\b/i;
+  /\b(?:ends?\s+in|ends?\s*:|sale\s+ends|offer\s+ends|expires?|expiring|limited\s+time|flash\s+sale|hurry|order\s+within|exclusive\s+sale|deal\s+ends|ending\s+soon|last\s+chance|today\s+only|countdown)(?![a-z])/i;
 
 const KNOWN_COUNTDOWN_APPS: [RegExp, string][] = [
   [/essential-countdown/i, "essential-countdown"],
@@ -337,10 +340,18 @@ export function scoreCountdownCandidate(
   }
   // Stat / social-proof counters: % / + / K / stars / sold /
   // reviews language dominating the candidate text, with no
-  // urgency copy to explain a timer.
+  // urgency copy to explain a timer. EXEMPTION (G5a, 2026-12-01
+  // — CloudSole): a candidate that identifies ITSELF as a
+  // countdown construct (descending labelled cluster + a
+  // semantic countdown marker in its own markup) is a timer
+  // even when its bar also carries promo copy ("Up to 60%
+  // OFF" beside "Cyber Monday Ends:") — the disqualifier
+  // exists for stat counters MASQUERADING as timers, and a
+  // self-labelled timer is not masquerading.
   if (
     /(?:\d\s*%|\d\+|\d\s*K\b|★|reviews?|sold|in\s+stock|happy\s+customers)/i.test(text) &&
-    !urgency
+    !urgency &&
+    !(cluster && semantic)
   ) {
     disqualifiers.push("stat_counter");
   }
@@ -374,6 +385,15 @@ export function scoreCountdownCandidate(
 
 function placementOf(html: string, index: number): CountdownPlacement {
   const before = html.slice(Math.max(0, index - 6000), index);
+  // The candidate's OWN section wrapper is the most local
+  // signal and wins over anything farther up the page: a
+  // section in the theme's header group is the announcement
+  // bar (G5a, 2026-12-01 — CloudSole's header-group countdown
+  // was misread as cart_drawer because drawer markup sits
+  // earlier in the header's DOM).
+  if (/shopify-section-group-header-group/i.test(before.slice(-3000))) {
+    return "announcement_bar";
+  }
   if (/cart-drawer|drawer__inner|cart\s+drawer/i.test(before.slice(-2000))) {
     return "cart_drawer";
   }

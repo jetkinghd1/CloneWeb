@@ -46,7 +46,11 @@ describe("companion manifest", () => {
   test("service worker registered; bridge host permission held", () => {
     expect(manifest.background?.service_worker).toBe("sw.js");
     expect(manifest.host_permissions).toContain("http://127.0.0.1:4173/*");
-    expect(manifest.version).toBe("1.5.0");
+    // 1.6.0 (2026-12-01, G1): capture.js records real marquee
+    // signals (strip count + per-strip text samples) into the
+    // Source Behavior Manifest so parity compares content, not
+    // presence. The pin tracks the CURRENT shipped version.
+    expect(manifest.version).toBe("1.6.0");
   });
 
   test("self-reattach permissions (1.4.0): scripting + shell hosts", () => {
