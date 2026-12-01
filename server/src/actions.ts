@@ -23,6 +23,7 @@ import {
 } from "../../client/src/modules/bundle/detect";
 import type { BundleModel } from "../../client/src/modules/bundle/schema";
 import type { PriceFormat } from "../../client/src/price-format";
+import { classifyFrameMode } from "../../client/src/rolebox";
 import {
   countdownSentinel,
   detectCountdown,
@@ -1295,6 +1296,11 @@ export interface SplitResolution {
   provenance: "observed" | "inferred" | "unknown";
   source: string;
   aspect?: number;
+  /** Frame mode classified from the Companion's role-box
+   *  media role for the same section (2026-12-01, IR
+   *  Promotion) — present only on the observed tier. */
+  frameMode?: "adapt" | "stretch" | "fixed";
+  frameAspect?: number;
 }
 
 /** djb2 over the normalized heading text — MUST match the
@@ -1340,6 +1346,7 @@ export function shopifySectionIdForImage(
 
 export function resolveSplitMedia(input: {
   probes?: LayoutProbeShape[];
+  roleBoxes?: import("../../client/src/rolebox").RoleBoxSection[];
   sectionId?: string | null;
   headingText?: string;
   inferredPct?: number | null;
@@ -1362,6 +1369,25 @@ export function resolveSplitMedia(input: {
     probe.viewportWidth >= 1024 &&
     probe.rowWidthPx >= 760
   ) {
+    // Frame mode (IR Promotion, 2026-12-01): the SAME
+    // section's role-box media role classifies how the
+    // source frame treats its content — a value that varies
+    // by store, so it travels as evidence-tagged IR.
+    let frame: { frameMode?: "adapt" | "stretch" | "fixed"; frameAspect?: number } = {};
+    const boxes = input.roleBoxes ?? [];
+    let rb = input.sectionId
+      ? boxes.find((b) => b.sectionId === input.sectionId)
+      : undefined;
+    if (!rb && input.headingText) {
+      const hash = headingHashOf(input.headingText);
+      rb = boxes.find((b) => b.headingHash === hash);
+    }
+    if (rb?.media) {
+      frame = {
+        frameMode: classifyFrameMode(rb.media),
+        frameAspect: Math.round(rb.media.frameAR * 1000) / 1000,
+      };
+    }
     return {
       pct: round1(probe.mediaWidthPct),
       side: probe.mediaSide,
@@ -1370,6 +1396,7 @@ export function resolveSplitMedia(input: {
       ...(typeof probe.mediaAspectRatio === "number"
         ? { aspect: probe.mediaAspectRatio }
         : {}),
+      ...frame,
     };
   }
   if (input.inferredPct != null) {
@@ -1415,6 +1442,10 @@ export function stampEvidence(
     source: scan.split.source,
     ...(typeof scan.split.aspect === "number"
       ? { aspect: scan.split.aspect }
+      : {}),
+    ...(scan.split.frameMode ? { frameMode: scan.split.frameMode } : {}),
+    ...(typeof scan.split.frameAspect === "number"
+      ? { frameAspect: scan.split.frameAspect }
       : {}),
   };
   const strips = draft.marqueeStrips?.length ?? 0;
@@ -8948,6 +8979,9 @@ export function buildDeterministicDraft(
     inputSource?: "pasted_html" | "browser_snapshot";
     /** Wave 1: Companion geometry probes for split resolution. */
     layoutProbes?: LayoutProbeShape[];
+    /** Role-Box geometry (2026-12-01): the split section's
+     *  media role classifies the frame mode (IR Promotion). */
+    roleBoxes?: import("../../client/src/rolebox").RoleBoxSection[];
     /** Test seam ONLY (Oracle sentinel rule): the neutral
      *  split fallback the resolution reports when nothing was
      *  measured. Production never sets it — the default is 50.
@@ -9301,6 +9335,7 @@ export function buildDeterministicDraft(
   // be measured even when the pct cannot (kept as before).
   const splitResDet = resolveSplitMedia({
     probes: opts?.layoutProbes,
+    roleBoxes: opts?.roleBoxes,
     sectionId: shopifySectionIdForImage(html, draft.ebookImage),
     headingText: draft.ebookTitle,
     inferredPct: splitPctDet,
@@ -10450,6 +10485,7 @@ export const Actions = {
       // absent on pages never captured — split resolution then
       // falls back to static-CSS inference, honestly stamped.
       let savedLayoutProbes: LayoutProbeShape[] = [];
+      let savedRoleBoxes: import("../../client/src/rolebox").RoleBoxSection[] = [];
       try {
         const mrows = await ctx
           .db<typeof schema>()
@@ -10462,12 +10498,16 @@ export const Actions = {
         if (mjson) {
           const parsed = JSON.parse(mjson) as {
             layoutProbes?: LayoutProbeShape[];
+            roleBoxes?: import("../../client/src/rolebox").RoleBoxSection[];
           };
           if (Array.isArray(parsed.layoutProbes))
             savedLayoutProbes = parsed.layoutProbes;
+          if (Array.isArray(parsed.roleBoxes))
+            savedRoleBoxes = parsed.roleBoxes;
         }
       } catch {
         savedLayoutProbes = [];
+        savedRoleBoxes = [];
       }
       // One full fetch + extraction pass, kept as a closure so the
       // handler can re-run the WHOLE pass (fresh Shopify endpoints +
@@ -11570,6 +11610,7 @@ export const Actions = {
         // static-CSS inference for the split.
         const splitResInf = resolveSplitMedia({
           probes: savedLayoutProbes,
+          roleBoxes: savedRoleBoxes,
           sectionId: shopifySectionIdForImage(pageHtml, draft.ebookImage),
           headingText: draft.ebookTitle,
           inferredPct: splitPctInf,

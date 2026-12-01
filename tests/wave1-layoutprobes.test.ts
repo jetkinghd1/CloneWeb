@@ -36,6 +36,46 @@ const probe = (over: Partial<LayoutProbeShape>): LayoutProbeShape => ({
   ...over,
 });
 
+describe("Role-Box frame mode — resolveSplitMedia classification (2026-12-01)", () => {
+  const rb = (media: Record<string, number>) => [
+    {
+      key: EBOOK_SECTION,
+      sectionId: EBOOK_SECTION,
+      headingHash: "",
+      viewportWidth: 1440,
+      moduleAR: 0.54,
+      media: { fillH: 1, fillW: 1, frameAR: 1, contentAR: 1, naturalAR: 1, yOff: 0, ...media },
+    },
+  ];
+  test("adapt source (fill 1, no crop) → frameMode adapt stamped on the resolution", () => {
+    const r = resolveSplitMedia({ probes: [probe({})], roleBoxes: rb({}), sectionId: EBOOK_SECTION });
+    expect(r.frameMode).toBe("adapt");
+    expect(r.frameAspect).toBe(1);
+  });
+  test("stretch source (frame taller than content) → frameMode stretch", () => {
+    const r = resolveSplitMedia({
+      probes: [probe({})],
+      roleBoxes: rb({ fillH: 0.65, frameAR: 0.65 }),
+      sectionId: EBOOK_SECTION,
+    });
+    expect(r.frameMode).toBe("stretch");
+    expect(r.frameAspect).toBe(0.65);
+  });
+  test("fixed source (content cropped to the frame ratio) → frameMode fixed", () => {
+    const r = resolveSplitMedia({
+      probes: [probe({})],
+      roleBoxes: rb({ frameAR: 1.5, contentAR: 1.5, naturalAR: 1 }),
+      sectionId: EBOOK_SECTION,
+    });
+    expect(r.frameMode).toBe("fixed");
+    expect(r.frameAspect).toBe(1.5);
+  });
+  test("no role boxes → no frame mode (unmeasured, renderer defaults to adapt)", () => {
+    const r = resolveSplitMedia({ probes: [probe({})], sectionId: EBOOK_SECTION });
+    expect(r.frameMode).toBeUndefined();
+  });
+});
+
 describe("Wave 1 — resolveSplitMedia precedence", () => {
   test("observed beats a conflicting inferred value", () => {
     const r = resolveSplitMedia({
@@ -201,6 +241,31 @@ describe("Wave 1 — renderer honours the resolved IR at any value", () => {
     });
     const html = sectionHtml("ebook", form, {}) ?? "";
     expect(html).toContain("aspect-ratio:0.8;object-fit:cover;");
+  });
+
+  test("frameMode fixed: the cover crops to the FRAME's measured ratio, not the content's", () => {
+    const form = blankForm();
+    form.ebookTitle = "Guide";
+    form.ebookImage = "https://cdn.example.com/book.jpg";
+    form.evidenceJson = JSON.stringify({
+      splitMedia: { pct: 35, side: "left", provenance: "observed", source: "companion-geometry", aspect: 1, frameMode: "fixed", frameAspect: 1.5 },
+    });
+    const html = sectionHtml("ebook", form, {}) ?? "";
+    expect(html).toContain("aspect-ratio:1.5;object-fit:cover;");
+    expect(html).not.toContain("aspect-ratio:1;object-fit:cover;");
+  });
+
+  test("frameMode stretch: the frame takes the row height and the content covers it", () => {
+    const form = blankForm();
+    form.ebookTitle = "Guide";
+    form.ebookImage = "https://cdn.example.com/book.jpg";
+    form.evidenceJson = JSON.stringify({
+      splitMedia: { pct: 35, side: "left", provenance: "observed", source: "companion-geometry", aspect: 1, frameMode: "stretch", frameAspect: 0.65 },
+    });
+    const html = sectionHtml("ebook", form, {}) ?? "";
+    expect(html).toContain("width:100%;height:100%;object-fit:cover;");
+    expect(html).toContain("align-self:stretch");
+    expect(html).not.toContain("aspect-ratio:");
   });
 });
 

@@ -1851,6 +1851,18 @@ export interface DraftEvidence {
     provenance: Provenance;
     source: string;
     aspect?: number;
+    /** Frame MODE (2026-12-01, IR Promotion): how the
+     *  source's media frame treats its content — adapt
+     *  (frame follows the content ratio), stretch (frame
+     *  outgrows the content, void), fixed (content cropped
+     *  to the frame's own ratio). Classified from the
+     *  Companion's role-box media role; varies by store, so
+     *  it is an evidence-tagged IR value the split-media
+     *  renderer consumes. Absent = unmeasured → adapt. */
+    frameMode?: "adapt" | "stretch" | "fixed";
+    /** The source frame's own aspect (W/H) when measured —
+     *  the fixed mode's crop ratio. */
+    frameAspect?: number;
   };
   marquee?: { count: number; provenance: Provenance; source: string };
   colorGallery?: {

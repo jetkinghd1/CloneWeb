@@ -2190,12 +2190,32 @@ export function sectionHtml(
       // editor-swapped image. Without a measurement the img
       // keeps the plain height:auto behaviour — the frame
       // follows the loaded image, never a fitted constant.
+      const splitEv = parseEvidence(form)?.splitMedia;
       const measuredAspect = (() => {
-        const a = parseEvidence(form)?.splitMedia?.aspect;
+        const a = splitEv?.aspect;
         return typeof a === "number" && a >= 0.2 && a <= 5 ? a : null;
       })();
+      // Frame MODE (IR Promotion, 2026-12-01): how the
+      // source's frame treats its content varies by store,
+      // so the measured mode drives the render — adapt:
+      // frame follows the content ratio (above); fixed: the
+      // content is cropped to the FRAME's own measured
+      // ratio; stretch: the frame takes the row's full
+      // height and the content covers it. Unmeasured →
+      // adapt, the archetype neutral.
+      const frameMode = splitEv?.frameMode ?? "adapt";
+      const frameAspect = (() => {
+        const a = splitEv?.frameAspect;
+        return typeof a === "number" && a >= 0.2 && a <= 5 ? a : null;
+      })();
+      const coverImgStyle =
+        frameMode === "stretch"
+          ? "width:100%;height:100%;object-fit:cover;"
+          : frameMode === "fixed" && frameAspect
+            ? `width:100%;height:auto;aspect-ratio:${frameAspect};object-fit:cover;`
+            : `width:100%;height:auto;${measuredAspect ? `aspect-ratio:${measuredAspect};object-fit:cover;` : ""}`;
       const coverHtml = form.ebookImage.trim()
-        ? `<img src="${esc(form.ebookImage)}" alt="${esc(form.ebookTitle)}" loading="lazy" style="width:100%;height:auto;${measuredAspect ? `aspect-ratio:${measuredAspect};object-fit:cover;` : ""}border-radius:10px;display:block">`
+        ? `<img src="${esc(form.ebookImage)}" alt="${esc(form.ebookTitle)}" loading="lazy" style="${coverImgStyle}border-radius:10px;display:block">`
         : opts.showImageFrames
           ? frame("eBook: eBook cover", "1/1")
           : "";
@@ -2221,7 +2241,7 @@ export function sectionHtml(
       // flips the desktop row; absent = the archetype's default
       // flow (media left).
       const ebookDir = form.ebookMediaSide === "right" ? ";flex-direction:row-reverse" : "";
-      const ebookStyle = `<style>.cspebook{margin:0 auto}.cspebook-cover{margin:0 auto 18px}.cspebook-cover img{max-width:100%}.cspebook-main{text-align:center}.cspebook-cardwrap{max-width:430px;margin:0 auto}@container csp-page (min-width:768px){.cspebook{display:flex;gap:0;align-items:flex-start${ebookDir}}.cspebook-cover{flex:0 0 ${ebookPct}%;max-width:${ebookPct}%;min-width:0;margin:0;align-self:flex-start}.cspebook-main{flex:1;min-width:0;text-align:left}.cspebook-cardwrap{max-width:290px;margin:0}}</style>`;
+      const ebookStyle = `<style>.cspebook{margin:0 auto}.cspebook-cover{margin:0 auto 18px}.cspebook-cover img{max-width:100%}.cspebook-main{text-align:center}.cspebook-cardwrap{max-width:430px;margin:0 auto}@container csp-page (min-width:768px){.cspebook{display:flex;gap:0;align-items:flex-start${ebookDir}}.cspebook-cover{flex:0 0 ${ebookPct}%;max-width:${ebookPct}%;min-width:0;margin:0;align-self:${frameMode === "stretch" ? "stretch" : "flex-start"}}.cspebook-main{flex:1;min-width:0;text-align:left}.cspebook-cardwrap{max-width:290px;margin:0}}</style>`;
       const coverWrap = coverHtml
         ? `<div class="cspebook-cover">${coverHtml}</div>`
         : "";

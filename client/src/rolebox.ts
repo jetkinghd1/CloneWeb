@@ -371,7 +371,8 @@ export function diffRoleBoxes(source: RoleBoxSection[], clone: RoleBoxSection[])
     let found = -1;
     if (s.headingHash) {
       for (let i = 0; i < clone.length; i++) {
-        if (!usedClone.has(i) && clone[i].headingHash === s.headingHash && widthClass(clone[i].viewportWidth) === widthClass(s.viewportWidth)) {
+        const cand = clone[i]!;
+        if (!usedClone.has(i) && cand.headingHash === s.headingHash && widthClass(cand.viewportWidth) === widthClass(s.viewportWidth)) {
           found = i;
           break;
         }
@@ -379,15 +380,17 @@ export function diffRoleBoxes(source: RoleBoxSection[], clone: RoleBoxSection[])
     }
     if (found >= 0) {
       usedClone.add(found);
-      pairs.push({ s, c: clone[found], pairing: "hash" });
+      pairs.push({ s, c: clone[found]!, pairing: "hash" });
     }
   }
   const unpairedSource = source.filter((s) => !pairs.some((p) => p.s === s));
   const unpairedClone = clone.filter((_, i) => !usedClone.has(i));
   const posN = Math.min(unpairedSource.length, unpairedClone.length);
   for (let i = 0; i < posN; i++) {
-    if (widthClass(unpairedSource[i].viewportWidth) !== widthClass(unpairedClone[i].viewportWidth)) continue;
-    pairs.push({ s: unpairedSource[i], c: unpairedClone[i], pairing: "positional" });
+    const us = unpairedSource[i]!;
+    const uc = unpairedClone[i]!;
+    if (widthClass(us.viewportWidth) !== widthClass(uc.viewportWidth)) continue;
+    pairs.push({ s: us, c: uc, pairing: "positional" });
   }
   const T = ROLEBOX_THRESHOLDS;
   for (const { s, c, pairing } of pairs) {
