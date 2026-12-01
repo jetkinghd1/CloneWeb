@@ -23,7 +23,7 @@ import {
 } from "../../client/src/modules/bundle/detect";
 import type { BundleModel } from "../../client/src/modules/bundle/schema";
 import type { PriceFormat } from "../../client/src/price-format";
-import { classifyFrameMode } from "../../client/src/rolebox";
+import { classifyFrameMode, type RoleBoxSection } from "../../client/src/rolebox";
 import {
   countdownSentinel,
   detectCountdown,
@@ -1346,7 +1346,7 @@ export function shopifySectionIdForImage(
 
 export function resolveSplitMedia(input: {
   probes?: LayoutProbeShape[];
-  roleBoxes?: import("../../client/src/rolebox").RoleBoxSection[];
+  roleBoxes?: RoleBoxSection[];
   sectionId?: string | null;
   headingText?: string;
   inferredPct?: number | null;
@@ -7913,7 +7913,7 @@ export async function appendUnknownCandidates(
   try {
     // The write itself runs in the privileged host handler
     // (appendTextFile): the action sandbox forbids host fs
-    // modules, and build validation forbids the dynamic import()
+    // modules, and build validation forbids the dynamic import
     // this used before (2026-11-27).
     await ctx.executePrivileged(privileged.appendTextFile, {
       path: "diagnostics/unknown-candidates.jsonl",
@@ -8981,7 +8981,7 @@ export function buildDeterministicDraft(
     layoutProbes?: LayoutProbeShape[];
     /** Role-Box geometry (2026-12-01): the split section's
      *  media role classifies the frame mode (IR Promotion). */
-    roleBoxes?: import("../../client/src/rolebox").RoleBoxSection[];
+    roleBoxes?: RoleBoxSection[];
     /** Test seam ONLY (Oracle sentinel rule): the neutral
      *  split fallback the resolution reports when nothing was
      *  measured. Production never sets it — the default is 50.
@@ -10485,7 +10485,7 @@ export const Actions = {
       // absent on pages never captured — split resolution then
       // falls back to static-CSS inference, honestly stamped.
       let savedLayoutProbes: LayoutProbeShape[] = [];
-      let savedRoleBoxes: import("../../client/src/rolebox").RoleBoxSection[] = [];
+      let savedRoleBoxes: RoleBoxSection[] = [];
       try {
         const mrows = await ctx
           .db<typeof schema>()
@@ -10498,7 +10498,7 @@ export const Actions = {
         if (mjson) {
           const parsed = JSON.parse(mjson) as {
             layoutProbes?: LayoutProbeShape[];
-            roleBoxes?: import("../../client/src/rolebox").RoleBoxSection[];
+            roleBoxes?: RoleBoxSection[];
           };
           if (Array.isArray(parsed.layoutProbes))
             savedLayoutProbes = parsed.layoutProbes;
