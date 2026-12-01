@@ -6181,6 +6181,15 @@ export function parseShopifyProductJson(raw: string): ShopifyFacts | null {
         compare_at_price: toCents(first.compare_at_price),
         options: Array.isArray(p.options) ? p.options : [],
         images,
+        // Wave 2 (Single-Path Ingress): the media array rides
+        // through VERBATIM — it carries the variant_ids proof
+        // for per-color gallery sets. Dropping it here made
+        // this converter a second, LOSSY ingress: a product
+        // whose only color proof is media variant linkage
+        // parsed to 3 sets via the .js route and 0 sets via
+        // this route (same page, two answers — the dual-path
+        // leak class). One builder, one ingress normalization.
+        media: Array.isArray(p.media) ? p.media : [],
         // Carried through so parseShopifyJson reports the variant
         // count the .json endpoint proved (hydration classifier).
         variants,
@@ -6191,6 +6200,20 @@ export function parseShopifyProductJson(raw: string): ShopifyFacts | null {
   } catch {
     return null;
   }
+}
+
+/** Wave 2 (Single-Path Ingress): THE one mapping from parsed
+ *  product facts to the draft's per-color gallery sets. Every
+ *  draft-building path (deterministic builder, inference
+ *  overlay, facts-only fallback) calls this — a second inline
+ *  copy of the mapping is how the paths drifted apart. */
+export function colorGalleryFromFacts(
+  facts: ShopifyFacts,
+): { color: string; images: string[] }[] {
+  return Object.entries(facts.colorMedia).map(([color, images]) => ({
+    color,
+    images,
+  }));
 }
 
 // Deterministic fallback draft from Shopify facts alone, used only if the
@@ -6214,10 +6237,7 @@ function basicDraft(facts: ShopifyFacts): FormDraft {
       hex: hexForColor(name, ""),
       swatch: swatchTypeForColorName(name),
     })),
-    colorGallery: Object.entries(facts.colorMedia).map(([color, images]) => ({
-      color,
-      images,
-    })),
+    colorGallery: colorGalleryFromFacts(facts),
     stickyGalleryDetected: null,
     sizes: [...facts.sizeValues],
     colorLabel: facts.colorOptionName,
@@ -8879,9 +8899,7 @@ export function buildDeterministicDraft(
       hex: hexForColor(name, ""),
       swatch: swatchTypeForColorName(name),
     }));
-    draft.colorGallery = Object.entries(facts.colorMedia).map(
-      ([color, images]) => ({ color, images }),
-    );
+    draft.colorGallery = colorGalleryFromFacts(facts);
     draft.sizes = [...facts.sizeValues];
     draft.colorLabel = facts.colorOptionName;
     draft.sizeLabel = facts.sizeOptionName;
@@ -10614,9 +10632,7 @@ export const Actions = {
         // since themes may restyle the option name, e.g. "Size" →
         // "SHOE SIZE").
         if (Object.keys(facts.colorMedia).length > 0) {
-          draft.colorGallery = Object.entries(facts.colorMedia).map(
-            ([color, images]) => ({ color, images }),
-          );
+          draft.colorGallery = colorGalleryFromFacts(facts);
         }
         if (!draft.colorLabel.trim() && facts.colorOptionName) {
           draft.colorLabel = facts.colorOptionName;
