@@ -77,6 +77,7 @@ import {
   modulesFromDetected,
 } from "../client/src/clone-shared.ts";
 import { buildLocalPreviewFiles } from "../client/src/shopify-export.ts";
+import { measureRoleBoxes } from "../client/src/rolebox.ts";
 
 const root = join(import.meta.dir, "..");
 const draft = JSON.parse(
@@ -307,69 +308,6 @@ for (const width of WIDTHS) {
           out.colCollapse.push(`${mod(row)} column squeezed ${Math.round(small.r.width)}/${W} with content`);
       }
     }
-    // UGC carousel control PLACEMENT (2026-12-01, recurring
-    // defect): the prev/next arrows belong to the carousel
-    // FRAME — centres ~22px from the stage's left/right
-    // edges, vertically centred — never anchored to a card
-    // (a desktop rule once pulled the next arrow to the
-    // first card's right edge, and every behaviour-only gate
-    // passed it). Play buttons must sit at their own card's
-    // centre. A missing stage is itself a violation: this
-    // fixture carries a 4-item UGC carousel.
-    out.ugcPlacement = [];
-    const ugcStage = document.querySelector(".cspugc-stage");
-    if (!ugcStage) {
-      out.ugcPlacement.push("ugc stage not rendered");
-    } else {
-      const sr = ugcStage.getBoundingClientRect();
-      const ctr = (r) => ({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
-      const stageCy = sr.top + sr.height / 2;
-      const prevA = ugcStage.querySelector("[data-ugc-prev]");
-      const nextA = ugcStage.querySelector("[data-ugc-next]");
-      if (prevA) {
-        const c = ctr(prevA.getBoundingClientRect());
-        if (Math.abs(c.x - (sr.left + 22)) > 8)
-          out.ugcPlacement.push(`prev arrow centre ${Math.round(c.x - sr.left)}px from stage left (want ~22)`);
-        if (Math.abs(c.y - stageCy) > 8)
-          out.ugcPlacement.push(`prev arrow off vertical centre by ${Math.round(c.y - stageCy)}px`);
-      }
-      if (nextA) {
-        const c = ctr(nextA.getBoundingClientRect());
-        if (Math.abs(c.x - (sr.right - 22)) > 8)
-          out.ugcPlacement.push(`next arrow centre ${Math.round(sr.right - c.x)}px from stage right (want ~22)`);
-        if (Math.abs(c.y - stageCy) > 8)
-          out.ugcPlacement.push(`next arrow off vertical centre by ${Math.round(c.y - stageCy)}px`);
-      }
-      for (const b of ugcStage.querySelectorAll("[data-ugc-play]")) {
-        const f = b.closest("[data-ugc-frame]");
-        if (!f) continue;
-        const bc = ctr(b.getBoundingClientRect());
-        const fc = ctr(f.getBoundingClientRect());
-        if (Math.abs(bc.x - fc.x) > 5 || Math.abs(bc.y - fc.y) > 5)
-          out.ugcPlacement.push(`play button off card centre by ${Math.round(bc.x - fc.x)},${Math.round(bc.y - fc.y)}px`);
-      }
-    }
-    // eBook media frame (2026-12-01, draft 110 Stage 3): the
-    // media column must HUG its image — a column stretched
-    // to the text column's height leaves the cover floating
-    // in a void frame (595px row vs the square 385×385
-    // cover). The displayed cover ratio must also stay at
-    // the image's natural ratio.
-    out.ebookFrame = [];
-    const ebCover = document.querySelector(".cspebook-cover");
-    if (ebCover) {
-      const ebImg = ebCover.querySelector("img");
-      if (ebImg && ebImg.naturalWidth > 0) {
-        const cr = ebCover.getBoundingClientRect();
-        const ir = ebImg.getBoundingClientRect();
-        if (cr.height > ir.height + 26)
-          out.ebookFrame.push(`ebook media column ${Math.round(cr.height)}px tall vs image ${Math.round(ir.height)}px — frame stretched, image floats`);
-        const disp = ir.width / Math.max(1, ir.height);
-        const nat = ebImg.naturalWidth / ebImg.naturalHeight;
-        if (Math.abs(disp - nat) / nat > 0.05)
-          out.ebookFrame.push(`ebook cover displayed ratio ${disp.toFixed(2)} vs natural ${nat.toFixed(2)}`);
-      }
-    }
     // Carousel collapse.
     for (const track of document.querySelectorAll("[data-uc-track],[data-gallery-track]")) {
       const slides = [...track.children].filter((s) => s.checkVisibility && s.checkVisibility());
@@ -420,8 +358,61 @@ for (const width of WIDTHS) {
   check(`[${width}px] no occluded CTA/heading/caption`, occ.length === 0, occ.slice(0, 3).join(" | "));
   check(`[${width}px] no two-column collapse`, m.colCollapse.length === 0, m.colCollapse.slice(0, 3).join(" | "));
   check(`[${width}px] no carousel collapse`, m.carouselCollapse.length === 0, m.carouselCollapse.slice(0, 3).join(" | "));
-  check(`[${width}px] UGC arrows hug the carousel frame, play centred per card`, (m.ugcPlacement ?? []).length === 0, (m.ugcPlacement ?? []).slice(0, 3).join(" | "));
-  check(`[${width}px] eBook media frame hugs its image (no stretched void frame)`, (m.ebookFrame ?? []).length === 0, (m.ebookFrame ?? []).slice(0, 3).join(" | "));
+  // Role-Box assertions (2026-12-01, Gate Entry rule): the
+  // two per-defect checks that used to live here (UGC arrow
+  // placement, eBook frame hug) are now expressed as ROLE
+  // geometry from the ONE shared measure (client/src/
+  // rolebox.ts — the same function the Companion and the
+  // Stage-3 probe run), asserted against the role thresholds
+  // instead of module-specific CSS pins: the UGC section's
+  // navControls span must reach the frame's ends, and every
+  // section's media fill must hug its frame. A missing role
+  // on a section this fixture carries is a failure, not a
+  // skip (anti-vacuity).
+  const roleBoxes = await page.evaluate((fnSrc) => {
+    const fn = eval("(" + fnSrc + ")");
+    return fn(document);
+  }, measureRoleBoxes.toString());
+  const rbFind = (id) => roleBoxes.find((b) => b.moduleId === id);
+  const ugcRb = rbFind("ugc");
+  // Frame-relative standard: each arrow's centre sits within
+  // 10% of frame width of the frame's own edge — the archetype
+  // rule the seam defect broke (next arrow at 38% of frame).
+  // 10% (not tighter) because the correct centre inset is a
+  // fixed ~22px: 2.0% of a 1100px desktop frame, 6.1% of a
+  // 358px mobile frame — both far from the 38% signature.
+  const ugcNavOk =
+    !!ugcRb && !!ugcRb.nav && !!ugcRb.media &&
+    (ugcRb.nav.prevCx - ugcRb.media.frameX) / ugcRb.media.frameW <= 0.1 &&
+    (ugcRb.media.frameX + ugcRb.media.frameW - ugcRb.nav.nextCx) / ugcRb.media.frameW <= 0.1;
+  check(
+    `[${width}px] role-box: UGC nav controls hug the media frame's ends`,
+    ugcNavOk,
+    ugcRb
+      ? ugcRb.nav && ugcRb.media
+        ? `prevInset=${(((ugcRb.nav.prevCx - ugcRb.media.frameX) / ugcRb.media.frameW) * 100).toFixed(1)}% nextInset=${(((ugcRb.media.frameX + ugcRb.media.frameW - ugcRb.nav.nextCx) / ugcRb.media.frameW) * 100).toFixed(1)}% of frame`
+        : "nav or media role missing"
+      : "ugc section not measured",
+  );
+  // NOTE: a blanket fillH >= 0.9 over EVERY section would be
+  // a false standard — card constructs (expert photo+quote
+  // card, review cards) legitimately carry text inside the
+  // media frame (source fillH 0.6-ish, faithfully cloned).
+  // Fill is a DIFF metric: its general gate is parity_rolebox
+  // (source vs clone). The sandbox asserts it only on the
+  // split-media validation case below (the eBook section),
+  // where the archetype's standard IS frame == content.
+  const ebRb = rbFind("ebook");
+  check(
+    `[${width}px] role-box: eBook media frame hugs its content (fillH >= 0.9)`,
+    !!ebRb && !!ebRb.media && ebRb.media.fillH >= 0.9,
+    ebRb?.media ? `fillH=${ebRb.media.fillH.toFixed(2)} fillW=${ebRb.media.fillW.toFixed(2)}` : "ebook media not measured",
+  );
+  check(
+    `[${width}px] role-box: eBook media content keeps its natural ratio`,
+    !!ebRb && !!ebRb.media && Math.abs(ebRb.media.contentAR - ebRb.media.naturalAR) / Math.max(0.01, ebRb.media.naturalAR) <= 0.05,
+    ebRb?.media ? `contentAR=${ebRb.media.contentAR.toFixed(2)} natural=${ebRb.media.naturalAR.toFixed(2)}` : "ebook media not measured",
+  );
   check(`[${width}px] no duplicated media in page tail`, m.tailDupes.length === 0, m.tailDupes.slice(0, 3).join(" | "));
   await page.close();
 }

@@ -32,6 +32,11 @@ export interface RoleBoxMedia {
   contentAR: number;
   naturalAR: number;
   yOff: number;
+  /** The frame's own box, normalized by the section box —
+   *  lets consumers express control positions frame-relative
+   *  (arrows hug the frame's ends) instead of section-relative. */
+  frameX: number;
+  frameW: number;
 }
 export interface RoleBoxColumn {
   x: number;
@@ -115,19 +120,31 @@ export function measureRoleBoxes(doc: any): RoleBoxSection[] {
     return wide >= 2;
   }
   // The ONE frame rule (identical on both sides): climb from
-  // the media content; the frame is the nearest ancestor that
-  // either stays within 10% of the content's width (keep
-  // climbing while it does) or carries a visible box (bg /
-  // border / clipping); never climb into or past a
-  // multi-column row container.
+  // the media content. An ancestor that HUGS the content
+  // (width within 10%, height within 35%) extends the frame
+  // and the climb continues; a CAROUSEL VIEWPORT (the
+  // overflow-clipped parent of a multi-item track) is the
+  // frame of its slides; the first wider ancestor carrying a
+  // visible box (bg / border / clipping) is the frame; a
+  // multi-column row container is never a frame.
   function frameOf(content: any, sec: any): any {
     let frame = content;
     let node = content.parentElement;
     while (node && node !== sec && sec.contains(node)) {
-      if (isMultiColRow(node)) break;
       const nr = rect(node);
       const cr = rect(content);
-      if (nr.width <= cr.width * 1.1) {
+      if (isMultiColRow(node)) {
+        const parent = node.parentElement;
+        if (parent && sec.contains(parent)) {
+          const pr = rect(parent);
+          const pcs = doc.defaultView.getComputedStyle(parent);
+          if ((pcs.overflow === "hidden" || pcs.overflowX === "hidden" || pcs.overflow === "clip") && pr.width > cr.width * 1.1) {
+            frame = parent;
+          }
+        }
+        break;
+      }
+      if (nr.width <= cr.width * 1.1 && nr.height <= cr.height * 1.35) {
         frame = node;
         node = node.parentElement;
         continue;
@@ -229,8 +246,10 @@ export function measureRoleBoxes(doc: any): RoleBoxSection[] {
     // media role
     const content = largestMedia(sec);
     let frameR: any = null;
+    let frameEl: any = null;
     if (content) {
       const frame = frameOf(content, sec);
+      frameEl = frame;
       const cr = rect(content);
       frameR = rect(frame);
       const natural = content.naturalWidth && content.naturalHeight ? content.naturalWidth / content.naturalHeight : content.videoWidth && content.videoHeight ? content.videoWidth / content.videoHeight : cr.width / cr.height;
@@ -241,6 +260,8 @@ export function measureRoleBoxes(doc: any): RoleBoxSection[] {
         contentAR: cr.width / cr.height,
         naturalAR: natural,
         yOff: (cr.top - frameR.top) / frameR.height,
+        frameX: (frameR.left - sr.left) / sr.width,
+        frameW: frameR.width / sr.width,
       };
     }
     // columns role
@@ -260,23 +281,45 @@ export function measureRoleBoxes(doc: any): RoleBoxSection[] {
       rb.columns = { boxes: boxes, mediaTextHRatio: mediaTextHRatio };
     }
     // nav controls role: visible buttons whose centres lie in
-    // the media frame's vertical band but OUTSIDE the media
-    // content box (a centred play toggle is content chrome,
-    // not navigation).
+    // the media frame's vertical band and horizontal extent,
+    // but NOT inside any media item's subtree (every card's
+    // centred play toggle lives inside its item — content
+    // chrome, not navigation; the frame's own arrows are
+    // siblings of the track/viewport, outside every item).
     if (content && frameR) {
-      const cr = rect(content);
-      const bandTop = frameR.top - frameR.height * 0.25;
-      const bandBottom = frameR.bottom + frameR.height * 0.25;
+      const itemSubtree = new Set<any>();
+      const allMedia = sec.querySelectorAll("img,video");
+      for (let i = 0; i < allMedia.length; i++) {
+        let n = allMedia[i].parentElement;
+        while (n && n !== frameEl && n !== sec) {
+          itemSubtree.add(n);
+          n = n.parentElement;
+        }
+      }
+      const bandTop = frameR.top - frameR.height * 0.1;
+      const bandBottom = frameR.bottom + frameR.height * 0.1;
+      const extLeft = frameR.left - frameR.width * 0.1;
+      const extRight = frameR.right + frameR.width * 0.1;
       const btns = sec.querySelectorAll("button,[role='button']");
       const cands: any[] = [];
       for (let i = 0; i < btns.length; i++) {
         const b = btns[i];
         if (!visible(b)) continue;
+        let inItem = false;
+        let bn: any = b;
+        while (bn && bn !== sec) {
+          if (itemSubtree.has(bn)) {
+            inItem = true;
+            break;
+          }
+          bn = bn.parentElement;
+        }
+        if (inItem) continue;
         const br = rect(b);
         const cx = br.left + br.width / 2;
         const cy = br.top + br.height / 2;
         if (cy < bandTop || cy > bandBottom) continue;
-        if (cx > cr.left + 2 && cx < cr.right - 2 && cy > cr.top + 2 && cy < cr.bottom - 2) continue;
+        if (cx < extLeft || cx > extRight) continue;
         cands.push({ cx: cx, cy: cy });
       }
       if (cands.length >= 2) {

@@ -542,10 +542,20 @@
     var frame = content;
     var node = content.parentElement;
     while (node && node !== sec && sec.contains(node)) {
-      if (rbIsMultiColRow(node)) break;
       var nr = rbRect(node);
       var cr = rbRect(content);
-      if (nr.width <= cr.width * 1.1) {
+      if (rbIsMultiColRow(node)) {
+        var parent = node.parentElement;
+        if (parent && sec.contains(parent)) {
+          var pr = rbRect(parent);
+          var pcs = window.getComputedStyle(parent);
+          if ((pcs.overflow === "hidden" || pcs.overflowX === "hidden" || pcs.overflow === "clip") && pr.width > cr.width * 1.1) {
+            frame = parent;
+          }
+        }
+        break;
+      }
+      if (nr.width <= cr.width * 1.1 && nr.height <= cr.height * 1.35) {
         frame = node;
         node = node.parentElement;
         continue;
@@ -640,6 +650,8 @@
             contentAR: cr.width / cr.height,
             naturalAR: natural,
             yOff: (cr.top - frameR.top) / frameR.height,
+            frameX: (frameR.left - sr.left) / sr.width,
+            frameW: frameR.width / sr.width,
           };
         }
         var cols = rbTwoColRow(sec);
@@ -658,18 +670,35 @@
           rb.columns = { boxes: boxes, mediaTextHRatio: ratio };
         }
         if (content && frameR) {
-          var cr2 = rbRect(content);
-          var bandTop = frameR.top - frameR.height * 0.25;
-          var bandBottom = frameR.bottom + frameR.height * 0.25;
+          var itemSubtree = [];
+          var allMedia = sec.querySelectorAll("img,video");
+          for (var mi = 0; mi < allMedia.length; mi++) {
+            var mn = allMedia[mi].parentElement;
+            while (mn && mn !== frame && mn !== sec) {
+              if (itemSubtree.indexOf(mn) === -1) itemSubtree.push(mn);
+              mn = mn.parentElement;
+            }
+          }
+          var bandTop = frameR.top - frameR.height * 0.1;
+          var bandBottom = frameR.bottom + frameR.height * 0.1;
+          var extLeft = frameR.left - frameR.width * 0.1;
+          var extRight = frameR.right + frameR.width * 0.1;
           var btns = sec.querySelectorAll("button,[role='button']");
           var cands = [];
           for (var bi = 0; bi < btns.length; bi++) {
             if (!rbVisible(btns[bi])) continue;
+            var inItem = false;
+            var bn = btns[bi];
+            while (bn && bn !== sec) {
+              if (itemSubtree.indexOf(bn) !== -1) { inItem = true; break; }
+              bn = bn.parentElement;
+            }
+            if (inItem) continue;
             var br = rbRect(btns[bi]);
             var cx = br.left + br.width / 2;
             var cy = br.top + br.height / 2;
             if (cy < bandTop || cy > bandBottom) continue;
-            if (cx > cr2.left + 2 && cx < cr2.right - 2 && cy > cr2.top + 2 && cy < cr2.bottom - 2) continue;
+            if (cx < extLeft || cx > extRight) continue;
             cands.push({ cx: cx, cy: cy });
           }
           if (cands.length >= 2) {

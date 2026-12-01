@@ -23,7 +23,7 @@ function section(partial: Partial<RoleBoxSection>): RoleBoxSection {
     ...partial,
   };
 }
-const MEDIA_OK = { fillH: 1, fillW: 1, frameAR: 1, contentAR: 1, naturalAR: 1, yOff: 0 };
+const MEDIA_OK = { fillH: 1, fillW: 1, frameAR: 1, contentAR: 1, naturalAR: 1, yOff: 0, frameX: 0, frameW: 1 };
 
 describe("rolebox diff — thresholds", () => {
   test("identical geometry produces no entries", () => {
