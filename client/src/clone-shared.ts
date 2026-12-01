@@ -1824,12 +1824,31 @@ export type Provenance =
   | "unknown"
   | "observed_absent";
 
+/** Wave 1 (2026-12-01): one geometric split-media measurement
+ *  from the Companion, taken on the REAL source page in the
+ *  user's Chrome (offsetWidth geometry — immune to the static
+ *  CSS-declaration failure mode). Anchored by the Shopify
+ *  section id when the section carries one, else by the main
+ *  child index + a hash of the section's normalized heading. */
+export interface LayoutProbe {
+  shopifySectionId?: string;
+  mainChildIndex?: number;
+  headingHash?: string;
+  viewportWidth: number;
+  rowWidthPx: number;
+  mediaSide: "left" | "right";
+  mediaWidthPct: number;
+  mediaAspectRatio?: number;
+  isSideBySide: boolean;
+}
+
 export interface DraftEvidence {
   splitMedia?: {
     pct: number;
     side: string;
     provenance: Provenance;
     source: string;
+    aspect?: number;
   };
   marquee?: { count: number; provenance: Provenance; source: string };
   colorGallery?: {

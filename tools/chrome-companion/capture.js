@@ -332,6 +332,177 @@
     return marqueeCache;
   }
 
+  // ── Layout probes (Wave 1, 2026-12-01) ─────────────────────
+  // Geometric split-media measurement on the REAL rendered
+  // page: for each top-level section in <main>, find its first
+  // horizontal two-column row and record the media column's
+  // width share from offsetWidth geometry. Static CSS parsing
+  // failed this measurement twice in production (the analyzer
+  // read a declaration the page never painted); geometry read
+  // in the user's own Chrome cannot drift that way. Measured
+  // with offsetWidth/offsetLeft/offsetTop ONLY (never
+  // getBoundingClientRect — scroll-reveal transforms poison
+  // it), on column WRAPPERS (never the <img> itself), after
+  // fonts settle + 2 animation frames. The user's window is
+  // NEVER resized; a narrow/stacked capture simply yields
+  // probes the analyzer will reject by its validity rules.
+  function headingHashOf(text) {
+    var norm = String(text || "")
+      .toLowerCase()
+      .replace(/\s+/g, " ")
+      .trim();
+    var h = 5381;
+    for (var i = 0; i < norm.length; i++) {
+      h = ((h << 5) + h + norm.charCodeAt(i)) | 0;
+    }
+    return ("0000000" + (h >>> 0).toString(16)).slice(-8);
+  }
+
+  function isVisibleEl(el) {
+    if (!el || el.offsetWidth === 0 || el.offsetHeight === 0) return false;
+    if (el.offsetParent === null && el !== document.body) {
+      var cs = window.getComputedStyle(el);
+      if (cs.position !== "fixed") return false;
+    }
+    var st = window.getComputedStyle(el);
+    return st.visibility !== "hidden" && st.display !== "none";
+  }
+
+  function mediaKindOf(col) {
+    // Structural media classification: the column's largest
+    // media element covers >= 40% of the column's box AND the
+    // column carries < 120 chars of prose.
+    var media = col.querySelectorAll("img, picture, video, svg");
+    var colArea = col.offsetWidth * col.offsetHeight;
+    if (!colArea) return false;
+    var best = 0;
+    for (var i = 0; i < media.length; i++) {
+      var m = media[i];
+      var a = m.offsetWidth * m.offsetHeight;
+      if (a > best) best = a;
+    }
+    var prose = String(col.textContent || "").replace(/\s+/g, " ").trim().length;
+    return best >= 0.4 * colArea && prose < 120;
+  }
+
+  function findTwoColumnRow(section) {
+    // Descend through single-child wrappers, then scan a
+    // bounded breadth-first neighbourhood for the first
+    // element with exactly two visible element children that
+    // both look like columns (each >= 22% of the row's width,
+    // some real height).
+    var start = section;
+    var guard = 0;
+    while (
+      start.children.length === 1 &&
+      start.children[0].children.length > 0 &&
+      guard++ < 6
+    ) {
+      start = start.children[0];
+    }
+    var queue = [{ el: start, depth: 0 }];
+    while (queue.length) {
+      var item = queue.shift();
+      var el = item.el;
+      if (el.children.length === 2) {
+        var a = el.children[0];
+        var b = el.children[1];
+        if (
+          isVisibleEl(a) &&
+          isVisibleEl(b) &&
+          el.offsetWidth > 0 &&
+          a.offsetWidth >= 0.22 * el.offsetWidth &&
+          b.offsetWidth >= 0.22 * el.offsetWidth &&
+          a.offsetHeight >= 40 &&
+          b.offsetHeight >= 40
+        ) {
+          return { row: el, cols: [a, b] };
+        }
+      }
+      if (item.depth < 4) {
+        for (var j = 0; j < el.children.length; j++) {
+          queue.push({ el: el.children[j], depth: item.depth + 1 });
+        }
+      }
+    }
+    return null;
+  }
+
+  function measureLayoutProbes() {
+    var probes = [];
+    var main = document.querySelector("main") || document.body;
+    var sections = [];
+    for (var i = 0; i < main.children.length; i++) {
+      if (main.children[i].nodeType === 1) sections.push(main.children[i]);
+    }
+    for (var s = 0; s < sections.length && probes.length < 12; s++) {
+      var sec = sections[s];
+      if (!isVisibleEl(sec)) continue;
+      var found = findTwoColumnRow(sec);
+      if (!found) continue;
+      var c0 = found.cols[0];
+      var c1 = found.cols[1];
+      var m0 = mediaKindOf(c0);
+      var m1 = mediaKindOf(c1);
+      if (m0 === m1) continue; // both media or both text: card grid / prose
+      var mediaCol = m0 ? c0 : c1;
+      var textCol = m0 ? c1 : c0;
+      var mediaW = mediaCol.offsetWidth;
+      var textW = textCol.offsetWidth;
+      if (mediaW <= 0 || textW <= 0) continue;
+      var shorter = Math.min(mediaCol.offsetHeight, textCol.offsetHeight);
+      var probe = {
+        viewportWidth: window.innerWidth,
+        rowWidthPx: found.row.offsetWidth,
+        mediaSide: mediaCol.offsetLeft < textCol.offsetLeft ? "left" : "right",
+        mediaWidthPct:
+          Math.round((mediaW / (mediaW + textW)) * 1000) / 10,
+        mediaAspectRatio:
+          mediaCol.offsetHeight > 0
+            ? Math.round((mediaW / mediaCol.offsetHeight) * 1000) / 1000
+            : undefined,
+        isSideBySide:
+          shorter > 0 &&
+          Math.abs(mediaCol.offsetTop - textCol.offsetTop) < 0.5 * shorter,
+      };
+      var secId = "";
+      var node = sec;
+      while (node && node !== document.body) {
+        if (node.id && node.id.indexOf("shopify-section-") === 0) {
+          secId = node.id.slice("shopify-section-".length);
+          break;
+        }
+        node = node.parentElement;
+      }
+      if (secId) {
+        probe.shopifySectionId = secId;
+      } else {
+        probe.mainChildIndex = s;
+        var heading = sec.querySelector("h1, h2, h3");
+        if (heading) probe.headingHash = headingHashOf(heading.textContent);
+      }
+      probes.push(probe);
+    }
+    return probes;
+  }
+
+  function captureLayoutProbes() {
+    var fontsReady = document.fonts ? document.fonts.ready : Promise.resolve();
+    return fontsReady.then(function () {
+      return new Promise(function (res) {
+        requestAnimationFrame(function () {
+          requestAnimationFrame(function () {
+            try {
+              res(measureLayoutProbes());
+            } catch (e) {
+              res([]);
+            }
+          });
+        });
+      });
+    });
+  }
+
   function capture() {
     var cd = findCountdown();
     var cdText0 = null;
@@ -340,6 +511,7 @@
       cdText0 = String(cd.textContent || "").trim().replace(/\s+/g, " ").slice(0, 80);
     }
     var galleryPromise = captureGallery();
+    var probesPromise = captureLayoutProbes();
     return sleep(1200)
       .then(function () {
         var cdEl = document.querySelector("[data-csp-companion-countdown='1']");
@@ -347,26 +519,29 @@
           ? String(cdEl.textContent || "").trim().replace(/\s+/g, " ").slice(0, 80)
           : null;
         return galleryPromise.then(function (gallery) {
-          var prices = capturePrices();
-          return {
-            url: window.location.href,
-            capturedAt: new Date().toISOString(),
-            source: "chrome-companion",
-            videos: captureVideos(),
-            countdown: {
-              present: !!cd,
-              textAt0: cdText0,
-              textAt1200: cdText1,
-              format: timerFormatOf(cdText0),
-            },
-            gallery: gallery,
-            accordions: captureAccordions(),
-            priceSamples: prices.priceSamples,
-            currencySymbol: prices.currencySymbol,
-            priceFormat: prices.priceFormat,
-            marqueePresent: captureMarquee().present,
-            marqueeStrips: captureMarquee().strips,
-          };
+          return probesPromise.then(function (layoutProbes) {
+            var prices = capturePrices();
+            return {
+              url: window.location.href,
+              capturedAt: new Date().toISOString(),
+              source: "chrome-companion",
+              videos: captureVideos(),
+              countdown: {
+                present: !!cd,
+                textAt0: cdText0,
+                textAt1200: cdText1,
+                format: timerFormatOf(cdText0),
+              },
+              gallery: gallery,
+              accordions: captureAccordions(),
+              priceSamples: prices.priceSamples,
+              currencySymbol: prices.currencySymbol,
+              priceFormat: prices.priceFormat,
+              marqueePresent: captureMarquee().present,
+              marqueeStrips: captureMarquee().strips,
+              layoutProbes: layoutProbes,
+            };
+          });
         });
       })
       .catch(function (err) {
@@ -388,6 +563,7 @@
           priceFormat: null,
           marqueePresent: false,
           marqueeStrips: [],
+          layoutProbes: [],
           captureError: String((err && err.message) || err).slice(0, 300),
         };
       });

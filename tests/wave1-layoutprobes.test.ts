@@ -1,0 +1,194 @@
+// Wave 1 (2026-12-01) — Companion layoutProbes + split
+// resolution precedence: observed (geometry on the real page)
+// > inferred (static CSS declarations) > unknown (neutral
+// fallback). The static-CSS direction failed twice in
+// production (bản 103/104: declarations read from a fetched
+// variant the page never painted → silent 50); geometry from
+// the user's own Chrome is now the top tier, and the fallback
+// is exercised through an Oracle sentinel (73.7) so a hidden
+// measurement can never fake it.
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import {
+  buildDeterministicDraft,
+  headingHashOf,
+  resolveSplitMedia,
+  shopifySectionIdForImage,
+  type LayoutProbeShape,
+} from "../server/src/actions";
+import { parseEvidence, blankForm } from "../client/src/clone-shared";
+import { sectionHtml } from "../client/src/export";
+import type { CloneForm } from "../client/src/clone-shared";
+
+const stepprs = readFileSync("tests/fixtures/stepprs-massage.html", "utf8");
+const stepprsJson = readFileSync("tests/fixtures/stepprs-massage.json", "utf8");
+const captureSrc = readFileSync("tools/chrome-companion/capture.js", "utf8");
+
+const EBOOK_SECTION = "template--30510271594829__image_with_text_G84qNx";
+const probe = (over: Partial<LayoutProbeShape>): LayoutProbeShape => ({
+  shopifySectionId: EBOOK_SECTION,
+  viewportWidth: 1440,
+  rowWidthPx: 1200,
+  mediaSide: "left",
+  mediaWidthPct: 35,
+  mediaAspectRatio: 1,
+  isSideBySide: true,
+  ...over,
+});
+
+describe("Wave 1 — resolveSplitMedia precedence", () => {
+  test("observed beats a conflicting inferred value", () => {
+    const r = resolveSplitMedia({
+      probes: [probe({ mediaWidthPct: 62.5, mediaSide: "right", mediaAspectRatio: 1.333 })],
+      sectionId: EBOOK_SECTION,
+      inferredPct: 35,
+      inferredSide: "left",
+    });
+    expect(r).toMatchObject({
+      pct: 62.5,
+      side: "right",
+      provenance: "observed",
+      source: "companion-geometry",
+      aspect: 1.333,
+    });
+  });
+
+  test("a narrow / stacked probe is rejected → inferred wins", () => {
+    for (const bad of [
+      probe({ viewportWidth: 800 }),
+      probe({ isSideBySide: false }),
+      probe({ rowWidthPx: 700 }),
+    ]) {
+      const r = resolveSplitMedia({
+        probes: [bad],
+        sectionId: EBOOK_SECTION,
+        inferredPct: 35,
+        inferredSide: "left",
+      });
+      expect(r).toMatchObject({ pct: 35, provenance: "inferred" });
+    }
+  });
+
+  test("both absent → the fallback flows as UNKNOWN (sentinel 73.7)", () => {
+    const r = resolveSplitMedia({
+      probes: [],
+      sectionId: EBOOK_SECTION,
+      inferredPct: null,
+      fallbackPct: 73.7,
+    });
+    expect(r).toMatchObject({ pct: 73.7, provenance: "unknown" });
+  });
+
+  test("heading-hash anchoring matches the Companion's hash contract", () => {
+    const r = resolveSplitMedia({
+      probes: [
+        {
+          headingHash: headingHashOf("Foot Health Mastery"),
+          viewportWidth: 1440,
+          rowWidthPx: 1200,
+          mediaSide: "left",
+          mediaWidthPct: 42.5,
+          isSideBySide: true,
+        },
+      ],
+      sectionId: null,
+      headingText: "Foot Health Mastery",
+      inferredPct: 35,
+    });
+    expect(r).toMatchObject({ pct: 42.5, provenance: "observed" });
+  });
+
+  test("one decimal is kept — no snap buckets", () => {
+    const r = resolveSplitMedia({
+      probes: [probe({ mediaWidthPct: 37.25 })],
+      sectionId: EBOOK_SECTION,
+      inferredPct: null,
+    });
+    expect(r.pct).toBe(37.3); // round1(37.25) — not 35, not 50
+  });
+});
+
+describe("Wave 1 — end-to-end on the Stepprs fixture", () => {
+  test("section anchor resolves to the ebook's own shopify-section", () => {
+    const draft = buildDeterministicDraft(stepprs, "https://stepprs.com/products/massage", {
+      productJsonRaw: stepprsJson,
+    }).draft;
+    expect(shopifySectionIdForImage(stepprs, draft.ebookImage)).toBe(
+      EBOOK_SECTION,
+    );
+  });
+
+  test("manifest 420/780 @1440 → 35.0 observed, applied to the draft", () => {
+    const r = buildDeterministicDraft(stepprs, "https://stepprs.com/products/massage", {
+      productJsonRaw: stepprsJson,
+      layoutProbes: [probe({ mediaWidthPct: 35.0 })],
+    });
+    expect(r.draft.ebookMediaPct).toBe(35);
+    const ev = parseEvidence(r.draft as unknown as CloneForm);
+    expect(ev?.splitMedia).toMatchObject({
+      pct: 35,
+      provenance: "observed",
+      source: "companion-geometry",
+    });
+  });
+
+  test("no manifest + stripped CSS → sentinel 73.7 stays UNKNOWN and out of the draft", () => {
+    const stripped = stepprs.replace(
+      /<style data-shopify>[\s\S]*?<\/style>/g,
+      "",
+    );
+    const r = buildDeterministicDraft(stripped, "https://stepprs.com/products/massage", {
+      productJsonRaw: stepprsJson,
+      splitFallbackPct: 73.7,
+    });
+    const ev = parseEvidence(r.draft as unknown as CloneForm);
+    expect(ev?.splitMedia).toMatchObject({
+      pct: 73.7,
+      provenance: "unknown",
+    });
+    // The sentinel must NOT leak into the rendered IR: the
+    // draft carries no split value, so the renderer applies
+    // its own neutral default.
+    expect(r.draft.ebookMediaPct ?? 50).toBe(50);
+  });
+});
+
+describe("Wave 1 — renderer honours the resolved IR at any value", () => {
+  test("mutation {62.5, right}: flex-basis and direction follow within ±0.02", () => {
+    const form = blankForm();
+    form.ebookTitle = "Guide";
+    form.ebookText = "A free guide.";
+    form.ebookImage = "https://cdn.example.com/book.jpg";
+    form.ebookMediaPct = 62.5;
+    form.ebookMediaSide = "right";
+    const html = sectionHtml("ebook", form, {}) ?? "";
+    const m = /flex:0 0 ([\d.]+)%/.exec(html);
+    expect(m).not.toBeNull();
+    expect(Math.abs(parseFloat(m![1]!) - 62.5)).toBeLessThanOrEqual(0.02);
+    expect(html).toContain("flex-direction:row-reverse");
+    // The cover paints at its natural aspect (height:auto, no
+    // aspect-ratio crop) — the frame follows the image, whose
+    // measured ratio travels in the resolution (aspect 1.333
+    // asserted in the precedence test above).
+    expect(html).toContain("height:auto");
+    expect(html).not.toContain("aspect-ratio");
+  });
+});
+
+describe("Wave 1 — Companion capture contract", () => {
+  test("capture.js records layoutProbes with offset geometry only", () => {
+    expect(captureSrc).toContain("layoutProbes");
+    expect(captureSrc).toContain("captureLayoutProbes");
+    expect(captureSrc).toContain("document.fonts");
+    expect(captureSrc).toContain("requestAnimationFrame");
+    const probeFn = captureSrc.slice(
+      captureSrc.indexOf("function measureLayoutProbes"),
+      captureSrc.indexOf("function captureLayoutProbes"),
+    );
+    expect(probeFn).toContain("offsetWidth");
+    expect(probeFn).not.toContain("getBoundingClientRect");
+    // The user's window is never resized.
+    expect(captureSrc).not.toContain("resizeTo");
+    expect(captureSrc).not.toContain("window.resize");
+  });
+});

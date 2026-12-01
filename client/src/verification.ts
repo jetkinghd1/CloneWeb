@@ -368,11 +368,16 @@ export interface SourceBehaviorManifest {
   marqueePresent: boolean;
   /** Per-strip text samples recorded by Companion 1.6.0+
    *  (G1, 2026-12-01): one entry per marquee/ticker strip the
-   *  capture actually found on the source page, holding the
-   *  strip's first items. Absent on manifests captured before
-   *  the structural ticker detection — parity then falls back
-   *  to presence-only and says so in the evidence. */
+   *  capture found on the source page.
+   */
   marqueeStrips?: string[];
+  /** Geometric split-media probes (Wave 1, 2026-12-01,
+   *  Companion 1.7.0): offsetWidth measurements of two-column
+   *  rows per top-level section, taken on the real page. The
+   *  analyzer's split resolution prefers a valid probe
+   *  (observed) over static-CSS inference. Absent on captures
+   *  older than 1.7.0. */
+  layoutProbes?: import("./clone-shared").LayoutProbe[];
 }
 
 // ---------------------------------------------------------------------

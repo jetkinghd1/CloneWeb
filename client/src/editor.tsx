@@ -6706,7 +6706,7 @@ export function EditorView({
                     ? "text-[#8a8f98] opacity-100"
                     : active
                       ? "text-white opacity-100 hover:bg-white/20"
-                      : "text-[#5c5f62] opacity-0 hover:bg-[#d2d5d9] group-hover:opacity-100"
+                      : "text-[#5c5f62] opacity-0 hover:bg-[#d2d5d9] group-hover:opacity-100 focus-visible:opacity-100 [(hover:none)]:opacity-100"
                 }`}
               >
                 <EyeIcon off={!enabled} />
@@ -6846,7 +6846,7 @@ export function EditorView({
                   ? "text-[#8a8f98] opacity-100"
                   : isSel
                     ? "text-white opacity-100 hover:bg-white/20"
-                    : "text-[#5c5f62] opacity-0 hover:bg-[#d2d5d9] group-hover:opacity-100"
+                    : "text-[#5c5f62] opacity-0 hover:bg-[#d2d5d9] group-hover:opacity-100 focus-visible:opacity-100 [(hover:none)]:opacity-100"
               }`}
             >
               <EyeIcon off={hidden} />
@@ -6860,7 +6860,7 @@ export function EditorView({
                 className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition ${
                   isSel
                     ? "text-white opacity-100 hover:bg-white/20"
-                    : "text-[#5c5f62] opacity-0 hover:bg-[#d2d5d9] group-hover:opacity-100"
+                    : "text-[#5c5f62] opacity-0 hover:bg-[#d2d5d9] group-hover:opacity-100 focus-visible:opacity-100 [(hover:none)]:opacity-100"
                 }`}
               >
                 <TrashIcon />
@@ -7060,7 +7060,7 @@ export function EditorView({
           ←
         </button>
         <div
-          className="flex shrink-0 items-center gap-0.5 border-r border-[#e3e3e3] pr-2"
+          className="hidden shrink-0 items-center gap-0.5 border-r border-[#e3e3e3] pr-2 sm:flex"
           role="group"
           aria-label="Chế độ sidebar trái"
         >
@@ -7106,13 +7106,13 @@ export function EditorView({
             aria-label="Template đang sửa"
             value="product"
             onChange={() => {}}
-            className="h-8 max-w-[240px] truncate rounded-md border border-[#d2d5d9] bg-white px-2 text-[13px] font-medium text-[#202223]"
+            className="h-8 max-w-[150px] truncate rounded-md border border-[#d2d5d9] bg-white px-2 text-[13px] font-medium text-[#202223] sm:max-w-[240px]"
           >
             <option value="product">{templateName}</option>
           </select>
         </div>
         <div
-          className="flex shrink-0 items-center gap-0.5"
+          className="hidden shrink-0 items-center gap-0.5 md:flex"
           role="group"
           aria-label="Chế độ xem trước: Desktop, Mobile hoặc Fullscreen"
         >
@@ -7154,7 +7154,7 @@ export function EditorView({
           </button>
         </div>
         <div
-          className="flex shrink-0 items-center gap-0.5 border-l border-[#e3e3e3] pl-2"
+          className="hidden shrink-0 items-center gap-0.5 border-l border-[#e3e3e3] pl-2 md:flex"
           role="group"
           aria-label="Undo / Redo"
         >
@@ -7192,7 +7192,7 @@ export function EditorView({
         </span>
         <span
           title="Mã bản dựng (Build Stamp): số bản · mã git của bản đang chạy trong tab này. Đối chiếu với bản live khi báo lỗi (§7b rule 10)."
-          className="shrink-0 text-[10px] font-medium text-[#8a8f98]"
+          className="hidden shrink-0 text-[10px] font-medium text-[#8a8f98] md:block"
         >
           build {BUILD_ID}
         </span>

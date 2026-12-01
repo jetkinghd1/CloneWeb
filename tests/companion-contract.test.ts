@@ -49,8 +49,13 @@ describe("companion manifest", () => {
     // 1.6.0 (2026-12-01, G1): capture.js records real marquee
     // signals (strip count + per-strip text samples) into the
     // Source Behavior Manifest so parity compares content, not
-    // presence. The pin tracks the CURRENT shipped version.
-    expect(manifest.version).toBe("1.6.0");
+    // presence.
+    // 1.7.0 (2026-12-01, Wave 1): capture.js additionally
+    // records layoutProbes[] — offsetWidth geometry of
+    // two-column section rows — so the analyzer can resolve
+    // split-media layout from observed geometry. The pin
+    // tracks the CURRENT shipped version.
+    expect(manifest.version).toBe("1.7.0");
   });
 
   test("self-reattach permissions (1.4.0): scripting + shell hosts", () => {

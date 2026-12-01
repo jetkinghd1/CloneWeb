@@ -1252,10 +1252,145 @@ export function serializeDraft(draft: FormDraft): string {
 //   after the detector scanned the fetched page is
 //   `observed_absent`; unscanned is `unknown`.
 export interface EvidenceScanInputs {
-  splitMeasured: boolean;
+  split: SplitResolution;
   marqueeScanned: boolean;
   colorJsonScanned: boolean;
   countdownScanned: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Wave 1 (2026-12-01): split-media resolution with evidence
+// precedence — observed (Companion geometry on the real page)
+// > inferred (the page's static CSS declarations) > unknown
+// (neutral fallback). The static-CSS direction failed twice in
+// production (bản 103/104: the analyzer read declarations the
+// fetched variant never painted, split fell to a silent 50);
+// geometry measured in the user's Chrome cannot drift that
+// way, so a VALID probe always wins. A probe is valid only
+// when the row was genuinely side-by-side on a desktop-width
+// viewport: isSideBySide && viewportWidth >= 1024 &&
+// rowWidthPx >= 760. Values keep ONE decimal — no snap
+// buckets (a measured 35.0 stays 35.0, a measured 62.5 stays
+// 62.5).
+export interface LayoutProbeShape {
+  shopifySectionId?: string;
+  mainChildIndex?: number;
+  headingHash?: string;
+  viewportWidth: number;
+  rowWidthPx: number;
+  mediaSide: "left" | "right";
+  mediaWidthPct: number;
+  mediaAspectRatio?: number;
+  isSideBySide: boolean;
+}
+
+export interface SplitResolution {
+  pct: number;
+  side: "left" | "right";
+  provenance: "observed" | "inferred" | "unknown";
+  source: string;
+  aspect?: number;
+}
+
+/** djb2 over the normalized heading text — MUST match the
+ *  Companion's headingHashOf (capture.js) byte for byte. */
+export function headingHashOf(text: string): string {
+  const norm = String(text || "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+  let h = 5381;
+  for (let i = 0; i < norm.length; i++) {
+    h = ((h << 5) + h + norm.charCodeAt(i)) | 0;
+  }
+  return ("0000000" + (h >>> 0).toString(16)).slice(-8);
+}
+
+/** The shopify-section id of the section wrapping an image:
+ *  the last `id="shopify-section-…"` opening before the
+ *  image's own occurrence (sections do not nest in Shopify
+ *  markup). The image is matched by its filename token so
+ *  query-string variants still hit. */
+export function shopifySectionIdForImage(
+  html: string,
+  imageUrl: string,
+): string | null {
+  if (!imageUrl) return null;
+  const token = imageUrl.split("/").pop()?.split("?")[0] ?? "";
+  if (!token) return null;
+  const idx = html.indexOf(token);
+  if (idx < 0) return null;
+  const before = html.slice(Math.max(0, idx - 300_000), idx);
+  const re = /id="shopify-section-([^"]+)"/g;
+  let m: RegExpExecArray | null;
+  let last: string | null = null;
+  while ((m = re.exec(before)) !== null) last = m[1]!;
+  return last;
+}
+
+export function resolveSplitMedia(input: {
+  probes?: LayoutProbeShape[];
+  sectionId?: string | null;
+  headingText?: string;
+  inferredPct?: number | null;
+  inferredSide?: "left" | "right" | null;
+  fallbackPct?: number;
+}): SplitResolution {
+  const round1 = (n: number) => Math.round(n * 10) / 10;
+  const probes = input.probes ?? [];
+  let probe: LayoutProbeShape | undefined;
+  if (input.sectionId) {
+    probe = probes.find((p) => p.shopifySectionId === input.sectionId);
+  }
+  if (!probe && input.headingText) {
+    const hash = headingHashOf(input.headingText);
+    probe = probes.find((p) => p.headingHash === hash);
+  }
+  if (
+    probe &&
+    probe.isSideBySide &&
+    probe.viewportWidth >= 1024 &&
+    probe.rowWidthPx >= 760
+  ) {
+    return {
+      pct: round1(probe.mediaWidthPct),
+      side: probe.mediaSide,
+      provenance: "observed",
+      source: "companion-geometry",
+      ...(typeof probe.mediaAspectRatio === "number"
+        ? { aspect: probe.mediaAspectRatio }
+        : {}),
+    };
+  }
+  if (input.inferredPct != null) {
+    return {
+      pct: round1(input.inferredPct),
+      side: input.inferredSide ?? "left",
+      provenance: "inferred",
+      source: "css-declaration",
+    };
+  }
+  return {
+    pct: input.fallbackPct ?? 50,
+    side: input.inferredSide ?? "left",
+    provenance: "unknown",
+    source: "renderer-default",
+  };
+}
+
+/** Apply a split resolution to the draft: measured values
+ *  (observed/inferred) become the IR the renderer consumes
+ *  (clamped only to the schema's own wide bounds); an unknown
+ *  resolution leaves the draft's split fields untouched — the
+ *  renderer applies its neutral default and the evidence
+ *  envelope says so. */
+export function applySplitResolution(
+  draft: FormDraft,
+  res: SplitResolution,
+): void {
+  if (res.provenance === "unknown") return;
+  draft.ebookMediaPct = Math.min(90, Math.max(10, res.pct));
+  draft.ebookMediaSide = res.side;
 }
 
 export function stampEvidence(
@@ -1264,10 +1399,13 @@ export function stampEvidence(
 ): void {
   const ev: Record<string, unknown> = {};
   ev.splitMedia = {
-    pct: draft.ebookMediaPct ?? 50,
-    side: draft.ebookMediaSide ?? "left",
-    provenance: scan.splitMeasured ? "inferred" : "unknown",
-    source: scan.splitMeasured ? "css-declaration" : "renderer-default",
+    pct: scan.split.pct,
+    side: scan.split.side,
+    provenance: scan.split.provenance,
+    source: scan.split.source,
+    ...(typeof scan.split.aspect === "number"
+      ? { aspect: scan.split.aspect }
+      : {}),
   };
   const strips = draft.marqueeStrips?.length ?? 0;
   ev.marquee = {
@@ -8690,6 +8828,15 @@ export function buildDeterministicDraft(
     productJsonRaw?: string;
     stylesheets?: HeadingStylesheetInput[];
     inputSource?: "pasted_html" | "browser_snapshot";
+    /** Wave 1: Companion geometry probes for split resolution. */
+    layoutProbes?: LayoutProbeShape[];
+    /** Test seam ONLY (Oracle sentinel rule): the neutral
+     *  split fallback the resolution reports when nothing was
+     *  measured. Production never sets it — the default is 50.
+     *  A harness passes an unmistakable sentinel (73.7) to
+     *  prove the fallback flows as `unknown`, not as a hidden
+     *  measurement. */
+    splitFallbackPct?: number;
   },
 ): DeterministicBuildResult {
   const inputSource = opts?.inputSource ?? "pasted_html";
@@ -9033,8 +9180,22 @@ export function buildDeterministicDraft(
   if (playPxDet != null) draft.ugcPlayPx = playPxDet;
   const mqPxDet = extractMarqueeFontPx(html);
   if (mqPxDet != null) draft.marqueeFontPx = mqPxDet;
+  // Wave 1 precedence: a valid Companion geometry probe for
+  // this section beats the static-CSS inference; the side can
+  // be measured even when the pct cannot (kept as before).
+  const splitResDet = resolveSplitMedia({
+    probes: opts?.layoutProbes,
+    sectionId: shopifySectionIdForImage(html, draft.ebookImage),
+    headingText: draft.ebookTitle,
+    inferredPct: splitPctDet,
+    inferredSide: sideDet,
+    fallbackPct: opts?.splitFallbackPct,
+  });
+  applySplitResolution(draft, splitResDet);
+  if (splitResDet.provenance === "unknown" && sideDet != null)
+    draft.ebookMediaSide = sideDet;
   stampEvidence(draft, {
-    splitMeasured: splitPctDet != null,
+    split: splitResDet,
     marqueeScanned: true,
     colorJsonScanned: facts != null,
     countdownScanned: true,
@@ -10167,6 +10328,31 @@ export const Actions = {
       // per-request challenge retry is a real recovery path and
       // stays fresh on every pass.
       const fetchPageText = createFetchOnce((u: string) => fetchText(ctx, u));
+      // Wave 1: geometric layout probes from the latest saved
+      // Source Behavior Manifest for this URL (Companion 1.7.0+
+      // captures them on the real page). Loaded once per run;
+      // absent on pages never captured — split resolution then
+      // falls back to static-CSS inference, honestly stamped.
+      let savedLayoutProbes: LayoutProbeShape[] = [];
+      try {
+        const mrows = await ctx
+          .db<typeof schema>()
+          .select()
+          .from(schema.sourceManifests)
+          .where(eq(schema.sourceManifests.url, url))
+          .orderBy(desc(schema.sourceManifests.updatedAt))
+          .limit(1);
+        const mjson = mrows[0]?.manifestJson;
+        if (mjson) {
+          const parsed = JSON.parse(mjson) as {
+            layoutProbes?: LayoutProbeShape[];
+          };
+          if (Array.isArray(parsed.layoutProbes))
+            savedLayoutProbes = parsed.layoutProbes;
+        }
+      } catch {
+        savedLayoutProbes = [];
+      }
       // One full fetch + extraction pass, kept as a closure so the
       // handler can re-run the WHOLE pass (fresh Shopify endpoints +
       // fresh inference call) when a pass comes back degraded — the
@@ -11081,8 +11267,21 @@ export const Actions = {
         if (playPxInf != null) draft.ugcPlayPx = playPxInf;
         const mqPxInf = extractMarqueeFontPx(pageHtml);
         if (mqPxInf != null) draft.marqueeFontPx = mqPxInf;
+        // Wave 1 precedence (see resolveSplitMedia): valid
+        // Companion geometry from the saved manifest beats the
+        // static-CSS inference for the split.
+        const splitResInf = resolveSplitMedia({
+          probes: savedLayoutProbes,
+          sectionId: shopifySectionIdForImage(pageHtml, draft.ebookImage),
+          headingText: draft.ebookTitle,
+          inferredPct: splitPctInf,
+          inferredSide: sideInf,
+        });
+        applySplitResolution(draft, splitResInf);
+        if (splitResInf.provenance === "unknown" && sideInf != null)
+          draft.ebookMediaSide = sideInf;
         stampEvidence(draft, {
-          splitMeasured: splitPctInf != null,
+          split: splitResInf,
           marqueeScanned: true,
           colorJsonScanned: true,
           countdownScanned: true,
@@ -12402,6 +12601,25 @@ export const Actions = {
       // pipeline resolves styles from the stylesheets + inline CSS
       // today, so computed styles are recorded, not consumed.
       computed_styles: z.record(z.string(), z.string()).optional(),
+      // Wave 1: Companion geometry probes captured with the
+      // snapshot (Companion 1.7.0 layoutProbes) — the split
+      // resolution's observed tier.
+      layout_probes: z
+        .array(
+          z.object({
+            shopifySectionId: z.string().max(200).optional(),
+            mainChildIndex: z.number().int().min(0).max(200).optional(),
+            headingHash: z.string().max(16).optional(),
+            viewportWidth: z.number().min(0).max(20000),
+            rowWidthPx: z.number().min(0).max(20000),
+            mediaSide: z.enum(["left", "right"]),
+            mediaWidthPct: z.number().min(0).max(100),
+            mediaAspectRatio: z.number().min(0).max(100).optional(),
+            isSideBySide: z.boolean(),
+          }),
+        )
+        .max(24)
+        .optional(),
     }),
     response: z.object({
       id: z.number(),
@@ -12428,6 +12646,7 @@ export const Actions = {
         productJsonRaw: args.product_json,
         stylesheets,
         inputSource: "browser_snapshot",
+        layoutProbes: args.layout_probes,
       });
       const draft = built.draft;
       const inv = buildSourceInventory(
