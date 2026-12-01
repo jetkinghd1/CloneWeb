@@ -173,6 +173,35 @@ describe("Wave 1 — renderer honours the resolved IR at any value", () => {
     expect(html).toContain("height:auto");
     expect(html).not.toContain("aspect-ratio");
   });
+
+  test("measured aspect ratio-locks the cover frame (draft 110 void-frame defect)", () => {
+    // Draft 110 Stage 3 (2026-12-01): the square cover
+    // (385×385) sat in a media column stretched to the text
+    // column's 595px — the frame must derive its height from
+    // the MEASURED aspect (evidence envelope), never from
+    // the row. Aspect 1 = the Stepprs measurement.
+    const form = blankForm();
+    form.ebookTitle = "Guide";
+    form.ebookImage = "https://cdn.example.com/book.jpg";
+    form.evidenceJson = JSON.stringify({
+      splitMedia: { pct: 35, side: "left", provenance: "observed", source: "companion-geometry", aspect: 1 },
+    });
+    const html = sectionHtml("ebook", form, {}) ?? "";
+    expect(html).toContain("aspect-ratio:1;object-fit:cover;");
+    // The media column can never be stretched by the row.
+    expect(html).toContain("align-self:flex-start");
+  });
+
+  test("counterfactual: a measured 4:5 aspect renders aspect-ratio:0.8", () => {
+    const form = blankForm();
+    form.ebookTitle = "Guide";
+    form.ebookImage = "https://cdn.example.com/book.jpg";
+    form.evidenceJson = JSON.stringify({
+      splitMedia: { pct: 35, side: "left", provenance: "observed", source: "companion-geometry", aspect: 0.8 },
+    });
+    const html = sectionHtml("ebook", form, {}) ?? "";
+    expect(html).toContain("aspect-ratio:0.8;object-fit:cover;");
+  });
 });
 
 describe("Wave 1 — Companion capture contract", () => {

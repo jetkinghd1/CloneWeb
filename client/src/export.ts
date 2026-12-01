@@ -29,6 +29,7 @@ isVideoMediaUrl,
 moduleStyleFor,
 normalizeHex,
 pageLabels,
+parseEvidence,
 playerForVideo,
 recordTypographyCss,
 galleryValues,
@@ -2176,8 +2177,25 @@ export function sectionHtml(
       // square file and shrank the painted book to ~110px, the
       // "sách bị co" defect). No aspect-ratio, no object-fit: the
       // frame IS the image's own shape, exactly like --adapt.
+      // The frame's HEIGHT is part of the measured IR too
+      // (2026-12-01, draft 110 Stage 3): the Companion probe
+      // records the source media column's aspect
+      // (evidence.splitMedia.aspect — for a Dawn --adapt
+      // section that IS the image's ratio). When a measured
+      // aspect exists, the cover box is ratio-locked so no
+      // surface can stretch the frame to the text column's
+      // height and leave the image floating in a void (the
+      // 385×385 cover in a 595px row defect); object-fit:cover
+      // is a no-op at the measured ratio and only guards an
+      // editor-swapped image. Without a measurement the img
+      // keeps the plain height:auto behaviour — the frame
+      // follows the loaded image, never a fitted constant.
+      const measuredAspect = (() => {
+        const a = parseEvidence(form)?.splitMedia?.aspect;
+        return typeof a === "number" && a >= 0.2 && a <= 5 ? a : null;
+      })();
       const coverHtml = form.ebookImage.trim()
-        ? `<img src="${esc(form.ebookImage)}" alt="${esc(form.ebookTitle)}" loading="lazy" style="width:100%;height:auto;border-radius:10px;display:block">`
+        ? `<img src="${esc(form.ebookImage)}" alt="${esc(form.ebookTitle)}" loading="lazy" style="width:100%;height:auto;${measuredAspect ? `aspect-ratio:${measuredAspect};object-fit:cover;` : ""}border-radius:10px;display:block">`
         : opts.showImageFrames
           ? frame("eBook: eBook cover", "1/1")
           : "";
@@ -2203,7 +2221,7 @@ export function sectionHtml(
       // flips the desktop row; absent = the archetype's default
       // flow (media left).
       const ebookDir = form.ebookMediaSide === "right" ? ";flex-direction:row-reverse" : "";
-      const ebookStyle = `<style>.cspebook{margin:0 auto}.cspebook-cover{margin:0 auto 18px}.cspebook-cover img{max-width:100%}.cspebook-main{text-align:center}.cspebook-cardwrap{max-width:430px;margin:0 auto}@container csp-page (min-width:768px){.cspebook{display:flex;gap:0;align-items:flex-start${ebookDir}}.cspebook-cover{flex:0 0 ${ebookPct}%;max-width:${ebookPct}%;min-width:0;margin:0}.cspebook-main{flex:1;min-width:0;text-align:left}.cspebook-cardwrap{max-width:290px;margin:0}}</style>`;
+      const ebookStyle = `<style>.cspebook{margin:0 auto}.cspebook-cover{margin:0 auto 18px}.cspebook-cover img{max-width:100%}.cspebook-main{text-align:center}.cspebook-cardwrap{max-width:430px;margin:0 auto}@container csp-page (min-width:768px){.cspebook{display:flex;gap:0;align-items:flex-start${ebookDir}}.cspebook-cover{flex:0 0 ${ebookPct}%;max-width:${ebookPct}%;min-width:0;margin:0;align-self:flex-start}.cspebook-main{flex:1;min-width:0;text-align:left}.cspebook-cardwrap{max-width:290px;margin:0}}</style>`;
       const coverWrap = coverHtml
         ? `<div class="cspebook-cover">${coverHtml}</div>`
         : "";

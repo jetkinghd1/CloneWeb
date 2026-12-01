@@ -349,6 +349,27 @@ for (const width of WIDTHS) {
           out.ugcPlacement.push(`play button off card centre by ${Math.round(bc.x - fc.x)},${Math.round(bc.y - fc.y)}px`);
       }
     }
+    // eBook media frame (2026-12-01, draft 110 Stage 3): the
+    // media column must HUG its image — a column stretched
+    // to the text column's height leaves the cover floating
+    // in a void frame (595px row vs the square 385×385
+    // cover). The displayed cover ratio must also stay at
+    // the image's natural ratio.
+    out.ebookFrame = [];
+    const ebCover = document.querySelector(".cspebook-cover");
+    if (ebCover) {
+      const ebImg = ebCover.querySelector("img");
+      if (ebImg && ebImg.naturalWidth > 0) {
+        const cr = ebCover.getBoundingClientRect();
+        const ir = ebImg.getBoundingClientRect();
+        if (cr.height > ir.height + 26)
+          out.ebookFrame.push(`ebook media column ${Math.round(cr.height)}px tall vs image ${Math.round(ir.height)}px — frame stretched, image floats`);
+        const disp = ir.width / Math.max(1, ir.height);
+        const nat = ebImg.naturalWidth / ebImg.naturalHeight;
+        if (Math.abs(disp - nat) / nat > 0.05)
+          out.ebookFrame.push(`ebook cover displayed ratio ${disp.toFixed(2)} vs natural ${nat.toFixed(2)}`);
+      }
+    }
     // Carousel collapse.
     for (const track of document.querySelectorAll("[data-uc-track],[data-gallery-track]")) {
       const slides = [...track.children].filter((s) => s.checkVisibility && s.checkVisibility());
@@ -400,6 +421,7 @@ for (const width of WIDTHS) {
   check(`[${width}px] no two-column collapse`, m.colCollapse.length === 0, m.colCollapse.slice(0, 3).join(" | "));
   check(`[${width}px] no carousel collapse`, m.carouselCollapse.length === 0, m.carouselCollapse.slice(0, 3).join(" | "));
   check(`[${width}px] UGC arrows hug the carousel frame, play centred per card`, (m.ugcPlacement ?? []).length === 0, (m.ugcPlacement ?? []).slice(0, 3).join(" | "));
+  check(`[${width}px] eBook media frame hugs its image (no stretched void frame)`, (m.ebookFrame ?? []).length === 0, (m.ebookFrame ?? []).slice(0, 3).join(" | "));
   check(`[${width}px] no duplicated media in page tail`, m.tailDupes.length === 0, m.tailDupes.slice(0, 3).join(" | "));
   await page.close();
 }
