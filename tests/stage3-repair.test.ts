@@ -86,6 +86,22 @@ describe("stage3 repair — ugc chrome", () => {
     expect(html).toContain("((n%len)+len)%len");
   });
 
+  test("arrows anchor to the carousel frame edges, never to a card (2026-12-01 recurrence)", () => {
+    // The arrows belong to the stage: prev centre 22px from
+    // the stage's left edge, next centre 22px from its right
+    // edge, at EVERY width. A desktop container rule once
+    // re-anchored the next arrow to the first card's right
+    // edge (right:calc(38% - 22px) — the card is 62% wide),
+    // which read as a control row bunched over card 1 while
+    // every behaviour gate stayed green. The geometric proof
+    // lives in verify:layout (it measures the rendered
+    // boxes and went red with exactly that rule restored);
+    // this contract keeps the rule from coming back.
+    expect(html).toContain(".cspugc-arrow.prev{left:22px;");
+    expect(html).toContain(".cspugc-arrow.next{right:22px;");
+    expect(html).not.toContain(".cspugc-arrow.next{right:calc(");
+  });
+
   test("counterfactual: the toggle colour follows the form's measured accent", () => {
     // Gemini's mutation example: a page whose accent measures
     // #00AA44 must render a #00AA44 toggle with no code change —

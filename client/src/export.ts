@@ -821,13 +821,18 @@ function ugcSliderHtml(form: CloneForm, accent: string): string {
 @container csp-page (min-width:768px){.cspugc-card{flex-basis:62%}}
 .cspugc-frame{position:relative;width:100%;aspect-ratio:5/6;border-radius:16px;overflow:hidden;background:#111}
 .cspugc-frame video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;background:#000}
+/* Carousel arrows anchor to the STAGE (the carousel frame)
+   edges at every width — never to a card. A desktop rule once
+   pulled the next arrow to the first card's right edge
+   (right:calc(38% - 22px)), which read as a control row
+   bunched over card 1; the verify:layout gate now asserts
+   arrow placement against the stage box. */
 .cspugc-arrow{position:absolute;top:50%;z-index:5;width:40px;height:40px;border-radius:50%;border:0;background:rgba(0,0,0,.7);cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0}
 .cspugc-chev{width:11px;height:11px;border-top:3px solid #fff;border-right:3px solid #fff}
 .cspugc-chev.prev{transform:rotate(-135deg)}
 .cspugc-chev.next{transform:rotate(45deg)}
 .cspugc-arrow.prev{left:22px;transform:translate(-50%,-50%)}
 .cspugc-arrow.next{right:22px;transform:translate(50%,-50%)}
-@container csp-page (min-width:768px){.cspugc-arrow.next{right:calc(38% - 22px)}}
 .cspugc-nav{display:flex;align-items:center;justify-content:center;margin-top:12px}
 .cspugc-dots{display:flex;gap:6px}
 .cspugc-dot{width:10px;height:10px;border-radius:50%;border:0;background:#cfd6dd;cursor:pointer;padding:0}

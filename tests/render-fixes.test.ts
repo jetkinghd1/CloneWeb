@@ -202,11 +202,18 @@ describe("(2) use cases — every slide resolves its own photo", () => {
 describe("(3) UGC chrome — pure CSS, centred on the frame's edge lines", () => {
   // User rule (2026-11-27): player chrome that CSS can build is
   // recreated in CSS for balance — chevron circles centred
-  // geometrically ON the active frame's edge lines (left edge at
-  // the +22px peek offset, right edge at −22px / 38% − 22px on
-  // wide canvases), chevrons drawn from CSS borders, the play
-  // toggle a CSS circle + clip-path triangle + thin outer ring,
-  // the progress segment ~5px. No font glyphs, no SVG, no images.
+  // geometrically on the CAROUSEL FRAME's edge lines, chevrons
+  // drawn from CSS borders, the play toggle a CSS circle +
+  // clip-path triangle + thin outer ring, the progress segment
+  // ~5px. No font glyphs, no SVG, no images.
+  // [SUPERSEDED READING, corrected 2026-12-01: the wide-canvas
+  // right arrow was pinned to the ACTIVE CARD's right edge
+  // (right:calc(38% - 22px)) under a reading of "frame" as the
+  // card. The user's direct measurement on draft 110's verify
+  // page settled it: the source anchors both arrows to the
+  // CAROUSEL FRAME's ends (stage edges) at every width — the
+  // card-anchored rule bunched the controls over card 1.
+  // verify:layout now asserts the rendered placement.]
   test("chevrons centre on the frame edges, drawn in CSS", () => {
     // Đợt 2: one renderer — the exporter's CSS is the only
     // surface, so the positions/shapes pin directly on it.
@@ -216,8 +223,8 @@ describe("(3) UGC chrome — pure CSS, centred on the frame's edge lines", () =>
     expect(exportSrc).toContain(
       ".cspugc-arrow.next{right:22px;transform:translate(50%,-50%)}",
     );
-    expect(exportSrc).toContain(
-      "@container csp-page (min-width:768px){.cspugc-arrow.next{right:calc(38% - 22px)}}",
+    expect(exportSrc).not.toContain(
+      ".cspugc-arrow.next{right:calc(38% - 22px)}",
     );
     expect(exportSrc).toContain(
       ".cspugc-chev{width:11px;height:11px;border-top:3px solid #fff;border-right:3px solid #fff}",

@@ -307,6 +307,48 @@ for (const width of WIDTHS) {
           out.colCollapse.push(`${mod(row)} column squeezed ${Math.round(small.r.width)}/${W} with content`);
       }
     }
+    // UGC carousel control PLACEMENT (2026-12-01, recurring
+    // defect): the prev/next arrows belong to the carousel
+    // FRAME — centres ~22px from the stage's left/right
+    // edges, vertically centred — never anchored to a card
+    // (a desktop rule once pulled the next arrow to the
+    // first card's right edge, and every behaviour-only gate
+    // passed it). Play buttons must sit at their own card's
+    // centre. A missing stage is itself a violation: this
+    // fixture carries a 4-item UGC carousel.
+    out.ugcPlacement = [];
+    const ugcStage = document.querySelector(".cspugc-stage");
+    if (!ugcStage) {
+      out.ugcPlacement.push("ugc stage not rendered");
+    } else {
+      const sr = ugcStage.getBoundingClientRect();
+      const ctr = (r) => ({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
+      const stageCy = sr.top + sr.height / 2;
+      const prevA = ugcStage.querySelector("[data-ugc-prev]");
+      const nextA = ugcStage.querySelector("[data-ugc-next]");
+      if (prevA) {
+        const c = ctr(prevA.getBoundingClientRect());
+        if (Math.abs(c.x - (sr.left + 22)) > 8)
+          out.ugcPlacement.push(`prev arrow centre ${Math.round(c.x - sr.left)}px from stage left (want ~22)`);
+        if (Math.abs(c.y - stageCy) > 8)
+          out.ugcPlacement.push(`prev arrow off vertical centre by ${Math.round(c.y - stageCy)}px`);
+      }
+      if (nextA) {
+        const c = ctr(nextA.getBoundingClientRect());
+        if (Math.abs(c.x - (sr.right - 22)) > 8)
+          out.ugcPlacement.push(`next arrow centre ${Math.round(sr.right - c.x)}px from stage right (want ~22)`);
+        if (Math.abs(c.y - stageCy) > 8)
+          out.ugcPlacement.push(`next arrow off vertical centre by ${Math.round(c.y - stageCy)}px`);
+      }
+      for (const b of ugcStage.querySelectorAll("[data-ugc-play]")) {
+        const f = b.closest("[data-ugc-frame]");
+        if (!f) continue;
+        const bc = ctr(b.getBoundingClientRect());
+        const fc = ctr(f.getBoundingClientRect());
+        if (Math.abs(bc.x - fc.x) > 5 || Math.abs(bc.y - fc.y) > 5)
+          out.ugcPlacement.push(`play button off card centre by ${Math.round(bc.x - fc.x)},${Math.round(bc.y - fc.y)}px`);
+      }
+    }
     // Carousel collapse.
     for (const track of document.querySelectorAll("[data-uc-track],[data-gallery-track]")) {
       const slides = [...track.children].filter((s) => s.checkVisibility && s.checkVisibility());
@@ -357,6 +399,7 @@ for (const width of WIDTHS) {
   check(`[${width}px] no occluded CTA/heading/caption`, occ.length === 0, occ.slice(0, 3).join(" | "));
   check(`[${width}px] no two-column collapse`, m.colCollapse.length === 0, m.colCollapse.slice(0, 3).join(" | "));
   check(`[${width}px] no carousel collapse`, m.carouselCollapse.length === 0, m.carouselCollapse.slice(0, 3).join(" | "));
+  check(`[${width}px] UGC arrows hug the carousel frame, play centred per card`, (m.ugcPlacement ?? []).length === 0, (m.ugcPlacement ?? []).slice(0, 3).join(" | "));
   check(`[${width}px] no duplicated media in page tail`, m.tailDupes.length === 0, m.tailDupes.slice(0, 3).join(" | "));
   await page.close();
 }
