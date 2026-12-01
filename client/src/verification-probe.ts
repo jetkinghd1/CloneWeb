@@ -33,9 +33,10 @@
 // in Chromium with the rewrite simulated.
 
 import type { LocalPreviewFile } from "./shopify-export";
+import { measureRoleBoxes } from "./rolebox";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-function verificationProbeMain(): void {
+function verificationProbeMain(measureRoleBoxesFn?: any): void {
   const w = window as any;
   const cfg = w.__CSP_VERIFY_CONFIG__ || {};
   const collected = w.__cspVerifyCollected || { errors: [], failed: [] };
@@ -159,6 +160,7 @@ function verificationProbeMain(): void {
     priceSamples: [],
     marqueePresent: false,
     marqueeStrips: [],
+    roleBoxes: [],
     layout: null,
     paint: null,
     // Per-section measurement failures (2026-11-28): a step that
@@ -363,6 +365,18 @@ function verificationProbeMain(): void {
           });
           telemetry.marqueeStrips = stripTexts.slice(0, 8);
           telemetry.marqueePresent = stripTexts.length > 0;
+        });
+        // Role-Box geometry (2026-12-01): the six-role
+        // rendered geometry of every clone section, measured
+        // with the IDENTICAL algorithm the Companion runs on
+        // the source (measureRoleBoxes is injected as this
+        // function's argument at serialization time — one
+        // implementation, both sides). parity_rolebox diffs
+        // the two sets in verification.ts.
+        step("rolebox", function () {
+          if (typeof measureRoleBoxesFn === "function") {
+            telemetry.roleBoxes = measureRoleBoxesFn(doc);
+          }
         });
         // Layout section (đợt 2 vòng 3): geometry of the two
         // constructs whose production layout the sandbox never
@@ -711,7 +725,7 @@ export function injectVerificationProbe(
   // request, on any bridge version. The gate itself is untouched
   // — a genuinely broken media file still records and fails.
   const headSnippet = `<link rel="icon" href="data:,"><script>window.__CSP_VERIFY_CONFIG__=${configJson};</script><script>${PROBE_HEAD_HOOK}</script>`;
-  const bodySnippet = `<script>(${verificationProbeMain.toString()})();</script>`;
+  const bodySnippet = `<script>(${verificationProbeMain.toString()})(${measureRoleBoxes.toString()});</script>`;
   let out = html;
   const headMatch = /<head[^>]*>/i.exec(out);
   if (headMatch) {

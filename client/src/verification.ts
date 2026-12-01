@@ -35,6 +35,7 @@ import {
   type BridgeFailureCode,
   type CompanionChannel,
 } from "./bridge-transport";
+import { diffRoleBoxes } from "./rolebox";
 
 // ---------------------------------------------------------------------
 // Telemetry — những gì đầu dò trong trang clone đo được.
@@ -97,6 +98,10 @@ export interface CloneProbeTelemetry {
   consoleErrors: string[];
   failedRequests: string[];
   priceSamples: string[];
+  /** Role-Box geometry of the rendered clone (2026-12-01):
+   *  the same six-role measurement the Companion records on
+   *  the source — parity_rolebox diffs the two. */
+  roleBoxes?: import("./rolebox").RoleBoxSection[];
   marqueePresent: boolean;
   /** Per-strip text samples (G1, 2026-12-01): the first
    *  ~120 chars of each rendered strip's first group. Absent
@@ -378,6 +383,13 @@ export interface SourceBehaviorManifest {
    *  (observed) over static-CSS inference. Absent on captures
    *  older than 1.7.0. */
   layoutProbes?: import("./clone-shared").LayoutProbe[];
+  /** Role-Box geometry of the source page (2026-12-01,
+   *  Companion 1.8.0): six-role rendered geometry per
+   *  top-level section, measured with the identical
+   *  algorithm the Stage-3 probe runs on the clone
+   *  (client/src/rolebox.ts). Absent on captures older
+   *  than 1.8.0. */
+  roleBoxes?: import("./rolebox").RoleBoxSection[];
 }
 
 // ---------------------------------------------------------------------
@@ -1147,6 +1159,57 @@ function computeParityChecks(
             ? "VERIFIED_PASS"
             : "VERIFIED_FAIL",
         evidence: `Nguồn ${manifest.marqueePresent ? "có" : "không có"} marquee · clone ${t.marqueePresent ? "có" : "không có"} (bản ghi cũ — chỉ so hiện diện, chưa có mẫu dải)`,
+      });
+    }
+  }
+  // role-box geometry — the STRUCTURAL parity (2026-12-01):
+  // instead of one whitelist assertion per remembered defect,
+  // the six-role rendered geometry of every paired section is
+  // diffed source vs clone (thresholds in rolebox.ts). A role
+  // the source has and the clone lacks is a HARD FAIL
+  // (missing_clone); both sides empty is VACUOUS, never a pass.
+  {
+    const srcBoxes = manifest.roleBoxes ?? null;
+    const cloneBoxes = t.roleBoxes ?? null;
+    if (srcBoxes && cloneBoxes && srcBoxes.length === 0 && cloneBoxes.length === 0) {
+      out.push({
+        id: "parity_rolebox",
+        label: "Parity · hình học vai trò (role-box)",
+        state: "UNVERIFIED",
+        reason: "vacuous_both_absent",
+        evidence: "Nguồn 0 section · clone 0 section — bỏ qua, không tính đạt",
+      });
+    } else if (srcBoxes && cloneBoxes) {
+      if (srcBoxes.length > 0 && cloneBoxes.length === 0) {
+        out.push({
+          id: "parity_rolebox",
+          label: "Parity · hình học vai trò (role-box)",
+          state: "VERIFIED_FAIL",
+          evidence: `Nguồn ${srcBoxes.length} section · clone 0 section — clone không render section nào đo được`,
+        });
+      } else {
+        const diffs = diffRoleBoxes(srcBoxes, cloneBoxes);
+        const bad = diffs.filter((d) => d.status === "fail" || d.status === "missing_clone");
+        out.push({
+          id: "parity_rolebox",
+          label: "Parity · hình học vai trò (role-box)",
+          state: bad.length === 0 ? "VERIFIED_PASS" : "VERIFIED_FAIL",
+          evidence:
+            bad.length === 0
+              ? `Khớp hình học ${srcBoxes.length} section nguồn · ${cloneBoxes.length} section clone — không vai trò nào lệch quá ngưỡng`
+              : bad
+                  .slice(0, 3)
+                  .map((d) => `${d.key}/${d.role}: ${d.detail}`)
+                  .join(" · ") + (bad.length > 3 ? ` · +${bad.length - 3} lệch nữa` : ""),
+        });
+      }
+    } else {
+      out.push({
+        id: "parity_rolebox",
+        label: "Parity · hình học vai trò (role-box)",
+        state: "UNVERIFIED",
+        reason: "vacuous_both_absent",
+        evidence: "Chưa có role-box ở một trong hai phía (Companion < 1.8.0 hoặc probe cũ) — bỏ qua, không tính đạt",
       });
     }
   }

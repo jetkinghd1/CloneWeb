@@ -503,6 +503,238 @@
     });
   }
 
+  // Role-Box geometry (2026-12-01): the ES5 mirror of
+  // measureRoleBoxes in client/src/rolebox.ts — the IDENTICAL
+  // six-role measurement the Stage-3 probe runs on the clone,
+  // so the app can diff source vs clone geometry. Rects come
+  // from getBoundingClientRect on both sides by design (this
+  // is rendered-geometry comparison, unlike layoutProbes'
+  // offset-based split measurement).
+  function rbRect(el) {
+    var r = el.getBoundingClientRect();
+    return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
+  }
+  function rbVisible(el) {
+    if (!el || !el.getBoundingClientRect) return false;
+    var r = el.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2) return false;
+    var cs = window.getComputedStyle(el);
+    return cs.display !== "none" && cs.visibility !== "hidden";
+  }
+  function rbHasBoxStyle(el) {
+    var cs = window.getComputedStyle(el);
+    if (cs.backgroundColor && cs.backgroundColor !== "rgba(0, 0, 0, 0)" && cs.backgroundColor !== "transparent") return true;
+    if (parseFloat(cs.borderTopWidth) >= 1 || parseFloat(cs.borderLeftWidth) >= 1) return true;
+    if (cs.overflow === "hidden" || cs.overflowX === "hidden" || cs.overflow === "clip" || cs.overflowX === "clip") return true;
+    return false;
+  }
+  function rbIsMultiColRow(el) {
+    var cs = window.getComputedStyle(el);
+    if (cs.display !== "flex" && cs.display !== "grid") return false;
+    var er = rbRect(el);
+    var wide = 0;
+    for (var i = 0; i < el.children.length; i++) {
+      if (rbVisible(el.children[i]) && rbRect(el.children[i]).width >= er.width * 0.22) wide++;
+    }
+    return wide >= 2;
+  }
+  function rbFrameOf(content, sec) {
+    var frame = content;
+    var node = content.parentElement;
+    while (node && node !== sec && sec.contains(node)) {
+      if (rbIsMultiColRow(node)) break;
+      var nr = rbRect(node);
+      var cr = rbRect(content);
+      if (nr.width <= cr.width * 1.1) {
+        frame = node;
+        node = node.parentElement;
+        continue;
+      }
+      if (rbHasBoxStyle(node)) frame = node;
+      break;
+    }
+    return frame;
+  }
+  function rbLargestMedia(sec) {
+    var els = sec.querySelectorAll("img,video");
+    var best = null;
+    var bestArea = 0;
+    for (var i = 0; i < els.length; i++) {
+      if (!rbVisible(els[i])) continue;
+      var r = rbRect(els[i]);
+      var a = r.width * r.height;
+      if (a > bestArea) { bestArea = a; best = els[i]; }
+    }
+    return best;
+  }
+  function rbTwoColRow(sec) {
+    var level = [sec];
+    for (var depth = 0; depth <= 4; depth++) {
+      var next = [];
+      for (var i = 0; i < level.length; i++) {
+        var el = level[i];
+        var cs = window.getComputedStyle(el);
+        if ((cs.display === "flex" || cs.display === "grid") && el.children.length >= 2) {
+          var er = rbRect(el);
+          var kids = [];
+          for (var k = 0; k < el.children.length; k++) {
+            var c = el.children[k];
+            if (rbVisible(c)) {
+              var cr = rbRect(c);
+              if (cr.width >= er.width * 0.22 && cr.height >= 40) kids.push(c);
+            }
+          }
+          if (kids.length === 2) {
+            var a = rbRect(kids[0]);
+            var b = rbRect(kids[1]);
+            if (Math.abs(a.top - b.top) < Math.min(a.height, b.height) * 0.5) return kids;
+          }
+        }
+        for (var k2 = 0; k2 < el.children.length; k2++) next.push(el.children[k2]);
+      }
+      level = next;
+    }
+    return null;
+  }
+  function captureRoleBoxes() {
+    try {
+      var vw = window.innerWidth || 0;
+      var main = document.querySelector("main") || document.body;
+      var out = [];
+      for (var s = 0; s < main.children.length; s++) {
+        var sec = main.children[s];
+        if (!rbVisible(sec)) continue;
+        var sr = rbRect(sec);
+        if (sr.width < 40 || sr.height < 40) continue;
+        var headingEl = null;
+        var hs = sec.querySelectorAll("h1,h2,h3");
+        for (var hi = 0; hi < hs.length; hi++) if (rbVisible(hs[hi])) { headingEl = hs[hi]; break; }
+        var headingHash = headingEl ? headingHashOf(headingEl.textContent || "") : "";
+        var sectionId = "";
+        var node = sec;
+        while (node && node !== document.body) {
+          if (node.id && node.id.indexOf("shopify-section-") === 0) { sectionId = node.id.slice("shopify-section-".length); break; }
+          node = node.parentElement;
+        }
+        var rb = {
+          key: sectionId || headingHash || "idx:" + s,
+          headingHash: headingHash,
+          viewportWidth: vw,
+          moduleAR: sr.height / sr.width,
+        };
+        if (sectionId) rb.sectionId = sectionId;
+        function norm(r) {
+          return { x: (r.left - sr.left) / sr.width, y: (r.top - sr.top) / sr.height, w: r.width / sr.width, h: r.height / sr.height };
+        }
+        var content = rbLargestMedia(sec);
+        var frameR = null;
+        if (content) {
+          var frame = rbFrameOf(content, sec);
+          var cr = rbRect(content);
+          frameR = rbRect(frame);
+          var natural = content.naturalWidth && content.naturalHeight ? content.naturalWidth / content.naturalHeight : content.videoWidth && content.videoHeight ? content.videoWidth / content.videoHeight : cr.width / cr.height;
+          rb.media = {
+            fillH: cr.height / frameR.height,
+            fillW: cr.width / frameR.width,
+            frameAR: frameR.width / frameR.height,
+            contentAR: cr.width / cr.height,
+            naturalAR: natural,
+            yOff: (cr.top - frameR.top) / frameR.height,
+          };
+        }
+        var cols = rbTwoColRow(sec);
+        if (cols) {
+          var boxes = [];
+          for (var ci = 0; ci < cols.length; ci++) boxes.push(norm(rbRect(cols[ci])));
+          var ratio = null;
+          if (content) {
+            var mediaCol = null;
+            var textCol = null;
+            for (var cj = 0; cj < cols.length; cj++) {
+              if (cols[cj].contains(content)) mediaCol = cols[cj]; else textCol = cols[cj];
+            }
+            if (mediaCol && textCol) ratio = rbRect(mediaCol).height / rbRect(textCol).height;
+          }
+          rb.columns = { boxes: boxes, mediaTextHRatio: ratio };
+        }
+        if (content && frameR) {
+          var cr2 = rbRect(content);
+          var bandTop = frameR.top - frameR.height * 0.25;
+          var bandBottom = frameR.bottom + frameR.height * 0.25;
+          var btns = sec.querySelectorAll("button,[role='button']");
+          var cands = [];
+          for (var bi = 0; bi < btns.length; bi++) {
+            if (!rbVisible(btns[bi])) continue;
+            var br = rbRect(btns[bi]);
+            var cx = br.left + br.width / 2;
+            var cy = br.top + br.height / 2;
+            if (cy < bandTop || cy > bandBottom) continue;
+            if (cx > cr2.left + 2 && cx < cr2.right - 2 && cy > cr2.top + 2 && cy < cr2.bottom - 2) continue;
+            cands.push({ cx: cx, cy: cy });
+          }
+          if (cands.length >= 2) {
+            cands.sort(function (a, b) { return a.cx - b.cx; });
+            var prev = cands[0];
+            var nextB = cands[cands.length - 1];
+            if (nextB.cx - prev.cx > sr.width * 0.1) {
+              rb.nav = {
+                prevCx: (prev.cx - sr.left) / sr.width,
+                nextCx: (nextB.cx - sr.left) / sr.width,
+                span: (nextB.cx - prev.cx) / sr.width,
+                cy: (prev.cy - sr.top) / sr.height,
+              };
+            }
+          }
+        }
+        var containers = sec.querySelectorAll("div,ul,ol");
+        for (var ii = 0; ii < containers.length; ii++) {
+          var cont = containers[ii];
+          if (!rbVisible(cont) || cont.children.length < 3) continue;
+          var kids = [];
+          for (var kk = 0; kk < cont.children.length; kk++) if (rbVisible(cont.children[kk])) kids.push(cont.children[kk]);
+          if (kids.length < 3) continue;
+          var widths = kids.map(function (k) { return rbRect(k).width; }).sort(function (a, b) { return a - b; });
+          var med = widths[Math.floor(widths.length / 2)];
+          if (med < 30) continue;
+          var similar = kids.filter(function (k) { return Math.abs(rbRect(k).width - med) / med < 0.3; });
+          if (similar.length < 3) continue;
+          var count = 0;
+          for (var k3 = 0; k3 < similar.length; k3++) {
+            var kr = rbRect(similar[k3]);
+            if (kr.right > sr.left + 4 && kr.left < sr.right - 4) count++;
+          }
+          var first = norm(rbRect(similar[0]));
+          rb.items = { count: count, axis: "x", w: first.w, h: first.h };
+          break;
+        }
+        if (headingEl) {
+          var hb = norm(rbRect(headingEl));
+          rb.heading = { x: hb.x, y: hb.y, w: hb.w };
+        }
+        var ctas = sec.querySelectorAll("a,button");
+        for (var ti = 0; ti < ctas.length; ti++) {
+          var el = ctas[ti];
+          if (!rbVisible(el)) continue;
+          var r2 = rbRect(el);
+          if (r2.width * r2.height < 1500) continue;
+          if (String(el.textContent || "").trim().length < 2) continue;
+          if (content) {
+            var cr3 = rbRect(content);
+            if (r2.left >= cr3.left - 2 && r2.right <= cr3.right + 2 && r2.top >= cr3.top - 2 && r2.bottom <= cr3.bottom + 2) continue;
+          }
+          var cb = norm(r2);
+          rb.cta = { x: cb.x, y: cb.y, w: cb.w };
+          break;
+        }
+        out.push(rb);
+        if (out.length >= 24) break;
+      }
+      return out;
+    } catch (e) {
+      return [];
+    }
+  }
+
   function capture() {
     var cd = findCountdown();
     var cdText0 = null;
@@ -540,6 +772,7 @@
               marqueePresent: captureMarquee().present,
               marqueeStrips: captureMarquee().strips,
               layoutProbes: layoutProbes,
+              roleBoxes: captureRoleBoxes(),
             };
           });
         });
@@ -564,6 +797,7 @@
           marqueePresent: false,
           marqueeStrips: [],
           layoutProbes: [],
+          roleBoxes: [],
           captureError: String((err && err.message) || err).slice(0, 300),
         };
       });

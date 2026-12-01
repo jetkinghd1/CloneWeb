@@ -106,6 +106,16 @@ function goodTelemetry(): CloneProbeTelemetry {
     failedRequests: [],
     priceSamples: ["526.000₫", "967.840₫"],
     marqueePresent: true,
+    roleBoxes: [
+      {
+        key: "s1",
+        headingHash: "abcd1234",
+        viewportWidth: 1440,
+        moduleAR: 0.5,
+        media: { fillH: 1, fillW: 1, frameAR: 1.5, contentAR: 1.5, naturalAR: 1.5, yOff: 0 },
+        nav: { prevCx: 0.02, nextCx: 0.98, span: 0.96, cy: 0.4 },
+      },
+    ],
   };
 }
 
@@ -135,6 +145,16 @@ function goodManifest(): SourceBehaviorManifest {
     currencySymbol: "₫",
     priceFormat: VND_FMT,
     marqueePresent: true,
+    roleBoxes: [
+      {
+        key: "s1",
+        headingHash: "abcd1234",
+        viewportWidth: 1440,
+        moduleAR: 0.5,
+        media: { fillH: 1, fillW: 1, frameAR: 1.5, contentAR: 1.5, naturalAR: 1.5, yOff: 0 },
+        nav: { prevCx: 0.02, nextCx: 0.98, span: 0.96, cy: 0.4 },
+      },
+    ],
   };
 }
 
@@ -505,6 +525,41 @@ describe("computeVerificationReport — parity", () => {
     expect(
       r.parityChecks.find((c) => c.id === "parity_marquee")!.state,
     ).toBe("VERIFIED_FAIL");
+  });
+
+  test("rolebox parity: nav span drift (UGC seam signature) → VERIFIED_FAIL", () => {
+    const t = goodTelemetry();
+    t.roleBoxes = [
+      {
+        key: "s1",
+        headingHash: "abcd1234",
+        viewportWidth: 1440,
+        moduleAR: 0.5,
+        media: { fillH: 1, fillW: 1, frameAR: 1.5, contentAR: 1.5, naturalAR: 1.5, yOff: 0 },
+        nav: { prevCx: 0.02, nextCx: 0.64, span: 0.62, cy: 0.4 },
+      },
+    ];
+    const r = compute({ telemetry: t });
+    const chk = r.parityChecks.find((c) => c.id === "parity_rolebox")!;
+    expect(chk.state).toBe("VERIFIED_FAIL");
+    expect(chk.evidence).toContain("navControls");
+  });
+
+  test("rolebox parity: role missing in clone → VERIFIED_FAIL; legacy records → UNVERIFIED", () => {
+    const t = goodTelemetry();
+    t.roleBoxes = [
+      { key: "s1", headingHash: "abcd1234", viewportWidth: 1440, moduleAR: 0.5 },
+    ];
+    const r = compute({ telemetry: t });
+    expect(r.parityChecks.find((c) => c.id === "parity_rolebox")!.state).toBe("VERIFIED_FAIL");
+    const m2 = goodManifest();
+    delete m2.roleBoxes;
+    const t2 = goodTelemetry();
+    delete t2.roleBoxes;
+    const r2 = compute({ manifest: m2, telemetry: t2 });
+    const chk2 = r2.parityChecks.find((c) => c.id === "parity_rolebox")!;
+    expect(chk2.state).toBe("UNVERIFIED");
+    expect(chk2.reason).toBe("vacuous_both_absent");
   });
 });
 

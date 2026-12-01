@@ -53,9 +53,13 @@ describe("companion manifest", () => {
     // 1.7.0 (2026-12-01, Wave 1): capture.js additionally
     // records layoutProbes[] — offsetWidth geometry of
     // two-column section rows — so the analyzer can resolve
-    // split-media layout from observed geometry. The pin
-    // tracks the CURRENT shipped version.
-    expect(manifest.version).toBe("1.7.0");
+    // split-media layout from observed geometry.
+    // 1.8.0 (2026-12-01, Role-Box Diff): capture.js also
+    // records roleBoxes[] — the six-role rendered geometry
+    // (ES5 mirror of measureRoleBoxes in client/src/
+    // rolebox.ts) the Stage-3 diff compares against the
+    // clone. The pin tracks the CURRENT shipped version.
+    expect(manifest.version).toBe("1.8.0");
   });
 
   test("self-reattach permissions (1.4.0): scripting + shell hosts", () => {
