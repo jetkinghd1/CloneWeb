@@ -1,21 +1,27 @@
-// Wave 0 item 4 (2026-12-01) — draft 104 regression.
+// Wave 0 item 4 (2026-12-01) — draft 104 regression, UPDATED
+// for the Architectural Reset P1.2 (2026-12-02).
 //
 // Draft 104 is a REAL production CloudSole analysis (fixture =
 // its stored form_json, byte-for-byte). It was saved but could
 // never be reopened: an overlay wrote a 101-char diagnostic
-// string into bundleDiagWarnings (schema cap 80) AFTER the
+// string into bundleDiagWarnings (old schema cap 80) AFTER the
 // builders' own parse, the row reached the DB unvalidated, and
-// getAnalysis's parse threw on every open. The fix is at the
-// WRITE path (serializeDraft normalizes every capped field to
-// caps DERIVED from formDraftSchema) plus the same normalization
-// as a legacy migration on the read path. The schema itself is
-// NOT loosened — the first test pins that the raw stored row
-// still fails the unmodified schema.
+// getAnalysis's parse threw on every open.
+//
+// [SUPERSEDED MECHANISM, 2026-12-02] Wave 0 fixed this by
+// CLAMPING every field to caps derived from the schema
+// (normalizeDraftCaps) — the row reopened, but silently
+// truncated. Directive 3.2 of the Architectural Reset removes
+// the destructive caps themselves: formDraftSchema no longer
+// carries string-length or array-count caps, so the stored row
+// parses AS-IS, the write path (serializeDraft) validates and
+// serializes WITHOUT trimming, and the 101-char warning
+// round-trips at full length. These tests pin the new contract
+// on the same real fixture.
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import {
   formDraftSchema,
-  normalizeDraftCaps,
   serializeDraft,
   type FormDraft,
 } from "../server/src/actions";
@@ -25,56 +31,61 @@ const stored104 = readFileSync(
   "utf8",
 );
 
-describe("Wave 0 — draft 104 round-trip", () => {
-  test("the stored row really is invalid under the unmodified schema", () => {
+const LONG_WARNING =
+  "cross_sell_rail: tier candidates are distinct products, not quantities of one product — tiers dropped, gate stays flag_ambiguous";
+
+describe("Wave 0 — draft 104 round-trip (Reset P1.2 contract)", () => {
+  test("the stored row carries the over-old-cap warning — and now parses as-is", () => {
     const raw = JSON.parse(stored104) as Record<string, unknown>;
     const warnings = raw.bundleDiagWarnings as string[];
     expect(warnings.some((w) => w.length > 80)).toBe(true);
-    expect(() => formDraftSchema.parse(JSON.parse(stored104))).toThrow();
-  });
-
-  test("read path: cap normalization (legacy migration) reopens draft 104", () => {
-    const raw = JSON.parse(stored104) as Record<string, unknown>;
-    normalizeDraftCaps(raw);
-    const draft = formDraftSchema.parse(raw);
-    expect(draft.url ?? "").toBeDefined();
+    // Caps removed: no migration, no clamping — the raw row is
+    // valid under the current schema.
+    const draft = formDraftSchema.parse(JSON.parse(stored104));
     expect(
-      (draft.bundleDiagWarnings as string[]).every((w) => w.length <= 80),
-    ).toBe(true);
-    // The diagnostic content survives, clamped — not dropped.
-    expect(
-      draft.bundleDiagWarnings.some((w) => w.startsWith("cross_sell_rail")),
+      (draft.bundleDiagWarnings as string[]).some(
+        (w) => w.startsWith("cross_sell_rail") && w.length > 80,
+      ),
     ).toBe(true);
   });
 
-  test("write path: serializeDraft emits rows that always parse back", () => {
-    const raw = JSON.parse(stored104) as Record<string, unknown>;
-    normalizeDraftCaps(raw);
-    const draft = formDraftSchema.parse(raw) as FormDraft;
-    // Re-inject the exact over-cap defect the overlay produced.
+  test("write path: serializeDraft validates and emits rows that parse back, untrimmed", () => {
+    const draft = formDraftSchema.parse(
+      JSON.parse(stored104),
+    ) as FormDraft;
     (draft as { bundleDiagWarnings: string[] }).bundleDiagWarnings = [
-      "cross_sell_rail: tier candidates are distinct products, not quantities of one product — tiers dropped, gate stays flag_ambiguous",
+      LONG_WARNING,
     ];
     const stored = serializeDraft(draft);
     const reopened = formDraftSchema.parse(JSON.parse(stored));
-    expect(reopened.bundleDiagWarnings[0]!.length).toBeLessThanOrEqual(80);
-    expect(reopened.bundleDiagWarnings[0]).toContain("cross_sell_rail");
+    // Full length preserved — the Reset forbids silent trims.
+    expect(reopened.bundleDiagWarnings[0]).toBe(LONG_WARNING);
+    expect(reopened.schemaTruncations).toEqual([]);
   });
 
-  test("caps are the schema's own: an unrelated capped field is clamped too", () => {
-    const raw = JSON.parse(stored104) as Record<string, unknown>;
-    normalizeDraftCaps(raw);
-    const draft = formDraftSchema.parse(raw) as FormDraft;
+  test("long diagnostics round-trip at full length (no 80/200 clamps anywhere)", () => {
+    const draft = formDraftSchema.parse(
+      JSON.parse(stored104),
+    ) as FormDraft;
     (draft as { countdownWarnings: string[] }).countdownWarnings = [
       "x".repeat(500),
     ];
-    (draft as { bundleDiagReason: string }).bundleDiagReason = "y".repeat(
-      500,
-    );
+    (draft as { bundleDiagReason: string }).bundleDiagReason =
+      "y".repeat(500);
     const reopened = formDraftSchema.parse(
       JSON.parse(serializeDraft(draft)),
     );
-    expect(reopened.countdownWarnings[0]!.length).toBe(80);
-    expect(reopened.bundleDiagReason.length).toBe(200);
+    expect(reopened.countdownWarnings[0]!.length).toBe(500);
+    expect(reopened.bundleDiagReason.length).toBe(500);
+  });
+
+  test("serializeDraft fails LOUD on a genuinely invalid shape (validate step is real)", () => {
+    const draft = formDraftSchema.parse(
+      JSON.parse(stored104),
+    ) as unknown as Record<string, unknown>;
+    draft.detectedSections = "not-an-array";
+    expect(() =>
+      serializeDraft(draft as unknown as FormDraft),
+    ).toThrow();
   });
 });

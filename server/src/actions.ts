@@ -30,8 +30,10 @@ import {
 } from "../../client/src/modules/countdown/detect";
 import type { CountdownModel } from "../../client/src/modules/countdown/schema";
 import {
+  coverageHtmlToText,
   extractElementAt,
   inventoryRegions,
+  mediaCountOf,
   reconcileRegions,
   unknownCandidates,
   detectHydration,
@@ -138,8 +140,8 @@ export function normalizeDetectedSections(
 }
 
 const draftColor = z.object({
-  name: z.string().max(60),
-  hex: z.string().max(9),
+  name: z.string(),
+  hex: z.string(),
   // How the buy-box swatch renders, mirroring the sample page's own
   // COLOR selector: "color" = plain solid disc in the colour's hex;
   // "image" = the colourway's product photo cropped into the circle
@@ -153,21 +155,21 @@ const draftColor = z.object({
 
 const bundleTier = z.object({
   qty: z.number().int().min(1).max(99),
-  label: z.string().max(80),
+  label: z.string(),
   discountPct: z.number().min(0).max(100),
   // Universal Bundle Cloning (client/src/modules/bundle): the full
   // per-tier fields the bundle scraper reads deterministically from
   // the source widget's markup. All defaulted — drafts saved before
   // this round, and tiers the inference pass fills on pages whose
   // widget leaves no markup trace, carry only qty/label/discountPct.
-  subtitle: z.string().max(200).default(""),
-  discountBadge: z.string().max(60).default(""),
-  highlightBadge: z.string().max(60).default(""),
-  price: z.string().max(40).default(""),
-  compareAtPrice: z.string().max(40).default(""),
-  unitSuffix: z.string().max(40).default(""),
-  giftBar: z.string().max(200).default(""),
-  nestedVariants: z.array(z.string().max(60)).max(12).default([]),
+  subtitle: z.string().default(""),
+  discountBadge: z.string().default(""),
+  highlightBadge: z.string().default(""),
+  price: z.string().default(""),
+  compareAtPrice: z.string().default(""),
+  unitSuffix: z.string().default(""),
+  giftBar: z.string().default(""),
+  nestedVariants: z.array(z.string()).default([]),
   selected: z.boolean().default(false),
   // Inferred-price guardrail flags (detection pipeline): a price the
   // pipeline INFERRED by formula instead of scraping carries
@@ -193,8 +195,8 @@ const bundleTextStyleSchema = z.object({
 // product JSON `images`/`media`, or og:image / <img> / video embeds in the
 // page HTML) — never invented by the inference pass.
 const draftImage = z.object({
-  url: z.string().max(2048),
-  alt: z.string().max(300),
+  url: z.string(),
+  alt: z.string(),
   // Where the image sat on the source page: "gallery" = the product's
   // OWN media gallery (for Shopify pages the product JSON endpoint's
   // images array, in the main slider's order — the authoritative
@@ -214,7 +216,7 @@ const draftImage = z.object({
   // the comparison gate treats the file as a dead link (critical)
   // when that link is ALSO unreachable. All three carry defaults so
   // analyses saved before mirroring parse unchanged.
-  sourceUrl: z.string().max(2048).default(""),
+  sourceUrl: z.string().default(""),
   mirrored: z.boolean().default(false),
   mirrorFailed: z.boolean().default(false),
 });
@@ -222,7 +224,7 @@ const draftImage = z.object({
 export type DraftImage = z.infer<typeof draftImage>;
 
 const draftVideo = z.object({
-  url: z.string().max(2048),
+  url: z.string(),
   kind: z.enum(["youtube", "vimeo", "file", "embed"]),
 });
 
@@ -239,8 +241,8 @@ export type DraftVideo = z.infer<typeof draftVideo>;
 // with the old attribute-carrying shape parse cleanly: zod drops
 // the unknown keys, leaving exactly {src, poster}.
 const draftVideoPlayer = z.object({
-  src: z.string().max(2048).default(""),
-  poster: z.string().max(2048).default(""),
+  src: z.string().default(""),
+  poster: z.string().default(""),
 });
 
 export type DraftVideoPlayer = z.infer<typeof draftVideoPlayer>;
@@ -252,10 +254,10 @@ export type DraftVideoPlayer = z.infer<typeof draftVideoPlayer>;
 // draft so previews can use it). Empty/0 = the page's CSS did not
 // reveal that token. Defaults keep older analyses parseable.
 const designTokens = z.object({
-  background: z.string().max(9).default(""),
-  buttonColor: z.string().max(9).default(""),
-  accentColor: z.string().max(9).default(""),
-  fontFamily: z.string().max(80).default(""),
+  background: z.string().default(""),
+  buttonColor: z.string().default(""),
+  accentColor: z.string().default(""),
+  fontFamily: z.string().default(""),
   buttonRadius: z.number().int().min(0).max(60).default(0),
 });
 
@@ -266,8 +268,8 @@ export type DesignTokens = z.infer<typeof designTokens>;
 // in a text field. The text itself is NOT rewritten — the flag
 // tells the user exactly where to fix it.
 const sourceFlag = z.object({
-  field: z.string().max(60),
-  term: z.string().max(120),
+  field: z.string(),
+  term: z.string(),
   kind: z.enum(["brand", "email"]),
 });
 
@@ -278,9 +280,9 @@ export type SourceFlag = z.infer<typeof sourceFlag>;
 // opens the editor with the list shown.
 const analysisDiffItem = z.object({
   level: z.enum(["critical", "warning"]),
-  code: z.string().max(60),
-  module: z.string().max(60).default(""),
-  message: z.string().max(300),
+  code: z.string(),
+  module: z.string().default(""),
+  message: z.string(),
 });
 
 export type AnalysisDiffItem = z.infer<typeof analysisDiffItem>;
@@ -301,51 +303,51 @@ const headingResolvedNum = z.object({
   value: z.number(),
   source: headingSourceEnum,
   confidence: headingConfidenceEnum,
-  matchedSelector: z.string().max(200).optional(),
-  rawExpr: z.string().max(300).optional(),
-  resolvedVars: z.array(z.string().max(80)).max(10).optional(),
+  matchedSelector: z.string().optional(),
+  rawExpr: z.string().optional(),
+  resolvedVars: z.array(z.string()).optional(),
 });
 const headingResolvedStr = z.object({
-  value: z.string().max(300),
+  value: z.string(),
   source: headingSourceEnum,
   confidence: headingConfidenceEnum,
-  matchedSelector: z.string().max(200).optional(),
-  rawExpr: z.string().max(300).optional(),
-  resolvedVars: z.array(z.string().max(80)).max(10).optional(),
+  matchedSelector: z.string().optional(),
+  rawExpr: z.string().optional(),
+  resolvedVars: z.array(z.string()).optional(),
 });
 const headingSpanSchema = z.object({
-  text: z.string().max(300),
+  text: z.string(),
   start: z.number().int().min(0),
   end: z.number().int().min(0),
   occurrence: z.number().int().min(0).default(0),
-  color: z.string().max(40),
-  gradient: z.string().max(400).default(""),
+  color: z.string(),
+  gradient: z.string().default(""),
   weight: z.number().int().min(0).max(1000).default(0),
   italic: z.boolean().default(false),
-  background: z.string().max(40).default(""),
+  background: z.string().default(""),
   accentFallback: z.boolean().default(false),
 });
 const headingRecordSchema = z.object({
-  text: z.string().max(400),
-  tag: z.string().max(4).default("h2"),
+  text: z.string(),
+  tag: z.string().default("h2"),
   offset: z.number().int().min(0).default(0),
   fontFamily: headingResolvedStr,
   fontSizeDesktop: headingResolvedNum,
   fontSizeMobile: headingResolvedNum,
-  fontSizeRaw: z.string().max(300).default(""),
+  fontSizeRaw: z.string().default(""),
   fontWeight: headingResolvedNum,
   lineHeight: headingResolvedNum,
   color: headingResolvedStr,
   textAlign: headingResolvedStr,
   letterSpacing: headingResolvedStr,
   textTransform: headingResolvedStr,
-  spans: z.array(headingSpanSchema).max(12).default([]),
+  spans: z.array(headingSpanSchema).default([]),
   needsReview: z.boolean().default(false),
   trace: z
     .object({
       rootFontSizePx: z.number().default(16),
       cssAvailable: z.boolean().default(false),
-      notes: z.array(z.string().max(200)).max(8).default([]),
+      notes: z.array(z.string()).default([]),
     })
     .default({ rootFontSizePx: 16, cssAvailable: false, notes: [] }),
 });
@@ -353,7 +355,7 @@ const headingRecordSchema = z.object({
 const analysisDiff = z.object({
   rounds: z.number().int().min(0).max(9).default(0),
   score: z.number().int().min(0).max(100).default(0),
-  items: z.array(analysisDiffItem).max(40).default([]),
+  items: z.array(analysisDiffItem).default([]),
 });
 
 export type AnalysisDiff = z.infer<typeof analysisDiff>;
@@ -384,28 +386,28 @@ export type LayoutHint = z.infer<typeof layoutHint>;
 // The full clone-form draft. The inference schema and the action response
 // share this shape so the client can load a draft without translation.
 export const formDraftSchema = z.object({
-  brand: z.string().max(120),
-  productName: z.string().max(200),
-  tagline: z.string().max(300),
-  price: z.string().max(20),
-  compareAtPrice: z.string().max(20),
-  currency: z.string().max(8),
+  brand: z.string(),
+  productName: z.string(),
+  tagline: z.string(),
+  price: z.string(),
+  compareAtPrice: z.string(),
+  currency: z.string(),
   // The source page's price DISPLAY format (2026-11-28 supplement,
   // item 5): extracted from the source's own rendered prices /
   // money_format by extractPriceFormat; null = no evidence, and
   // renderers keep the legacy symbol-prefix convention.
   priceFormat: z
     .object({
-      symbol: z.string().max(8),
+      symbol: z.string(),
       position: z.enum(["prefix", "suffix"]),
-      thousandsSep: z.string().max(2),
-      decimalSep: z.string().max(2),
+      thousandsSep: z.string(),
+      decimalSep: z.string(),
       decimals: z.number().int().min(0).max(4),
       symbolSpace: z.boolean(),
     })
     .nullable()
     .default(null),
-  colors: z.array(draftColor).max(12),
+  colors: z.array(draftColor),
   // Sticky-gallery detection verdict (build 10): true/false when
   // the analysis found structural evidence for/against a sticky
   // buy-box media column on the source page; null = never
@@ -418,46 +420,46 @@ export const formDraftSchema = z.object({
   colorGallery: z
     .array(
       z.object({
-        color: z.string().max(80),
-        images: z.array(z.string().max(2048)).max(30),
+        color: z.string(),
+        images: z.array(z.string()),
       }),
     )
-    .max(12)
+    
     .default([]),
   // The variant picker's options as a LIST — one entry per size,
   // never a comma-joined string (the consolidated editor round: the
   // SIZE block is a variant-picker construct, edited row by row).
   // Analyses saved with the old comma string are migrated on read
   // (see getAnalysis).
-  sizes: z.array(z.string().max(80)).max(30).default([]),
+  sizes: z.array(z.string()).default([]),
   // The source page's OWN buy-box labels, verbatim in the page's own
   // language (e.g. "COLOR", "SHOE SIZE", "Add to Cart"): the cloned
   // page must render in the source page's language, never the tool's.
   // The Shopify path fills colour/size labels deterministically from
   // the product JSON option names when the inference pass missed
   // them. `.default("")` keeps older saved analyses parseable.
-  colorLabel: z.string().max(60).default(""),
-  sizeLabel: z.string().max(60).default(""),
-  addToCartText: z.string().max(80).default(""),
-  buyNowText: z.string().max(80).default(""),
+  colorLabel: z.string().default(""),
+  sizeLabel: z.string().default(""),
+  addToCartText: z.string().default(""),
+  buyNowText: z.string().default(""),
   // The buy box's own rating line and price badge, verbatim from the
   // page (e.g. "Excellent 4.8 | 88,552 Reviews", "BLACK FRIDAY") —
   // rendered exactly where the source page shows them; empty when
   // the page shows none. `.default("")` keeps older analyses
   // parseable.
-  ratingText: z.string().max(120).default(""),
-  priceBadge: z.string().max(60).default(""),
-  benefits: z.array(z.string().max(200)).max(8),
+  ratingText: z.string().default(""),
+  priceBadge: z.string().default(""),
+  benefits: z.array(z.string()),
   // The icon for each benefit line, aligned by index with
   // `benefits`, derived from the bullet glyph the source printed in
   // front of that line (see extractBuyBoxBenefitIcons). "" = the
   // line has no glyph provenance (inference-pass copy) and the
   // client's keyword default may apply. `.default([])` keeps older
   // analyses parseable.
-  benefitIcons: z.array(z.string().max(80)).max(8).default([]),
-  bundleTiers: z.array(bundleTier).max(5),
+  benefitIcons: z.array(z.string()).default([]),
+  bundleTiers: z.array(bundleTier),
   guaranteeDays: z.number().int().min(0).max(3650),
-  shippingNote: z.string().max(300),
+  shippingNote: z.string(),
   // Feature tiles: icon + text by default. The optional image is
   // filled ONLY by the deterministic card-grid extractor when the
   // source grid's cards genuinely carry photos (a multicolumn
@@ -467,31 +469,31 @@ export const formDraftSchema = z.object({
   features: z
     .array(
       z.object({
-        title: z.string().max(120),
-        text: z.string().max(400),
-        image: z.string().max(2048).default(""),
+        title: z.string(),
+        text: z.string(),
+        image: z.string().default(""),
       }),
     )
-    .max(8),
-  useCases: z.array(z.string().max(120)).max(8),
+    ,
+  useCases: z.array(z.string()),
   reviews: z
     .array(
       z.object({
-        name: z.string().max(80),
-        role: z.string().max(80),
-        text: z.string().max(600),
+        name: z.string(),
+        role: z.string(),
+        text: z.string(),
         stars: z.number().min(0).max(5),
         // Optional reviewer avatar the USER assigns in the form.
-        avatar: z.string().max(2048).default(""),
+        avatar: z.string().default(""),
       }),
     )
-    .max(6),
+    ,
   stats: z
-    .array(z.object({ value: z.string().max(40), label: z.string().max(120) }))
-    .max(6),
-  expertName: z.string().max(120),
-  expertRole: z.string().max(120),
-  expertQuote: z.string().max(600),
+    .array(z.object({ value: z.string(), label: z.string() }))
+    ,
+  expertName: z.string(),
+  expertRole: z.string(),
+  expertQuote: z.string(),
   // The expert card's own sub-heading: on pages whose expert module
   // is a testimonial-style card, a small heading sits INSIDE the
   // card between the portrait and the quote (on the sample: the
@@ -501,20 +503,20 @@ export const formDraftSchema = z.object({
   // told to leave it empty. `.default("")` keeps analyses saved
   // before this field parseable; empty = the page's expert card
   // carries no such line and nothing renders there.
-  expertSubheading: z.string().max(120).default(""),
-  ebookTitle: z.string().max(200),
-  ebookText: z.string().max(400),
+  expertSubheading: z.string().default(""),
+  ebookTitle: z.string(),
+  ebookText: z.string(),
   // Measured media-column width (%) of the source's image-with-
   // text section (its own declared per-section styles). Optional:
   // analyses saved before the measurement carry none and the
   // renderer uses the archetype's neutral split.
   ebookMediaPct: z.number().min(10).max(90).optional(),
   ebookMediaSide: z.enum(["left", "right"]).optional(),
-  ctaHeadline: z.string().max(200),
-  ctaSubtext: z.string().max(300),
+  ctaHeadline: z.string(),
+  ctaSubtext: z.string(),
   faqs: z
-    .array(z.object({ q: z.string().max(300), a: z.string().max(800) }))
-    .max(8),
+    .array(z.object({ q: z.string(), a: z.string() }))
+    ,
   // The comparison table's rows, parsed DETERMINISTICALLY from the
   // page's own comparison-table markup when it has one (see
   // extractComparisonTable): each criterion verbatim, with the
@@ -527,22 +529,22 @@ export const formDraftSchema = z.object({
   comparisonRows: z
     .array(
       z.object({
-        label: z.string().max(120),
+        label: z.string(),
         ours: z.boolean(),
         theirs: z.boolean(),
       }),
     )
-    .max(12)
+    
     .default([]),
   // The competitor column's header, verbatim from the page's table
   // (e.g. "Others"). Empty when no table was parsed.
-  comparisonRival: z.string().max(60).default(""),
+  comparisonRival: z.string().default(""),
   // The comparison section's own heading, verbatim from the page
   // (the heading directly above the table — e.g. "What Makes
   // Stepprs So Special ?" on the sample). Captured by the same
   // deterministic table parse. Empty = no heading found; the clone
   // then falls back to a constructed "<brand> vs. <rival>" title.
-  comparisonTitle: z.string().max(200).default(""),
+  comparisonTitle: z.string().default(""),
   // Product-description bullet points, split OUT of `benefits` after
   // the inference pass (see splitDescriptionBenefits): the sample's
   // buy box shows only its own short checkmark lines, while the long
@@ -552,7 +554,7 @@ export const formDraftSchema = z.object({
   // from every surface).
   // Keeping the two apart stops description copy from being rendered
   // as buy-box benefits. `.default([])` keeps older saves parseable.
-  descriptionPoints: z.array(z.string().max(300)).max(8).default([]),
+  descriptionPoints: z.array(z.string()).default([]),
   // The buy column's trust row (Dawn icon-with-text blocks under the
   // buy buttons): Material icon name + label, verbatim from the page,
   // read deterministically from the markup (see extractTrustItems).
@@ -561,11 +563,11 @@ export const formDraftSchema = z.object({
   trustItems: z
     .array(
       z.object({
-        icon: z.string().max(60),
-        label: z.string().max(120),
+        icon: z.string(),
+        label: z.string(),
       }),
     )
-    .max(4)
+    
     .default([]),
   // The buy box's SIZE CHART element: a popup trigger (ruler icon +
   // underlined label, e.g. "SIZE CHART") sitting beside the size
@@ -577,16 +579,16 @@ export const formDraftSchema = z.object({
   // it existed; the gate now inventories it independently (see
   // buildSourceInventory / compareDraftWithSource). All fields
   // carry defaults so analyses saved before they existed parse.
-  sizeChartLabel: z.string().max(80).default(""),
-  sizeChartIcon: z.string().max(60).default(""),
-  sizeChartTitle: z.string().max(120).default(""),
-  sizeChartColumns: z.array(z.string().max(60)).max(8).default([]),
+  sizeChartLabel: z.string().default(""),
+  sizeChartIcon: z.string().default(""),
+  sizeChartTitle: z.string().default(""),
+  sizeChartColumns: z.array(z.string()).default([]),
   sizeChartRows: z
-    .array(z.array(z.string().max(40)).max(8))
-    .max(30)
+    .array(z.array(z.string()))
+    
     .default([]),
-  sizeChartImage: z.string().max(2048).default(""),
-  sizeChartNotes: z.array(z.string().max(300)).max(4).default([]),
+  sizeChartImage: z.string().default(""),
+  sizeChartNotes: z.array(z.string()).default([]),
   // The buy box's BUNDLE / QUANTITY-BREAK widget (Universal Bundle
   // Cloning — client/src/modules/bundle, spec in
   // .agents/skills/bundle-cloning/SKILL.md): the widget's header
@@ -597,15 +599,15 @@ export const formDraftSchema = z.object({
   // pipeline (detectBundle) — the inference pass is told to leave
   // these at their defaults. All fields carry defaults so older
   // analyses parse.
-  bundleHeader: z.string().max(120).default(""),
-  bundleAccent: z.string().max(40).default(""),
-  bundleSelectedBg: z.string().max(60).default(""),
-  bundleBadgeBg: z.string().max(40).default(""),
-  bundleBadgeColor: z.string().max(40).default(""),
+  bundleHeader: z.string().default(""),
+  bundleAccent: z.string().default(""),
+  bundleSelectedBg: z.string().default(""),
+  bundleBadgeBg: z.string().default(""),
+  bundleBadgeColor: z.string().default(""),
   bundleBadgeStyle: z.enum(["floating", "inline"]).default("floating"),
   bundleRadius: z.number().min(0).max(40).default(0),
   bundleLayout: z.enum(["stack", "grid"]).default("stack"),
-  bundleFallbackHtml: z.string().max(30000).default(""),
+  bundleFallbackHtml: z.string().default(""),
   // Detection-pipeline provenance (client/src/modules/bundle/
   // detect.ts, wired into analyzeUrl 2026-11-27): HOW the bundle
   // was found, HOW SURE the pipeline is, the gate verdict, the
@@ -614,7 +616,7 @@ export const formDraftSchema = z.object({
   // signature). Written DETERMINISTICALLY by applyBundleModelToDraft
   // — the inference pass is told to leave them at their defaults.
   // All defaulted so analyses saved before the wiring parse.
-  bundlePreset: z.string().max(40).default(""),
+  bundlePreset: z.string().default(""),
   bundlePriceLayout: z.enum(["stacked", "inline"]).default("stacked"),
   bundleDetectionSource: z
     .enum([
@@ -630,13 +632,13 @@ export const formDraftSchema = z.object({
   bundleGateStatus: z
     .enum(["pass", "flag_uncertain", "flag_ambiguous", "flag_requires_review"])
     .default("pass"),
-  bundleArchetype: z.string().max(40).default(""),
+  bundleArchetype: z.string().default(""),
   bundleRenderTier: z.number().int().min(0).max(3).default(0),
-  bundleTokenSource: z.string().max(40).default(""),
-  bundleDiagReason: z.string().max(200).default(""),
-  bundleDiagWarnings: z.array(z.string().max(80)).max(12).default([]),
-  bundleBlockSignature: z.string().max(60).default(""),
-  bundleAppSignature: z.string().max(80).default(""),
+  bundleTokenSource: z.string().default(""),
+  bundleDiagReason: z.string().default(""),
+  bundleDiagWarnings: z.array(z.string()).default([]),
+  bundleBlockSignature: z.string().default(""),
+  bundleAppSignature: z.string().default(""),
   bundleHasInferredPrices: z.boolean().default(false),
   // The buy box's COUNTDOWN timer (Universal Countdown Cloning —
   // client/src/modules/countdown, spec
@@ -648,43 +650,43 @@ export const formDraftSchema = z.object({
   // cloned working timer), 3 = Tier 3 diagnostic stub (app mount /
   // JS-only / blocked fetch — flagged, never silent).
   countdownRenderTier: z.number().int().min(0).max(3).default(0),
-  countdownPlacement: z.string().max(40).default(""),
-  countdownLayout: z.string().max(40).default("boxed_digits"),
-  countdownHeading: z.string().max(200).default(""),
-  countdownSubtext: z.string().max(300).default(""),
+  countdownPlacement: z.string().default(""),
+  countdownLayout: z.string().default("boxed_digits"),
+  countdownHeading: z.string().default(""),
+  countdownSubtext: z.string().default(""),
   countdownUnits: z
     .array(
       z.object({
-        unit: z.string().max(20),
-        label: z.string().max(40),
-        initialValue: z.string().max(10),
+        unit: z.string(),
+        label: z.string(),
+        initialValue: z.string(),
       }),
     )
-    .max(4)
+    
     .default([]),
-  countdownSeparator: z.string().max(4).default(":"),
-  countdownEndMode: z.string().max(40).default("unknown"),
-  countdownEndIso: z.string().max(60).default(""),
+  countdownSeparator: z.string().default(":"),
+  countdownEndMode: z.string().default("unknown"),
+  countdownEndIso: z.string().default(""),
   countdownDurationSec: z.number().int().min(0).max(31_536_000).default(0),
-  countdownDailyCutoff: z.string().max(10).default(""),
-  countdownExpiryAction: z.string().max(40).default("show_zero"),
-  countdownExpiryMessage: z.string().max(300).default(""),
-  countdownEndSource: z.string().max(40).default(""),
-  countdownEndConfidence: z.string().max(20).default(""),
+  countdownDailyCutoff: z.string().default(""),
+  countdownExpiryAction: z.string().default("show_zero"),
+  countdownExpiryMessage: z.string().default(""),
+  countdownEndSource: z.string().default(""),
+  countdownEndConfidence: z.string().default(""),
   countdownEndConfirmed: z.boolean().default(false),
-  countdownBoxBg: z.string().max(40).default(""),
-  countdownDigitColor: z.string().max(40).default(""),
-  countdownLabelColor: z.string().max(40).default(""),
-  countdownHeadingColor: z.string().max(40).default(""),
-  countdownBorderColor: z.string().max(40).default(""),
+  countdownBoxBg: z.string().default(""),
+  countdownDigitColor: z.string().default(""),
+  countdownLabelColor: z.string().default(""),
+  countdownHeadingColor: z.string().default(""),
+  countdownBorderColor: z.string().default(""),
   // Digit-box corner radius as a CSS length ("8px"); "" = unread.
-  countdownRadius: z.string().max(20).default(""),
-  countdownTokenSource: z.string().max(40).default(""),
-  countdownDetectionSource: z.string().max(40).default(""),
+  countdownRadius: z.string().default(""),
+  countdownTokenSource: z.string().default(""),
+  countdownDetectionSource: z.string().default(""),
   countdownDetectionConfidence: z.number().min(0).max(100).default(0),
-  countdownGateStatus: z.string().max(40).default(""),
-  countdownDiagReason: z.string().max(200).default(""),
-  countdownWarnings: z.array(z.string().max(80)).max(12).default([]),
+  countdownGateStatus: z.string().default(""),
+  countdownDiagReason: z.string().default(""),
+  countdownWarnings: z.array(z.string()).default([]),
   // --- Wave 0 coverage / hydration (component-library architecture
   // + FeetyFirst addendum). coverageJson is the JSON summary of the
   // Page Coverage Reconciler run for this page ({score, assignments,
@@ -693,7 +695,7 @@ export const formDraftSchema = z.object({
   // captures (sanitized scoped HTML from the source regions no
   // first-class module claimed, provenance "source"). All defaulted
   // so analyses saved before Wave 0 parse unchanged.
-  coverageJson: z.string().max(100_000).default(""),
+  coverageJson: z.string().default(""),
   // Wave 0 (2026-12-01): the evidence envelope — per-field-group
   // provenance for the core IR values (split-media layout,
   // marquee strips, color gallery, countdown presence), as a
@@ -706,26 +708,35 @@ export const formDraftSchema = z.object({
   // A fallback constant (the 50% split, an empty gallery) is
   // ALWAYS stamped unknown — never allowed to masquerade as a
   // measurement in gates or UI (anti-vacuity rule).
-  evidenceJson: z.string().max(4000).default(""),
+  evidenceJson: z.string().default(""),
   // Phase timings of the analysis run that produced this draft
   // (deadline round, 2026-12-01): {fetchMs, inferenceMs, mapMs,
   // mirrorMs, rounds, totalMs} — the production evidence for
   // where the action budget goes on large pages.
-  timingJson: z.string().max(500).default(""),
+  timingJson: z.string().default(""),
+  // Architectural Reset (2026-12-02): P1.2 — if a trim of draft
+  // data were EVER unavoidable it would be recorded here
+  // (Directive 3.2). With the destructive caps removed nothing
+  // writes this in the normal path; it exists so a future trim
+  // can never be silent. P1.4 — the Conservation-of-Mass record:
+  // detector-independent source totals + the draft's ratios +
+  // any unaccounted region ids, persisted with the draft.
+  schemaTruncations: z.array(z.string()).default([]),
+  sourceMassJson: z.string().default(""),
   hydrationRequired: z.boolean().default(false),
-  hydrationReason: z.string().max(300).default(""),
-  suspectedScripts: z.array(z.string().max(300)).max(20).default([]),
+  hydrationReason: z.string().default(""),
+  suspectedScripts: z.array(z.string()).default([]),
   genericBlocks: z
     .array(
       z.object({
-        id: z.string().max(60),
-        placement: z.string().max(40),
-        label: z.string().max(120),
-        html: z.string().max(30_000),
-        provenance: z.string().max(40),
+        id: z.string(),
+        placement: z.string(),
+        label: z.string(),
+        html: z.string(),
+        provenance: z.string(),
       }),
     )
-    .max(12)
+    
     .default([]),
   // Bundle typography (2026-11-27): the widget-wide type styles the
   // user sets in the Bundle Typography inspector group (font size /
@@ -746,36 +757,36 @@ export const formDraftSchema = z.object({
   // The eBook card's checklist lines, verbatim from the page's
   // pricing-plan benefit list (see extractEbookPoints). Empty = the
   // page's card listed none the parser could read.
-  ebookPoints: z.array(z.string().max(160)).max(8).default([]),
+  ebookPoints: z.array(z.string()).default([]),
   // The stats section's own heading + closing button text, verbatim
   // from the page (e.g. "The Future Is Foot Pain-Free" / "CLAIM
   // OFFER"), read deterministically around the results rows.
-  statsHeading: z.string().max(200).default(""),
-  statsCta: z.string().max(80).default(""),
+  statsHeading: z.string().default(""),
+  statsCta: z.string().default(""),
   // Per-frame images the USER assigns in the form (Before/After pair,
   // expert portrait, eBook cover, intro media). Extraction never fills
   // them — they are forced back to "" after the inference pass — but
   // they live on the draft so the shape round-trips; `.default("")`
   // keeps older saved analyses parseable.
-  beforeImage: z.string().max(2048).default(""),
-  afterImage: z.string().max(2048).default(""),
-  expertImage: z.string().max(2048).default(""),
-  ebookImage: z.string().max(2048).default(""),
-  introImage: z.string().max(2048).default(""),
+  beforeImage: z.string().default(""),
+  afterImage: z.string().default(""),
+  expertImage: z.string().default(""),
+  ebookImage: z.string().default(""),
+  introImage: z.string().default(""),
   // `.default([])` keeps analyses saved before media extraction existed
   // parseable when reopened from the history.
-  images: z.array(draftImage).max(30).default([]),
-  videos: z.array(draftVideo).max(5).default([]),
+  images: z.array(draftImage).default([]),
+  videos: z.array(draftVideo).default([]),
   // Every <video> player found in the source markup, SANITIZED to
   // just the file URL + poster (pipeline Step 2 — see the schema
   // above). Renderers look a clone video's poster up here; playback
   // behaviour is always the app's default player configuration.
-  videoPlayers: z.array(draftVideoPlayer).max(12).default([]),
+  videoPlayers: z.array(draftVideoPlayer).default([]),
   // Sections whose source markup HAS an image the extractor could
   // not assign to the section's frame (id list, e.g. "expert").
   // Non-empty forces partial=true with a note naming the gap — a
   // missing section image is never silently presented as complete.
-  mediaGaps: z.array(z.string().max(40)).max(8).default([]),
+  mediaGaps: z.array(z.string()).default([]),
   // --- Page regions beyond the original 15 modules. Every field here is
   // filled DETERMINISTICALLY from the page markup after the inference
   // pass (exactly like images/videos/comparisonRows) — the pass is told
@@ -783,46 +794,46 @@ export const formDraftSchema = z.object({
   // pages render as plain text the pass can copy verbatim. All fields
   // carry defaults so analyses saved before they existed still parse.
   // The announcement marquee's own messages, verbatim (emoji included).
-  marqueeItems: z.array(z.string().max(120)).max(8).default([]),
+  marqueeItems: z.array(z.string()).default([]),
   // Source-construct evidence JSON (Archetype wave 1): declared
   // markup/CSS facts for the eBook cover, before/after images and
   // marquee strips + fetch facts, recorded at analysis time by
   // buildSourceConstructsJson so fidelity disputes settle from
   // stored data. Empty when no page HTML was available.
-  sourceConstructsJson: z.string().max(12_000).default(""),
+  sourceConstructsJson: z.string().default(""),
   // Promo/giveaway banner image above the buy box ("" = the page has
   // no such banner section).
-  promoImage: z.string().max(2048).default(""),
-  promoAlt: z.string().max(300).default(""),
+  promoImage: z.string().default(""),
+  promoAlt: z.string().default(""),
   // Short testimonial carousel (heading + quote cards). On the sample
   // page this carousel is injected by a reviews app script, so its
   // quotes never appear in the static HTML and the fields stay empty
   // there — the module then simply isn't detected.
-  testimonialsHeading: z.string().max(200).default(""),
+  testimonialsHeading: z.string().default(""),
   testimonials: z
     .array(
       z.object({
-        name: z.string().max(80),
-        text: z.string().max(600),
-        avatar: z.string().max(2048).default(""),
+        name: z.string(),
+        text: z.string(),
+        avatar: z.string().default(""),
       }),
     )
-    .max(6)
+    
     .default([]),
   // In-buy-box cross-sell card (e.g. a kids version of the product).
-  upsellTitle: z.string().max(200).default(""),
-  upsellText: z.string().max(400).default(""),
-  upsellCta: z.string().max(80).default(""),
-  upsellImage: z.string().max(2048).default(""),
+  upsellTitle: z.string().default(""),
+  upsellText: z.string().default(""),
+  upsellCta: z.string().default(""),
+  upsellImage: z.string().default(""),
   // The cross-sell card's own badge pill text, verbatim from the
   // source card (e.g. the pill above the card's headline). It is the
   // card's content, never a hard-coded label: empty = the source
   // card carries no badge and the clone shows none.
-  upsellBadge: z.string().max(80).default(""),
+  upsellBadge: z.string().default(""),
   // Countdown / urgency strip under the buy box: the verbatim urgency
   // line (e.g. "NOT SOLD ON AMAZON/EBAY") and whether the page carries
   // a countdown-timer app block (the timer itself is an app part).
-  urgencyText: z.string().max(200).default(""),
+  urgencyText: z.string().default(""),
   hasCountdown: z.boolean().default(false),
   // The page shows a sticky add-to-cart bar when scrolled.
   stickyBar: z.boolean().default(false),
@@ -832,15 +843,15 @@ export const formDraftSchema = z.object({
   // parse — it is always false and nothing renders from it.
   paymentIcons: z.boolean().default(false),
   // An HSA/FSA eligibility note when the page carries one ("" = none).
-  hsaNote: z.string().max(300).default(""),
+  hsaNote: z.string().default(""),
   // The intro (media-with-text) section's OWN heading + body text,
   // verbatim from the page (e.g. "Walk Pain-Free" / "Meet Stepprs
   // insoles — …"), read deterministically from the first content
   // heading after the buy box (see extractIntroSection). Empty = the
   // page shows no such section heading; the clone's intro then falls
   // back to the tagline as before.
-  introHeading: z.string().max(200).default(""),
-  introText: z.string().max(600).default(""),
+  introHeading: z.string().default(""),
+  introText: z.string().default(""),
   // Per-module highlighted phrase inside the module's heading,
   // verbatim from the source page: the words the page itself wraps
   // in <strong> (Dawn's title-with-highlight construct) or colours
@@ -848,7 +859,7 @@ export const formDraftSchema = z.object({
   // exactly this phrase in the accent colour. Read deterministically
   // for EVERY heading (see extractPageHeadings) so one section can
   // no longer come back highlighted while another loses its segment.
-  headingHighlights: z.record(z.string(), z.string().max(200)).default({}),
+  headingHighlights: z.record(z.string(), z.string()).default({}),
   // Per-module heading typography records (2026-11-27 fix): every
   // module heading's OWN resolved typography from the source page —
   // font sizes at Desktop 1280 / Mobile 390 (media queries, clamp()
@@ -874,7 +885,7 @@ export const formDraftSchema = z.object({
   // the grounding gate treats that case as unverified and checks
   // the would-be default text instead. `.default([])` keeps older
   // saves parseable.
-  headingAbsent: z.array(z.enum(MODULE_IDS)).max(24).default([]),
+  headingAbsent: z.array(z.enum(MODULE_IDS)).default([]),
   // Extra marquee/ticker strips beyond the top announcement strip:
   // the module ids a repeated strip directly FOLLOWS (marqueeAfter)
   // or directly PRECEDES (marqueeBefore) on the source page, read
@@ -882,8 +893,8 @@ export const formDraftSchema = z.object({
   // extractMarqueePositions). Empty = the strip appears only at the
   // top. Nothing here is a count copied from any one page — the
   // positions come from the page's own markup, per page.
-  marqueeAfter: z.array(z.enum(MODULE_IDS)).max(10).default([]),
-  marqueeBefore: z.array(z.enum(MODULE_IDS)).max(10).default([]),
+  marqueeAfter: z.array(z.enum(MODULE_IDS)).default([]),
+  marqueeBefore: z.array(z.enum(MODULE_IDS)).default([]),
   // Every ticker strip on the source page, in DOM order, each with
   // its OWN items and its anchor module (Archetype wave 1). The
   // first strip's items are marqueeItems (the module's content);
@@ -893,12 +904,12 @@ export const formDraftSchema = z.object({
   marqueeStrips: z
     .array(
       z.object({
-        items: z.array(z.string().max(120)).max(8),
+        items: z.array(z.string()),
         after: z.enum(MODULE_IDS).optional(),
         before: z.enum(MODULE_IDS).optional(),
       }),
     )
-    .max(8)
+    
     .default([]),
   // Marquee text size measured from the source's declared ticker
   // styles (Stage-3 repair, 2026-11-30, oracle rule). Absent →
@@ -907,16 +918,16 @@ export const formDraftSchema = z.object({
   // UGC gallery: the section's own heading verbatim + its media. On
   // the sample the section is a VIDEO slider: `url` is the video's
   // poster face, `video` the source video file itself.
-  ugcHeading: z.string().max(200).default(""),
+  ugcHeading: z.string().default(""),
   ugcImages: z
     .array(
       z.object({
-        url: z.string().max(2048),
-        alt: z.string().max(300),
-        video: z.string().max(2048).optional(),
+        url: z.string(),
+        alt: z.string(),
+        video: z.string().optional(),
       }),
     )
-    .max(8)
+    
     .default([]),
   // Measured play-toggle diameter (px) from the page's declared
   // video-player CSS, when the page declares it inline. Optional:
@@ -928,9 +939,9 @@ export const formDraftSchema = z.object({
   // has no parseable review summary.
   reviewSummary: z
     .object({
-      average: z.string().max(10),
+      average: z.string(),
       total: z.number().int().min(0),
-      basedOn: z.string().max(120),
+      basedOn: z.string(),
       rows: z
         .array(
           z.object({
@@ -939,7 +950,7 @@ export const formDraftSchema = z.object({
             count: z.number().int().min(0),
           }),
         )
-        .max(5),
+        ,
     })
     .nullable()
     .default(null),
@@ -948,36 +959,36 @@ export const formDraftSchema = z.object({
   fullReviews: z
     .array(
       z.object({
-        name: z.string().max(80),
-        title: z.string().max(200).default(""),
-        text: z.string().max(1200),
+        name: z.string(),
+        title: z.string().default(""),
+        text: z.string(),
         stars: z.number().min(0).max(5),
       }),
     )
-    .max(6)
+    
     .default([]),
   // Footer: the newsletter block's heading verbatim + link columns.
-  footerNewsletter: z.string().max(200).default(""),
+  footerNewsletter: z.string().default(""),
   footerColumns: z
     .array(
       z.object({
-        heading: z.string().max(80),
-        links: z.array(z.string().max(80)).max(10),
+        heading: z.string(),
+        links: z.array(z.string()),
       }),
     )
-    .max(5)
+    
     .default([]),
-  detectedSections: z.array(z.enum(MODULE_IDS)).max(28),
+  detectedSections: z.array(z.enum(MODULE_IDS)),
   // Modules that ARE in detectedSections but whose required
   // content the pipeline could not fill (Archetype wave 1: the
   // phantom-drop gate is gone — an unfilled module stays in the
   // tree and is flagged here + as a gate warning, never silently
   // removed). Renderers return null for empty content, so a flagged
   // module shows in the editor tree but paints no empty frame.
-  emptyModules: z.array(z.enum(MODULE_IDS)).max(28).default([]),
+  emptyModules: z.array(z.enum(MODULE_IDS)).default([]),
   // `.default([])` keeps analyses saved before layout hints existed
   // parseable when reopened from the history.
-  layoutHints: z.array(layoutHint).max(24).default([]),
+  layoutHints: z.array(layoutHint).default([]),
   // Set server-side AFTER extraction (never trusted from the inference
   // pass): true when the draft stayed degraded through every retry, so
   // the UI can warn instead of presenting a partial clone as complete.
@@ -993,7 +1004,7 @@ export const formDraftSchema = z.object({
   titleStyle: z
     .object({
       alignment: z.enum(["left", "center", "right"]).optional(),
-      color: z.string().max(40).optional(),
+      color: z.string().optional(),
       paddingTop: z.number().int().min(0).max(100).optional(),
       paddingBottom: z.number().int().min(0).max(100).optional(),
       paddingLeft: z.number().int().min(0).max(100).optional(),
@@ -1001,7 +1012,7 @@ export const formDraftSchema = z.object({
     })
     .default({}),
   partial: z.boolean().default(false),
-  partialNote: z.string().max(600).default(""),
+  partialNote: z.string().default(""),
   // --- 5-step pipeline fields (spec: ~/workspace/phantichtrang/AGENTS.md).
   // All carry defaults so analyses saved before the pipeline existed
   // still parse; getAnalysis re-runs sanitize + the comparison gate
@@ -1016,11 +1027,11 @@ export const formDraftSchema = z.object({
   }),
   // Source brand names / emails detected inside the copy (Step 2) —
   // flagged for the user to fix, never silently rewritten.
-  sourceFlags: z.array(sourceFlag).max(30).default([]),
+  sourceFlags: z.array(sourceFlag).default([]),
   // Page blocks the extraction saw but that map to NO module in the
   // standard whitelist (Step 3): skipped, never forced into another
   // module, and noted here for the analysis result.
-  unmappedNotes: z.array(z.string().max(200)).max(8).default([]),
+  unmappedNotes: z.array(z.string()).default([]),
   // The comparison gate's verdict for this draft (Step 4 + the
   // Step 5 retry loop): rounds run, match score, and the remaining
   // divergences with their levels. The editor opens with this list.
@@ -1033,8 +1044,8 @@ export const formDraftSchema = z.object({
   mediaProvenance: z
     .array(
       z.object({
-        sourceUrl: z.string().max(2048),
-        mirroredUrl: z.string().max(2048).default(""),
+        sourceUrl: z.string(),
+        mirroredUrl: z.string().default(""),
         ok: z.boolean(),
         // Mirror-time optimization facts (2026-11-29): whether the
         // stored copy was resized/re-encoded to WebP, and the byte
@@ -1046,26 +1057,26 @@ export const formDraftSchema = z.object({
         // 10): whether the stored copy was re-encoded to the
         // 720p H.264 policy, and the engine's reason when not.
         transcoded: z.boolean().default(false),
-        videoReason: z.string().max(60).default(""),
+        videoReason: z.string().default(""),
         // Media policy v2 facts: the stored copy's pixel size,
         // its dominant colour (frame background while loading),
         // and the responsive variants stored beside it.
         width: z.number().default(0),
         height: z.number().default(0),
-        dominantColor: z.string().max(9).default(""),
+        dominantColor: z.string().default(""),
         variants: z
           .array(
             z.object({
               width: z.number(),
-              url: z.string().max(2048),
+              url: z.string(),
               bytes: z.number(),
             }),
           )
-          .max(3)
+          
           .default([]),
       }),
     )
-    .max(120)
+    
     .default([]),
   // Per-step health of THIS analysis run (pipeline hardening,
   // 2026-11-26): one entry per pipeline step — fetch, extract,
@@ -1077,12 +1088,12 @@ export const formDraftSchema = z.object({
   stepStatuses: z
     .array(
       z.object({
-        step: z.string().max(40),
+        step: z.string(),
         ok: z.boolean(),
-        message: z.string().max(300).default(""),
+        message: z.string().default(""),
       }),
     )
-    .max(8)
+    
     .default([]),
 });
 
@@ -1093,145 +1104,33 @@ export type AnalysisStepStatus = z.infer<
 export type FormDraft = z.infer<typeof formDraftSchema>;
 
 // ---------------------------------------------------------------------------
-// Write-path cap normalization (Wave 0 item 4, 2026-12-01).
+// Write path (Architectural Reset P1.2, 2026-12-02 — supersedes
+// the Wave 0 cap normalization that lived here).
 //
-// Draft 104 (a real CloudSole analysis) was saved but could never
-// be reopened: an overlay wrote a 101-char diagnostic string into
-// bundleDiagWarnings, whose response-schema cap is 80 — the row
-// reached the DB unparsed (overlays mutate the draft AFTER the
-// builders' own schema parse), and getAnalysis's parse then threw
-// on every open. The fix is at the WRITE path, not the validator:
-// every capped string / string-array in the draft is normalized
-// to the schema's own caps before serialization. The caps are
-// DERIVED from formDraftSchema itself (zod max_length checks), so
-// they can never drift from the schema they protect; a field the
-// introspection cannot read is left untouched, never guessed.
-// getAnalysis applies the same normalization to stored rows as a
-// legacy migration (alongside the existing shape migrations), so
-// rows written before this fix open again — the schema itself is
-// NOT loosened anywhere.
-interface DraftFieldCap {
-  stringMax?: number;
-  itemStringMax?: number;
-  maxItems?: number;
-  itemObjectCaps?: Map<string, number>;
-}
-
-function zodMaxLength(t: unknown): number | undefined {
-  const checks = (t as { def?: { checks?: unknown[] } })?.def?.checks ?? [];
-  for (const c of checks) {
-    const d = (c as { _zod?: { def?: { check?: string; maximum?: number } } })
-      ?._zod?.def;
-    if (d?.check === "max_length" && typeof d.maximum === "number")
-      return d.maximum;
-  }
-  return undefined;
-}
-
-function zodUnwrap(t: unknown): { type?: string; element?: unknown; shape?: Record<string, unknown> } {
-  let cur = t as { def?: { type?: string; innerType?: unknown; element?: unknown; shape?: Record<string, unknown> } };
-  while (
-    cur?.def &&
-    (cur.def.type === "default" ||
-      cur.def.type === "optional" ||
-      cur.def.type === "nullable") &&
-    cur.def.innerType
-  ) {
-    cur = cur.def.innerType as typeof cur;
-  }
-  return {
-    type: cur?.def?.type,
-    element: cur?.def?.element,
-    shape: cur?.def?.shape,
-  };
-}
-
-function draftFieldCaps(): Map<string, DraftFieldCap> {
-  const out = new Map<string, DraftFieldCap>();
-  for (const [name, field] of Object.entries(formDraftSchema.shape)) {
-    const u = zodUnwrap(field);
-    if (u.type === "string") {
-      const m = zodMaxLength(
-        (field as { def?: { innerType?: unknown } }).def?.innerType ?? field,
-      );
-      if (m !== undefined) out.set(name, { stringMax: m });
-    } else if (u.type === "array") {
-      const cap: DraftFieldCap = {};
-      const arrMax = zodMaxLength(
-        (field as { def?: { innerType?: unknown } }).def?.innerType ?? field,
-      );
-      if (arrMax !== undefined) cap.maxItems = arrMax;
-      const el = zodUnwrap(u.element);
-      if (el.type === "string") {
-        const im = zodMaxLength(u.element);
-        if (im !== undefined) cap.itemStringMax = im;
-      } else if (el.type === "object" && el.shape) {
-        const objCaps = new Map<string, number>();
-        for (const [k, v] of Object.entries(el.shape)) {
-          if (zodUnwrap(v).type === "string") {
-            const im = zodMaxLength(
-              (v as { def?: { innerType?: unknown } }).def?.innerType ?? v,
-            );
-            if (im !== undefined) objCaps.set(k, im);
-          }
-        }
-        if (objCaps.size > 0) cap.itemObjectCaps = objCaps;
-      }
-      if (
-        cap.maxItems !== undefined ||
-        cap.itemStringMax !== undefined ||
-        cap.itemObjectCaps
-      )
-        out.set(name, cap);
-    }
-  }
-  return out;
-}
-
-const DRAFT_FIELD_CAPS = draftFieldCaps();
-
-/** Clamp every capped field of a draft-shaped record to the
- *  response schema's caps, in place. Safe on partial/legacy
- *  records: unknown fields and uncapped values pass through. */
-export function normalizeDraftCaps(rec: Record<string, unknown>): void {
-  for (const [name, cap] of DRAFT_FIELD_CAPS) {
-    const v = rec[name];
-    if (v === undefined || v === null) continue;
-    if (cap.stringMax !== undefined && typeof v === "string") {
-      if (v.length > cap.stringMax) rec[name] = v.slice(0, cap.stringMax);
-    } else if (Array.isArray(v)) {
-      let arr = v;
-      if (cap.itemStringMax !== undefined) {
-        arr = arr.map((s) =>
-          typeof s === "string" && s.length > cap.itemStringMax!
-            ? s.slice(0, cap.itemStringMax)
-            : s,
-        );
-      }
-      if (cap.itemObjectCaps) {
-        for (const item of arr) {
-          if (item && typeof item === "object") {
-            const o = item as Record<string, unknown>;
-            for (const [k, m] of cap.itemObjectCaps) {
-              if (typeof o[k] === "string" && (o[k] as string).length > m)
-                o[k] = (o[k] as string).slice(0, m);
-            }
-          }
-        }
-      }
-      if (cap.maxItems !== undefined && arr.length > cap.maxItems)
-        arr = arr.slice(0, cap.maxItems);
-      rec[name] = arr;
-    }
-  }
-}
-
-/** The ONLY way an analysis draft may be serialized for storage:
- *  caps normalized first, so a stored row always parses back
- *  through formDraftSchema. */
+// The Wave 0 fix clamped every draft field to the schema's
+// length/array caps before storage. That made rows reopen, but
+// the caps themselves were the defect class: real stores
+// legitimately exceed them (Steppillow, Build 32: a bundle tier
+// with >12 nestedVariants crashed the analysis to score 0; a
+// 101-char diagnostic string broke reopenDraft in Wave 0). The
+// Reset removes the destructive caps from formDraftSchema
+// entirely (no string-length or array-count caps remain — only
+// numeric VALUE ranges), so there is nothing left to clamp to:
+// NO silent truncation happens on this path, ever. If a trim
+// ever becomes unavoidable it must be recorded in the draft's
+// diagnostics.schemaTruncations[] — this function never trims.
+//
+// The single write path is now a standing round-trip:
+// serializeDraft VALIDATES the draft against formDraftSchema
+// (throwing loudly on a shape error — a programmer error, not
+// data to trim) and serializes the validated value; the read
+// side parses it back. verify:roundtrip exercises this on
+// real-sized payloads (60 nestedVariants per tier, >80-char
+// diagnostics) so a save that cannot reopen fails the build,
+// not the user's analysis.
 export function serializeDraft(draft: FormDraft): string {
-  normalizeDraftCaps(draft as unknown as Record<string, unknown>);
-  return JSON.stringify(draft);
+  const validated = formDraftSchema.parse(draft);
+  return JSON.stringify(validated);
 }
 
 // ---------------------------------------------------------------------------
@@ -6433,6 +6332,8 @@ function basicDraft(facts: ShopifyFacts): FormDraft {
     coverageJson: "",
     evidenceJson: "",
     timingJson: "",
+    schemaTruncations: [],
+    sourceMassJson: "",
     hydrationRequired: false,
     hydrationReason: "",
     suspectedScripts: [],
@@ -6455,6 +6356,41 @@ function basicDraft(facts: ShopifyFacts): FormDraft {
       [],
     ),
   };
+}
+
+/** Reset P1.3 (Directive 3.1) — the ONLY way inference output
+ *  may touch a draft: fill-empty enrichment. The deterministic
+ *  draft is the base and wins every field it measured; the
+ *  inference result may only supply string/array fields the
+ *  deterministic pass left empty (verbatim buy-box labels,
+ *  testimonials, stray copy). Numbers, booleans and objects
+ *  are deterministic-owned and never merge — a 0/false the
+ *  deterministic pass measured is a measurement, not a gap.
+ *  layoutHints merge per-section: hints for sections the
+ *  deterministic pass did not hint at are appended. */
+export function mergeInferenceFillEmpty(
+  base: FormDraft,
+  inferred: FormDraft,
+): void {
+  const b = base as unknown as Record<string, unknown>;
+  const s = inferred as unknown as Record<string, unknown>;
+  const empty = (v: unknown): boolean =>
+    v === null ||
+    v === undefined ||
+    (typeof v === "string" && v.trim() === "") ||
+    (Array.isArray(v) && v.length === 0);
+  for (const k of Object.keys(s)) {
+    if (k === "layoutHints") continue;
+    if (empty(b[k]) && !empty(s[k])) b[k] = s[k];
+  }
+  const baseHints = (base.layoutHints ?? []) as { section: string }[];
+  const seen = new Set(baseHints.map((h) => h.section));
+  for (const h of (inferred.layoutHints ?? []) as { section: string }[]) {
+    if (!seen.has(h.section)) {
+      (base.layoutHints as { section: string }[]).push(h);
+      seen.add(h.section);
+    }
+  }
 }
 
 // A draft is "degraded" when the deep extraction clearly under-read the
@@ -8174,7 +8110,7 @@ export function compareDraftWithSource(
     message: string,
     module = "",
   ) => {
-    items.push({ level, code, module, message: message.slice(0, 300) });
+    items.push({ level, code, module, message });
   };
   const detected = new Set<string>(draft.detectedSections as string[]);
   // Buy Box integrity (Step 3's hard split + Step 4's criticals).
@@ -8881,8 +8817,273 @@ export function compareDraftWithSource(
   return {
     rounds: 0,
     score: Math.max(0, 100 - 15 * criticals - 4 * warnings),
-    items: items.slice(0, 40),
+    items,
   };
+}
+
+// --- Conservation-of-Mass (Architectural Reset P1.4, Directive 3.3) ---
+//
+// Detector-independent totals computed on the raw source BEFORE
+// (and independently of) any classifier: the Steppillow failure
+// was a draft scoring 92/100 while silently dropping the entire
+// lower half of the page — every classifier agreed with itself
+// because the missing regions were never counted anywhere.
+// These totals are that independent count. Evaluated on the
+// FINAL persisted draft, fail-closed: any unaccounted source
+// region, clonedWordMass/sourceWordMass < 0.80, media ratio
+// < 0.85, or spanY ratio < 0.75 (when both spans are known)
+// forces partial = true and caps the gate score at 55, with the
+// exact missing regions named in the gate items + persisted in
+// draft.sourceMassJson.
+//
+// Totals come from the Companion manifest when one is saved for
+// the URL (browser-measured: real heights/sizes/span), else from
+// a structural read of the fetched HTML (region selectors from
+// the coverage inventory, visible-text words, img/video counts —
+// size qualifiers apply only when the HTML declares both
+// dimensions; spanY is then unknown and its check is skipped,
+// never silently passed).
+export interface SourceMass {
+  regionIds: string[];
+  wordMass: number;
+  mediaMass: number;
+  spanY: number | null;
+  origin: "manifest" | "html";
+}
+
+const APP_SLOT_TAG_RE =
+  /<[a-zA-Z][\w-]*\b[^>]*(?:jdgm|judgeme|loox|okendo)[^>]*>/i;
+
+function stripAppSlotSubtrees(html: string): string {
+  let out = html;
+  for (let i = 0; i < 24; i++) {
+    const m = APP_SLOT_TAG_RE.exec(out);
+    if (!m || m.index === undefined) break;
+    const el = extractElementAt(out, m.index);
+    if (!el) break;
+    out = out.slice(0, m.index) + out.slice(m.index + el.length);
+  }
+  return out;
+}
+
+function mainSliceOf(html: string): string {
+  const m = /<main\b[^>]*>/i.exec(html);
+  if (m && m.index !== undefined) {
+    const el = extractElementAt(html, m.index);
+    if (el) return el;
+  }
+  return html;
+}
+
+export function computeSourceMassFromHtml(
+  html: string,
+  url: string,
+): SourceMass {
+  if (!html) {
+    return { regionIds: [], wordMass: 0, mediaMass: 0, spanY: null, origin: "html" };
+  }
+  const stripped = stripAppSlotSubtrees(html);
+  const inv = inventoryRegions(stripped, url);
+  // Region identity IS the selector — repeated sections can
+  // share one (selectorFor keeps only the first class), so
+  // dedupe: a region id is either accounted or missing, once.
+  const regionIds = [
+    ...new Set(
+      inv.regions
+        .filter((r) => r.placement === "main_section" || r.placement === "buy_box")
+        .map((r) => r.selector),
+    ),
+  ];
+  const main = mainSliceOf(stripped);
+  const words = coverageHtmlToText(main).split(/\s+/).filter(Boolean).length;
+  let media = 0;
+  for (const m of main.matchAll(/<img\b[^>]*>/gi)) {
+    const tag = m[0];
+    if (!/\b(?:src|data-src)\s*=/i.test(tag)) continue;
+    const w = Number.parseInt(/\bwidth\s*=\s*["']?(\d+)/i.exec(tag)?.[1] ?? "", 10);
+    const h = Number.parseInt(/\bheight\s*=\s*["']?(\d+)/i.exec(tag)?.[1] ?? "", 10);
+    if (Number.isFinite(w) && Number.isFinite(h) && (w < 60 || h < 60)) continue;
+    media++;
+  }
+  media += (main.match(/<video\b/gi) ?? []).length;
+  return { regionIds, wordMass: words, mediaMass: media, spanY: null, origin: "html" };
+}
+
+export function sourceMassFromManifest(raw: unknown): SourceMass | null {
+  if (!raw || typeof raw !== "object") return null;
+  const m = raw as Record<string, unknown>;
+  if (!Array.isArray(m.regionIds) || typeof m.wordMass !== "number" || typeof m.mediaMass !== "number") return null;
+  return {
+    regionIds: [
+      ...new Set(m.regionIds.filter((x): x is string => typeof x === "string")),
+    ],
+    wordMass: m.wordMass,
+    mediaMass: m.mediaMass,
+    spanY: typeof m.spanY === "number" && Number.isFinite(m.spanY) ? m.spanY : null,
+    origin: "manifest",
+  };
+}
+
+const MASS_SKIP_KEYS = new Set([
+  "coverageJson",
+  "evidenceJson",
+  "timingJson",
+  "sourceMassJson",
+  "sourceConstructsJson",
+  "analysisDiff",
+  "partialNote",
+  "stepStatuses",
+  "html",
+  "bundleFallbackHtml",
+  "schemaTruncations",
+]);
+
+export function draftWordMass(draft: FormDraft): number {
+  let words = 0;
+  const walk = (v: unknown, key: string): void => {
+    if (typeof v === "string") {
+      if (MASS_SKIP_KEYS.has(key)) return;
+      const t = v.trim();
+      if (!t) return;
+      if (/^(?:https?:)?\/\//i.test(t) || t.startsWith("./blobs/") || t.startsWith("data:") || /^#[0-9a-f]{3,8}$/i.test(t)) return;
+      words += t.split(/\s+/).filter(Boolean).length;
+      return;
+    }
+    if (Array.isArray(v)) {
+      for (const item of v) walk(item, key);
+      return;
+    }
+    if (v && typeof v === "object") {
+      for (const [k, val] of Object.entries(v)) walk(val, k);
+    }
+  };
+  walk(draft, "");
+  // Generic blocks carry their copy as sanitized HTML (skipped
+  // above by key): count its visible text explicitly.
+  for (const b of draft.genericBlocks ?? []) {
+    words += coverageHtmlToText(b.html ?? "").split(/\s+/).filter(Boolean).length;
+  }
+  return words;
+}
+
+export function draftMediaMass(draft: FormDraft): number {
+  let n = 0;
+  n += (draft.images ?? []).length;
+  n += (draft.videos ?? []).length;
+  n += (draft.ugcImages ?? []).length;
+  for (const set of draft.colorGallery ?? []) n += (set.images ?? []).length;
+  for (const f of ["beforeImage", "afterImage", "expertImage", "ebookImage", "introImage", "promoImage", "upsellImage"] as const) {
+    if ((draft[f] ?? "").trim()) n++;
+  }
+  for (const p of draft.videoPlayers ?? []) {
+    if ((p.src ?? "").trim() || (p.poster ?? "").trim()) n++;
+  }
+  for (const b of draft.genericBlocks ?? []) n += mediaCountOf(b.html ?? "");
+  return n;
+}
+
+export interface ConservationVerdict {
+  ok: boolean;
+  missingRegions: string[];
+  wordRatio: number;
+  mediaRatio: number;
+  spanYRatio: number | null;
+  clonedWordMass: number;
+  clonedMediaMass: number;
+}
+
+export function evaluateConservation(
+  draft: FormDraft,
+  mass: SourceMass,
+  unaccountedSelectors: readonly string[],
+  clonedSpanY: number | null = null,
+): ConservationVerdict {
+  const regionSet = new Set(mass.regionIds);
+  const missingRegions = [...new Set(unaccountedSelectors)].filter((s) =>
+    regionSet.has(s),
+  );
+  const clonedWordMass = draftWordMass(draft);
+  const clonedMediaMass = draftMediaMass(draft);
+  const wordRatio = mass.wordMass > 0 ? clonedWordMass / mass.wordMass : 1;
+  const mediaRatio = mass.mediaMass > 0 ? clonedMediaMass / mass.mediaMass : 1;
+  const spanYRatio =
+    mass.spanY !== null && clonedSpanY !== null && mass.spanY > 0
+      ? clonedSpanY / mass.spanY
+      : null;
+  const ok =
+    missingRegions.length === 0 &&
+    wordRatio >= 0.8 &&
+    mediaRatio >= 0.85 &&
+    (spanYRatio === null || spanYRatio >= 0.75);
+  return {
+    ok,
+    missingRegions,
+    wordRatio,
+    mediaRatio,
+    spanYRatio,
+    clonedWordMass,
+    clonedMediaMass,
+  };
+}
+
+/** Fail-closed application on the FINAL draft: persists the
+ *  record on draft.sourceMassJson and, on failure, caps the
+ *  gate at 55 with a named critical item (the handler's
+ *  existing critical flow then forces partial + note). */
+export function applyConservationGate(
+  draft: FormDraft,
+  gate: AnalysisDiff,
+  mass: SourceMass,
+  unaccountedSelectors: readonly string[],
+): ConservationVerdict {
+  const verdict = evaluateConservation(draft, mass, unaccountedSelectors);
+  draft.sourceMassJson = JSON.stringify({
+    source: {
+      regionIds: mass.regionIds,
+      wordMass: mass.wordMass,
+      mediaMass: mass.mediaMass,
+      spanY: mass.spanY,
+      origin: mass.origin,
+    },
+    cloned: {
+      wordMass: verdict.clonedWordMass,
+      mediaMass: verdict.clonedMediaMass,
+    },
+    ratios: {
+      words: Math.round(verdict.wordRatio * 1000) / 1000,
+      media: Math.round(verdict.mediaRatio * 1000) / 1000,
+      spanY: verdict.spanYRatio,
+    },
+    missingRegions: verdict.missingRegions,
+    capped: !verdict.ok,
+  });
+  if (!verdict.ok) {
+    const parts: string[] = [];
+    if (verdict.missingRegions.length > 0)
+      parts.push(
+        `${verdict.missingRegions.length} vùng nguồn chưa được tính trong bản clone: ${verdict.missingRegions.join(", ")}`,
+      );
+    if (verdict.wordRatio < 0.8)
+      parts.push(
+        `khối lượng chữ clone/nguồn = ${verdict.wordRatio.toFixed(2)} (< 0.80)`,
+      );
+    if (verdict.mediaRatio < 0.85)
+      parts.push(
+        `khối lượng media clone/nguồn = ${verdict.mediaRatio.toFixed(2)} (< 0.85)`,
+      );
+    if (verdict.spanYRatio !== null && verdict.spanYRatio < 0.75)
+      parts.push(
+        `chiều cao clone/nguồn = ${verdict.spanYRatio.toFixed(2)} (< 0.75)`,
+      );
+    gate.items.push({
+      level: "critical",
+      code: "conservation_mass_fail",
+      module: "",
+      message: `Bảo toàn khối lượng (Conservation-of-Mass) THẤT BẠI: ${parts.join("; ")}. Điểm bị chặn ở 55 và bản nháp đánh dấu partial — không thể đạt điểm cao khi nội dung nguồn chưa được tính đủ.`,
+    });
+    gate.score = Math.min(gate.score, 55);
+  }
+  return verdict;
 }
 
 // --- Step 5: retry-loop control (pure, unit-tested) ------------------
@@ -9471,6 +9672,11 @@ export function safeSanitize(
 export interface PipelineStepNotes {
   fetchNote?: string | null;
   extractNote?: string | null;
+  /** Honest mode label for the extract step (Reset P1.3):
+   *  states that deterministic extraction ran the critical
+   *  path and whether inference enrichment filled gaps or
+   *  was skipped — shown with ok:true, never as a failure. */
+  extractInfo?: string | null;
   mirrorError?: string | null;
   mirrorFailed?: number;
   mirrorTotal?: number;
@@ -9486,7 +9692,13 @@ export function buildStepStatuses(
   const push = (step: string, bad: string | null | undefined, msg?: string) =>
     out.push({ step, ok: !bad, message: bad ? (msg ?? bad) : "" });
   push("fetch", notes.fetchNote);
-  push("extract", notes.extractNote);
+  if (notes.extractNote) {
+    push("extract", notes.extractNote);
+  } else if (notes.extractInfo) {
+    out.push({ step: "extract", ok: true, message: notes.extractInfo });
+  } else {
+    push("extract", null);
+  }
   if (notes.mirrorError) {
     out.push({ step: "mirror", ok: false, message: notes.mirrorError });
   } else if ((notes.mirrorFailed ?? 0) > 0) {
@@ -10117,7 +10329,7 @@ export function mergeHotlinkGateItems(
   return {
     rounds: gate.rounds,
     score: Math.max(0, 100 - 15 * criticals - 4 * warnings),
-    items: items.slice(0, 40),
+    items,
   };
 }
 
@@ -10486,6 +10698,7 @@ export const Actions = {
       // falls back to static-CSS inference, honestly stamped.
       let savedLayoutProbes: LayoutProbeShape[] = [];
       let savedRoleBoxes: RoleBoxSection[] = [];
+      let savedSourceMass: SourceMass | null = null;
       try {
         const mrows = await ctx
           .db<typeof schema>()
@@ -10499,15 +10712,22 @@ export const Actions = {
           const parsed = JSON.parse(mjson) as {
             layoutProbes?: LayoutProbeShape[];
             roleBoxes?: RoleBoxSection[];
+            sourceMass?: unknown;
           };
           if (Array.isArray(parsed.layoutProbes))
             savedLayoutProbes = parsed.layoutProbes;
           if (Array.isArray(parsed.roleBoxes))
             savedRoleBoxes = parsed.roleBoxes;
+          // Conservation-of-Mass (P1.4): the Companion's
+          // browser-measured source totals, when the manifest
+          // carries them (schemaVersion 2.0+), beat the
+          // structural HTML read.
+          savedSourceMass = sourceMassFromManifest(parsed.sourceMass);
         }
       } catch {
         savedLayoutProbes = [];
         savedRoleBoxes = [];
+        savedSourceMass = null;
       }
       // One full fetch + extraction pass, kept as a closure so the
       // handler can re-run the WHOLE pass (fresh Shopify endpoints +
@@ -10526,6 +10746,7 @@ export const Actions = {
         // lands in the draft's stepStatuses.
         fetchNote: string;
         extractNote: string;
+        extractInfo: string;
         mapError: string;
         // Wave 0 coverage pipeline output for this pass: regions
         // the reconciler could not account for (fed to the gate)
@@ -10581,6 +10802,11 @@ export const Actions = {
         }
       })();
       let facts: ShopifyFacts | null = null;
+      // The raw payload of the attempt that produced facts —
+      // the deterministic builder (P1.3) re-parses it through
+      // the single shared ingress instead of a second parse
+      // of a converted shape.
+      let factsRaw = "";
       let shopifyNote = "";
       // The per-attempt Shopify failures, kept separately from
       // shopifyNote so a TOTAL read failure (no facts AND no page
@@ -10618,6 +10844,7 @@ export const Actions = {
             const r = await fetchText(ctx, a.url);
             if (r.ok) {
               facts = a.parse(r.text);
+              if (facts) factsRaw = r.text;
               if (!facts) {
                 failures.push(
                   `${a.label}: HTTP ${r.status} nhưng nội dung không phải dữ liệu sản phẩm (trang thử thách bot?)`,
@@ -10726,6 +10953,27 @@ export const Actions = {
 
       let draft: FormDraft;
       let extractNote = "";
+      let extractInfo = "";
+      // Reset P1.3 (Directive 3.1): the DETERMINISTIC builder
+      // owns the critical path — section inventory, copy, and
+      // variant/bundle serialization are read straight from
+      // the page + Shopify JSON. The inference call below is
+      // enrichment ONLY: it fills fields the deterministic
+      // pass left empty, and its absence, refusal, or deadline
+      // pressure can never degrade the draft to a basic
+      // fallback or block completion — the CloudSole
+      // deadline-starvation class is impossible by
+      // construction from here on.
+      try {
+        draft = buildDeterministicDraft(pageHtml, url, {
+          productJsonRaw: factsRaw || undefined,
+          layoutProbes: savedLayoutProbes,
+          roleBoxes: savedRoleBoxes,
+        }).draft;
+      } catch (detErr) {
+        if (!facts) throw detErr;
+        draft = basicDraft(facts);
+      }
       const inferenceStart = Date.now();
       try {
         const shopifyBlock = facts
@@ -10742,7 +10990,7 @@ export const Actions = {
               `description: ${facts.descriptionText.slice(0, 6000)}`,
             ].join("\n")
           : "Trang này không có dữ liệu Shopify có cấu trúc; chỉ dựa vào nội dung trang bên dưới.";
-        draft = await ctx.inference.complete(
+        const inferred = await ctx.inference.complete(
           `URL nguồn: ${url}\n\n${shopifyBlock}\n\nNỘI DUNG TRANG (văn bản thuần, đã lược bỏ mã):\n${pageText || "(không đọc được HTML — chỉ dùng dữ liệu Shopify ở trên)"}`,
           {
             system:
@@ -10751,17 +10999,17 @@ export const Actions = {
             timeout_secs: 110,
           },
         );
+        mergeInferenceFillEmpty(draft, inferred);
+        extractInfo =
+          "Trích xuất chính: deterministic (kho hàng, copy, biến thể/combo đọc thẳng từ HTML + Shopify JSON). AI chỉ bổ sung các trường deterministic còn trống.";
       } catch (e) {
-        if (!facts) {
-          throw new Error(
-            "Đọc được trang nhưng không trích xuất được nội dung (trang quá nặng hoặc cấu trúc lạ). Thử lại sau ít phút.",
-          );
-        }
-        // Extract-step degradation, recorded (not silent): the AI
-        // pass failed but the Shopify facts still yield a basic
-        // draft, and the step status says exactly what happened.
-        extractNote = `Trích xuất bằng AI lỗi (${stepErrorMessage(e)}) — đã dùng bản trích xuất cơ bản từ dữ liệu Shopify JSON.`;
-        draft = basicDraft(facts);
+        // Enrichment refused/failed — including the deadline
+        // refusal that used to starve the whole analysis into
+        // a basic fallback. The deterministic draft stands
+        // complete; the skip is recorded honestly on the
+        // extract step as INFO (ok), never as a failure and
+        // never as a degraded draft.
+        extractInfo = `Trích xuất chính: deterministic (kho hàng, copy, biến thể/combo đọc thẳng từ HTML + Shopify JSON) — đầy đủ, không hạ cấp. AI bổ sung bị bỏ qua/từ chối (${stepErrorMessage(e)}).`;
       }
       inferenceMs = Date.now() - inferenceStart;
 
@@ -11684,6 +11932,7 @@ export const Actions = {
         draft,
         fetchNote,
         extractNote,
+        extractInfo,
         mapError,
         coverageUnaccounted,
         coverageCandidates,
@@ -12014,16 +12263,20 @@ export const Actions = {
             // although its content came from a successful
             // first pass, because this return spread the
             // fresh result's metadata). A fresh extract whose
-            // own inference failed is reported on the retry
-            // step via repairNote instead.
+            // inference enrichment was skipped is reported on
+            // the retry step via repairNote instead (Reset
+            // P1.3: a skip is info, not a failure — the fresh
+            // pass's deterministic fills still landed above).
             return {
               ...fresh,
               draft,
               pageHtml: fresh.pageHtml || pageHtml,
               extractNote: current.extractNote,
-              repairNote: fresh.extractNote
-                ? `Lượt trích xuất lại ở vòng sửa không gọi được AI (${fresh.extractNote}) — các trường còn trống được điền từ bản trích xuất cơ bản của lượt đó.`
-                : current.repairNote,
+              extractInfo: current.extractInfo,
+              repairNote:
+                fresh.extractInfo && fresh.extractInfo.includes("bị bỏ qua")
+                  ? `Lượt trích xuất lại ở vòng sửa: ${fresh.extractInfo}`
+                  : current.repairNote,
             };
           } catch {
             // Keep the current draft for this round.
@@ -12044,9 +12297,15 @@ export const Actions = {
         hadHtml: boolean;
         fetchNote: string;
         extractNote: string;
+        extractInfo: string;
         mapError: string;
         gateError: string;
         coverageCandidates: UnknownComponentCandidate[];
+        // Conservation-of-Mass inputs for the winning pass:
+        // its page HTML (source totals) + its unaccounted
+        // region selectors (missing-region verdict).
+        pageHtml: string;
+        coverageUnaccounted: CoverageUnaccounted[];
         timings?: { fetchMs: number; inferenceMs: number; mapMs: number };
       }[] = [];
       // Video-loss evidence (item 1): the newest prior saved
@@ -12175,9 +12434,12 @@ export const Actions = {
           hadHtml: current.hadHtml,
           fetchNote: current.fetchNote,
           extractNote: current.extractNote,
+          extractInfo: current.extractInfo,
           mapError: current.mapError || sanitizeError,
           gateError: gateError ?? "",
           coverageCandidates: current.coverageCandidates,
+          pageHtml: current.pageHtml,
+          coverageUnaccounted: current.coverageUnaccounted,
           timings: current.timings,
         });
         // A broken gate ends the loop: the fallback verdict is a
@@ -12201,6 +12463,24 @@ export const Actions = {
       // .jsonl (best-effort — never fails the analysis).
       await appendUnknownCandidates(ctx, bestCand.coverageCandidates);
       const draft = bestCand.draft;
+      // Conservation-of-Mass (Reset P1.4, Directive 3.3):
+      // fail-closed evaluation on the FINAL draft, before its
+      // gate result is stamped on it — a draft that lost source
+      // regions/words/media caps at 55 + partial via the
+      // critical the gate gains here (the Steppillow 92-while-
+      // half-missing class). Totals prefer the Companion's
+      // browser-measured manifest values for this URL.
+      {
+        const mass =
+          savedSourceMass ??
+          computeSourceMassFromHtml(bestCand.pageHtml, url);
+        applyConservationGate(
+          draft,
+          bestCand.gate,
+          mass,
+          bestCand.coverageUnaccounted.map((u) => u.selector),
+        );
+      }
       const source = bestCand.source;
       const pageTitle = bestCand.pageTitle;
       draft.analysisDiff = {
@@ -12237,7 +12517,7 @@ export const Actions = {
             : critLeft.length > 0
               ? `${base} Cổng đối chiếu trang gốc còn ${critLeft.length} lệch mức critical sau ${candidates.length} vòng tự sửa: ${critLeft.map((i) => i.message).join(" · ")}`
               : base
-        ).slice(0, 600);
+);
       }
 
       // -------------------------------------------------------------
@@ -12658,10 +12938,10 @@ export const Actions = {
         const gapModules = [...new Set(hotlinked.map((h) => h.module))];
         draft.mediaGaps = [
           ...new Set([...(draft.mediaGaps ?? []), ...gapModules]),
-        ].slice(0, 8);
+        ];
         const hotNote = `Còn ${hotlinked.length} media chưa tải được về storage của app nên vẫn giữ link gốc của trang nguồn (${[...new Set(hotlinked.map((h) => h.field))].slice(0, 6).join(", ")}) — các khung này có thể không hiển thị được; hãy phân tích lại hoặc tự gán ảnh trong trình sửa.`;
         draft.partial = true;
-        draft.partialNote = `${baseNote} ${hotNote}`.slice(0, 600);
+        draft.partialNote = `${baseNote} ${hotNote}`;
       }
 
       // Phase timings of the whole run (deadline round,
@@ -12682,6 +12962,7 @@ export const Actions = {
       draft.stepStatuses = buildStepStatuses({
         fetchNote: bestCand.fetchNote,
         extractNote: bestCand.extractNote,
+        extractInfo: bestCand.extractInfo,
         mirrorError,
         mirrorFailed: draft.mediaProvenance.filter((p) => !p.ok).length,
         mirrorTotal: draft.mediaProvenance.length,
@@ -13135,14 +13416,12 @@ export const Actions = {
         }
         raw.reviewSummary = null;
         raw.fullReviews = [];
-        // Legacy migration (Wave 0 item 4): rows written before
-        // write-path cap normalization can carry over-cap
-        // diagnostic strings (draft 104: a 101-char bundle warning
-        // vs the schema's 80) and fail this parse on every open.
-        // Clamp them to the schema's own caps — the same repair
-        // the other legacy migrations above perform; the schema
-        // itself is unchanged.
-        normalizeDraftCaps(raw);
+        // Legacy rows (Wave 0 era) can carry diagnostic strings
+        // that exceeded the OLD schema caps (draft 104: a
+        // 101-char bundle warning vs the old 80 cap). Since the
+        // Architectural Reset (P1.2, 2026-12-02) removed those
+        // caps from formDraftSchema, the row now parses as-is —
+        // no clamping migration is needed or performed.
         draft = formDraftSchema.parse(raw);
       } catch {
         throw new Error("Bản phân tích đã lưu bị hỏng, không mở lại được.");
@@ -13281,7 +13560,6 @@ export const Actions = {
         }
         raw.reviewSummary = null;
         raw.fullReviews = [];
-        normalizeDraftCaps(raw);
         draft = formDraftSchema.parse(raw);
       } catch {
         throw new Error("Bản phân tích đã lưu bị hỏng, không mở lại được.");

@@ -44,7 +44,15 @@ describe("build stamp", () => {
   });
 
   test("the rule itself is recorded, byte-identical in both rulebooks", () => {
-    expect(agents).toContain("Checkpoint ≠ Live (Publish & Confirm Gate)");
+    // [SUPERSEDED PHRASE, Reset P1.1] Main's rulebook rewrite
+    // (2026-12-02) carries the same rule as §11's "Publish
+    // Gate" (Fixer PASS = CODE_READY_UNPUBLISHED only;
+    // LIVE_CONFIRMED is a separate state) — the old §7b
+    // heading "Checkpoint ≠ Live (Publish & Confirm Gate)"
+    // no longer exists verbatim. The rule is pinned, not the
+    // retired heading.
+    expect(agents).toContain("Publish Gate:");
+    expect(agents).toContain("Checkpoint ≠ Live");
     expect(agents).toContain("CODE_READY_UNPUBLISHED");
     expect(agents).toContain("LIVE_CONFIRMED");
     expect(claude).toBe(agents);

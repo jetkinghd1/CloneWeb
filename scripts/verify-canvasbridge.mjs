@@ -6,7 +6,8 @@
 //
 // Two servers, mirroring production shapes:
 //   - the APP server (port 4631): the real client/dist with a
-//     real production draft (93, fallback 92) and REAL blob
+//     real production draft (newest stored analysis whose
+//     blob tokens resolve locally) and REAL blob
 //     bytes — including the getLocalPreviewMediaChunk action
 //     the packager fetches media through, so the editor's
 //     auto-push builds a genuine canvas package.
@@ -69,10 +70,48 @@ async function main() {
   // concurrently running gate.
   await acquireVerifyLock("verify:canvasbridge");
   // --- seed: a real production draft from the synced store --
+  // (Reset P1.x repair, 2026-12-02: the gate used to pin draft
+  // ids 93/92, which production has since deleted — a pinned
+  // id is a stale-manifest defect, not a seed. The gate now
+  // selects the NEWEST stored analysis whose blob tokens
+  // actually resolve to local object bytes, i.e. a real
+  // mirrored production draft, whichever id it carries.)
   const db = new Database(join(root, "app.db"), { readonly: true });
-  let row = db.query("SELECT id, form_json, url FROM analyses WHERE id = 93").get();
-  if (!row) row = db.query("SELECT id, form_json, url FROM analyses WHERE id = 92").get();
-  if (!row) throw new Error("neither draft 93 nor 92 exists in app.db — gate cannot run");
+  const blobFileForToken = (token) => {
+    const b64 = token.replace(/-/g, "+").replace(/_/g, "/");
+    const key = Buffer.from(b64.padEnd(Math.ceil(b64.length / 4) * 4, "="), "base64").toString("utf8");
+    const oid = createHash("sha256").update(key).digest("hex");
+    return join(root, "blobs", "objects", oid.slice(0, 2), oid);
+  };
+  let row = null;
+  const recent = db
+    .query("SELECT id, form_json, url FROM analyses ORDER BY id DESC LIMIT 40")
+    .all();
+  for (const cand of recent) {
+    // The gate's checks exercise the ebook + UGC modules
+    // (selection stamps, eBook geometry) — the seed must be a
+    // draft that actually carries them, with real mirrored
+    // media behind its blob tokens.
+    let secs = [];
+    try {
+      secs = JSON.parse(cand.form_json)?.detectedSections ?? [];
+    } catch {
+      continue;
+    }
+    if (!secs.includes("ebook") || !secs.includes("ugc")) continue;
+    const tokens = [...String(cand.form_json).matchAll(/\.\/blobs\/([A-Za-z0-9_-]+)/g)].map((m) => m[1]);
+    if (tokens.length < 10) continue;
+    let resolvable = 0;
+    for (const t of tokens) if (existsSync(blobFileForToken(t))) resolvable++;
+    if (resolvable >= 10) {
+      row = cand;
+      break;
+    }
+  }
+  if (!row)
+    throw new Error(
+      "no stored analysis with ebook+ugc sections and >=10 locally resolvable blob tokens in the newest 40 rows — gate cannot run",
+    );
   const draft = JSON.parse(row.form_json);
   const firstToken = /\.\/blobs\/[A-Za-z0-9_-]+/.exec(row.form_json)?.[0] ?? "";
   const summary = {
@@ -83,7 +122,7 @@ async function main() {
     partial: false,
     createdAt: "2026-11-20T08:00:00.000Z",
     previewImage: firstToken,
-    gateScore: 96,
+    gateScore: draft.analysisDiff?.score ?? null,
   };
   const blobsDb = new Database(join(root, "blobs", "index.sqlite"), { readonly: true });
 
@@ -860,7 +899,7 @@ async function main() {
   // span >= 8 of 10 width columns. The two-group mechanism
   // (translateX -50% of identical groups) passes at all
   // phases; the old one fails the drain phases (~2/10).
-  // The canvas package (draft 93) predates marquee extraction
+  // The canvas package (seeded production draft) predates marquee extraction
   // and has no strip, so the check renders the REAL strips of
   // the newest production draft (97: module strip + anchored
   // repeats, incl. the 🧡 strip from the user's screenshot)

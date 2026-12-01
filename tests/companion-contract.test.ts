@@ -60,7 +60,26 @@ describe("companion manifest", () => {
     // (ES5 mirror of measureRoleBoxes in client/src/
     // rolebox.ts) the Stage-3 diff compares against the
     // clone. The pin tracks the CURRENT shipped version.
-    expect(manifest.version).toBe("1.8.0");
+    // 1.9.0 (2026-12-02, Reset P1.4): capture runs a full
+    // top-to-bottom scroll pass + document.fonts.ready BEFORE
+    // recording, and the manifest gains schemaVersion "2.0"
+    // + sourceMass (Conservation-of-Mass totals).
+    expect(manifest.version).toBe("1.9.0");
+  });
+
+  test("conservation capture (1.9.0): scroll pass + fonts before recording; schemaVersion + sourceMass in BOTH shapes", () => {
+    expect(captureSrc).toContain("function scrollPass()");
+    expect(captureSrc).toContain("function captureSourceMass()");
+    // capture() sequences scroll → fonts → captureNow.
+    expect(captureSrc).toContain("return scrollPass()");
+    expect(captureSrc).toContain("captureNow()");
+    expect(captureSrc).toContain('schemaVersion: "2.0",');
+    expect(captureSrc).toContain("sourceMass: captureSourceMass(),");
+    expect(captureSrc).toContain("sourceMass: null,");
+    // The totals' field names the server consumes.
+    for (const field of ["regionIds", "wordMass", "mediaMass", "spanY"]) {
+      expect(captureSrc, `sourceMass must carry ${field}`).toContain(field);
+    }
   });
 
   test("roleBoxes schema (1.8.0): capture records the six-role geometry into BOTH manifest shapes", () => {

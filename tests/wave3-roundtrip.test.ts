@@ -15,7 +15,6 @@ import { readFileSync } from "node:fs";
 import {
   buildDeterministicDraft,
   formDraftSchema,
-  normalizeDraftCaps,
   serializeDraft,
   type FormDraft,
 } from "../server/src/actions";
@@ -94,14 +93,18 @@ describe("Wave 3 — round-trip persistence", () => {
       expect(reopened.detectedSections).toEqual(
         built.draft.detectedSections,
       );
-      // Diagnostics survive, clamped to the schema's own caps.
+      // Diagnostics survive INTACT (Reset P1.2, 2026-12-02:
+      // the schema's destructive caps are gone — the Wave 3
+      // original asserted survival CLAMPED to caps; the Reset
+      // contract is survival at full length, no silent trim).
       expect(
-        reopened.bundleDiagWarnings.every((w) => w.length <= 80),
+        reopened.bundleDiagWarnings.every((w) => w.length === 500),
       ).toBe(true);
-      expect(reopened.bundleDiagWarnings.length).toBeGreaterThan(0);
-      expect(reopened.suspectedScripts.every((s) => s.length <= 300)).toBe(
+      expect(reopened.bundleDiagWarnings.length).toBe(3);
+      expect(reopened.suspectedScripts.every((s) => s.length === 500)).toBe(
         true,
       );
+      expect(reopened.schemaTruncations).toEqual([]);
       // The evidence envelope survives the round trip too.
       const ev = parseEvidence(reopened as unknown as CloneForm);
       expect(ev).not.toBeNull();
@@ -109,7 +112,7 @@ describe("Wave 3 — round-trip persistence", () => {
     });
   }
 
-  test("a legacy over-cap row (draft-104 shape) reopens via the read-side migration", () => {
+  test("a legacy over-cap row (draft-104 shape) now parses directly — no migration, no clamp", () => {
     const built = buildDeterministicDraft(
       readFileSync("tests/fixtures/cloudsole-insoles.html", "utf8"),
       "https://shopcloudsole.com/products/cloudsole-insoles",
@@ -122,12 +125,11 @@ describe("Wave 3 — round-trip persistence", () => {
     // Stored WITHOUT the write path (the pre-Wave-0 world)…
     const rawStored = JSON.stringify(legacy);
     const parsedRaw = JSON.parse(rawStored) as Record<string, unknown>;
-    expect(() =>
-      formDraftSchema.parse(parsedRaw),
-    ).toThrow();
-    // …and reopened the way getAnalysis reopens it today.
-    normalizeDraftCaps(parsedRaw);
+    // [SUPERSEDED, Reset P1.2] This used to throw under the
+    // capped schema and reopen only after normalizeDraftCaps
+    // clamped it. With the caps removed the row parses as-is.
     const reopened = formDraftSchema.parse(parsedRaw);
     expect(reopened.productName).toBe(built.draft.productName);
+    expect(reopened.bundleDiagReason.length).toBe(500);
   });
 });

@@ -764,7 +764,7 @@
     }
   }
 
-  function capture() {
+  function captureNow() {
     var cd = findCountdown();
     var cdText0 = null;
     if (cd) {
@@ -786,6 +786,8 @@
               url: window.location.href,
               capturedAt: new Date().toISOString(),
               source: "chrome-companion",
+              schemaVersion: "2.0",
+              sourceMass: captureSourceMass(),
               videos: captureVideos(),
               countdown: {
                 present: !!cd,
@@ -811,6 +813,8 @@
           url: window.location.href,
           capturedAt: new Date().toISOString(),
           source: "chrome-companion",
+          schemaVersion: "2.0",
+          sourceMass: null,
           videos: [],
           countdown: { present: false, textAt0: null, textAt1200: null, format: null },
           gallery: {
@@ -829,6 +833,116 @@
           roleBoxes: [],
           captureError: String((err && err.message) || err).slice(0, 300),
         };
+      });
+  }
+
+  // Conservation-of-Mass capture upgrade (Reset P1.4,
+  // Companion 1.9.0): a full top-to-bottom scroll pass first
+  // (lazy sections/images only exist after being scrolled
+  // into view), then document.fonts.ready, and only then the
+  // snapshot — a manifest recorded before lazy content loads
+  // undercounts the page and poisons every downstream total.
+  function scrollPass() {
+    return new Promise(function (res) {
+      try {
+        var doc = document.documentElement;
+        var H = Math.max(doc.scrollHeight || 0, document.body ? document.body.scrollHeight || 0 : 0);
+        var step = Math.max(300, Math.floor(window.innerHeight * 0.9));
+        var y = 0;
+        var steps = 0;
+        window.scrollTo(0, 0);
+        function next() {
+          y += step;
+          steps++;
+          if (y < H && steps < 60) {
+            window.scrollTo(0, y);
+            setTimeout(next, 90);
+          } else {
+            window.scrollTo(0, 0);
+            setTimeout(res, 150);
+          }
+        }
+        setTimeout(next, 60);
+      } catch (e) {
+        res();
+      }
+    });
+  }
+
+  function countWordsOf(text) {
+    var t = String(text || "").trim();
+    if (!t) return 0;
+    return t.split(/\s+/).filter(Boolean).length;
+  }
+
+  function isAppSlotEl(el) {
+    var node = el;
+    while (node && node !== document.body) {
+      var id = node.id || "";
+      var cls = typeof node.className === "string" ? node.className : "";
+      if (/jdgm|judgeme|loox|okendo/i.test(id + " " + cls)) return true;
+      node = node.parentElement;
+    }
+    return false;
+  }
+
+  // Detector-independent source totals (Directive 3.3),
+  // measured on the live page: visible top-level <main>
+  // sections >= 40px tall (app_slot subtrees excluded),
+  // visible word mass, media >= 60x60, and <main>'s span.
+  // Region ids use the server's selector convention (#id or
+  // tag.firstClass) so the server can match them against its
+  // coverage inventory.
+  function captureSourceMass() {
+    try {
+      var main = document.querySelector("main") || document.body;
+      var regionIds = [];
+      var kids = main.children;
+      for (var i = 0; i < kids.length; i++) {
+        var el = kids[i];
+        var cs = window.getComputedStyle(el);
+        if (cs.display === "none" || cs.visibility === "hidden") continue;
+        var r = el.getBoundingClientRect();
+        if (r.height < 40) continue;
+        if (isAppSlotEl(el)) continue;
+        if (el.id) regionIds.push("#" + el.id);
+        else {
+          var cls = typeof el.className === "string" ? el.className.trim().split(/\s+/)[0] : "";
+          regionIds.push(el.tagName.toLowerCase() + (cls ? "." + cls : ""));
+        }
+      }
+      var slotWords = 0;
+      var slots = main.querySelectorAll(".jdgm-widget, #judgeme_product_reviews, .loox-reviews, [class*='okendo'], [id*='judgeme']");
+      for (var s = 0; s < slots.length; s++) slotWords += countWordsOf(slots[s].innerText || "");
+      var media = 0;
+      var mediaEls = main.querySelectorAll("img, video");
+      for (var k = 0; k < mediaEls.length; k++) {
+        if (isAppSlotEl(mediaEls[k])) continue;
+        var mr = mediaEls[k].getBoundingClientRect();
+        if (mr.width >= 60 && mr.height >= 60) media++;
+      }
+      return {
+        regionIds: regionIds,
+        wordMass: Math.max(0, countWordsOf(main.innerText || "") - slotWords),
+        mediaMass: media,
+        spanY: Math.round(main.getBoundingClientRect().height),
+      };
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function capture() {
+    var fontsReady = document.fonts ? document.fonts.ready : Promise.resolve();
+    return scrollPass()
+      .then(function () {
+        return fontsReady;
+      })
+      .then(function () {
+        return captureNow();
+      })
+      .catch(function () {
+        return captureNow();
       });
   }
 

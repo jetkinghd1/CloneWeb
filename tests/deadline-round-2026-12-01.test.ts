@@ -36,7 +36,6 @@ import { describe, expect, test } from "bun:test";
 import {
   buildDeterministicDraft,
   formDraftSchema,
-  normalizeDraftCaps,
   serializeDraft,
   shouldRunFreshExtract,
 } from "../server/src/actions";
@@ -76,7 +75,14 @@ describe("pre-inference fetches run concurrently", () => {
 describe("extract status describes the first pass", () => {
   test("targetedFix preserves the first pass's extractNote", () => {
     expect(actionsSrc).toContain("extractNote: current.extractNote,");
-    expect(actionsSrc).toContain("repairNote: fresh.extractNote");
+    // [SUPERSEDED, Reset P1.3] A repair pass's inference
+    // outcome is no longer an extractNote (inference failure
+    // is not an extract failure anymore — the deterministic
+    // draft stands). The fresh pass's skip rides the retry
+    // step via repairNote keyed off fresh.extractInfo; the
+    // first pass's note/info are still preserved verbatim.
+    expect(actionsSrc).toContain("extractInfo: current.extractInfo,");
+    expect(actionsSrc).toContain("fresh.extractInfo && fresh.extractInfo.includes(");
   });
   test("the pipeline folds repairNote into the retry step", () => {
     expect(actionsSrc).toContain("if (current.repairNote && !retryError)");
@@ -101,9 +107,15 @@ describe("timingJson — phase timings ride the draft", () => {
     });
     const reopened = formDraftSchema.parse(JSON.parse(serializeDraft(draft)));
     expect(reopened.timingJson).toContain('"inferenceMs":61000');
-    const fat = { ...draft, timingJson: "x".repeat(600) };
-    normalizeDraftCaps(fat as unknown as Record<string, unknown>);
-    expect((fat as { timingJson: string }).timingJson.length).toBe(500);
+    // [SUPERSEDED, Reset P1.2] timingJson's old 500-char cap
+    // (and the normalizeDraftCaps clamp that enforced it) are
+    // gone — an oversized timing payload now round-trips at
+    // full length through the write path.
+    const fat = { ...draft, timingJson: "x".repeat(600) } as FormDraft;
+    const fatReopened = formDraftSchema.parse(
+      JSON.parse(serializeDraft(fat)),
+    );
+    expect(fatReopened.timingJson.length).toBe(600);
   });
   test("extractOnce returns phase timings and the pipeline writes timingJson", () => {
     expect(actionsSrc).toContain("timings: {");
