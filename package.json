@@ -9,7 +9,7 @@
     "build": "bun run build:server && bun run build:client",
     "build:server": "cd server && bun build ./src/actions.ts --target=bun --outfile=./dist/actions.js",
     "build:client": "bun ./client/build.mjs",
-    "verify": "bun run verify:unit && bun run verify:ui && bun run verify:tick && bun run verify:intro && bun run verify:ambient && bun run verify:single && bun run verify:probe && bun run verify:wizard && bun run verify:settle && bun run verify:layout && npm run verify:freeze && bun run verify:canvasbridge",
+    "verify": "bun run verify:unit && bun run verify:oracle && bun run verify:ui && bun run verify:tick && bun run verify:intro && bun run verify:ambient && bun run verify:single && bun run verify:probe && bun run verify:wizard && bun run verify:settle && bun run verify:layout && npm run verify:freeze && bun run verify:canvasbridge",
     "verify:unit": "bun run typecheck && bun test tests/",
     "verify:ui": "HATCH_SPACES_BUILD_DRIVER=1 bun ./client/build.mjs && bun scripts/verify-run.mjs",
     "verify:tick": "bun scripts/verify-countdown-tick.mjs",
@@ -26,7 +26,8 @@
     "stamp:bump": "node scripts/build-stamp.mjs --bump",
     "verify:settle": "bun scripts/verify-auto-settle.mjs",
     "verify:freeze": "bun scripts/verify-freeze.mjs",
-    "verify:canvasbridge": "bun scripts/verify-canvasbridge.mjs"
+    "verify:canvasbridge": "bun scripts/verify-canvasbridge.mjs",
+    "verify:oracle": "bun scripts/verify-oracle.mjs"
   },
   "dependencies": {
     "@hatch/space-sdk": "file:/opt/hatch/skills/spaces/ts-runtime/dist/space-sdk.tgz",

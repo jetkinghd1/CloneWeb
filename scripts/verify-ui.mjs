@@ -27,6 +27,12 @@ const BASE = process.env.VERIFY_BASE || "http://127.0.0.1:4317";
 const OUT = join(dirname(fileURLToPath(import.meta.url)), "..", "verify-output");
 mkdirSync(OUT, { recursive: true });
 
+// Single-instance lock (G3, 2026-12-01): this gate binds the
+// stub bridge port 4173 — never collide with a concurrently
+// running gate.
+const { acquireVerifyLock } = await import("./verify-lock.mjs");
+await acquireVerifyLock("verify:ui");
+
 const failures = [];
 function check(name, ok, detail = "") {
   console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? ` — ${detail}` : ""}`);

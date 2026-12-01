@@ -22,6 +22,12 @@ import { Database } from "bun:sqlite";
 import { existsSync, readFileSync } from "node:fs";
 import { extname, join } from "node:path";
 import { chromium } from "playwright";
+import { acquireVerifyLock } from "./verify-lock.mjs";
+
+// Single-instance lock: this gate binds the stub bridge port
+// 4173 (G3, 2026-12-01 — no more EADDRINUSE fake FAILs when
+// gates overlap).
+await acquireVerifyLock("verify:ambient");
 
 const root = join(import.meta.dir, "..");
 const draft = JSON.parse(

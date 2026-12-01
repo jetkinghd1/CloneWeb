@@ -149,6 +149,10 @@ await new Promise((r) => server.listen(PORT, r));
 
 const WIDTHS = [1482, 880, 390];
 const browser = await chromium.launch();
+// NEXT HARDENING item (3) applied (G3, 2026-12-01): the whole
+// measurement body runs under try/finally so the browser and
+// server close on EVERY exit path — no orphan Chromium.
+try {
 for (const width of WIDTHS) {
   const page = await browser.newPage({ viewport: { width, height: 900 } });
   await page.goto(`${BASE}/index.html`);
@@ -356,8 +360,10 @@ for (const width of WIDTHS) {
   check(`[${width}px] no duplicated media in page tail`, m.tailDupes.length === 0, m.tailDupes.slice(0, 3).join(" | "));
   await page.close();
 }
-await browser.close();
-server.close();
+} finally {
+  await browser.close().catch(() => {});
+  server.close();
+}
 
 if (failures.length > 0) {
   console.log(`LAYOUT GATE: FAIL (${failures.length} checks)`);

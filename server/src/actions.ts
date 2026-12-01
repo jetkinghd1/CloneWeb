@@ -3558,28 +3558,62 @@ function findImgTag(
  *  per-section <style data-shopify> block keyed by the section
  *  wrapper's id: "#image-with-text-<id> .image-with-text__
  *  media-item { width: 35% }" + the text-item twin. Returns the
- *  declarations for the section enclosing the img at imgIndex. */
+ *  declarations for the section enclosing the img at imgIndex.
+ *
+ *  TWO strategies, because the id-keyed rule is only one of the
+ *  places the declaration lives (G4, 2026-12-01: draft 98 on the
+ *  live fetch carried the neutral 50 fallback — the id-keyed
+ *  rule did not match the live page's style block, while the
+ *  section itself still declared its split):
+ *  1. the id-keyed rule anywhere in the page's inline styles;
+ *  2. ANY media/text-item width rule in the <style> blocks
+ *     physically inside the img's own section region (bounded
+ *     by the neighbouring shopify-section wrappers) — Dawn
+ *     emits each section's styles inside the section element,
+ *     whatever key the selector uses. */
 function imageWithTextWidthsAt(
   html: string,
   styleText: string,
   imgIndex: number,
 ): string[] {
+  const out: string[] = [];
   const before = html.slice(Math.max(0, imgIndex - 20000), imgIndex);
   const ids = [...before.matchAll(/id="image-with-text-([A-Za-z0-9_-]+)"/gi)];
   const id = ids[ids.length - 1]?.[1];
-  if (!id) return [];
-  const escId = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const out: string[] = [];
-  const media = new RegExp(
-    `#image-with-text-${escId}[^{}]*\\.image-with-text__media-item\\s*{[^}]*?width:\\s*([0-9.]+%)`,
-    "i",
-  ).exec(styleText);
-  if (media?.[1]) out.push(`media-item-width:${media[1]}`);
-  const text = new RegExp(
-    `#image-with-text-${escId}[^{}]*\\.image-with-text__text-item\\s*{[^}]*?width:\\s*([0-9.]+%)`,
-    "i",
-  ).exec(styleText);
-  if (text?.[1]) out.push(`text-item-width:${text[1]}`);
+  if (id) {
+    const escId = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const media = new RegExp(
+      `#image-with-text-${escId}[^{}]*\\.image-with-text__media-item\\s*{[^}]*?width:\\s*([0-9.]+%)`,
+      "i",
+    ).exec(styleText);
+    if (media?.[1]) out.push(`media-item-width:${media[1]}`);
+    const text = new RegExp(
+      `#image-with-text-${escId}[^{}]*\\.image-with-text__text-item\\s*{[^}]*?width:\\s*([0-9.]+%)`,
+      "i",
+    ).exec(styleText);
+    if (text?.[1]) out.push(`text-item-width:${text[1]}`);
+    if (out.length > 0) return out;
+  }
+  // Strategy 2: the section's own region styles.
+  const regionStart = Math.max(
+    html.lastIndexOf('id="shopify-section-', imgIndex),
+    html.lastIndexOf("id='shopify-section-", imgIndex),
+  );
+  const after = html.slice(imgIndex, imgIndex + 400000);
+  const nextRel = after.search(/id=["']shopify-section-/i);
+  const region = html.slice(
+    regionStart >= 0 ? regionStart : Math.max(0, imgIndex - 60000),
+    nextRel >= 0 ? imgIndex + nextRel : imgIndex + 400000,
+  );
+  const localStyles = [...region.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)]
+    .map((m) => m[1] ?? "")
+    .join("\n");
+  if (localStyles) {
+    const media = /\.image-with-text__media-item\s*{[^}]*?width:\s*([0-9.]+%)/i.exec(localStyles);
+    if (media?.[1]) out.push(`media-item-width:${media[1]}`);
+    const text = /\.image-with-text__text-item\s*{[^}]*?width:\s*([0-9.]+%)/i.exec(localStyles);
+    if (text?.[1]) out.push(`text-item-width:${text[1]}`);
+  }
   return out;
 }
 

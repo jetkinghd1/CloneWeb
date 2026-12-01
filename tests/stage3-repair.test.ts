@@ -143,6 +143,20 @@ describe("stage3 repair — IR extractors (oracle rule)", () => {
     expect(unset).not.toContain("flex-direction:row-reverse");
   });
 
+  test("ebook split: measured from the section's own style block when the id-keyed rule does not match (G4 production shape)", () => {
+    // Production-shaped page (draft 98's failure): the section
+    // declares its split in its OWN <style> block keyed by the
+    // section class, not by #image-with-text-<id> — strategy 1
+    // misses, the section-region strategy must still measure.
+    const page = `<div id="shopify-section-template--999__ebook" class="shopify-section">
+      <div class="image-with-text section-template--999__ebook">
+      <style>@media screen and (min-width: 750px) { .section-template--999__ebook .image-with-text__media-item { width: 44%; } .section-template--999__ebook .image-with-text__text-item { width: 56%; } }</style>
+      <div class="image-with-text__grid grid"><div class="image-with-text__media-item"><img src="https://cdn.example.com/files/book.jpg"></div></div>
+      </div></div>
+      <div id="shopify-section-template--999__next" class="shopify-section"><style>.image-with-text__media-item { width: 90%; }</style></div>`;
+    expect(extractImageWithTextSplit(page, "https://cdn.example.com/files/book.jpg")).toBe(44);
+  });
+
   test("play-toggle size is measured only when the page declares it", () => {
     const declared = `<style>.video-play-button{width:72px;height:72px}</style>`;
     expect(extractUgcPlayPx(declared)).toBe(72);

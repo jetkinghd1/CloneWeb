@@ -44,6 +44,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { extname, join } from "node:path";
 import { chromium } from "playwright";
+import { acquireVerifyLock } from "./verify-lock.mjs";
 
 const root = join(import.meta.dir, "..");
 const dist = join(root, "client", "dist");
@@ -63,6 +64,10 @@ let bridgeServer = null;
 let browser = null;
 
 async function main() {
+  // Single-instance lock (G3, 2026-12-01): the stub bridge
+  // binds the real bridge port 4173 — never collide with a
+  // concurrently running gate.
+  await acquireVerifyLock("verify:canvasbridge");
   // --- seed: a real production draft from the synced store --
   const db = new Database(join(root, "app.db"), { readonly: true });
   let row = db.query("SELECT id, form_json, url FROM analyses WHERE id = 93").get();
