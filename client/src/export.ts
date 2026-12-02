@@ -1756,7 +1756,7 @@ const PRESERVED_SLIDER_SCRIPT = `<script>(function(){var s=document.currentScrip
 // with the <video> held by its smallest enclosing card and
 // toggles playback. Nav/arrow buttons are excluded (the
 // slider controller owns those).
-const PRESERVED_MEDIA_SCRIPT = `<script>(function(){var s=document.currentScript;var root=s&&s.parentElement;if(!root)return;var btns=root.querySelectorAll("button");for(var i=0;i<btns.length;i++){(function(b){if(/arrow|prev|next|swiper-button/i.test(b.className||""))return;var card=b.parentElement,vid=null;while(card&&root.contains(card)){var v=card.querySelector("video");if(v){vid=v;break;}card=card.parentElement;}if(!vid)return;b.addEventListener("click",function(ev){ev.preventDefault();if(vid.paused){var pr=vid.play();if(pr&&pr.catch)pr.catch(function(){});}else{vid.pause();}});})(btns[i]);}})();</script>`;
+const PRESERVED_MEDIA_SCRIPT = `<script>(function(){var s=document.currentScript;var root=s&&s.parentElement;if(!root)return;function wire(b){if(/arrow|prev|next|swiper-button/i.test(b.className||""))return;var card=b.parentElement,vid=null;while(card&&root.contains(card)){var v=card.querySelector("video");if(v){vid=v;break;}card=card.parentElement;}if(!vid)return;function paint(){var playing=!vid.paused&&!vid.ended;b.style.opacity=playing?"0":"";b.style.pointerEvents=playing?"none":"";}function toggle(ev){if(ev)ev.preventDefault();if(vid.paused){var pr=vid.play();if(pr&&pr.catch)pr.catch(function(){});}else{vid.pause();}paint();}b.addEventListener("click",toggle);vid.addEventListener("click",toggle);vid.addEventListener("play",paint);vid.addEventListener("pause",paint);vid.addEventListener("ended",paint);paint();}var btns=root.querySelectorAll("button");for(var i=0;i<btns.length;i++){wire(btns[i]);}})();</script>`;
 
 /** Fail-closed token sweep (CS-1, Handoff 4A): after every
  *  substitution pass, NO raw [[csp-…]] placeholder may reach a
@@ -1766,6 +1766,179 @@ const PRESERVED_MEDIA_SCRIPT = `<script>(function(){var s=document.currentScript
  *  visible text. */
 export function sweepCspTokens(html: string): string {
   return html.replace(/\[\[csp-(?:set|block):[\w-]+\]\]/g, "");
+}
+
+/** Legacy splice repair (Handoff 4B, D3 tail): drafts distilled
+ *  before the declaration-boundary fix carry spliced properties
+ *  — the old reveal neutralizer ate the "visibility:hidden" tail
+ *  of "backface-visibility:hidden" and fused the NEXT declaration
+ *  onto the stump ("backface-display:-ms-flexbox",
+ *  "backface-box-sizing:border-box"), destroying that declaration.
+ *  No real CSS property starts with "backface-" except
+ *  backface-visibility itself, so the pattern is unambiguous:
+ *  restore both declarations. A no-op on clean CSS. */
+export function repairSplicedDeclarations(text: string): string {
+  return text.replace(
+    /(?<![-\w])backface-(?!visibility\b)([a-z][a-z-]*)\s*:/gi,
+    "backface-visibility:hidden;$1:",
+  );
+}
+
+/** Legacy unbalanced-rule sweep (Handoff 4B, D3 tail): drafts
+ *  distilled before the selector-balance fix carry rule preludes
+ *  whose functional pseudo-classes were shredded by naive
+ *  comma-splitting — ":not([disabled]" with its ")" lost (and
+ *  fragments cross-spliced across rules). In CSS tokenization an
+ *  unclosed "(" consumes everything until its match, so ONE such
+ *  prelude silently swallows every following rule in the sheet
+ *  (draft 141's UGC sheet lost ~265 of 380 rules this way,
+ *  including the play button's overlay layout). The shredded
+ *  selector itself is unrecoverable, so the sweep DROPS any rule
+ *  whose prelude parens are unbalanced and any declaration whose
+ *  value parens are unbalanced, recursing into grouping blocks
+ *  (@media/@supports/@keyframes…). Valid CSS is untouched:
+ *  parens balance per prelude and per declaration by definition
+ *  (strings and comments excluded from the count). */
+export function dropUnbalancedCssRules(css: string): string {
+  const isGroup = (prelude: string) =>
+    /^@(media|supports|layer|container|scope|keyframes|-[a-z]+-keyframes)\b/i.test(
+      prelude.trim(),
+    );
+  // Split a rule list into (prelude, block|null) items. The scan
+  // is string/comment aware; parens are counted in preludes only.
+  function scanRules(text: string): { prelude: string; block: string | null }[] {
+    const items: { prelude: string; block: string | null }[] = [];
+    let i = 0;
+    const n = text.length;
+    while (i < n) {
+      let prelude = "";
+      let paren = 0;
+      let str: string | null = null;
+      let comment = false;
+      let terminator: "{" | ";" | null = null;
+      while (i < n) {
+        const ch = text[i];
+        const nx = text[i + 1] ?? "";
+        if (comment) {
+          prelude += ch;
+          if (ch === "*" && nx === "/") { prelude += nx; i += 2; comment = false; continue; }
+          i++; continue;
+        }
+        if (str) {
+          prelude += ch;
+          if (ch === "\\") { prelude += nx; i += 2; continue; }
+          if (ch === str) str = null;
+          i++; continue;
+        }
+        if (ch === "/" && nx === "*") { comment = true; prelude += ch; i++; continue; }
+        if (ch === '"' || ch === "'") { str = ch; prelude += ch; i++; continue; }
+        if (ch === "(") paren++;
+        else if (ch === ")") paren--;
+        // The prelude ends at the first unquoted "{" or ";"
+        // REGARDLESS of paren depth: a shredded prelude's "(" is
+        // unclosed by definition, and letting it hold the scan
+        // open would merge the following rules into the corpse —
+        // the very swallow this sweep exists to contain. (In
+        // valid CSS a prelude's "{" never sits inside parens
+        // except within a quoted string, handled above.)
+        else if (ch === "{") { terminator = "{"; i++; break; }
+        else if (ch === ";") { terminator = ";"; i++; break; }
+        prelude += ch; i++;
+      }
+      if (terminator === null) {
+        if (prelude.trim()) items.push({ prelude, block: null });
+        break;
+      }
+      if (terminator === ";") {
+        items.push({ prelude: prelude + ";", block: null });
+        continue;
+      }
+      // Consume the block with brace counting (string/comment
+      // aware, paren-agnostic: braces delimit the block even when
+      // a broken value inside carries stray parens).
+      let block = "";
+      let depth = 1;
+      str = null; comment = false;
+      while (i < n && depth > 0) {
+        const ch = text[i];
+        const nx = text[i + 1] ?? "";
+        if (comment) {
+          block += ch;
+          if (ch === "*" && nx === "/") { block += nx; i += 2; comment = false; continue; }
+          i++; continue;
+        }
+        if (str) {
+          block += ch;
+          if (ch === "\\") { block += nx; i += 2; continue; }
+          if (ch === str) str = null;
+          i++; continue;
+        }
+        if (ch === "/" && nx === "*") { comment = true; block += ch; i++; continue; }
+        if (ch === '"' || ch === "'") { str = ch; block += ch; i++; continue; }
+        if (ch === "{") depth++;
+        else if (ch === "}") { depth--; if (depth === 0) { i++; break; } }
+        block += ch; i++;
+      }
+      items.push({ prelude, block });
+    }
+    return items;
+  }
+  function parenBalance(text: string): number {
+    let bal = 0;
+    let str: string | null = null;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (str) {
+        if (ch === "\\") i++;
+        else if (ch === str) str = null;
+        continue;
+      }
+      if (ch === '"' || ch === "'") { str = ch; continue; }
+      if (ch === "(") bal++;
+      else if (ch === ")") bal--;
+    }
+    return bal;
+  }
+  // Drop declarations whose VALUE parens are unbalanced; a ";"
+  // inside parens or strings never splits.
+  function cleanDeclarations(block: string): string {
+    const decls: string[] = [];
+    let cur = "";
+    let paren = 0;
+    let str: string | null = null;
+    for (let i = 0; i < block.length; i++) {
+      const ch = block[i];
+      if (str) {
+        cur += ch;
+        if (ch === "\\") { cur += block[i + 1] ?? ""; i++; }
+        else if (ch === str) str = null;
+        continue;
+      }
+      if (ch === '"' || ch === "'") { str = ch; cur += ch; continue; }
+      if (ch === "(") paren++;
+      else if (ch === ")") paren--;
+      if (ch === ";" && paren <= 0) { decls.push(cur); cur = ""; continue; }
+      cur += ch;
+    }
+    if (cur.trim()) decls.push(cur);
+    return decls
+      .filter((d) => parenBalance(d) === 0)
+      .join(";");
+  }
+  function process(text: string): string {
+    let out = "";
+    for (const item of scanRules(text)) {
+      if (item.block === null) { out += item.prelude; continue; }
+      if (parenBalance(item.prelude) !== 0) continue; // shredded selector: drop the rule, save the sheet
+      if (isGroup(item.prelude)) {
+        out += item.prelude + "{" + process(item.block) + "}";
+      } else {
+        out += item.prelude + "{" + cleanDeclarations(item.block) + "}";
+      }
+    }
+    return out;
+  }
+  return process(css);
 }
 
 /** CS-4 overflow guard (Handoff 4A): media inside a preserved
@@ -1817,8 +1990,12 @@ export function preservedSectionHtml(
       .split(`<div data-csp-blocks="${g.id}"></div>`)
       .join(items);
   }
-  html = sweepCspTokens(html);
-  const css = sweepCspTokens(substitutePreservedSettings(p.css, p.settings));
+  html = repairSplicedDeclarations(sweepCspTokens(html));
+  const css = dropUnbalancedCssRules(
+    repairSplicedDeclarations(
+      sweepCspTokens(substitutePreservedSettings(p.css, p.settings)),
+    ),
+  );
   // Handoff 3B: the wrapper carries the module identity so
   // Stage 3 role-box pairing sees preserved sections as the
   // modules they replaced (moduleId) or as generic_block.

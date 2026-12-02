@@ -610,6 +610,23 @@ async function main() {
   check("device back to desktop releases the squeeze", deskW > 400, `width=${deskW}`);
 
   // 7 (before reload, desktop geometry). eBook construct.
+  // Shape-aware (Handoff 4B): the router may render the ebook
+  // module through the archetype (.cspebook, IR split) OR as a
+  // Tier B preserved section ([data-csp-module="ebook"] with
+  // the source's own scoped markup — no IR split exists to
+  // declare). The gate's seed (newest production draft with
+  // ebook+ugc) is draft 141, whose ebook is preserved; the
+  // original checks hard-assumed the archetype DOM and died on
+  // a missing .cspebook. Each shape now gets the assertions
+  // that are meaningful for it — the archetype branch is
+  // unchanged; the preserved branch asserts the section
+  // renders at real size with its cover image loaded.
+  const ebShape = await canvas.evaluate(() => {
+    if (document.querySelector(".cspebook")) return "archetype";
+    if (document.querySelector('[data-csp-module="ebook"]')) return "preserved";
+    return "none";
+  });
+  const ebRootSel = ebShape === "archetype" ? ".cspebook" : '[data-csp-module="ebook"]';
   const eb = await canvas.evaluate(() => {
     const ebEl = document.querySelector(".cspebook");
     if (!ebEl) return null;
@@ -637,10 +654,28 @@ async function main() {
     }
     return null;
   });
-  const ebBlockW = await canvas.evaluate(() => document.querySelector(".cspebook")?.getBoundingClientRect().width ?? 0);
-  check("canvas ebook: flex, cover == declared IR split of block, no overlap",
-    !!eb && eb.display === "flex" && eb.overlap === 0 && ebPct != null && Math.abs((eb.cover?.w ?? 0) - (ebBlockW * ebPct) / 100) <= 20,
-    JSON.stringify({ eb, ebPct, ebBlockW }));
+  const ebBlockW = await canvas.evaluate((sel) => document.querySelector(sel)?.getBoundingClientRect().width ?? 0, ebRootSel);
+  if (ebShape === "preserved") {
+    const ebP = await canvas.evaluate(() => {
+      const unit = document.querySelector('[data-csp-module="ebook"]');
+      if (!unit) return null;
+      const r = unit.getBoundingClientRect();
+      const img = unit.querySelector("img");
+      return {
+        w: Math.round(r.width),
+        h: Math.round(r.height),
+        imgOk: !!img && img.complete && img.naturalWidth > 0,
+        imgW: img ? Math.round(img.getBoundingClientRect().width) : 0,
+      };
+    });
+    check("canvas ebook (preserved): section renders at real size, cover image loaded",
+      !!ebP && ebP.w > 200 && ebP.h > 100 && ebP.imgOk && ebP.imgW > 50,
+      JSON.stringify({ ebShape, ebP }));
+  } else {
+    check("canvas ebook: flex, cover == declared IR split of block, no overlap",
+      !!eb && eb.display === "flex" && eb.overlap === 0 && ebPct != null && Math.abs((eb.cover?.w ?? 0) - (ebBlockW * ebPct) / 100) <= 20,
+      JSON.stringify({ eb, ebPct, ebBlockW }));
+  }
 
   // 7b (Defect B paint-level round, 2026-11-30). Production
   // report 112: DOM rects perfect on the user's tab while a
@@ -675,25 +710,35 @@ async function main() {
       });
     }, [b64, points]);
   };
-  await canvas.locator(".cspebook").first().scrollIntoViewIfNeeded();
+  await canvas.locator(ebRootSel).first().scrollIntoViewIfNeeded();
   let ebSettled = null;
   for (let i = 0; i < 15 && !ebSettled; i++) {
-    ebSettled = await canvas.evaluate(() => {
+    ebSettled = await canvas.evaluate((shape) => {
+      const R = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return { x: Math.round(r.x), w: Math.round(r.width), h: Math.round(r.height) }; };
+      if (shape === "preserved") {
+        const unit = document.querySelector('[data-csp-module="ebook"]');
+        const img = unit ? unit.querySelector("img") : null;
+        if (!unit || !img || !img.complete || img.naturalWidth === 0) return null;
+        return { block: R(unit), cover: R(img), coverImg: R(img) };
+      }
       const img = document.querySelector(".cspebook-cover img");
       if (!img || !img.complete || img.naturalWidth === 0) return null;
-      const R = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return { x: Math.round(r.x), w: Math.round(r.width), h: Math.round(r.height) }; };
       return {
         block: R(document.querySelector(".cspebook")),
         cover: R(document.querySelector(".cspebook-cover")),
         coverImg: R(img),
       };
-    });
+    }, ebShape);
     if (!ebSettled) await canvas.waitForTimeout(600);
   }
   check("paint-settle: ebook rects hold after scroll + cover complete",
-    !!ebSettled && ebPct != null && Math.abs(ebSettled.cover.w - (ebSettled.block.w * ebPct) / 100) <= 20 && ebSettled.coverImg.w === ebSettled.cover.w,
+    ebShape === "preserved"
+      ? !!ebSettled && ebSettled.coverImg.w > 50 && ebSettled.block.w > 200
+      : !!ebSettled && ebPct != null && Math.abs(ebSettled.cover.w - (ebSettled.block.w * ebPct) / 100) <= 20 && ebSettled.coverImg.w === ebSettled.cover.w,
     JSON.stringify(ebSettled));
-  const coverShot = await canvas.locator(".cspebook-cover").first().screenshot();
+  const coverShot = ebShape === "preserved"
+    ? await canvas.locator('[data-csp-module="ebook"] img').first().screenshot()
+    : await canvas.locator(".cspebook-cover").first().screenshot();
   const coverPx = await samplePixels(coverShot, [[0.1, 0.5], [0.9, 0.5], [0.5, 0.1], [0.5, 0.9], [0.5, 0.5]]);
   const lumOf = ([r, g, b]) => (r + g + b) / 3;
   const coverSpread = Math.max(...coverPx.map(lumOf)) - Math.min(...coverPx.map(lumOf));
@@ -743,14 +788,14 @@ async function main() {
   const ebBefore = ebSettled?.block ?? null;
   await canvas.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   await canvas.waitForTimeout(500);
-  await canvas.locator(".cspebook").first().scrollIntoViewIfNeeded();
+  await canvas.locator(ebRootSel).first().scrollIntoViewIfNeeded();
   await canvas.waitForTimeout(500);
-  const ebAfter = await canvas.evaluate(() => {
-    const el = document.querySelector(".cspebook");
+  const ebAfter = await canvas.evaluate((sel) => {
+    const el = document.querySelector(sel);
     if (!el) return null;
     const r = el.getBoundingClientRect();
     return { w: Math.round(r.width), h: Math.round(r.height) };
-  });
+  }, ebRootSel);
   check("paint-settle: ebook rects stable after a scroll round-trip (no reflow)",
     !!ebBefore && !!ebAfter && Math.abs(ebAfter.w - ebBefore.w) <= 2 && Math.abs(ebAfter.h - ebBefore.h) <= 2,
     `before=${JSON.stringify(ebBefore)} after=${JSON.stringify(ebAfter)}`);
@@ -788,7 +833,7 @@ async function main() {
         frac: (Math.min(cw, br.width) * Math.min(ch, br.height)) / (br.width * br.height),
       };
     };
-    const eb = document.querySelector(".cspebook-cover img");
+    const eb = document.querySelector(".cspebook-cover img") ?? document.querySelector('[data-csp-module="ebook"] img');
     // Wave 2 construct: the after image is the in-flow underlay
     // (.cspba-under), the before image the clipped overlay layer.
     const baAfterImg = document.querySelector(".cspba-under img");
@@ -825,6 +870,67 @@ async function main() {
   // capture on pointerdown ate it — the video could never
   // be paused), and nothing may create a video before the
   // first click.
+  // Shape-aware (Handoff 4B): the seeded draft's UGC may be
+  // the archetype player ([data-ugc-frame], the original
+  // contract below) or a Tier B preserved rail (the source's
+  // own splide + <internal-video> markup, played through the
+  // preserved media wiring). Draft 141's UGC is preserved; the
+  // original block died on the missing archetype marker and
+  // aborted every later check. The preserved branch asserts
+  // the same behaviour contract through the preserved
+  // construct's own controls.
+  const ugcShape = await canvas.evaluate(() => {
+    if (document.querySelector("[data-ugc-frame]")) return "archetype";
+    if (document.querySelector('[data-csp-module="ugc"] video')) return "preserved";
+    return "none";
+  });
+  if (ugcShape === "preserved") {
+    await canvas.locator('[data-csp-module="ugc"]').first().scrollIntoViewIfNeeded();
+    await canvas.waitForTimeout(600);
+    const ugcUnit = () => canvas.evaluate(() => {
+      const unit = document.querySelector('[data-csp-module="ugc"]');
+      const v = unit ? unit.querySelector("video") : null;
+      let btn = null;
+      if (v) {
+        let card = v.parentElement;
+        for (let i = 0; i < 6 && card && !btn; i++) {
+          btn = [...card.querySelectorAll("button")].find((b) => !/arrow|prev|next|swiper-button/i.test(b.className || "")) ?? null;
+          card = card.parentElement;
+        }
+      }
+      const C = (el) => { if (!el) return null; const r = el.getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), w: Math.round(r.width), h: Math.round(r.height), top: Math.round(r.y) }; };
+      return {
+        videos: unit ? unit.querySelectorAll("video").length : 0,
+        paused: v ? v.paused : null,
+        muted: v ? v.muted : null,
+        t: v ? v.currentTime : null,
+        btnOpacity: btn ? getComputedStyle(btn).opacity : null,
+        btnC: C(btn),
+        vidBox: C(v),
+      };
+    });
+    const pre = await ugcUnit();
+    check("ugc (preserved): videos idle at poster state before the first click (no autoplay)",
+      pre.videos >= 1 && pre.paused === true, JSON.stringify(pre));
+    if (pre.btnC) await canvas.mouse.click(pre.btnC.x, pre.btnC.y);
+    await canvas.waitForTimeout(1500);
+    const playing = await ugcUnit();
+    check("ugc (preserved): play click starts the video unmuted (sound on)",
+      playing.paused === false && playing.muted === false && (playing.t ?? 0) > 0,
+      JSON.stringify(playing));
+    if (playing.vidBox) await canvas.mouse.click(playing.vidBox.x, playing.vidBox.top + Math.round(playing.vidBox.h * 0.25));
+    await canvas.waitForTimeout(600);
+    const paused2 = await ugcUnit();
+    check("ugc (preserved): clicking the playing video pauses it and the play toggle returns",
+      paused2.paused === true && paused2.btnOpacity !== "0",
+      JSON.stringify(paused2));
+    if (paused2.btnC) await canvas.mouse.click(paused2.btnC.x, paused2.btnC.y);
+    await canvas.waitForTimeout(800);
+    const resumed = await ugcUnit();
+    check("ugc (preserved): the returned toggle resumes playback and hides again",
+      resumed.paused === false && resumed.btnOpacity === "0",
+      JSON.stringify(resumed));
+  } else if (ugcShape === "archetype") {
   const ugcFrame = canvas.locator("[data-ugc-frame]").first();
   await ugcFrame.scrollIntoViewIfNeeded();
   await canvas.waitForTimeout(600);
@@ -875,6 +981,9 @@ async function main() {
   check("ugc: the returned toggle resumes playback and hides again",
     !!ugcResumed && ugcResumed.paused === false && ugcResumed.toggle === "none",
     JSON.stringify(ugcResumed));
+  } else {
+    check("ugc: a UGC module renders on the canvas (archetype player or preserved rail)", false, `ugcShape=${ugcShape}`);
+  }
 
   // 7e (UGC nav wrap, Stage-3 repair 2026-11-30): prev/next
   // WRAP at the ends (the body-carousel loop standard). The

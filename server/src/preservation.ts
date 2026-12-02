@@ -283,7 +283,7 @@ export function sanitizeForPreservation(
       if (style && /user-select\s*:\s*none/i.test(style)) {
         setAttr(el, "style", stripDeterrentDeclarations(style));
       }
-      if (style && /opacity\s*:\s*0(\.0+)?\s*(;|$)/i.test(style)) {
+      if (style && /(^|;)\s*opacity\s*:\s*0(\.0+)?\s*(;|$)/i.test(style)) {
         animations.push({
           sectionId,
           name: "inline opacity:0",
@@ -294,8 +294,8 @@ export function sanitizeForPreservation(
           el,
           "style",
           style
-            .replace(/opacity\s*:\s*0(\.0+)?\s*;?/gi, "")
-            .replace(/visibility\s*:\s*hidden\s*;?/gi, "")
+            .replace(/(^|;)\s*opacity\s*:\s*0(\.0+)?\s*(?=;|$)/gi, "$1")
+            .replace(/(^|;)\s*visibility\s*:\s*hidden\s*(?=;|$)/gi, "$1")
             .trim(),
         );
       }
@@ -411,7 +411,15 @@ function neutralizeDeclarations(
   animations: AnimationRecord[],
 ): string {
   let out = stripDeterrentDeclarations(body);
-  const hiddenOpacity = /opacity\s*:\s*0(\.0+)?\s*(;|$)/i;
+  // Declaration-boundary anchoring (Handoff 4B, D3 tail): the
+  // neutralizers below must only ever remove a WHOLE declaration.
+  // The unanchored forms matched inside longer property names —
+  // "backface-visibility:hidden" lost its "visibility:hidden" tail
+  // and spliced the FOLLOWING declaration into a bogus property
+  // ("backface-display:-ms-flexbox", "backface-box-sizing:..."),
+  // silently destroying layout declarations in distilled CSS
+  // (Splide rail rules in the Stepprs UGC/expert sections).
+  const hiddenOpacity = /(^|;)\s*opacity\s*:\s*0(\.0+)?\s*(;|$)/i;
   if (hiddenOpacity.test(out)) {
     animations.push({
       sectionId,
@@ -421,9 +429,9 @@ function neutralizeDeclarations(
         : "css-initial-hidden",
       action: "neutralized",
     });
-    out = out.replace(/opacity\s*:\s*0(\.0+)?\s*;?/gi, "");
+    out = out.replace(/(^|;)\s*opacity\s*:\s*0(\.0+)?\s*(?=;|$)/gi, "$1");
   }
-  if (/visibility\s*:\s*hidden/i.test(out)) {
+  if (/(^|;)\s*visibility\s*:\s*hidden\s*(;|$)/i.test(out)) {
     animations.push({
       sectionId,
       name: `visibility:hidden on ${selectorForRecord.slice(0, 60)}`,
@@ -432,10 +440,10 @@ function neutralizeDeclarations(
         : "css-initial-hidden",
       action: "neutralized",
     });
-    out = out.replace(/visibility\s*:\s*hidden\s*;?/gi, "");
+    out = out.replace(/(^|;)\s*visibility\s*:\s*hidden\s*(?=;|$)/gi, "$1");
   }
   const offCanvas =
-    /transform\s*:\s*translate[XY]?\(\s*-?\d{3,}(\.\d+)?(px|%)\s*\)/i;
+    /(^|;)\s*(-webkit-|-moz-|-ms-)?transform\s*:\s*translate[XY]?\(\s*-?\d{3,}(\.\d+)?(px|%)\s*\)/i;
   if (offCanvas.test(out)) {
     animations.push({
       sectionId,
@@ -444,8 +452,8 @@ function neutralizeDeclarations(
       action: "neutralized",
     });
     out = out.replace(
-      /transform\s*:\s*translate[XY]?\([^)]*\)\s*;?/gi,
-      "",
+      /(^|;)\s*(-webkit-|-moz-|-ms-)?transform\s*:\s*translate[XY]?\([^)]*\)\s*(?=;|$)/gi,
+      "$1",
     );
   }
   return out.trim();
@@ -818,6 +826,25 @@ function collectBoundLeaves(root: El): BoundLeaf[] {
           label: "Video URL",
           read: () => src,
           write: (ph) => setAttr(el, "src", ph),
+        });
+      }
+      // <source> children carry the playable URLs on most
+      // real pages (the <video> tag itself often has no src).
+      // They were never bound: every repeater card kept item
+      // 0's sources under its own poster (draft 141's UGC
+      // rail: 4 posters, 1 video). Bind each by index.
+      let si = 0;
+      for (const c of el.children) {
+        if (typeof c === "string" || c.tag !== "source") continue;
+        const sSrc = attrOf(c, "src");
+        const idx = si++;
+        if (!sSrc) continue;
+        out.push({
+          key: `${key}>source[${idx}]@src`,
+          type: "url",
+          label: "Video source",
+          read: () => sSrc,
+          write: (ph) => setAttr(c, "src", ph),
         });
       }
       return;

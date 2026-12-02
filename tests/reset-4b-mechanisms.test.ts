@@ -35,7 +35,9 @@ import {
 } from "../client/src/clone-shared";
 import {
   buildPreviewHtml,
+  dropUnbalancedCssRules,
   preservedSectionHtml,
+  repairSplicedDeclarations,
 } from "../client/src/export";
 import { bundleDataFromForm, type BundleFormShape } from "../client/src/modules/bundle/schema";
 import { bundleStandaloneHtml } from "../client/src/modules/bundle/exporter";
@@ -408,5 +410,186 @@ describe("WS2 — preserved slider controllers by construct", () => {
     });
     expect(html).not.toContain("scrollSnapType");
     expect(html).not.toContain("csp-snap-track");
+  });
+});
+
+// ---------------------------------------------------------------------
+// D3 tail — preserved video <source> binding + media wiring
+// (found by the canvasbridge gate on draft 141: the UGC rail's
+// 4 cards carried 4 posters but only item 0's video sources,
+// and the preserved player never toggled from the video itself)
+// ---------------------------------------------------------------------
+
+describe("D3 tail — a repeater video binds poster AND sources per item", () => {
+  const section = `<section class="vidrail">
+    <div class="vcard"><video poster="https://cdn.example.com/p1.jpg"><source src="https://cdn.example.com/v1.mp4" type="video/mp4"></video><p>First clip caption here</p></div>
+    <div class="vcard"><video poster="https://cdn.example.com/p2.jpg"><source src="https://cdn.example.com/v2.mp4" type="video/mp4"></video><p>Second clip caption here</p></div>
+    <div class="vcard"><video poster="https://cdn.example.com/p3.jpg"><source src="https://cdn.example.com/v3.mp4" type="video/mp4"></video><p>Third clip caption here</p></div>
+  </section>`;
+  const built = buildPreservedSection({
+    sectionId: "sec-vidrail",
+    rawHtml: section,
+    sourceOrigin: ORIGIN,
+    cssTexts: [".vcard { display: block; }"],
+  });
+
+  test("each card's values carry its OWN mp4, not item 0's", () => {
+    expect(built).not.toBeNull();
+    const group = built!.blocks[0]!;
+    const joined = group.items.map((it) => Object.values(it.values).join(" "));
+    expect(joined[0]).toContain("v1.mp4");
+    expect(joined[1]).toContain("v2.mp4");
+    expect(joined[2]).toContain("v3.mp4");
+    expect(joined[1]).not.toContain("v1.mp4");
+    expect(joined[2]).not.toContain("v1.mp4");
+    // The template itself no longer carries a literal source.
+    expect(group.itemHtml).not.toContain("v1.mp4");
+    expect(group.itemHtml).toContain("[[csp-block:");
+  });
+});
+
+describe("D3 tail — preserved sections with a video get the full player wiring", () => {
+  const base = {
+    regionId: "region-9",
+    label: "video rail",
+    order: 1,
+    basis: "inline_style" as const,
+    css: "",
+    settings: [],
+  };
+
+  test("video + play button → toggle wiring incl. video click and button fade", () => {
+    const html = preservedSectionHtml({
+      ...base,
+      id: "sec-vid",
+      html: `<div class="card"><video poster="p.jpg"><source src="v.mp4"></video><button class="internal-video__play">Play</button></div>`,
+    });
+    expect(html).toContain('addEventListener("click",toggle)');
+    expect(html).toContain("vid.addEventListener");
+  });
+
+  test("counterfactual: no video → no player wiring", () => {
+    const html = preservedSectionHtml({
+      ...base,
+      id: "sec-static",
+      html: `<div class="card"><p>Static text only, nothing plays.</p><button>Read more</button></div>`,
+    });
+    expect(html).not.toContain("vid.addEventListener");
+  });
+});
+
+// ---------------------------------------------------------------------
+// D3 tail — declaration splicing: the reveal neutralizer must only
+// ever remove WHOLE declarations. The unanchored form ate the
+// "visibility:hidden" tail of "backface-visibility:hidden" and
+// fused the next declaration onto the stump (stored draft 141
+// carried "backface-display" / "backface-box-sizing" in four
+// preserved sections, destroying Splide rail + slide layout).
+// ---------------------------------------------------------------------
+
+describe("D3 tail — reveal neutralization removes whole declarations only", () => {
+  const railRoot = parseHtml(
+    `<section class="rail"><ul class="splide__list"><li class="splide__slide">A</li></ul></section>`,
+  ).children.find((c) => typeof c !== "string")! as never;
+
+  test("backface-visibility:hidden no longer splices the following declaration", () => {
+    const css = [
+      ".rail .splide__list{backface-visibility:hidden;display:-ms-flexbox;display:flex}",
+      ".rail .splide__slide{backface-visibility:hidden;box-sizing:border-box;flex-shrink:0}",
+    ].join("\n");
+    const out = distillSectionCss([css], railRoot, "sec-y").css;
+    expect(out).toContain("backface-visibility:hidden");
+    expect(out).toContain("display:flex");
+    expect(out).toContain("box-sizing:border-box");
+    expect(out).not.toContain("backface-display");
+    expect(out).not.toContain("backface-box-sizing");
+  });
+
+  test("a genuine reveal state is still neutralized, neighbours intact", () => {
+    const css =
+      ".rail .splide__slide{opacity:0;visibility:hidden;box-sizing:border-box}";
+    const out = distillSectionCss([css], railRoot, "sec-y").css;
+    expect(out).not.toContain("visibility:hidden");
+    expect(out).not.toContain("opacity:0");
+    expect(out).toContain("box-sizing:border-box");
+  });
+});
+
+describe("D3 tail — legacy spliced CSS is repaired at render", () => {
+  test("repairSplicedDeclarations restores both declarations", () => {
+    expect(
+      repairSplicedDeclarations(".a{backface-display:-ms-flexbox;display:flex}"),
+    ).toBe(".a{backface-visibility:hidden;display:-ms-flexbox;display:flex}");
+    expect(repairSplicedDeclarations(".a{backface-box-sizing:border-box}")).toBe(
+      ".a{backface-visibility:hidden;box-sizing:border-box}",
+    );
+  });
+
+  test("counterfactual: clean CSS passes through byte-identical", () => {
+    const clean =
+      ".a{backface-visibility:hidden;display:flex;box-sizing:border-box}";
+    expect(repairSplicedDeclarations(clean)).toBe(clean);
+  });
+
+  test("preservedSectionHtml repairs a stored section's spliced CSS", () => {
+    const html = preservedSectionHtml({
+      id: "sec-splice",
+      regionId: "region-11",
+      label: "rail",
+      order: 1,
+      basis: "inline_style" as const,
+      css: ".card{backface-box-sizing:border-box;padding:1rem}",
+      settings: [],
+      html: `<div class="card"><p>Stored before the boundary fix.</p></div>`,
+    });
+    expect(html).toContain("box-sizing:border-box");
+    expect(html).not.toContain("backface-box-sizing");
+  });
+});
+
+describe("D3 tail — shredded selectors are contained at render (dropUnbalancedCssRules)", () => {
+  test("an unclosed :not( prelude drops alone; the rules after it survive", () => {
+    const css = [
+      ".a .btn:not([disabled] { transition:.3s;overflow:hidden }",
+      ".a .internal-video__play { position:absolute;top:0;left:0;width:100% }",
+      ".a .card { display:flex }",
+    ].join("\n");
+    const out = dropUnbalancedCssRules(css);
+    expect(out).not.toContain("action-btns");
+    expect(out).not.toContain("transition:.3s");
+    expect(out).toContain(".internal-video__play");
+    expect(out).toContain("position:absolute");
+    expect(out).toContain(".card");
+    expect(out).toContain("display:flex");
+  });
+
+  test("recursion: a shredded rule inside @media dies, its sibling survives", () => {
+    const css =
+      "@media(hover:hover){.a .btn:not([disabled] { top:50% } .a .icon { transform:scale(1.07) }}";
+    const out = dropUnbalancedCssRules(css);
+    expect(out).toContain("@media(hover:hover)");
+    expect(out).toContain(".icon");
+    expect(out).toContain("scale(1.07)");
+    expect(out).not.toContain("top:50%");
+  });
+
+  test("a declaration with an unbalanced value is dropped, siblings survive", () => {
+    const css = ".a .x { color:red;background:var(--x, linear-gradient( }";
+    const out = dropUnbalancedCssRules(css);
+    expect(out).toContain("color:red");
+    expect(out).not.toContain("linear-gradient");
+  });
+
+  test("counterfactual: valid CSS keeps every rule and declaration", () => {
+    const css = [
+      ".a .btn:not([disabled],[disabled=true],.button--tertiary) { color: red; }",
+      ".a .frame { width:calc(((100% + var(--gap)) / var(--columns)) - var(--gap));background:rgba(var(--color-shadow),var(--shadow-opacity)) }",
+      '@media(min-width:750px){.a .frame { content:"(" } }',
+    ].join("\n");
+    const out = dropUnbalancedCssRules(css);
+    expect(out).toContain(":not([disabled],[disabled=true],.button--tertiary)");
+    expect(out).toContain("width:calc(((100% + var(--gap)) / var(--columns)) - var(--gap))");
+    expect(out).toContain("rgba(var(--color-shadow),var(--shadow-opacity))");
+    expect(out).toContain('content:"("');
   });
 });
