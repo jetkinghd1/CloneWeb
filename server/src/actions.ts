@@ -8436,6 +8436,13 @@ export function applyCoverageToDraft(
     "footer",
   ]);
   const flipCandidates = new Map<string, string>();
+  // STEP-V5 (Handoff 4B): regions flipped by the image-slider
+  // construct exception (a FLIP_PROTECTED module that flips
+  // anyway). Only these regions re-key their module's assembly
+  // position (see the moduleDomIndex loop) — every other module
+  // keeps its Amended-4A keying so the freeze gate's outline
+  // invariants hold.
+  const sliderFlipRegions = new Set<string>();
   const flipRanges: { start: number; end: number }[] = [];
   const moduleByExactHeading = (slice: string): string => {
     const m = /<h[123][^>]*>([\s\S]*?)<\/h[123]>/i.exec(slice);
@@ -8558,6 +8565,7 @@ export function applyCoverageToDraft(
         useCaseSliderFlip
       ) {
         flipCandidates.set(r.id, candidate);
+        if (useCaseSliderFlip) sliderFlipRegions.add(r.id);
         const fr = rangeOf.get(r.id);
         if (fr) flipRanges.push({ ...fr });
         continue;
@@ -8912,17 +8920,32 @@ export function applyCoverageToDraft(
     if (moduleDomIndex[by] === undefined || region.domIndex < moduleDomIndex[by]!) {
       moduleDomIndex[by] = region.domIndex;
     }
-    // STEP-V5/V6 (Handoff 4B): a flipped region renders its
-    // candidate module AT this region's position whichever
-    // engine wins (preserved moduleId or archetype fallback) —
-    // credit the flip module with the region's domIndex too.
-    // Without this, flipping image_slider_fAEw6n left
-    // use_cases keyed to the LATER B4Hbec region and the
-    // assembly sort dragged use_cases behind ebook.
+    // STEP-V5/V6 (Handoff 4B): an image-slider region flipped
+    // by the construct exception renders its candidate module
+    // AT this region's position when the region ACTUALLY
+    // renders that module — a preserved win linked to it
+    // (preserved.moduleId), or the archetype fallback
+    // override. Only then is the flip module credited with
+    // the region's domIndex. Without this, flipping
+    // image_slider_fAEw6n left use_cases keyed to the LATER
+    // B4Hbec region and the assembly sort dragged use_cases
+    // behind ebook. The credit is scoped to the slider
+    // exception ONLY: crediting every flip candidate (the
+    // first 4B cut) re-keyed unrelated modules and broke the
+    // freeze gate's outline invariants on 3 benchmarks, whose
+    // Amended-4A keying is the frozen baseline.
     const flipBy = flipCandidates.get(a.regionId);
+    const flipRendersHere =
+      flipBy !== undefined &&
+      sliderFlipRegions.has(a.regionId) &&
+      (assignmentByOverride.get(a.regionId) === flipBy ||
+        preservedSections.some(
+          (p) => p.regionId === a.regionId && p.moduleId === flipBy,
+        ));
     if (
       flipBy &&
       flipBy !== by &&
+      flipRendersHere &&
       (moduleDomIndex[flipBy] === undefined ||
         region.domIndex < moduleDomIndex[flipBy]!)
     ) {
