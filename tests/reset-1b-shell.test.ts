@@ -88,6 +88,12 @@ function manifest(
     capturedAt: new Date().toISOString(),
     source: "chrome-companion",
     schemaVersion: "2.0",
+    // Handoff 3A supersession: a "fresh" manifest now also
+    // carries the Companion capture stamps — without them the
+    // freshness gate blocks as BLOCKED_STALE_COMPANION_CAPTURE
+    // before the build-mismatch check these tests exercise.
+    companionVersion: "1.12.0",
+    probeContractVersion: "1.0",
     videos: [],
     countdown: { present: false, textAt0: null, textAt1200: null, format: null },
     gallery: { present: false, slideCount: 0, clickChangesMedia: false },

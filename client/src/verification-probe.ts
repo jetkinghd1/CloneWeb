@@ -34,9 +34,10 @@
 
 import type { LocalPreviewFile } from "./shopify-export";
 import { measureRoleBoxes } from "./rolebox";
+import { parityProbeScan } from "./parity-probes";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-function verificationProbeMain(measureRoleBoxesFn?: any): void {
+function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any): void {
   const w = window as any;
   const cfg = w.__CSP_VERIFY_CONFIG__ || {};
   const collected = w.__cspVerifyCollected || { errors: [], failed: [] };
@@ -161,6 +162,9 @@ function verificationProbeMain(measureRoleBoxesFn?: any): void {
     marqueePresent: false,
     marqueeStrips: [],
     roleBoxes: [],
+    // Handoff 3A: shared parity scan results + bundle total.
+    videosScoped: null,
+    bundleTotal: null,
     layout: null,
     paint: null,
     // Per-section measurement failures (2026-11-28): a step that
@@ -883,6 +887,92 @@ function verificationProbeMain(measureRoleBoxesFn?: any): void {
         });
       })
       .then(function () {
+        // Handoff 3A: the SHARED parity scan (identical
+        // semantics to the Companion's source-side mirror,
+        // PROBE_CONTRACT_VERSION): scoped, deduped counts.
+        // Runs after the gallery/accordion steps so its
+        // same-definition numbers supersede the legacy
+        // page-wide ones in the telemetry.
+        return step("parityscan", function () {
+          if (typeof parityProbeScanFn !== "function") return null;
+          const scan = parityProbeScanFn(doc, w, "clone");
+          telemetry.videosScoped = scan.videos;
+          telemetry.accordion.regions = scan.accordions.regions;
+          if (scan.buyBoxFound) {
+            telemetry.gallery.slideCount = scan.gallery.count;
+            telemetry.gallery.countVia = scan.gallery.via;
+          }
+          return null;
+        });
+      })
+      .then(function () {
+        // parity_bundle_total (Handoff 3A): when the bundle
+        // renders a Total row, it must be visible and carry
+        // the SELECTED tier's price.
+        return step("bundletotal", function () {
+          const totalEl = doc.querySelector(".csp-bundle-total");
+          const tiers = Array.prototype.slice.call(
+            doc.querySelectorAll("[data-bundle-tier]"),
+          );
+          if (!totalEl && tiers.length === 0) {
+            telemetry.bundleTotal = {
+              present: false,
+              visible: false,
+              text: "",
+              totalPrice: "",
+              tierPrice: "",
+              matchesTier: false,
+            };
+            return null;
+          }
+          const priceOf = function (text: string): string {
+            const m = /[$€£¥₫]\s?\d[\d.,]*|\d[\d.,]*\s?[$€£¥₫]/.exec(
+              String(text || ""),
+            );
+            return m ? m[0].trim() : "";
+          };
+          const numOf = function (p: string): string {
+            return String(p || "")
+              .replace(/[^\d.,]/g, "")
+              .replace(/,/g, "");
+          };
+          let selected: any = null;
+          for (let i = 0; i < tiers.length; i++) {
+            const t = tiers[i];
+            const input = t.querySelector
+              ? t.querySelector("input[type='radio'], input[type='checkbox']")
+              : null;
+            if (
+              (input && input.checked) ||
+              (t.classList && (t.classList.contains("on") || t.classList.contains("selected"))) ||
+              t.getAttribute("aria-checked") === "true"
+            ) {
+              selected = t;
+              break;
+            }
+          }
+          if (!selected && tiers.length > 0) selected = tiers[0];
+          const rect = totalEl ? totalEl.getBoundingClientRect() : null;
+          const totalPrice = totalEl ? priceOf(totalEl.textContent || "") : "";
+          const tierPrice = selected ? priceOf(selected.textContent || "") : "";
+          telemetry.bundleTotal = {
+            present: !!totalEl,
+            visible: !!(rect && rect.width > 0 && rect.height > 0),
+            text: String((totalEl && totalEl.textContent) || "")
+              .trim()
+              .replace(/\s+/g, " ")
+              .slice(0, 80),
+            totalPrice: totalPrice,
+            tierPrice: tierPrice,
+            matchesTier:
+              !!totalPrice &&
+              !!tierPrice &&
+              numOf(totalPrice) === numOf(tierPrice),
+          };
+          return null;
+        });
+      })
+      .then(function () {
         return step("sweep", function () {
           return sweepInteractions();
         });
@@ -948,7 +1038,7 @@ export function injectVerificationProbe(
   // request, on any bridge version. The gate itself is untouched
   // — a genuinely broken media file still records and fails.
   const headSnippet = `<link rel="icon" href="data:,"><script>window.__CSP_VERIFY_CONFIG__=${configJson};</script><script>${PROBE_HEAD_HOOK}</script>`;
-  const bodySnippet = `<script>(${verificationProbeMain.toString()})(${measureRoleBoxes.toString()});</script>`;
+  const bodySnippet = `<script>(${verificationProbeMain.toString()})(${measureRoleBoxes.toString()}, ${parityProbeScan.toString()});</script>`;
   let out = html;
   const headMatch = /<head[^>]*>/i.exec(out);
   if (headMatch) {

@@ -17,6 +17,14 @@
 (function () {
   "use strict";
 
+  // Handoff 3A (2026-12-02): the capture stamps its release +
+  // the shared probe-contract version into every manifest so
+  // the app can fail closed on a stale capture
+  // (BLOCKED_STALE_COMPANION_CAPTURE). COMPANION_VERSION must
+  // equal manifest.json's "version".
+  var COMPANION_VERSION = "1.12.0";
+  var PROBE_CONTRACT_VERSION = "1.0";
+
   function sleep(ms) {
     return new Promise(function (res) {
       setTimeout(res, ms);
@@ -618,7 +626,26 @@
         if (sr.width < 40 || sr.height < 40) continue;
         var headingEl = null;
         var hs = sec.querySelectorAll("h1,h2,h3");
-        for (var hi = 0; hi < hs.length; hi++) if (rbVisible(hs[hi])) { headingEl = hs[hi]; break; }
+        // Shared heading pick mirror (rolebox.ts headingOf,
+        // Handoff 3A): skip offscreen-horizontal (negative-x
+        // carousel slides), aria-hidden and loop-clone headings.
+        for (var hi = 0; hi < hs.length; hi++) {
+          var hcand = hs[hi];
+          if (!rbVisible(hcand)) continue;
+          var hr = rbRect(hcand);
+          if (vw > 0 && (hr.right <= 0 || hr.left >= vw)) continue;
+          var hHidden = false;
+          var hn = hcand;
+          while (hn && hn !== sec) {
+            if (hn.getAttribute && hn.getAttribute("aria-hidden") === "true") { hHidden = true; break; }
+            var hcn = String(hn.className || "");
+            if ((" " + hcn + " ").indexOf(" swiper-slide-duplicate ") >= 0 || (" " + hcn + " ").indexOf(" slick-cloned ") >= 0) { hHidden = true; break; }
+            hn = hn.parentElement;
+          }
+          if (hHidden) continue;
+          headingEl = hcand;
+          break;
+        }
         var headingHash = headingEl ? headingHashOf(headingEl.textContent || "") : "";
         var sectionId = "";
         var node = sec;
@@ -633,6 +660,16 @@
           moduleAR: sr.height / sr.width,
         };
         if (sectionId) rb.sectionId = sectionId;
+        // App-slot signature mirror (rolebox.ts, Handoff 3A).
+        try {
+          var ownSig = (String(sec.id || "") + " " + String(sec.className || "")).toLowerCase();
+          if (
+            /jdgm|judgeme|loox|okendo|stamped|yotpo/.test(ownSig) ||
+            sec.querySelector('[class*="jdgm" i],[id*="jdgm" i],[class*="judgeme" i],[class*="loox" i],[id*="loox" i],[class*="okendo" i],[class*="stamped" i],[class*="yotpo" i],[data-app-slot]')
+          ) {
+            rb.appSlot = true;
+          }
+        } catch (e) { /* best-effort */ }
         function norm(r) {
           return { x: (r.left - sr.left) / sr.width, y: (r.top - sr.top) / sr.height, w: r.width / sr.width, h: r.height / sr.height };
         }
@@ -740,28 +777,78 @@
           var hb = norm(rbRect(headingEl));
           rb.heading = { x: hb.x, y: hb.y, w: hb.w };
         }
-        var ctas = sec.querySelectorAll("a,button");
-        // Primary-CTA semantics mirror (rolebox.ts, build-36
-        // round Mục A): a conversion-named control (add to
-        // cart / buy now / checkout) wins over the first large
-        // link; fallback is first-big.
-        var firstBig = null;
-        for (var ti = 0; ti < ctas.length; ti++) {
-          var el = ctas[ti];
-          if (!rbVisible(el)) continue;
-          var r2 = rbRect(el);
-          if (r2.width * r2.height < 1500) continue;
-          var txt2 = String(el.textContent || "").trim();
-          if (txt2.length < 2) continue;
-          if (content) {
-            var cr3 = rbRect(content);
-            if (r2.left >= cr3.left - 2 && r2.right <= cr3.right + 2 && r2.top >= cr3.top - 2 && r2.bottom <= cr3.bottom + 2) continue;
+        var ctas = sec.querySelectorAll("a,button,input");
+        // Primary-CTA pick mirror (rolebox.ts, Handoff 3A
+        // shared semantics): (1) visible /cart/add form submit
+        // or [name="add"]; (2) conversion-named control;
+        // (3) first-big fallback. Swatches, quantity steppers,
+        // SIZE CHART triggers and express-checkout rails are
+        // excluded at every step.
+        function rbCtaExcluded(el2) {
+          var txt3 = String(el2.textContent || "").trim();
+          var label3 = (String((el2.getAttribute && el2.getAttribute("aria-label")) || "") + " " + String((el2.getAttribute && el2.getAttribute("name")) || "") + " " + txt3).toLowerCase();
+          if (el2.getAttribute && (el2.getAttribute("data-color-option") || el2.getAttribute("data-size-option") || el2.getAttribute("data-swatch"))) return true;
+          if (txt3 === "+" || txt3 === "-" || txt3 === "−" || /quantity|increase|decrease/.test(label3)) return true;
+          if (/size chart|size guide/.test(label3)) return true;
+          if (/shop pay|paypal|apple pay|g pay/.test(label3)) return true;
+          var n3 = el2;
+          while (n3 && n3 !== sec) {
+            var sig3 = (String((n3.getAttribute && n3.getAttribute("id")) || "") + " " + String(n3.className || "")).toLowerCase();
+            if (/shopify-payment-button|dynamic-checkout|swatch/.test(sig3)) return true;
+            n3 = n3.parentElement;
           }
-          if (!firstBig) firstBig = el;
-          if (/add to cart|buy now|checkout/i.test(txt2)) { firstBig = el; break; }
+          return false;
         }
-        if (firstBig) {
-          var cb = norm(rbRect(firstBig));
+        function rbCtaUsable(el2) {
+          if (!rbVisible(el2) || el2.disabled || rbCtaExcluded(el2)) return false;
+          if (content) {
+            var rr = rbRect(el2);
+            var cc = rbRect(content);
+            if (rr.left >= cc.left - 2 && rr.right <= cc.right + 2 && rr.top >= cc.top - 2 && rr.bottom <= cc.bottom + 2) return false;
+          }
+          return true;
+        }
+        var ctaPick = null;
+        for (var t1 = 0; t1 < ctas.length && !ctaPick; t1++) {
+          var e1 = ctas[t1];
+          if (!rbCtaUsable(e1)) continue;
+          var f1 = null;
+          var n1 = e1;
+          while (n1 && n1 !== sec) {
+            if (String(n1.tagName || "") === "FORM" && String((n1.getAttribute && n1.getAttribute("action")) || "").indexOf("/cart/add") >= 0) { f1 = n1; break; }
+            n1 = n1.parentElement;
+          }
+          var ty1 = String((e1.getAttribute && e1.getAttribute("type")) || "").toLowerCase();
+          if (f1 && (String((e1.getAttribute && e1.getAttribute("name")) || "") === "add" || ty1 === "submit" || ty1 === "")) ctaPick = e1;
+        }
+        if (!ctaPick) {
+          for (var t2 = 0; t2 < ctas.length && !ctaPick; t2++) {
+            var e2 = ctas[t2];
+            if (rbCtaUsable(e2) && String((e2.getAttribute && e2.getAttribute("name")) || "") === "add") ctaPick = e2;
+          }
+        }
+        if (!ctaPick) {
+          for (var t3 = 0; t3 < ctas.length && !ctaPick; t3++) {
+            var e3 = ctas[t3];
+            if (rbCtaUsable(e3) && /add to cart|buy now/i.test(String(e3.textContent || ""))) ctaPick = e3;
+          }
+        }
+        if (!ctaPick) {
+          for (var t4 = 0; t4 < ctas.length && !ctaPick; t4++) {
+            var e4 = ctas[t4];
+            if (!rbVisible(e4) || rbCtaExcluded(e4)) continue;
+            var r4 = rbRect(e4);
+            if (r4.width * r4.height < 1500) continue;
+            if (String(e4.textContent || "").trim().length < 2) continue;
+            if (content) {
+              var c4 = rbRect(content);
+              if (r4.left >= c4.left - 2 && r4.right <= c4.right + 2 && r4.top >= c4.top - 2 && r4.bottom <= c4.bottom + 2) continue;
+            }
+            ctaPick = e4;
+          }
+        }
+        if (ctaPick) {
+          var cb = norm(rbRect(ctaPick));
           rb.cta = { x: cb.x, y: cb.y, w: cb.w };
         }
         out.push(rb);
@@ -908,40 +995,381 @@
     });
   }
 
-  function captureNow() {
-    var cd = findCountdown();
-    var cdText0 = null;
-    if (cd) {
-      cd.setAttribute("data-csp-companion-countdown", "1");
-      cdText0 = String(cd.textContent || "").trim().replace(/\s+/g, " ").slice(0, 80);
+  // ----------------------------------------------------------------
+  // Handoff 3A: shared parity probes — ES5 mirror of
+  // client/src/parity-probes.ts (PROBE_CONTRACT_VERSION "1.0").
+  // Same counting definitions as the app side: scoped counts,
+  // loop-clone dedupe, per-region accordions/videos.
+  // ----------------------------------------------------------------
+
+  function timerClustersOf(text) {
+    var t = String(text || "");
+    var found = [];
+    var masked = [];
+    function overlaps(a, b) {
+      for (var i = 0; i < masked.length; i++) if (a < masked[i][1] && b > masked[i][0]) return true;
+      return false;
     }
+    var m;
+    var unitRe = /(\d{1,3})\s*(?:hrs?|hours?|h)\s*:?\s*(\d{1,2})\s*(?:mins?|m)\s*:?\s*(\d{1,2})\s*(?:secs?|s)?/gi;
+    while ((m = unitRe.exec(t))) {
+      found.push({ at: m.index, raw: m[0].trim(), seconds: Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]), format: "HH:MM:SS" });
+      masked.push([m.index, m.index + m[0].length]);
+    }
+    var hmsRe = /(\d{1,3})\s*:\s*(\d{2})\s*:\s*(\d{2})/g;
+    while ((m = hmsRe.exec(t))) {
+      if (overlaps(m.index, m.index + m[0].length)) continue;
+      found.push({ at: m.index, raw: m[0].trim(), seconds: Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]), format: "HH:MM:SS" });
+      masked.push([m.index, m.index + m[0].length]);
+    }
+    var msRe = /(\d{1,2})\s*:\s*(\d{2})/g;
+    while ((m = msRe.exec(t))) {
+      if (overlaps(m.index, m.index + m[0].length)) continue;
+      found.push({ at: m.index, raw: m[0].trim(), seconds: Number(m[1]) * 60 + Number(m[2]), format: "MM:SS" });
+      masked.push([m.index, m.index + m[0].length]);
+    }
+    found.sort(function (a, b) { return a.at - b.at; });
+    return found;
+  }
+
+  function timerDecreasedPair(text0, text1) {
+    var a = timerClustersOf(text0);
+    var b = timerClustersOf(text1);
+    var n = Math.min(a.length, b.length);
+    for (var i = 0; i < n; i++) {
+      if (a[i].format === b[i].format && b[i].seconds < a[i].seconds) return { a: a[i], b: b[i] };
+    }
+    return null;
+  }
+
+  function collectBodyText() {
+    var parts = [];
+    try {
+      parts.push(String((document.body && document.body.innerText) || ""));
+    } catch (e) { /* innerText unavailable */ }
+    try {
+      var all = document.querySelectorAll("*");
+      for (var i = 0; i < all.length; i++) {
+        var sr = all[i].shadowRoot;
+        if (sr) parts.push(String(sr.textContent || ""));
+        if (parts.join(" ").length > 120000) break;
+      }
+    } catch (e) { /* shadow walk is best-effort */ }
+    return parts.join(" ").slice(0, 160000);
+  }
+
+  // Countdown capture, redone (Handoff 3A): the Stepprs timer
+  // lives in an announcement bar whose digits are split across
+  // unit-word spans ("18 Hrs : 36 Min : 07 Sec") — the element
+  // search missed it in three consecutive reports. Element
+  // path first (unchanged semantics); then BODY-TEXT cluster
+  // sampling: after the scroll pass, back to the top, two
+  // samples 1500ms apart over document.body (header /
+  // announcement / promo bars + open shadow roots included);
+  // a decreasing timer cluster proves presence + tick.
+  function captureCountdown() {
+    return new Promise(function (resolve) {
+      function done(v) { resolve(v); }
+      try {
+        window.scrollTo(0, 0);
+        var el = findCountdown();
+        var elText0 = null;
+        if (el) {
+          el.setAttribute("data-csp-companion-countdown", "1");
+          elText0 = String(el.textContent || "").trim().replace(/\s+/g, " ").slice(0, 80);
+        }
+        sleep(300).then(function () {
+          var bodyText0 = collectBodyText();
+          return sleep(1500).then(function () {
+            var el2 = document.querySelector("[data-csp-companion-countdown='1']");
+            var elText1 = el2 ? String(el2.textContent || "").trim().replace(/\s+/g, " ").slice(0, 80) : null;
+            if (el && elText0) {
+              done({
+                present: true,
+                textAt0: elText0,
+                textAt1200: elText1,
+                format: timerFormatOf(elText0),
+                via: "element",
+                observedTick: elText1 !== null && elText1 !== elText0,
+              });
+              return;
+            }
+            var bodyText1 = collectBodyText();
+            var pair = timerDecreasedPair(bodyText0, bodyText1);
+            if (pair) {
+              done({
+                present: true,
+                textAt0: pair.a.raw,
+                textAt1200: pair.b.raw,
+                format: pair.a.format,
+                via: "text-cluster",
+                observedTick: true,
+              });
+              return;
+            }
+            var clusters = timerClustersOf(bodyText0);
+            var first = null;
+            for (var i = 0; i < clusters.length; i++) if (clusters[i].format === "HH:MM:SS") { first = clusters[i]; break; }
+            if (!first && clusters.length) first = clusters[0];
+            if (first) {
+              // Marker path: a timer-shaped cluster exists but
+              // did not decrease inside the sample window (its
+              // period may exceed 1.5s) — presence is proven,
+              // the tick is honestly unobserved.
+              done({
+                present: true,
+                textAt0: first.raw,
+                textAt1200: first.raw,
+                format: first.format,
+                via: "marker",
+                observedTick: false,
+              });
+              return;
+            }
+            done({ present: false, textAt0: null, textAt1200: null, format: null, via: null, observedTick: false });
+          });
+        });
+      } catch (e) {
+        done({ present: false, textAt0: null, textAt1200: null, format: null, via: null, observedTick: false });
+      }
+    });
+  }
+
+  // ES5 mirror of parityProbeScan (mode "source").
+  function captureParityScan() {
+    var root = document;
+    function cls(el) {
+      try { return String((el && (typeof el.className === "string" ? el.className : el.getAttribute ? el.getAttribute("class") || "" : "")) || ""); } catch (e) { return ""; }
+    }
+    function hasC(el, token) { return (" " + cls(el) + " ").indexOf(" " + token + " ") >= 0; }
+    function attr(el, name) {
+      try { return String((el && el.getAttribute && el.getAttribute(name)) || ""); } catch (e) { return ""; }
+    }
+    function vis(el) {
+      if (!el || !el.getBoundingClientRect) return false;
+      var r = el.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2) return false;
+      try {
+        var cs = window.getComputedStyle(el);
+        return cs.display !== "none" && cs.visibility !== "hidden";
+      } catch (e) { return true; }
+    }
+    function walk(node, fn) {
+      var kids = (node && node.children) || [];
+      for (var i = 0; i < kids.length; i++) { fn(kids[i]); walk(kids[i], fn); }
+    }
+    function closestUp(el, pred) {
+      var n = el;
+      while (n) { if (pred(n)) return n; n = n.parentElement; }
+      return null;
+    }
+    function loopClone(el) {
+      return !!closestUp(el, function (n) { return hasC(n, "swiper-slide-duplicate") || hasC(n, "slick-cloned") || attr(n, "data-clone") !== ""; });
+    }
+    function appSlot(el) {
+      return !!closestUp(el, function (n) {
+        var sig = (attr(n, "id") + " " + cls(n)).toLowerCase();
+        return /jdgm|judgeme|loox|okendo|stamped|yotpo/.test(sig) || attr(n, "data-app-slot") !== "";
+      });
+    }
+    function normUrl(u) {
+      var s = String(u || "").trim();
+      if (s.indexOf("//") === 0) s = "https:" + s;
+      var cut = s.search(/[?#]/);
+      if (cut > 0) s = s.slice(0, cut);
+      return s;
+    }
+    function regionKeyOf(el) {
+      var s = closestUp(el, function (n) { return attr(n, "id").indexOf("shopify-section-") === 0; });
+      return s ? attr(s, "id").slice("shopify-section-".length) : "(no-section)";
+    }
+    function regionElOf(el) {
+      return closestUp(el, function (n) { return attr(n, "id").indexOf("shopify-section-") === 0; });
+    }
+    function buyBoxRoot() {
+      var anchor = null;
+      walk(root, function (el) {
+        if (!anchor && String(el.tagName || "") === "FORM" && attr(el, "action").indexOf("/cart/add") >= 0) anchor = el;
+      });
+      if (!anchor) {
+        walk(root, function (el) {
+          if (anchor) return;
+          var tag = String(el.tagName || "");
+          if ((tag === "BUTTON" || tag === "A") && /add to cart|buy now/i.test(String(el.textContent || "")) && vis(el)) anchor = el;
+        });
+      }
+      if (!anchor) return null;
+      var node = anchor;
+      var section = null;
+      for (var up = 0; up < 12 && node; up++) {
+        node = node.parentElement;
+        if (!node) break;
+        if (String(node.tagName || "") === "SECTION" || attr(node, "id").indexOf("shopify-section-") === 0 || attr(node, "data-csp-module") !== "") section = section || node;
+        var media = 0;
+        walk(node, function (el) {
+          var tag = String(el.tagName || "");
+          if (tag === "IMG" || tag === "VIDEO") media++;
+        });
+        if (media >= 4) return node;
+      }
+      return section;
+    }
+    function galleryCount(scope) {
+      if (!scope) return { count: 0, via: "none" };
+      var dots = 0;
+      walk(scope, function (el) {
+        if (loopClone(el)) return;
+        var tag = String(el.tagName || "");
+        var isDot = attr(el, "data-gallery-dot") !== "" || hasC(el, "splide__pagination__page") || hasC(el, "swiper-pagination-bullet") || (tag === "BUTTON" && !!closestUp(el, function (n) { return /pagination/i.test(cls(n)); }));
+        if (isDot) {
+          try { if (window.getComputedStyle(el).display === "none") return; } catch (e) { /* count it */ }
+          dots++;
+        }
+      });
+      if (dots >= 2) return { count: dots, via: "dots" };
+      var seen = {};
+      var slides = 0;
+      walk(scope, function (el) {
+        if (loopClone(el)) return;
+        var tag = String(el.tagName || "");
+        var isSlide = /slide/i.test(cls(el)) || attr(el, "data-slide") !== "" || tag === "SWIPER-SLIDE";
+        if (!isSlide) return;
+        var url = "";
+        if (tag === "IMG" || tag === "VIDEO") url = normUrl(attr(el, "src"));
+        if (!url) {
+          walk(el, function (d) {
+            if (url) return;
+            var dt = String(d.tagName || "");
+            if (dt === "IMG" || dt === "VIDEO") url = normUrl(attr(d, "src") || attr(d, "poster"));
+          });
+        }
+        var key = url || "el:" + slides;
+        if (seen[key]) return;
+        seen[key] = true;
+        slides++;
+      });
+      return { count: slides, via: slides > 0 ? "slides" : "none" };
+    }
+    function accordionRegions() {
+      var byRegion = {};
+      function bump(el, kind) {
+        var key = regionKeyOf(el);
+        var rec = byRegion[key] || (byRegion[key] = { details: 0, aria: 0, questions: 0, items: 0, el: regionElOf(el) });
+        rec[kind]++;
+        rec.items++;
+        var summaryText = "";
+        if (kind === "details") {
+          var kids = el.children || [];
+          for (var i = 0; i < kids.length; i++) if (String(kids[i].tagName || "") === "SUMMARY") summaryText = String(kids[i].textContent || "");
+        } else {
+          summaryText = String(el.textContent || "");
+        }
+        if (/\?\s*$/.test(summaryText.trim())) rec.questions++;
+      }
+      walk(root, function (el) {
+        var tag = String(el.tagName || "");
+        if (tag === "DETAILS") bump(el, "details");
+        else if (attr(el, "aria-expanded") !== "") bump(el, "aria");
+      });
+      var regions = [];
+      var total = 0;
+      var keys = Object.keys(byRegion).sort();
+      for (var ki = 0; ki < keys.length; ki++) {
+        var rec = byRegion[keys[ki]];
+        var count = Math.max(rec.details, rec.aria);
+        if (count === 0) continue;
+        var headingText = "";
+        if (rec.el) {
+          walk(rec.el, function (d) {
+            if (headingText) return;
+            var tag = String(d.tagName || "");
+            if (tag === "H1" || tag === "H2" || tag === "H3") headingText = String(d.textContent || "");
+          });
+        }
+        var kind = /frequently asked questions|\bfaq\b/i.test(headingText) || (rec.items > 0 && rec.questions * 2 >= rec.items) ? "faq" : "disclosure";
+        regions.push({ region: keys[ki], kind: kind, count: count });
+        total += count;
+      }
+      return { total: total, regions: regions };
+    }
+    function videoRegions() {
+      var seen = {};
+      var byRegion = {};
+      walk(root, function (el) {
+        if (String(el.tagName || "") !== "VIDEO") return;
+        if (loopClone(el) || appSlot(el)) return;
+        var url = normUrl(attr(el, "src") || el.currentSrc || attr(el, "poster"));
+        if (url) {
+          if (seen[url]) return;
+          seen[url] = true;
+        }
+        var key = regionKeyOf(el);
+        byRegion[key] = (byRegion[key] || 0) + 1;
+      });
+      var regions = [];
+      var total = 0;
+      var keys = Object.keys(byRegion).sort();
+      for (var ki = 0; ki < keys.length; ki++) {
+        regions.push({ region: keys[ki], kind: "video", count: byRegion[keys[ki]] });
+        total += byRegion[keys[ki]];
+      }
+      return { total: total, regions: regions };
+    }
+    var bb = buyBoxRoot();
+    return {
+      buyBoxFound: !!bb,
+      gallery: galleryCount(bb),
+      accordions: accordionRegions(),
+      videos: videoRegions(),
+    };
+  }
+
+  function captureNow() {
+    var countdownPromise = captureCountdown();
     var galleryPromise = captureGallery();
     var probesPromise = captureLayoutProbes();
+    var scan = null;
+    try {
+      scan = captureParityScan();
+    } catch (e) {
+      scan = null;
+    }
     return sleep(1200)
       .then(function () {
-        var cdEl = document.querySelector("[data-csp-companion-countdown='1']");
-        var cdText1 = cdEl
-          ? String(cdEl.textContent || "").trim().replace(/\s+/g, " ").slice(0, 80)
-          : null;
         return galleryPromise.then(function (gallery) {
           return probesPromise.then(function (layoutProbes) {
             return captureBundleBehavior().then(function (bundleBehavior) {
+            return countdownPromise.then(function (countdown) {
             var prices = capturePrices();
+            var legacyAcc = captureAccordions();
+            if (scan && scan.buyBoxFound) {
+              gallery = {
+                present: scan.gallery.count > 1,
+                slideCount: scan.gallery.count,
+                clickChangesMedia: gallery.clickChangesMedia,
+                sticky: gallery.sticky,
+                countVia: scan.gallery.via,
+              };
+            } else {
+              gallery.countVia = "legacy";
+            }
             return {
               url: window.location.href,
               capturedAt: new Date().toISOString(),
               source: "chrome-companion",
               schemaVersion: "2.0",
+              companionVersion: COMPANION_VERSION,
+              probeContractVersion: PROBE_CONTRACT_VERSION,
               sourceMass: captureSourceMass(),
               videos: captureVideos(),
-              countdown: {
-                present: !!cd,
-                textAt0: cdText0,
-                textAt1200: cdText1,
-                format: timerFormatOf(cdText0),
-              },
+              videosScoped: scan ? scan.videos : null,
+              countdown: countdown,
               gallery: gallery,
-              accordions: captureAccordions(),
+              accordions: {
+                itemCount: scan ? scan.accordions.total : legacyAcc.itemCount,
+                initiallyOpenCount: legacyAcc.initiallyOpenCount,
+                regions: scan ? scan.accordions.regions : [],
+              },
               priceSamples: prices.priceSamples,
               currencySymbol: prices.currencySymbol,
               priceFormat: prices.priceFormat,
@@ -953,6 +1381,7 @@
               bundleBehavior: bundleBehavior,
             };
             });
+            });
           });
         });
       })
@@ -962,16 +1391,20 @@
           capturedAt: new Date().toISOString(),
           source: "chrome-companion",
           schemaVersion: "2.0",
+          companionVersion: COMPANION_VERSION,
+          probeContractVersion: PROBE_CONTRACT_VERSION,
           sourceMass: null,
           videos: [],
-          countdown: { present: false, textAt0: null, textAt1200: null, format: null },
+          videosScoped: null,
+          countdown: { present: false, textAt0: null, textAt1200: null, format: null, via: null, observedTick: false },
           gallery: {
             present: false,
             slideCount: 0,
             clickChangesMedia: false,
             sticky: false,
+            countVia: "none",
           },
-          accordions: { itemCount: 0, initiallyOpenCount: 0 },
+          accordions: { itemCount: 0, initiallyOpenCount: 0, regions: [] },
           priceSamples: [],
           currencySymbol: "",
           priceFormat: null,

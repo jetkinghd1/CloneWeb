@@ -58,6 +58,9 @@ const EXPECTED: VerificationExpectation = {
   hasCountdown: true,
   countdownSlotOnly: false,
   hydrationRequired: false,
+  // Handoff 3A: the healthy fixture's draft has the measured
+  // bundle Total behavior on, so parity_bundle_total binds.
+  bundleShowTotal: true,
 };
 
 function goodTelemetry(): CloneProbeTelemetry {
@@ -101,6 +104,16 @@ function goodTelemetry(): CloneProbeTelemetry {
       openBefore: false,
       openAfter: true,
       clickChangesState: true,
+    },
+    // Handoff 3A: a healthy bundle Total row — visible, with
+    // the selected tier's price.
+    bundleTotal: {
+      present: true,
+      visible: true,
+      text: "Total: 526.000₫",
+      totalPrice: "526.000₫",
+      tierPrice: "526.000₫",
+      matchesTier: true,
     },
     // Reset 2B item 5: a healthy page's sweep finds controls
     // and every one of them produces an observable effect.
@@ -452,13 +465,20 @@ describe("computeVerificationReport — parity", () => {
   // page) while the probe counts the main product gallery. A
   // count gap between different scopes is UNVERIFIED, never a
   // FAIL; FAIL is reserved for same-definition deviation.
-  test("slide count mismatch → parity_gallery UNVERIFIED count_scope_mismatch", () => {
+  // SUPERSEDED (2026-12-02, Handoff 3A): since Companion
+  // 1.12.0 BOTH sides count with the shared scoped definition
+  // (buy-box root, dots or deduped slides), so a count gap IS
+  // a same-definition deviation of the Tier-A gallery and
+  // FAILs with both numbers.
+  test("slide count mismatch → parity_gallery VERIFIED_FAIL (same-definition counts, 3A)", () => {
     const m = goodManifest();
     m.gallery.slideCount = 297;
+    m.gallery.countVia = "dots";
     const r = compute({ manifest: m });
     const g = r.parityChecks.find((c) => c.id === "parity_gallery")!;
-    expect(g.state).toBe("UNVERIFIED");
-    expect(g.reason).toBe("count_scope_mismatch");
+    expect(g.state).toBe("VERIFIED_FAIL");
+    expect(g.evidence).toContain("297");
+    expect(g.evidence).toContain("12");
   });
 
   test("video + accordion count gaps → UNVERIFIED count_scope_mismatch", () => {

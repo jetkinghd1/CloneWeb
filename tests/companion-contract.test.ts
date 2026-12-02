@@ -72,12 +72,25 @@ describe("companion manifest", () => {
     // CTA role gains primary-CTA semantics in BOTH the TS
     // measure and this ES5 mirror — a conversion-named control
     // wins over the first large link.
-    expect(manifest.version).toBe("1.11.0");
+    // 1.12.0 (2026-12-02, Handoff 3A): the shared parity
+    // probes land — captureParityScan (scoped/deduped counts),
+    // the countdown capture reads body-text timer clusters
+    // (announcement bars outside <main>), the CTA pick is
+    // completed (form submit first, swatch/quantity/size-chart
+    // /express exclusions), and every manifest is stamped
+    // companionVersion + probeContractVersion.
+    expect(manifest.version).toBe("1.12.0");
   });
 
-  test("CTA semantics mirror (1.11.0): the capture.js role-box CTA prefers conversion-named controls", () => {
-    expect(captureSrc).toContain("/add to cart|buy now|checkout/i.test(txt2)");
-    expect(captureSrc).toContain("if (!firstBig) firstBig = el;");
+  test("CTA pick mirror (1.12.0): the capture.js role-box CTA uses the shared primary-conversion pick", () => {
+    expect(captureSrc).toContain("function rbCtaExcluded(el2)");
+    expect(captureSrc).toContain('indexOf("/cart/add") >= 0');
+    expect(captureSrc).toContain("var COMPANION_VERSION = \"1.12.0\"");
+    expect(captureSrc).toContain("companionVersion: COMPANION_VERSION,");
+    expect(captureSrc).toContain("probeContractVersion: PROBE_CONTRACT_VERSION,");
+    expect(captureSrc).toContain("function captureParityScan()");
+    expect(captureSrc).toContain("function captureCountdown()");
+    expect(captureSrc).toContain("function timerClustersOf(text)");
   });
 
   test("variant + bundle behavior capture (1.10.0): both functions exist and ride the manifest", () => {

@@ -49,6 +49,12 @@ export interface RoleBoxSection {
   headingHash: string;
   moduleId?: string;
   sectionId?: string;
+  /** The section is (or mounts) a third-party app widget —
+   *  the clone represents it as an app_slot placeholder, so
+   *  parity_geometry exempts it explicitly
+   *  (EXEMPT_DYNAMIC_SLOT, Handoff 3A) instead of failing or
+   *  silently passing its geometry. */
+  appSlot?: boolean;
   viewportWidth: number;
   moduleAR: number;
   media?: RoleBoxMedia;
@@ -97,8 +103,31 @@ export function measureRoleBoxes(doc: any): RoleBoxSection[] {
     return ("0000000" + (h >>> 0).toString(16)).slice(-8);
   }
   function headingOf(sec: any): any {
+    // Shared heading pick (Handoff 3A, parity-probes contract):
+    // the first visible h1-h3 that is actually ON SCREEN
+    // horizontally. An offscreen carousel slide's heading
+    // (rect fully outside the viewport — the 854b8c46
+    // negative-x case), an aria-hidden heading, or a
+    // loop-clone duplicate's heading is not the section's
+    // heading; the old first-visible rule anchored the whole
+    // section (key + geometry) on that poisoned element.
     const hs = sec.querySelectorAll("h1,h2,h3");
-    for (let i = 0; i < hs.length; i++) if (visible(hs[i])) return hs[i];
+    for (let i = 0; i < hs.length; i++) {
+      const h = hs[i];
+      if (!visible(h)) continue;
+      const r = rect(h);
+      if (vw > 0 && (r.right <= 0 || r.left >= vw)) continue;
+      let hidden = false;
+      let n = h;
+      while (n && n !== sec) {
+        if (n.getAttribute && n.getAttribute("aria-hidden") === "true") { hidden = true; break; }
+        const cn = String((n && n.className) || "");
+        if ((" " + cn + " ").indexOf(" swiper-slide-duplicate ") >= 0 || (" " + cn + " ").indexOf(" slick-cloned ") >= 0) { hidden = true; break; }
+        n = n.parentElement;
+      }
+      if (hidden) continue;
+      return h;
+    }
     return null;
   }
   function hasBoxStyle(el: any): boolean {
@@ -249,6 +278,20 @@ export function measureRoleBoxes(doc: any): RoleBoxSection[] {
     const moduleId = sec.getAttribute ? sec.getAttribute("data-csp-module") : null;
     if (moduleId) rb.moduleId = moduleId;
     if (sectionId) rb.sectionId = sectionId;
+    // App-slot signature (same list as the parity scan's
+    // app-slot exclusion): the section itself or any mount
+    // inside it belongs to a review/loyalty app.
+    try {
+      const ownSig = (String(sec.id || "") + " " + String(sec.className || "")).toLowerCase();
+      if (
+        /jdgm|judgeme|loox|okendo|stamped|yotpo/.test(ownSig) ||
+        sec.querySelector('[class*="jdgm" i],[id*="jdgm" i],[class*="judgeme" i],[class*="loox" i],[id*="loox" i],[class*="okendo" i],[class*="stamped" i],[class*="yotpo" i],[data-app-slot]')
+      ) {
+        rb.appSlot = true;
+      }
+    } catch (e) {
+      /* signature scan is best-effort */
+    }
     const norm = (r: any) => ({
       x: (r.left - sr.left) / sr.width,
       y: (r.top - sr.top) / sr.height,
@@ -377,33 +420,82 @@ export function measureRoleBoxes(doc: any): RoleBoxSection[] {
       const hb = norm(rect(headingEl));
       rb.heading = { x: hb.x, y: hb.y, w: hb.w };
     }
-    const ctas = sec.querySelectorAll("a,button");
-    // Primary-CTA semantics (build-36 round, Mục A): the role
-    // is the section's primary conversion action, so a control
-    // whose text names that action (add to cart / buy now /
-    // checkout) wins over the merely-first large link — the old
-    // first-big rule measured the buy box's "See all reviews"
-    // anchor on the clone while the source's first big control
-    // was its tier button, a population mismatch that failed
-    // the role on position alone. Fallback stays first-big for
-    // sections with no conversion-named control.
-    let firstBig: any = null;
-    for (let i = 0; i < ctas.length; i++) {
-      const el = ctas[i];
-      if (!visible(el)) continue;
-      const r = rect(el);
-      if (r.width * r.height < 1500) continue;
+    const ctas = sec.querySelectorAll("a,button,input");
+    // Primary-CTA semantics (build-36 Mục A, completed by
+    // Handoff 3A's shared pick — parity-probes.ts
+    // pickPrimaryConversionCta): the role is the section's
+    // primary conversion action. Preference order, identical
+    // on both sides: (1) a visible submit of the /cart/add
+    // form or a [name="add"] control; (2) a conversion-named
+    // control (add to cart / buy now); (3) the first large
+    // control (legacy fallback for non-buy-box sections).
+    // Excluded at every step: variant swatches, quantity
+    // steppers, SIZE CHART triggers, express-checkout rails —
+    // the two sides used to pick different members of this
+    // population and fail the role on position alone.
+    function ctaExcluded(el: any): boolean {
       const txt = String(el.textContent || "").trim();
-      if (txt.length < 2) continue;
-      if (content && r.left >= rect(content).left - 2 && r.right <= rect(content).right + 2 && r.top >= rect(content).top - 2 && r.bottom <= rect(content).bottom + 2) continue;
-      if (!firstBig) firstBig = el;
-      if (/add to cart|buy now|checkout/i.test(txt)) {
-        firstBig = el;
-        break;
+      const label = (String((el.getAttribute && el.getAttribute("aria-label")) || "") + " " + String((el.getAttribute && el.getAttribute("name")) || "") + " " + txt).toLowerCase();
+      if ((el.getAttribute && (el.getAttribute("data-color-option") || el.getAttribute("data-size-option") || el.getAttribute("data-swatch"))) || "") return true;
+      if (txt === "+" || txt === "-" || txt === "−" || /quantity|increase|decrease/.test(label)) return true;
+      if (/size chart|size guide/.test(label)) return true;
+      if (/shop pay|paypal|apple pay|g pay/.test(label)) return true;
+      let n = el;
+      while (n && n !== sec) {
+        const sig = (String((n.getAttribute && n.getAttribute("id")) || "") + " " + String(n.className || "")).toLowerCase();
+        if (/shopify-payment-button|dynamic-checkout|swatch/.test(sig)) return true;
+        n = n.parentElement;
+      }
+      return false;
+    }
+    function ctaUsable(el: any): boolean {
+      if (!visible(el) || el.disabled || ctaExcluded(el)) return false;
+      if (content) {
+        const r = rect(el);
+        const cr2 = rect(content);
+        if (r.left >= cr2.left - 2 && r.right <= cr2.right + 2 && r.top >= cr2.top - 2 && r.bottom <= cr2.bottom + 2) return false;
+      }
+      return true;
+    }
+    let ctaPick: any = null;
+    for (let i = 0; i < ctas.length && !ctaPick; i++) {
+      const el = ctas[i];
+      if (!ctaUsable(el)) continue;
+      let form: any = null;
+      let n = el;
+      while (n && n !== sec) {
+        if (String(n.tagName || "") === "FORM" && String((n.getAttribute && n.getAttribute("action")) || "").indexOf("/cart/add") >= 0) { form = n; break; }
+        n = n.parentElement;
+      }
+      const type = String((el.getAttribute && el.getAttribute("type")) || "").toLowerCase();
+      if (form && (String((el.getAttribute && el.getAttribute("name")) || "") === "add" || type === "submit" || type === "")) ctaPick = el;
+    }
+    if (!ctaPick) {
+      for (let i = 0; i < ctas.length && !ctaPick; i++) {
+        const el = ctas[i];
+        if (ctaUsable(el) && String((el.getAttribute && el.getAttribute("name")) || "") === "add") ctaPick = el;
       }
     }
-    if (firstBig) {
-      const cb = norm(rect(firstBig));
+    if (!ctaPick) {
+      for (let i = 0; i < ctas.length && !ctaPick; i++) {
+        const el = ctas[i];
+        if (ctaUsable(el) && /add to cart|buy now/i.test(String(el.textContent || ""))) ctaPick = el;
+      }
+    }
+    if (!ctaPick) {
+      for (let i = 0; i < ctas.length && !ctaPick; i++) {
+        const el = ctas[i];
+        if (!visible(el) || ctaExcluded(el)) continue;
+        const r = rect(el);
+        if (r.width * r.height < 1500) continue;
+        const txt = String(el.textContent || "").trim();
+        if (txt.length < 2) continue;
+        if (content && r.left >= rect(content).left - 2 && r.right <= rect(content).right + 2 && r.top >= rect(content).top - 2 && r.bottom <= rect(content).bottom + 2) continue;
+        ctaPick = el;
+      }
+    }
+    if (ctaPick) {
+      const cb = norm(rect(ctaPick));
       rb.cta = { x: cb.x, y: cb.y, w: cb.w };
     }
     out.push(rb);
@@ -456,7 +548,17 @@ export function diffRoleBoxes(source: RoleBoxSection[], clone: RoleBoxSection[])
   }
   const unpairedSource = source.filter((s) => !pairs.some((p) => p.s === s));
   const unpairedClone = clone.filter((_, i) => !usedClone.has(i));
-  const posN = Math.min(unpairedSource.length, unpairedClone.length);
+  // Strict 1:1 identity pairing (Handoff 3A): positional
+  // guessing is allowed ONLY when both sides have the same
+  // section count — with 17 clone sections against 19 source
+  // sections (production), positional pairing invented pairs
+  // between unrelated modules and diffed their geometry as if
+  // they were counterparts. On a count mismatch the leftovers
+  // stay unpaired (UNVERIFIED at the gate), never guessed.
+  const posN =
+    source.length === clone.length
+      ? Math.min(unpairedSource.length, unpairedClone.length)
+      : 0;
   for (let i = 0; i < posN; i++) {
     const us = unpairedSource[i]!;
     const uc = unpairedClone[i]!;

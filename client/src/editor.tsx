@@ -2772,6 +2772,12 @@ export function EditorView({
         (form.countdownRenderTier ?? 0) >= 1,
       countdownSlotOnly: false,
       hydrationRequired: form.hydrationRequired === true,
+      // Handoff 3A two-source countdown rule + bundle total:
+      // the static side's provenance rides the draft evidence
+      // envelope; bundleShowTotal is the measured IR flag.
+      countdownStaticProvenance:
+        parseEvidence(form)?.countdown?.provenance ?? null,
+      bundleShowTotal: form.bundleShowTotal === true,
     };
     try {
       // App-document diagnostics (đợt 2 vòng 3): measured HERE,
@@ -7542,9 +7548,20 @@ export function EditorView({
             >
               {verifyReport.blocked.state === "BLOCKED_STALE_MANIFEST"
                 ? "⛔ BỊ CHẶN — MANIFEST NGUỒN ĐÃ CŨ (BLOCKED_STALE_MANIFEST): "
-                : "⛔ BỊ CHẶN — LỆCH BẢN DỰNG (BLOCKED_BUILD_MISMATCH): "}
+                : verifyReport.blocked.state === "BLOCKED_STALE_COMPANION_CAPTURE"
+                  ? "⛔ BỊ CHẶN — BẢN GHI COMPANION ĐÃ CŨ (BLOCKED_STALE_COMPANION_CAPTURE): "
+                  : "⛔ BỊ CHẶN — LỆCH BẢN DỰNG (BLOCKED_BUILD_MISMATCH): "}
               {verifyReport.blocked.detail} Kết quả lần này KHÔNG
               được tính là đạt, dù các mục bên dưới hiện gì đi nữa.
+            </p>
+          )}
+          {verifyReport?.captureInfo && (
+            <p className="mt-1 text-[11.5px] text-[#6d7175]">
+              Bản ghi nguồn: Companion{" "}
+              {verifyReport.captureInfo.companionVersion ?? "?"} · hợp
+              đồng đầu dò {verifyReport.captureInfo.probeContractVersion ?? "?"} ·
+              ghi lúc {verifyReport.captureInfo.capturedAt ?? "?"} · bản
+              dựng kiểm chứng {verifyReport.captureInfo.buildId ?? BUILD_ID}
             </p>
           )}
           {verifyBusy && !verifyReport && (

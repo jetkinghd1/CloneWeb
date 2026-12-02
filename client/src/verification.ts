@@ -36,6 +36,10 @@ import {
   type CompanionChannel,
 } from "./bridge-transport";
 import { diffRoleBoxes } from "./rolebox";
+import {
+  CURRENT_COMPANION_VERSION,
+  type ParityScanRegion,
+} from "./parity-probes";
 
 // ---------------------------------------------------------------------
 // Telemetry — những gì đầu dò trong trang clone đo được.
@@ -82,6 +86,9 @@ export interface CloneProbeTelemetry {
   gallery: {
     present: boolean;
     slideCount: number;
+    /** How slideCount was derived (Handoff 3A scan): "dots" |
+     *  "slides" — absent on pre-3A probes. */
+    countVia?: string;
     activeBefore: number;
     activeAfter: number;
     mediaBefore: string;
@@ -94,7 +101,23 @@ export interface CloneProbeTelemetry {
     openBefore: boolean;
     openAfter: boolean;
     clickChangesState: boolean;
+    /** Per-region scoped counts (Handoff 3A shared scan). */
+    regions?: ParityScanRegion[];
   };
+  /** Scoped, deduped video counts (Handoff 3A shared scan):
+   *  videos in content regions, loop clones and app widgets
+   *  excluded — the same definition the Companion records. */
+  videosScoped?: { total: number; regions: ParityScanRegion[] } | null;
+  /** Bundle Total row probe (Handoff 3A): present/visible +
+   *  whether its price equals the selected tier's price. */
+  bundleTotal?: {
+    present: boolean;
+    visible: boolean;
+    text: string;
+    totalPrice: string;
+    tierPrice: string;
+    matchesTier: boolean;
+  } | null;
   consoleErrors: string[];
   failedRequests: string[];
   priceSamples: string[];
@@ -367,6 +390,12 @@ export interface SourceBehaviorManifest {
    *  "2.0"). Absent on every pre-Reset capture — the version lock
    *  treats a missing or older version as STALE (fail-closed). */
   schemaVersion?: string;
+  /** Companion release that recorded this manifest (Handoff
+   *  3A stamps "1.12.0"+). The freshness gate blocks older
+   *  captures as BLOCKED_STALE_COMPANION_CAPTURE. */
+  companionVersion?: string;
+  /** Shared probe-semantics contract (parity-probes.ts). */
+  probeContractVersion?: string;
   videos: {
     playing: boolean;
     muted: boolean;
@@ -380,16 +409,35 @@ export interface SourceBehaviorManifest {
     textAt1200: string | null;
     /** "MM:SS" | "HH:MM:SS" | null — the printed unit pattern. */
     format: string | null;
+    /** How presence was proven (Companion 1.12.0): "element" |
+     *  "text-cluster" | "marker" | null. */
+    via?: string | null;
+    /** Whether a tick was actually observed in the sample
+     *  window (false on the marker path — presence proven,
+     *  period longer than the window). */
+    observedTick?: boolean;
   };
   gallery: {
     present: boolean;
     slideCount: number;
+    /** Scoped-count derivation (Companion 1.12.0): "dots" |
+     *  "slides" | "legacy" | "none". */
+    countVia?: string;
     clickChangesMedia: boolean;
     /** Source media column pinned (position:sticky ancestor),
      *  recorded by Companion 1.3.1+; absent on older manifests. */
     sticky?: boolean;
   };
-  accordions: { itemCount: number; initiallyOpenCount: number };
+  accordions: {
+    itemCount: number;
+    initiallyOpenCount: number;
+    /** Per-region scoped counts (Companion 1.12.0). */
+    regions?: ParityScanRegion[];
+  };
+  /** Scoped, deduped video counts (Companion 1.12.0):
+   *  <main> content regions only, loop clones + app widgets
+   *  excluded, deduped by normalized URL. */
+  videosScoped?: { total: number; regions: ParityScanRegion[] } | null;
   priceSamples: string[];
   currencySymbol: string;
   priceFormat: PriceFormat | null;
@@ -454,7 +502,13 @@ export type UnverifiedReason =
   // construct ABSENT (0 === 0). That is no evidence of parity —
   // the check is skipped, never a PASS (the report-117 class:
   // two blind detectors agreeing on nothing).
-  | "vacuous_both_absent";
+  | "vacuous_both_absent"
+  // Handoff 3A: the two countdown sources disagree (static
+  // extraction found a countdown model with provenance, the
+  // Companion recorded none) — the capture is suspect, the
+  // verdict is UNVERIFIED, never a FAIL, and the clone keeps
+  // its countdown block.
+  | "capture_suspect";
 
 /** Transport failure code → panel reason code (same fact, the
  *  panel's vocabulary). */
@@ -499,6 +553,7 @@ export const CURRENT_MANIFEST_SCHEMA_VERSION = "2.0";
 
 export type VersionLockBlock =
   | { state: "BLOCKED_STALE_MANIFEST"; detail: string }
+  | { state: "BLOCKED_STALE_COMPANION_CAPTURE"; detail: string }
   | { state: "BLOCKED_BUILD_MISMATCH"; detail: string };
 
 function schemaVersionParts(v: string): number[] {
@@ -553,6 +608,26 @@ export function evaluateVersionLocks(input: {
           "Manifest nguồn thiếu roleBoxes (bản ghi cũ, trước Companion 1.9.0) — ghi lại manifest rồi kiểm chứng lại.",
       };
     }
+    // Handoff 3A freshness gate: parity semantics changed
+    // (scoped counting, countdown text-cluster capture, CTA /
+    // heading picks) — a manifest recorded by a Companion
+    // older than the current release, or without its capture
+    // timestamp, cannot be judged under the new definitions
+    // and blocks CLOSED, exactly like a stale schema.
+    const cv = typeof m.companionVersion === "string" ? m.companionVersion : "";
+    if (!cv || schemaVersionBelow(cv, CURRENT_COMPANION_VERSION)) {
+      return {
+        state: "BLOCKED_STALE_COMPANION_CAPTURE",
+        detail: `Manifest nguồn do Companion "${cv || "(không rõ phiên bản)"}" ghi — bản ghi trước ${CURRENT_COMPANION_VERSION} dùng ngữ nghĩa đo cũ (đếm toàn trang, countdown chỉ tìm trong <main>). Cập nhật Companion lên ${CURRENT_COMPANION_VERSION}, ghi lại manifest rồi kiểm chứng lại.`,
+      };
+    }
+    if (typeof m.capturedAt !== "string" || !m.capturedAt) {
+      return {
+        state: "BLOCKED_STALE_COMPANION_CAPTURE",
+        detail:
+          "Manifest nguồn thiếu capturedAt (bản ghi cũ, không đóng dấu thời gian) — ghi lại manifest bằng Companion hiện tại rồi kiểm chứng lại.",
+      };
+    }
   }
   const app = (input.appBuildId ?? "").trim();
   const pkg = (input.packageBuildId ?? "").trim();
@@ -575,6 +650,15 @@ export interface VerificationReport {
    *  whole run is BLOCKED (stale manifest / build mismatch) and
    *  no check count in this report may be read as a PASS. */
   blocked?: VersionLockBlock | null;
+  /** Capture provenance printed at the head of every report
+   *  (Handoff 3A): which Companion + probe contract + capture
+   *  time produced the manifest, and which build verified. */
+  captureInfo?: {
+    companionVersion: string | null;
+    probeContractVersion: string | null;
+    capturedAt: string | null;
+    buildId: string | null;
+  } | null;
   /** The clone's measured span (probe telemetry), carried so
    *  the server can enforce the conservation spanY ratio when
    *  the report is saved. */
@@ -599,6 +683,14 @@ export interface VerificationExpectation {
   hasCountdown: boolean;
   countdownSlotOnly: boolean;
   hydrationRequired: boolean;
+  /** Static-extraction provenance of the countdown model
+   *  (the draft evidence envelope): "inferred" (detector hit)
+   *  | "observed_absent" (structural scan ran, none found) |
+   *  "unknown". Drives the two-source countdown rule. */
+  countdownStaticProvenance?: string | null;
+  /** The draft's bundle IR says a Total row must render
+   *  (Reset 2B bundleShowTotal, provenance-observed). */
+  bundleShowTotal?: boolean;
 }
 
 const CLONE_CHECK_DEFS: { id: string; label: string }[] = [
@@ -777,6 +869,14 @@ export function computeVerificationReport(input: {
       appBuildId: input.appBuildId ?? null,
       packageBuildId: input.telemetry?.packageBuildId ?? null,
     }),
+    captureInfo: input.manifest
+      ? {
+          companionVersion: input.manifest.companionVersion ?? null,
+          probeContractVersion: input.manifest.probeContractVersion ?? null,
+          capturedAt: input.manifest.capturedAt ?? null,
+          buildId: input.appBuildId ?? null,
+        }
+      : null,
     clonedSpanY: input.telemetry?.spanY ?? null,
     checks: [],
     parityChecks: [],
@@ -903,7 +1003,24 @@ export function computeVerificationReport(input: {
   } else if (t.countdown.slotOnly && !t.countdown.present) {
     push({ ...def("countdown"), state: "UNVERIFIED", reason: "js_hydration_required" });
   } else if (!t.countdown.present) {
-    if (exp.hasCountdown) {
+    if (
+      // Two-source matched absence (Handoff 3A): BOTH static
+      // extraction (provenance observed_absent) AND the
+      // Companion recorded no countdown, and the clone renders
+      // none — the absence is confirmed on both layers, which
+      // is a real PASS, not a vacuous skip.
+      !exp.hasCountdown &&
+      exp.countdownStaticProvenance === "observed_absent" &&
+      input.manifest &&
+      input.manifest.countdown.present === false
+    ) {
+      push({
+        ...def("countdown"),
+        state: "VERIFIED_PASS",
+        evidence:
+          "Cả hai lớp đều xác nhận nguồn không có countdown (trích xuất tĩnh: observed_absent · Companion: không ghi nhận) và clone không render block nào — vắng khớp",
+      });
+    } else if (exp.hasCountdown) {
       push({
         ...def("countdown"),
         state: "VERIFIED_FAIL",
@@ -1091,12 +1208,48 @@ function computeParityChecks(
     draftSymbol &&
     manifestSymbol !== draftSymbol
   );
-  // videos — the manifest counts EVERY <video> on the source page
-  // (review widgets, rails, popups included); the probe counts
-  // the videos inside the cloned modules. Different counting
-  // scopes: a count gap is not a clone defect, so it never FAILs
-  // — FAIL is reserved for same-definition deviation.
-  if (manifest.videos.length !== t.videos.length) {
+  // videos — Handoff 3A: both sides now count with the SHARED
+  // scoped definition (content regions only, loop clones and
+  // app widgets excluded, deduped by normalized URL), so the
+  // totals are comparable numbers, not the old page-wide vs
+  // in-module mismatch (21 vs 6). A remaining gap names the
+  // exact regions — it stays UNVERIFIED (an uncloned region
+  // is the coverage gate's story, not a video-behavior
+  // defect); the playing verdict runs when totals agree.
+  const srcScopedV = manifest.videosScoped ?? null;
+  const cloneScopedV = t.videosScoped ?? null;
+  if (srcScopedV && cloneScopedV) {
+    const regionList = (rs: ParityScanRegion[]) =>
+      rs.map((r) => `${r.region}:${r.count}`).join(", ") || "—";
+    if (srcScopedV.total === 0 && cloneScopedV.total === 0) {
+      out.push({
+        id: "parity_videos",
+        label: "Parity · video",
+        state: "UNVERIFIED",
+        reason: "vacuous_both_absent",
+        evidence: "Cả nguồn lẫn clone đều không có video trong vùng nội dung — bỏ qua, không tính đạt",
+      });
+    } else if (srcScopedV.total !== cloneScopedV.total) {
+      const srcPlaying = manifest.videos.some((v) => v.playing);
+      const clonePlaying = t.videos.some((v) => v.isPlaying);
+      out.push({
+        id: "parity_videos",
+        label: "Parity · số video",
+        state: "UNVERIFIED",
+        reason: "count_scope_mismatch",
+        evidence: `Đếm có phạm vi (khử trùng loop/app-slot): nguồn ${srcScopedV.total} video [${regionList(srcScopedV.regions)}] · clone ${cloneScopedV.total} [${regionList(cloneScopedV.regions)}] — lệch theo vùng; video đang chạy: nguồn ${srcPlaying ? "có" : "không"}, clone ${clonePlaying ? "có" : "không"}`,
+      });
+    } else {
+      const srcPlaying = manifest.videos.some((v) => v.playing);
+      const clonePlaying = t.videos.some((v) => v.isPlaying);
+      out.push({
+        id: "parity_videos",
+        label: "Parity · video",
+        state: srcPlaying === clonePlaying ? "VERIFIED_PASS" : "VERIFIED_FAIL",
+        evidence: `Số video có phạm vi khớp (${srcScopedV.total}) · nguồn ${srcPlaying ? "có" : "không có"} video đang chạy · clone ${clonePlaying ? "có" : "không có"}`,
+      });
+    }
+  } else if (manifest.videos.length !== t.videos.length) {
     const srcPlaying = manifest.videos.some((v) => v.playing);
     const clonePlaying = t.videos.some((v) => v.isPlaying);
     out.push({
@@ -1125,9 +1278,31 @@ function computeParityChecks(
       evidence: `Nguồn ${srcPlaying ? "có" : "không có"} video đang chạy · clone ${clonePlaying ? "có" : "không có"}`,
     });
   }
-  // countdown
+  // countdown — two-source rule (Handoff 3A): the Companion
+  // and the static extraction are independent witnesses. When
+  // static extraction found a countdown model WITH provenance
+  // (inferred) but the Companion recorded none, the capture
+  // is suspect (three reports of false FAILs while the timer
+  // sat in an announcement bar the old capture never read) —
+  // UNVERIFIED capture_suspect, never a FAIL, and the clone
+  // keeps its block. Only when BOTH layers agree on absence
+  // (observed_absent) does the clone-side check pass on
+  // matched absence.
   const srcCd = manifest.countdown;
-  if (srcCd.present !== t.countdown.present) {
+  if (
+    !srcCd.present &&
+    exp.hasCountdown &&
+    exp.countdownStaticProvenance === "inferred"
+  ) {
+    out.push({
+      id: "parity_countdown",
+      label: "Parity · countdown",
+      state: "UNVERIFIED",
+      reason: "capture_suspect",
+      evidence:
+        "Trích xuất tĩnh tìm thấy model countdown (provenance: inferred) nhưng Companion ghi present:false — nghi bản ghi nguồn sót đồng hồ (vd nằm ở announcement bar); giữ nguyên block countdown của clone, ghi lại manifest bằng Companion hiện tại rồi chạy lại",
+    });
+  } else if (srcCd.present !== t.countdown.present) {
     out.push({
       id: "parity_countdown",
       label: "Parity · countdown",
@@ -1153,6 +1328,20 @@ function computeParityChecks(
       reason: "source_sample_unreadable",
       evidence: `Bản ghi nguồn không đọc được chữ của đồng hồ (mẫu rỗng) · clone ticking=${t.countdown.ticking} — ghi lại manifest nguồn rồi chạy lại`,
     });
+  } else if (srcCd.observedTick === false) {
+    // Marker path (Companion 1.12.0): presence was proven from
+    // body text but the timer did not decrease inside the
+    // 1.5s sample window (its period may exceed the window) —
+    // judge presence + format only, never the unobserved tick.
+    const fmtSrc = srcCd.format;
+    const fmtClone = timerFormatOf(t.countdown.textAt0);
+    const fmtOk = !fmtSrc || !fmtClone || fmtSrc === fmtClone;
+    out.push({
+      id: "parity_countdown",
+      label: "Parity · countdown",
+      state: fmtOk ? "VERIFIED_PASS" : "VERIFIED_FAIL",
+      evidence: `Nguồn có countdown (bằng chứng marker trong văn bản trang: “${srcCd.textAt0}”, ${fmtSrc ?? "?"}) — tick không quan sát được trong cửa sổ mẫu nên không chấm tick · clone ticking=${t.countdown.ticking} (${fmtClone ?? "?"})`,
+    });
   } else {
     const srcTick = srcCd.textAt0 !== null && srcCd.textAt1200 !== null && srcCd.textAt0 !== srcCd.textAt1200;
     const fmtSrc = srcCd.format;
@@ -1176,10 +1365,13 @@ function computeParityChecks(
   } else if (!manifest.gallery.present) {
     out.push({ id: "parity_gallery", label: "Parity · gallery", state: "UNVERIFIED", reason: "vacuous_both_absent", evidence: "Cả hai đều không có gallery — bỏ qua, không tính đạt" });
   } else if (
-    // The manifest's slide count is page-wide (every carousel on
-    // the source page — 297 on Stepprs) while the probe counts
-    // the main product gallery's controls (12). Different scopes:
-    // the gap is not a clone defect and must not FAIL.
+    // Handoff 3A: since Companion 1.12.0 the manifest's count
+    // is the SHARED scoped definition (buy-box root only,
+    // pagination controls or deduped slides) — the same
+    // number the probe records on the clone. A gap is now a
+    // same-definition deviation of a Tier-A core construct:
+    // a real FAIL with both numbers, not a scope artifact
+    // (the old page-wide 294 vs 14 class).
     manifest.gallery.slideCount > 0 &&
     t.gallery.slideCount > 0 &&
     manifest.gallery.slideCount !== t.gallery.slideCount
@@ -1187,16 +1379,19 @@ function computeParityChecks(
     out.push({
       id: "parity_gallery",
       label: "Parity · gallery",
-      state: "UNVERIFIED",
-      reason: "count_scope_mismatch",
-      evidence: `Nguồn đếm ${manifest.gallery.slideCount} slide trên toàn trang (mọi carousel) · clone có ${t.gallery.slideCount} slide ở gallery sản phẩm chính — khác phạm vi đếm; bấm đổi media: nguồn ${manifest.gallery.clickChangesMedia}, clone ${t.gallery.clickChangesMedia}`,
+      state: "VERIFIED_FAIL",
+      evidence: `Số slide gallery buy-box (đếm có phạm vi, cùng định nghĩa): nguồn ${manifest.gallery.slideCount} (qua ${manifest.gallery.countVia ?? "?"}) · clone ${t.gallery.slideCount} (qua ${t.gallery.countVia ?? "?"}) — lệch số slide của gallery chính`,
     });
   } else {
     const countOk =
       manifest.gallery.slideCount === 0 ||
       t.gallery.slideCount === 0 ||
       manifest.gallery.slideCount === t.gallery.slideCount;
+    // When the source count came from deduped slides it had
+    // no pagination control to click — the click comparison
+    // only binds when the source actually had dots.
     const clickOk =
+      manifest.gallery.countVia === "slides" ||
       manifest.gallery.clickChangesMedia === t.gallery.clickChangesMedia;
     out.push({
       id: "parity_gallery",
@@ -1205,8 +1400,52 @@ function computeParityChecks(
       evidence: `Slide nguồn ${manifest.gallery.slideCount} · clone ${t.gallery.slideCount} · bấm đổi media: nguồn ${manifest.gallery.clickChangesMedia}, clone ${t.gallery.clickChangesMedia}`,
     });
   }
-  // accordions
-  if (manifest.accordions.itemCount === 0 && !t.accordion.present) {
+  // accordions — Handoff 3A: per-region scoped counts on both
+  // sides (FAQ region vs buy-box disclosure regions are
+  // different constructs and are compared separately; the old
+  // page-wide total mixed them: 9 vs 7 forever UNVERIFIED).
+  const srcAccRegions = manifest.accordions.regions ?? null;
+  const cloneAccRegions = t.accordion.regions ?? null;
+  if (srcAccRegions && cloneAccRegions) {
+    const sumKind = (rs: ParityScanRegion[], kind: string) =>
+      rs.filter((r) => r.kind === kind).reduce((n, r) => n + r.count, 0);
+    const srcFaq = sumKind(srcAccRegions, "faq");
+    const cloneFaq = sumKind(cloneAccRegions, "faq");
+    const srcDis = sumKind(srcAccRegions, "disclosure");
+    const cloneDis = sumKind(cloneAccRegions, "disclosure");
+    if (srcFaq + srcDis === 0 && cloneFaq + cloneDis === 0) {
+      out.push({ id: "parity_accordion", label: "Parity · accordion", state: "UNVERIFIED", reason: "vacuous_both_absent", evidence: "Cả hai đều không có accordion — bỏ qua, không tính đạt" });
+    } else if (srcFaq !== cloneFaq) {
+      out.push({
+        id: "parity_accordion",
+        label: "Parity · accordion",
+        state: "VERIFIED_FAIL",
+        evidence: `Vùng FAQ (đếm theo vùng, cùng định nghĩa): nguồn ${srcFaq} mục · clone ${cloneFaq} mục — lệch số mục FAQ`,
+      });
+    } else if (srcDis !== cloneDis && cloneDis > 0) {
+      out.push({
+        id: "parity_accordion",
+        label: "Parity · accordion",
+        state: "VERIFIED_FAIL",
+        evidence: `Vùng disclosure buy-box: nguồn ${srcDis} mục · clone ${cloneDis} mục — lệch số mục disclosure (FAQ khớp: ${srcFaq})`,
+      });
+    } else if (srcDis !== cloneDis) {
+      out.push({
+        id: "parity_accordion",
+        label: "Parity · accordion",
+        state: "UNVERIFIED",
+        reason: "count_scope_mismatch",
+        evidence: `FAQ khớp (${srcFaq} mục) nhưng nguồn còn ${srcDis} mục disclosure ở vùng clone không render — thuộc phạm vi coverage, chưa kết luận ở parity accordion`,
+      });
+    } else {
+      out.push({
+        id: "parity_accordion",
+        label: "Parity · accordion",
+        state: "VERIFIED_PASS",
+        evidence: `Theo vùng: FAQ ${srcFaq} mục · disclosure ${srcDis} mục — khớp cả hai phía`,
+      });
+    }
+  } else if (manifest.accordions.itemCount === 0 && !t.accordion.present) {
     out.push({ id: "parity_accordion", label: "Parity · accordion", state: "UNVERIFIED", reason: "vacuous_both_absent", evidence: "Cả hai đều không có accordion — bỏ qua, không tính đạt" });
   } else if (manifest.accordions.itemCount !== t.accordion.itemCount) {
     // Same scope problem as gallery/videos: the manifest counts
@@ -1332,6 +1571,68 @@ function computeParityChecks(
       });
     }
   }
+  // parity_bundle_total (Handoff 3A): an explicit check for
+  // the bundle's Total row — until now bundleShowTotal had no
+  // dedicated verdict (its truth hid inside price samples).
+  // Only binds when the draft's IR says a Total must render
+  // (measured at the source, Reset 2B); otherwise UNVERIFIED,
+  // never invented.
+  {
+    if (exp.bundleShowTotal !== true) {
+      out.push({
+        id: "parity_bundle_total",
+        label: "Parity · dòng Total của bundle",
+        state: "UNVERIFIED",
+        reason: "probe_target_not_present",
+        evidence:
+          "Bản nháp không bật bundleShowTotal (hành vi Total chưa đo được ở nguồn) — không có dòng Total để đối chiếu",
+      });
+    } else if (!t.bundleTotal) {
+      out.push({
+        id: "parity_bundle_total",
+        label: "Parity · dòng Total của bundle",
+        state: "UNVERIFIED",
+        reason: "probe_target_not_present",
+        evidence: "Đầu dò chưa ghi nhận khối bundle (probe trước bản 3A)",
+      });
+    } else if (!t.bundleTotal.present) {
+      out.push({
+        id: "parity_bundle_total",
+        label: "Parity · dòng Total của bundle",
+        state: "VERIFIED_FAIL",
+        evidence:
+          "Bản nháp bật bundleShowTotal = true nhưng bản render không có phần tử Total nào trong khối bundle",
+      });
+    } else if (!t.bundleTotal.visible) {
+      out.push({
+        id: "parity_bundle_total",
+        label: "Parity · dòng Total của bundle",
+        state: "VERIFIED_FAIL",
+        evidence: `Dòng Total có trong DOM nhưng không hiển thị (rect 0×0) — “${t.bundleTotal.text}”`,
+      });
+    } else if (!t.bundleTotal.totalPrice) {
+      out.push({
+        id: "parity_bundle_total",
+        label: "Parity · dòng Total của bundle",
+        state: "VERIFIED_FAIL",
+        evidence: `Dòng Total không mang giá tiền hợp lệ — “${t.bundleTotal.text}”`,
+      });
+    } else if (!t.bundleTotal.matchesTier) {
+      out.push({
+        id: "parity_bundle_total",
+        label: "Parity · dòng Total của bundle",
+        state: "VERIFIED_FAIL",
+        evidence: `Total “${t.bundleTotal.totalPrice}” ≠ giá của tier đang chọn “${t.bundleTotal.tierPrice || "?"}”`,
+      });
+    } else {
+      out.push({
+        id: "parity_bundle_total",
+        label: "Parity · dòng Total của bundle",
+        state: "VERIFIED_PASS",
+        evidence: `Dòng Total hiển thị “${t.bundleTotal.text}” — giá ${t.bundleTotal.totalPrice} khớp tier đang chọn`,
+      });
+    }
+  }
   // parity_geometry — the STRUCTURAL parity (2026-12-01):
   // instead of one whitelist assertion per remembered defect,
   // the six-role rendered geometry of every paired section is
@@ -1361,14 +1662,53 @@ function computeParityChecks(
         });
       } else {
         const diffs = diffRoleBoxes(srcBoxes, cloneBoxes);
-        const bad = diffs.filter((d) => d.status === "fail" || d.status === "missing_clone");
-        const unpaired = diffs.filter((d) => d.status === "unpaired");
+        // Explicit construct exemptions (Handoff 3A): named in
+        // the evidence, NEVER counted as PASS and never a
+        // FAIL — the exemption is a classification, not a
+        // loosened threshold.
+        // - EXEMPT_CONTINUOUS_TICKER: a ticker section's
+        //   repeatingItems role — a continuous loop has no
+        //   stable visible-item count; ticker parity is the
+        //   strip-content comparison in parity_marquee.
+        // - EXEMPT_DYNAMIC_SLOT: app_slot sections (review
+        //   apps) and dynamic related-products — the clone
+        //   renders a placeholder by design; the content is
+        //   injected at runtime on the source.
+        const srcByKey = new Map(srcBoxes.map((b) => [b.key, b]));
+        const cloneByHash = new Map(
+          cloneBoxes
+            .filter((b) => b.headingHash)
+            .map((b) => [b.headingHash, b] as const),
+        );
+        const exemptReason = (
+          d: (typeof diffs)[number],
+        ): "EXEMPT_CONTINUOUS_TICKER" | "EXEMPT_DYNAMIC_SLOT" | null => {
+          const s = srcByKey.get(d.key);
+          if (!s) return null;
+          if (s.appSlot) return "EXEMPT_DYNAMIC_SLOT";
+          if (/related-products/.test(s.key + " " + (s.sectionId ?? "")))
+            return "EXEMPT_DYNAMIC_SLOT";
+          if (d.role === "repeatingItems") {
+            const c = cloneByHash.get(s.headingHash);
+            if (
+              /ticker/.test(s.key + " " + (s.sectionId ?? "")) ||
+              (c && c.moduleId === "trust_marquee")
+            )
+              return "EXEMPT_CONTINUOUS_TICKER";
+          }
+          return null;
+        };
+        const exempt = diffs.filter((d) => exemptReason(d) !== null);
+        const judged = diffs.filter((d) => exemptReason(d) === null);
+        const bad = judged.filter((d) => d.status === "fail" || d.status === "missing_clone");
+        const unpaired = judged.filter((d) => d.status === "unpaired");
         // Per-module verdicts: FAIL modules name their role
         // deltas; clean paired modules count as PASS; modules
         // present on both sides with no diff entry and no
         // unpaired marker are the PASS set.
         const badKeys = new Set(bad.map((d) => d.key));
         const unpairedKeys = new Set(unpaired.map((d) => d.key));
+        const exemptKeys = new Set(exempt.map((d) => d.key));
         const moduleVerdicts: string[] = [];
         for (const key of badKeys) {
           const roles = bad
@@ -1380,7 +1720,10 @@ function computeParityChecks(
         for (const key of unpairedKeys) {
           if (!badKeys.has(key)) moduleVerdicts.push(`${key}: VACUOUS_SKIP (không neo được)`);
         }
-        const passCount = srcBoxes.filter((s) => !badKeys.has(s.key) && !unpairedKeys.has(s.key)).length;
+        const exemptLines = exempt
+          .slice(0, 3)
+          .map((d) => `${exemptReason(d)}: ${d.key} (${d.role})`);
+        const passCount = srcBoxes.filter((s) => !badKeys.has(s.key) && !unpairedKeys.has(s.key) && !exemptKeys.has(s.key)).length;
         const state = bad.length > 0 ? "VERIFIED_FAIL" : unpaired.length > 0 ? "UNVERIFIED" : "VERIFIED_PASS";
         out.push({
           id: "parity_geometry",
@@ -1391,6 +1734,8 @@ function computeParityChecks(
             [
               ...moduleVerdicts.slice(0, 4),
               ...(moduleVerdicts.length > 4 ? [`+${moduleVerdicts.length - 4} module nữa`] : []),
+              ...exemptLines,
+              ...(exempt.length > 3 ? [`+${exempt.length - 3} miễn trừ nữa`] : []),
               `${passCount} module PASS · ${srcBoxes.length} section nguồn · ${cloneBoxes.length} section clone`,
             ].join(" · "),
         });
