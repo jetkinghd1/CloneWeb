@@ -49,10 +49,13 @@ describe("build stamp", () => {
     // dies here: the committed stamp must describe the newest
     // CODE state. BUILD_SHA must be an ancestor of HEAD, and no
     // commit after it may touch code paths (client/src,
-    // server/src, scripts, tools) — stamp-only commits
-    // (build-info.ts / build-number.txt) are exempt by
-    // construction. Fix when red: npm run stamp (or stamp:bump
-    // at publish) and commit the refreshed stamp.
+    // server/src, scripts, tools) — stamp-only commits are
+    // exempt by construction for the stamp script's own
+    // generated outputs: build-info.ts, build-number.txt, and
+    // (since Handoff 4B) ratchet-info.ts, the script's
+    // deterministic projection of docs/qa/defect-ledger.json +
+    // ratchet-locks.json. Fix when red: npm run stamp (or
+    // stamp:bump at publish) and commit the refreshed stamp.
     const m = /export const BUILD_SHA = "([0-9a-f]{7,})";/.exec(buildInfo);
     expect(m).not.toBeNull();
     const sha = m![1];
@@ -71,6 +74,7 @@ describe("build stamp", () => {
       "scripts",
       "tools",
       ":!client/src/build-info.ts",
+      ":!client/src/ratchet-info.ts",
     ]);
     expect(drift).toBe("");
     const numberDrift = git([
