@@ -11015,10 +11015,31 @@ export function buildDeterministicDraft(
   // pair shares the buy-box region's index and stays adjacent
   // via normalizeDetectedSections).
   if (Object.keys(coverage.moduleDomIndex).length > 0) {
+    const mdi = coverage.moduleDomIndex;
+    // The buy-box pair is ONE DOM unit: coverage claims the
+    // whole buy box under product_details, so gallery inherits
+    // the pair key (otherwise normalizeDetectedSections' pair
+    // adjacency drags product_details back to gallery's unsorted
+    // slot — the FeetyFirst inversion). Tier-2 captures render
+    // through the generic_block slot, so that slot keys off the
+    // earliest preservation/generic claim.
+    const pairKey = Math.min(
+      mdi["gallery"] ?? Number.MAX_SAFE_INTEGER,
+      mdi["product_details"] ?? Number.MAX_SAFE_INTEGER,
+    );
+    // The generic_block slot is the residual Tier-2 bucket: its
+    // sections span the whole page and order internally by
+    // region, so the SLOT keeps its builder position (an
+    // earliest-region key would drag the whole bucket ahead of
+    // the buy box — Bloom/MUD\WTR). Only named modules sort.
+    const keyOf = (id: string): number =>
+      id === "gallery" || id === "product_details"
+        ? pairKey
+        : (mdi[id] ?? Number.MAX_SAFE_INTEGER);
     const decorated = draft.detectedSections.map((id, i) => ({
       id,
       i,
-      d: coverage.moduleDomIndex[id] ?? Number.MAX_SAFE_INTEGER,
+      d: keyOf(id),
     }));
     decorated.sort((a, b) => a.d - b.d || a.i - b.i);
     draft.detectedSections = normalizeDetectedSections(

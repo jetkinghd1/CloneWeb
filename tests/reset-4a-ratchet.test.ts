@@ -301,6 +301,19 @@ describe("STEP-V6 — visible-flow inventory + domIndex assembly order", () => {
     expect(hiddenAssignment.tier).toBe(3);
   });
 
+  test("the buy-box pair keys as ONE unit — no pair-adjacency inversion (FeetyFirst)", async () => {
+    const html = await Bun.file("tests/fixtures/feetyfirst-cloud-insoles.html").text();
+    const { draft } = buildDeterministicDraft(html, "https://feetyfirst.com/products/cloud-insoles", {});
+    const order = draft.detectedSections;
+    // Coverage claims the buy box under product_details alone;
+    // gallery must inherit the pair key or the adjacency rule in
+    // normalizeDetectedSections drags product_details to
+    // gallery's unsorted slot and the body jumps the buy box.
+    expect(order.indexOf("gallery")).toBe(0);
+    expect(order.indexOf("product_details")).toBe(1);
+    expect(order.indexOf("intro")).toBeLessThan(order.indexOf("difference"));
+  });
+
   test("the Stepprs fixture assembles modules in DOM order (intro before difference before ebook)", async () => {
     const html = await Bun.file("tests/fixtures/stepprs-massage.html").text();
     const { draft } = buildDeterministicDraft(html, "https://stepprs.com/products/massage", {});
