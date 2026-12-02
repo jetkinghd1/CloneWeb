@@ -1115,7 +1115,13 @@ try {
     );
     await confirmStep.getByRole("button", { name: "Xem ảnh 13 ở bước kiểm tra" }).click();
     await page.waitForTimeout(300);
-    const mainSrc = await confirmStep.locator("[data-confirm-main]").getAttribute("src");
+    // Architecture D (Reset 1B): the shell no longer renders
+    // clone media — the confirm step's main slot is a labelled
+    // placeholder. The fact this check protects is unchanged:
+    // the selected main image is backed by STORED media (a
+    // /blobs/ token), now read from the placeholder's
+    // data-main-src instead of an <img> src.
+    const mainSrc = await confirmStep.locator("[data-confirm-main]").getAttribute("data-main-src");
     check(
       "uploaded image shows as the main image from stored media",
       !!mainSrc && mainSrc.includes("/blobs/"),

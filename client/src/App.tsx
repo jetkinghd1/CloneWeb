@@ -400,6 +400,7 @@ function ConfirmStep({
               {main ? (
                 <div
                   data-confirm-main
+                  data-main-src={main.url}
                   data-shell-media-placeholder
                   role="img"
                   aria-label={main.alt || form.productName}
