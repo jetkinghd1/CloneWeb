@@ -1,8 +1,8 @@
 {
  "version": 1,
  "draft": "stepprs-draft-91",
- "renderer": "unified export.ts via ShadowPreviewHost (đợt 2 re-capture: stats take the source's 3-column geometry, use-case mobile is 1 card/view, canvas fingerprints read the shadow host's data-csp-module stamps)",
- "capturedAt": "2026-11-30T07:01:43.820Z",
+ "renderer": "unified export.ts, Lối A (canvas fingerprints read the bridge canvas package surface at the golden's container widths; mobile via the overlay's squeeze rule)",
+ "capturedAt": "2026-12-02T02:51:13.953Z",
  "scenarios": {
   "html1280": {
    "containerW": 1280,
@@ -27,7 +27,7 @@
      "id": "product_details",
      "order": 1,
      "wRatio": 1,
-     "h": 1995,
+     "h": 1985,
      "imgCount": 16,
      "aspects": [
       1,
@@ -65,8 +65,8 @@
       44,
       44
      ],
-     "textHash": "82c12583",
-     "textLen": 1591,
+     "textHash": "bd81b0b3",
+     "textLen": 1599,
      "prices": [
       "$22.00",
       "$44.00",
@@ -366,7 +366,7 @@
      "id": "product_details",
      "order": 1,
      "wRatio": 1,
-     "h": 2118,
+     "h": 2108,
      "imgCount": 16,
      "aspects": [
       1,
@@ -404,8 +404,8 @@
       44,
       44
      ],
-     "textHash": "82c12583",
-     "textLen": 1591,
+     "textHash": "bd81b0b3",
+     "textLen": 1599,
      "prices": [
       "$22.00",
       "$44.00",
@@ -705,7 +705,7 @@
      "id": "product_details",
      "order": 1,
      "wRatio": 1,
-     "h": 2557,
+     "h": 2547,
      "imgCount": 16,
      "aspects": [
       1,
@@ -743,8 +743,8 @@
       44,
       44
      ],
-     "textHash": "82c12583",
-     "textLen": 1591,
+     "textHash": "bd81b0b3",
+     "textLen": 1599,
      "prices": [
       "$22.00",
       "$44.00",
@@ -1044,7 +1044,7 @@
      "id": "product_details",
      "order": 1,
      "wRatio": 1,
-     "h": 2179,
+     "h": 2169,
      "imgCount": 16,
      "aspects": [
       1,
@@ -1082,8 +1082,8 @@
       44,
       44
      ],
-     "textHash": "82c12583",
-     "textLen": 1591,
+     "textHash": "bd81b0b3",
+     "textLen": 1599,
      "prices": [
       "$22.00",
       "$44.00",
@@ -1383,7 +1383,7 @@
      "id": "product_details",
      "order": 1,
      "wRatio": 1,
-     "h": 2567,
+     "h": 2557,
      "imgCount": 16,
      "aspects": [
       1,
@@ -1421,8 +1421,8 @@
       44,
       44
      ],
-     "textHash": "82c12583",
-     "textLen": 1591,
+     "textHash": "bd81b0b3",
+     "textLen": 1599,
      "prices": [
       "$22.00",
       "$44.00",
