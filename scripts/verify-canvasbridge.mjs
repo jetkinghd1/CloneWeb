@@ -48,6 +48,7 @@ import { chromium } from "playwright";
 import { acquireVerifyLock } from "./verify-lock.mjs";
 
 const root = join(import.meta.dir, "..");
+let seededSections = [];
 const dist = join(root, "client", "dist");
 const APP_PORT = 4631;
 const APP = `http://127.0.0.1:${APP_PORT}`;
@@ -113,6 +114,7 @@ async function main() {
       "no stored analysis with ebook+ugc sections and >=10 locally resolvable blob tokens in the newest 40 rows — gate cannot run",
     );
   const draft = JSON.parse(row.form_json);
+  seededSections = draft.detectedSections ?? [];
   const firstToken = /\.\/blobs\/[A-Za-z0-9_-]+/.exec(row.form_json)?.[0] ?? "";
   const summary = {
     id: row.id,
@@ -538,21 +540,25 @@ async function main() {
     if (g.states?.[canvasId]?.selectedStamp === "ebook") break;
     await page.waitForTimeout(600);
   }
-  const featuresPosted = await railSelect("features", "features");
-  check("app posts its rail selection to the bridge state", featuresPosted, "selectedStamp=features");
+  const selTarget =
+    ["features", "stats", "comparison", "difference", "expert", "use_cases"].find(
+      (id) => seededSections.includes(id),
+    ) ?? "features";
+  const featuresPosted = await railSelect(selTarget, selTarget);
+  check("app posts its rail selection to the bridge state", featuresPosted, `selectedStamp=${selTarget}`);
   // One recovery round: if a very late backlog delivery still
   // flipped the selection after the confirm read, click again
   // (a user would) and re-wait for the paint.
   let appSel = false;
   for (let round = 0; round < 2 && !appSel; round++) {
-    if (round > 0) await railSelect("features", "features");
+    if (round > 0) await railSelect(selTarget, selTarget);
     await canvas.bringToFront();
     for (let i = 0; i < 16 && !appSel; i++) {
-      appSel = (await outlineFor("features")).includes("2px");
+      appSel = (await outlineFor(selTarget)).includes("2px");
       if (!appSel) await canvas.waitForTimeout(700);
     }
   }
-  check("app selection (rail click) paints the outline on canvas (features)", appSel);
+  check(`app selection (rail click) paints the outline on canvas (${selTarget})`, appSel);
   // Device rides through the APP's own toggle buttons — in
   // production the app is the ONLY writer of the state slot.
   // Posting device directly from the gate raced the app: its
