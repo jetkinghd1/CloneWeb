@@ -42,6 +42,7 @@ trustItemsFor,
 useCaseImage,
 videoEmbedUrl,
 type CloneForm,
+type PreservedSectionForm,
 type ModuleState,
 } from "./clone-shared";
 import { slotIconHtml } from "./icons";
@@ -1612,11 +1613,57 @@ export function transformGenericCarousel(html: string, accent: string): { html: 
   return { html: html.replace(compRe, slider), transformed: true };
 }
 
-export function genericBlocksHtml(form: CloneForm): string {
+// Tier B preserved sections (Phase 2): settings substitution +
+// block-group expansion + the distilled scoped CSS inlined, all
+// wrapped in the scope element the CSS was distilled for
+// (#csp-sec-<id>).
+export function preservedSectionsFor(
+  form: CloneForm,
+): PreservedSectionForm[] {
+  return (form.preservedSections ?? []).filter((p) => (p.html ?? "").trim());
+}
+
+function substitutePreservedSettings(
+  text: string,
+  settings: { id: string; value: string }[],
+): string {
+  let out = text;
+  for (const s of settings) {
+    out = out.split(`[[csp-set:${s.id}]]`).join(s.value);
+  }
+  return out;
+}
+
+export function preservedSectionHtml(
+  p: PreservedSectionForm,
+): string {
+  let html = substitutePreservedSettings(p.html, p.settings);
+  for (const g of p.blocks ?? []) {
+    const items = (g.items ?? [])
+      .map((item) => {
+        let h = g.itemHtml;
+        for (const [k, v] of Object.entries(item.values ?? {})) {
+          h = h.split(`[[csp-block:${k}]]`).join(v);
+        }
+        return h;
+      })
+      .join("");
+    html = html
+      .split(`<div data-csp-blocks="${g.id}"></div>`)
+      .join(items);
+  }
+  const css = substitutePreservedSettings(p.css, p.settings);
+  return `<div class="csp-preserved-scope" id="csp-sec-${esc(p.id)}" data-preserved-section="${esc(p.id)}">${css.trim() ? `<style>${css}</style>` : ""}${html}</div>`;
+}
+
+export function genericBlocksHtml(
+  form: CloneForm,
+  opts?: { includePreserved?: boolean },
+): string {
   const accent = normalizeHex(form.accentHex, "#E4571D");
   const { kept, absorbed } = absorbGenericBlocks(form);
   let usedCarouselCss = false;
-  const rendered = kept
+  const genericRendered = kept
     .map((g, i) => {
       const purified = purifyBundleHtml(g.html);
       const t = transformGenericCarousel(purified, accent);
@@ -1631,9 +1678,19 @@ export function genericBlocksHtml(form: CloneForm): string {
       if (!t.transformed) {
         html = html.replace(/<img\b(?![^>]*\bloading=)/gi, '<img loading="lazy"');
       }
-      return `<div class="csp-generic-scope" id="generic-${esc(g.id || `block-${i + 1}`)}" data-generic-block="${esc(g.id)}">${html}</div>`;
-    })
-    .join("");
+      return {
+        order: g.order ?? i + 1,
+        html: `<div class="csp-generic-scope" id="generic-${esc(g.id || `block-${i + 1}`)}" data-generic-block="${esc(g.id)}">${html}</div>`,
+      };
+    });
+  const entries = [...genericRendered];
+  if (opts?.includePreserved !== false) {
+    for (const p of preservedSectionsFor(form)) {
+      entries.push({ order: p.order ?? entries.length + 1, html: preservedSectionHtml(p) });
+    }
+  }
+  entries.sort((a, b) => a.order - b.order);
+  const rendered = entries.map((e) => e.html).join("");
   const declared = absorbed.length
     ? `<!-- generic blocks absorbed — media already rendered by native modules (accounted, not dropped): ${absorbed.map((a) => `${a.id} (${a.mediaCount} media)`).join(", ")} -->`
     : "";

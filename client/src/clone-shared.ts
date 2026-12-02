@@ -77,6 +77,38 @@ export interface GenericBlockForm {
   label: string;
   html: string;
   provenance: string;
+  order?: number;
+}
+
+/** Tier B preserved section (Reset Phase 2): sanitized DOM +
+ *  distilled scoped CSS + parameterized settings, carried
+ *  verbatim from the server draft. Placeholders [[csp-set:<id>]]
+ *  and [[csp-block:<id>]] resolve through settings at render /
+ *  export time. */
+export interface PreservedSettingForm {
+  id: string;
+  type: "text" | "richtext" | "image_picker" | "url" | "color";
+  label: string;
+  value: string;
+}
+
+export interface PreservedSectionForm {
+  id: string;
+  regionId: string;
+  label: string;
+  order: number;
+  basis: string;
+  html: string;
+  css: string;
+  settings: PreservedSettingForm[];
+  blocks: {
+    id: string;
+    label: string;
+    settings: { id: string; type: PreservedSettingForm["type"]; label: string }[];
+    itemHtml: string;
+    items: { values: Record<string, string> }[];
+  }[];
+  animations: { name: string; trigger: string; action: string }[];
 }
 
 export interface MediaProvenanceEntry {
@@ -573,6 +605,9 @@ export interface CloneForm {
   // Tier 2 generic captures: significant source regions no library
   // plugin claimed, preserved as sanitized scoped HTML.
   genericBlocks?: GenericBlockForm[];
+  // Tier B preserved sections (Phase 2) + the animation record.
+  preservedSections?: PreservedSectionForm[];
+  animations?: { sectionId: string; name: string; trigger: string; action: string }[];
   guaranteeDays: string;
   shippingNote: string;
   // Feature tiles are an ICON + TEXT construct (like the buy box's
@@ -3011,6 +3046,8 @@ export function blankForm(): CloneForm {
     hydrationReason: "",
     suspectedScripts: [],
     genericBlocks: [],
+    preservedSections: [],
+    animations: [],
     guaranteeDays: "30",
     shippingNote: "",
     features: [featureItem()],
@@ -3179,6 +3216,8 @@ type DraftWave0 = Draft &
     hydrationReason?: string;
     suspectedScripts?: string[];
     genericBlocks?: GenericBlockForm[];
+    preservedSections?: PreservedSectionForm[];
+    animations?: { sectionId: string; name: string; trigger: string; action: string }[];
   };
 
 // Page identity for applyDraft's cross-page isolation: origin +
@@ -3504,6 +3543,8 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
     hydrationReason: wd.hydrationReason ?? base.hydrationReason,
     suspectedScripts: wd.suspectedScripts ?? base.suspectedScripts,
     genericBlocks: wd.genericBlocks ?? base.genericBlocks,
+    preservedSections: wd.preservedSections ?? base.preservedSections ?? [],
+    animations: wd.animations ?? base.animations ?? [],
     // Typography is a user styling choice, not an analysis fact:
     // the form's own values win; a draft only fills them when the
     // form carries none.

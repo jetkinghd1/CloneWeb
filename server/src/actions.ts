@@ -25,6 +25,10 @@ import type { BundleModel } from "../../client/src/modules/bundle/schema";
 import type { PriceFormat } from "../../client/src/price-format";
 import { classifyFrameMode, type RoleBoxSection } from "../../client/src/rolebox";
 import {
+  buildPreservedSection,
+  type PreservedSectionData,
+} from "./preservation";
+import {
   countdownSentinel,
   detectCountdown,
 } from "../../client/src/modules/countdown/detect";
@@ -734,9 +738,83 @@ export const formDraftSchema = z.object({
         label: z.string(),
         html: z.string(),
         provenance: z.string(),
+        order: z.number().optional(),
       }),
     )
-    
+
+    .default([]),
+  // Tier B — Scoped Section Preservation (Reset Phase 2, Handoff
+  // 2A): body sections preserved as sanitized DOM + distilled
+  // scoped CSS with parameterized settings, instead of archetype
+  // re-compilation, whenever a stylesheet-complete DOM is
+  // available. Placeholders [[csp-set:<id>]] / [[csp-block:<id>]]
+  // in html/css/itemHtml resolve through settings at render and
+  // export time.
+  preservedSections: z
+    .array(
+      z.object({
+        id: z.string(),
+        regionId: z.string(),
+        label: z.string(),
+        order: z.number().default(0),
+        basis: z.string().default(""),
+        html: z.string(),
+        css: z.string(),
+        settings: z
+          .array(
+            z.object({
+              id: z.string(),
+              type: z.enum(["text", "richtext", "image_picker", "url", "color"]),
+              label: z.string(),
+              value: z.string(),
+            }),
+          )
+          .default([]),
+        blocks: z
+          .array(
+            z.object({
+              id: z.string(),
+              label: z.string(),
+              settings: z
+                .array(
+                  z.object({
+                    id: z.string(),
+                    type: z.enum(["text", "richtext", "image_picker", "url", "color"]),
+                    label: z.string(),
+                  }),
+                )
+                .default([]),
+              itemHtml: z.string(),
+              items: z
+                .array(z.object({ values: z.record(z.string(), z.string()) }))
+                .default([]),
+            }),
+          )
+          .default([]),
+        animations: z
+          .array(
+            z.object({
+              name: z.string(),
+              trigger: z.string(),
+              action: z.string(),
+            }),
+          )
+          .default([]),
+      }),
+    )
+    .default([]),
+  // Binary Animation Policy record (rulebook §3): every animation
+  // detected during preservation, with trigger + action, so a
+  // skip is auditable, never silent.
+  animations: z
+    .array(
+      z.object({
+        sectionId: z.string(),
+        name: z.string(),
+        trigger: z.string(),
+        action: z.string(),
+      }),
+    )
     .default([]),
   // Bundle typography (2026-11-27): the widget-wide type styles the
   // user sets in the Bundle Typography inspector group (font size /
@@ -6338,6 +6416,8 @@ function basicDraft(facts: ShopifyFacts): FormDraft {
     hydrationReason: "",
     suspectedScripts: [],
     genericBlocks: [],
+    preservedSections: [],
+    animations: [],
     ebookPoints: [],
     statsHeading: "",
     statsCta: "",
@@ -7572,9 +7652,12 @@ export interface CoverageUnaccounted {
 
 export type GenericBlock = FormDraft["genericBlocks"][number];
 
+export type PreservedSection = FormDraft["preservedSections"][number];
+
 export interface CoverageAccounting {
   coverageJson: string;
   genericBlocks: GenericBlock[];
+  preservedSections: PreservedSection[];
   unaccounted: CoverageUnaccounted[];
   candidates: UnknownComponentCandidate[];
   nativePct: number;
@@ -7629,11 +7712,21 @@ export function applyCoverageToDraft(
   draft: FormDraft,
   html: string,
   baseUrl: string,
-  opts?: { hydrationRequired?: boolean },
+  opts?: {
+    hydrationRequired?: boolean;
+    /** Tier B (Phase 2): stylesheet texts the caller fetched for
+     *  this page + whether that fetch was complete. Preservation
+     *  is attempted for Tier-2 regions only when a CSS pool
+     *  exists (complete fetch, snapshot input, or inline <style>
+     *  that actually targets the section). */
+    stylesheets?: HeadingStylesheetInput[];
+    stylesheetComplete?: boolean;
+  },
 ): CoverageAccounting {
   const empty: CoverageAccounting = {
     coverageJson: "",
     genericBlocks: [],
+    preservedSections: [],
     unaccounted: [],
     candidates: [],
     nativePct: 100,
@@ -7773,12 +7866,43 @@ export function applyCoverageToDraft(
 
   const reconciled = reconcileRegions(scopedInv, claims);
   const genericBlocks: GenericBlock[] = [];
+  const preservedSections: PreservedSection[] = [];
+  const engineByRegion = new Map<string, string>();
   const unaccounted: CoverageUnaccounted[] = [];
+  // Tier B (Phase 2): the CSS pool for preservation. Inline
+  // <style> texts always ride the DOM; external texts count only
+  // when the caller fetched them (opts). A complete fetch (or
+  // snapshot input) unlocks the full pool; otherwise preservation
+  // may still engage when the section's own inline styles target
+  // it — the distilled CSS being non-empty is the proof either
+  // way, and an empty distill falls back to the generic capture.
+  const inlineCss: string[] = [];
+  for (const m of html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)) {
+    if (m[1] && m[1].trim()) inlineCss.push(m[1]);
+  }
+  const externalCss = (opts?.stylesheets ?? []).map((s) => s.css);
+  const cssPool =
+    opts?.stylesheetComplete === true
+      ? [...inlineCss, ...externalCss]
+      : inlineCss;
+  const preservationBasis =
+    opts?.stylesheetComplete === true
+      ? externalCss.length > 0
+        ? "server_fetch"
+        : "inline_style"
+      : "inline_style";
+  let sourceOrigin = "";
+  try {
+    sourceOrigin = new URL(baseUrl).origin;
+  } catch {
+    sourceOrigin = "";
+  }
+  let captureOrder = 0;
   for (const a of reconciled.assignments) {
     if (a.tier !== 2) continue;
     const snippet = (a.htmlSnippet ?? "").trim();
     if (!snippet) continue; // stub accounting in coverageJson only
-    if (genericBlocks.length >= GENERIC_BLOCK_CAP) {
+    if (genericBlocks.length + preservedSections.length >= GENERIC_BLOCK_CAP) {
       const region = scoped.find((r) => r.id === a.regionId);
       unaccounted.push({
         selector: a.selector,
@@ -7787,13 +7911,55 @@ export function applyCoverageToDraft(
       });
       continue;
     }
-    genericBlocks.push({
-      id: `generic-${a.regionId}`,
-      placement: a.placement,
-      label: a.selector.slice(0, 120),
-      html: snippet.slice(0, 30_000),
-      provenance: "source",
-    });
+    captureOrder += 1;
+    let preserved: PreservedSection | null = null;
+    if (cssPool.length > 0) {
+      try {
+        const sectionId = `sec-${a.regionId}`
+          .toLowerCase()
+          .replace(/[^a-z0-9-]/g, "-");
+        const data: PreservedSectionData = buildPreservedSection({
+          sectionId,
+          rawHtml: snippet.slice(0, 60_000),
+          sourceOrigin,
+          cssTexts: cssPool,
+        });
+        if (data.css.trim().length > 0) {
+          preserved = {
+            id: sectionId,
+            regionId: a.regionId,
+            label: a.selector.slice(0, 120),
+            order: captureOrder,
+            basis: preservationBasis,
+            html: data.html,
+            css: data.css,
+            settings: data.settings,
+            blocks: data.blocks,
+            animations: data.animations.map((an) => ({
+              name: an.name,
+              trigger: an.trigger,
+              action: an.action,
+            })),
+          };
+        }
+      } catch {
+        preserved = null; // engine failure → generic fallback, never a lost region
+      }
+    }
+    if (preserved) {
+      preservedSections.push(preserved);
+      engineByRegion.set(a.regionId, "preservation");
+    } else {
+      genericBlocks.push({
+        id: `generic-${a.regionId}`,
+        placement: a.placement,
+        label: a.selector.slice(0, 120),
+        html: snippet.slice(0, 30_000),
+        provenance: "source",
+        order: captureOrder,
+      });
+      engineByRegion.set(a.regionId, "generic_fallback");
+    }
   }
   for (const r of reconciled.unaccounted) {
     unaccounted.push({
@@ -7811,6 +7977,9 @@ export function applyCoverageToDraft(
       placement: a.placement,
       by: a.by,
       tier: a.tier,
+      engine:
+        engineByRegion.get(a.regionId) ??
+        (a.tier === 3 ? "app_slot" : a.tier === 2 ? "stub" : "archetype"),
       ...(a.reason ? { reason: a.reason } : {}),
     })),
     ignored: {
@@ -7826,9 +7995,19 @@ export function applyCoverageToDraft(
   });
   draft.coverageJson = coverageJson;
   draft.genericBlocks = genericBlocks;
+  draft.preservedSections = preservedSections;
+  draft.animations = preservedSections.flatMap((p) =>
+    p.animations.map((an) => ({
+      sectionId: p.id,
+      name: an.name,
+      trigger: an.trigger,
+      action: an.action,
+    })),
+  );
   return {
     coverageJson,
     genericBlocks,
+    preservedSections,
     unaccounted,
     candidates,
     nativePct: reconciled.coverageScore.nativePct,
@@ -8936,6 +9115,8 @@ const MASS_SKIP_KEYS = new Set([
   "html",
   "bundleFallbackHtml",
   "schemaTruncations",
+  "css",
+  "itemHtml",
 ]);
 
 export function draftWordMass(draft: FormDraft): number {
@@ -8963,6 +9144,19 @@ export function draftWordMass(draft: FormDraft): number {
   for (const b of draft.genericBlocks ?? []) {
     words += coverageHtmlToText(b.html ?? "").split(/\s+/).filter(Boolean).length;
   }
+  // Tier B preserved sections carry their region's copy verbatim
+  // (settings values are walked as strings already; the html —
+  // skipped by key above — is counted here like generic blocks).
+  for (const p of draft.preservedSections ?? []) {
+    words += coverageHtmlToText(p.html ?? "").split(/\s+/).filter(Boolean).length;
+    // Block-group items render once per item: their static text
+    // counts per item (parameterized values are walked already).
+    for (const g of p.blocks ?? []) {
+      words +=
+        coverageHtmlToText(g.itemHtml ?? "").split(/\s+/).filter(Boolean).length *
+        (g.items ?? []).length;
+    }
+  }
   return words;
 }
 
@@ -8979,6 +9173,14 @@ export function draftMediaMass(draft: FormDraft): number {
     if ((p.src ?? "").trim() || (p.poster ?? "").trim()) n++;
   }
   for (const b of draft.genericBlocks ?? []) n += mediaCountOf(b.html ?? "");
+  for (const p of draft.preservedSections ?? []) {
+    n += mediaCountOf(p.html ?? "");
+    // Media inside block-group items lives in the item template,
+    // rendered once per item.
+    for (const g of p.blocks ?? []) {
+      n += mediaCountOf(g.itemHtml ?? "") * (g.items ?? []).length;
+    }
+  }
   return n;
 }
 
@@ -9179,6 +9381,9 @@ export function buildDeterministicDraft(
   opts?: {
     productJsonRaw?: string;
     stylesheets?: HeadingStylesheetInput[];
+    /** Tier B: the stylesheets above were completely fetched
+     *  (snapshot input counts as complete). */
+    stylesheetComplete?: boolean;
     inputSource?: "pasted_html" | "browser_snapshot";
     /** Wave 1: Companion geometry probes for split resolution. */
     layoutProbes?: LayoutProbeShape[];
@@ -9580,9 +9785,12 @@ export function buildDeterministicDraft(
   // the draft and ONE generic_block section joins the assembly.
   const coverage = applyCoverageToDraft(draft, html, url, {
     hydrationRequired: draft.hydrationRequired,
+    stylesheets: opts?.stylesheets,
+    stylesheetComplete: opts?.stylesheetComplete,
   });
   if (
-    coverage.genericBlocks.length > 0 &&
+    (coverage.genericBlocks.length > 0 ||
+      coverage.preservedSections.length > 0) &&
     !draft.detectedSections.includes("generic_block")
   ) {
     const sections = [...draft.detectedSections];
@@ -9999,6 +10207,42 @@ export function planMediaMirror(draft: FormDraft): MirrorTarget[] {
     const kind = htmlMediaKind(u);
     add(u, kind, kind === "image" ? IMAGE_CEILING.content : 0);
   }
+  // Tier B preserved sections render verbatim too: their html
+  // media, their parameterized setting values (the original URLs
+  // live there after parameterization), and CSS url() backgrounds.
+  for (const p of draft.preservedSections ?? []) {
+    for (const u of htmlMediaUrls(p.html)) {
+      const kind = htmlMediaKind(u);
+      add(u, kind, kind === "image" ? IMAGE_CEILING.content : 0);
+    }
+    for (const s of p.settings ?? []) {
+      if (s.type === "image_picker" || s.type === "url") {
+        for (const u of htmlMediaUrls(`src="${s.value}"`)) {
+          const kind = htmlMediaKind(u);
+          add(u, kind, kind === "image" ? IMAGE_CEILING.content : 0);
+        }
+      }
+    }
+    for (const g of p.blocks ?? []) {
+      for (const u of htmlMediaUrls(g.itemHtml)) {
+        const kind = htmlMediaKind(u);
+        add(u, kind, kind === "image" ? IMAGE_CEILING.content : 0);
+      }
+      for (const item of g.items ?? []) {
+        for (const v of Object.values(item.values ?? {})) {
+          for (const u of htmlMediaUrls(`src="${v}"`)) {
+            const kind = htmlMediaKind(u);
+            add(u, kind, kind === "image" ? IMAGE_CEILING.content : 0);
+          }
+        }
+      }
+    }
+    for (const m of (p.css ?? "").matchAll(/url\(\s*["']?(https?:[^)"']+)["']?\s*\)/g)) {
+      const u = m[1]!;
+      const kind = htmlMediaKind(u);
+      add(u, kind, kind === "image" ? IMAGE_CEILING.content : 0);
+    }
+  }
   // The image list itself: gallery files (they render as slides)
   // first, then page files a use-case slide resolves to (they
   // render too), then the remaining page files (assignment
@@ -10192,6 +10436,21 @@ export function applyMediaMirror(
     ...b,
     html: rwHtml(b.html),
   }));
+  draft.preservedSections = (draft.preservedSections ?? []).map((p) => ({
+    ...p,
+    html: rwHtml(p.html),
+    css: rwHtml(p.css),
+    settings: (p.settings ?? []).map((s) => ({ ...s, value: rwHtml(s.value) })),
+    blocks: (p.blocks ?? []).map((g) => ({
+      ...g,
+      itemHtml: rwHtml(g.itemHtml),
+      items: (g.items ?? []).map((item) => ({
+        values: Object.fromEntries(
+          Object.entries(item.values ?? {}).map(([k, v]) => [k, rwHtml(v)]),
+        ),
+      })),
+    })),
+  }));
   draft.bundleFallbackHtml = rwHtml(draft.bundleFallbackHtml ?? "");
   draft.mediaProvenance = [...results.entries()].map(([sourceUrl, m]) => {
     const opt = optInfo?.get(sourceUrl);
@@ -10290,6 +10549,14 @@ export function findHotlinkedMedia(draft: FormDraft): HotlinkedMedia[] {
   (draft.genericBlocks ?? []).forEach((b, i) => {
     for (const u of htmlMediaUrls(b.html)) {
       out.push({ field: `genericBlocks[${i}].html`, module: "generic_block", url: u });
+    }
+  });
+  (draft.preservedSections ?? []).forEach((p, i) => {
+    for (const u of htmlMediaUrls(p.html)) {
+      out.push({ field: `preservedSections[${i}].html`, module: "generic_block", url: u });
+    }
+    for (const m of (p.css ?? "").matchAll(/url\(\s*["']?(https?:[^)"']+)["']?\s*\)/g)) {
+      out.push({ field: `preservedSections[${i}].css`, module: "generic_block", url: m[1]! });
     }
   });
   for (const u of htmlMediaUrls(draft.bundleFallbackHtml ?? "")) {
@@ -11893,11 +12160,16 @@ export const Actions = {
       if (pageHtml) {
         const coverage = applyCoverageToDraft(draft, pageHtml, url, {
           hydrationRequired: draft.hydrationRequired,
+          stylesheets: fetchedStylesheets,
+          stylesheetComplete:
+            stylesheetAttempted > 0 &&
+            fetchedStylesheets.length >= stylesheetAttempted,
         });
         coverageUnaccounted = coverage.unaccounted;
         coverageCandidates = coverage.candidates;
         if (
-          coverage.genericBlocks.length > 0 &&
+          (coverage.genericBlocks.length > 0 ||
+            coverage.preservedSections.length > 0) &&
           !draft.detectedSections.includes("generic_block")
         ) {
           const sections = [...draft.detectedSections];
@@ -13235,6 +13507,7 @@ export const Actions = {
       const built = buildDeterministicDraft(args.html, url, {
         productJsonRaw: args.product_json,
         stylesheets,
+        stylesheetComplete: stylesheets.length > 0,
         inputSource: "browser_snapshot",
         layoutProbes: args.layout_probes,
       });

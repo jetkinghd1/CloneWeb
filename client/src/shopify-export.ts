@@ -63,6 +63,7 @@ import {
   esc,
   generatedCodeForNode,
   genericBlocksHtml,
+  preservedSectionsFor,
   sectionHtml,
   type ExportOptions,
 } from "./export";
@@ -852,6 +853,86 @@ function featuresSection(
 // Generic section: the module's generated markup as the body, its
 // heading (when the module has one) wired to a schema text setting
 // via the sentinel swap, and the schema carrying that setting.
+// Tier B (Phase 2): a preserved section exports as its OWN
+// sections/*.liquid — the distilled scoped CSS in a <style> tag,
+// the preserved DOM with settings substituted as Liquid
+// expressions, and a generated {% schema %} (≤25 settings,
+// Shopify-legal types). Image settings render the mirrored asset
+// by default and the editor's pick when one is set.
+function preservedSectionLiquid(
+  p: import("./clone-shared").PreservedSectionForm,
+): { liquid: string; blocks: BuiltSection["blocks"]; blockOrder: string[] } {
+  const byId = new Map(p.settings.map((s) => [s.id, s]));
+  const liquidExpr = (id: string): string => {
+    const s = byId.get(id);
+    if (!s) return "";
+    if (s.type === "image_picker") {
+      return `{% if section.settings.${id} %}{{ section.settings.${id} | image_url }}{% else %}${s.value}{% endif %}`;
+    }
+    return `{{ section.settings.${id} }}`;
+  };
+  let html = p.html.replace(
+    /\[\[csp-set:([\w-]+)\]\]/g,
+    (_m, id: string) => liquidExpr(id),
+  );
+  const blocks: BuiltSection["blocks"] = {};
+  const blockOrder: string[] = [];
+  for (const g of p.blocks ?? []) {
+    const itemLiquid = g.itemHtml.replace(
+      /\[\[csp-block:([\w-]+)\]\]/g,
+      (_m, id: string) => `{{ block.settings.${id} }}`,
+    );
+    html = html
+      .split(`<div data-csp-blocks="${g.id}"></div>`)
+      .join(`{% for block in section.blocks %}${itemLiquid}{% endfor %}`);
+    (g.items ?? []).forEach((item, i) => {
+      const key = `${g.id}_${i + 1}`;
+      blocks[key] = { type: "item", settings: { ...item.values } };
+      blockOrder.push(key);
+    });
+  }
+  const css = p.css.replace(/\[\[csp-set:([\w-]+)\]\]/g, (_m, id: string) =>
+    byId.get(id)?.type === "color" ? `{{ section.settings.${id} }}` : "",
+  );
+  const schemaSettings = p.settings.map((s) => {
+    const base: Record<string, unknown> = {
+      type: s.type,
+      id: s.id,
+      label: s.label.slice(0, 50),
+    };
+    if (s.type === "text" || s.type === "richtext" || s.type === "color") {
+      base.default = s.value;
+    } else if (s.type === "url") {
+      if (/^(https?:)?\/\//.test(s.value) || s.value.startsWith("/")) {
+        base.default = s.value;
+      }
+    }
+    // image_picker carries no default: Shopify only accepts
+    // shopify:// defaults; the liquid falls back to the asset.
+    return base;
+  });
+  const schema = {
+    name: `Preserved ${p.id}`.slice(0, 50),
+    settings: schemaSettings,
+    blocks: (p.blocks ?? []).map((g) => ({
+      type: "item",
+      name: g.label.slice(0, 50),
+      settings: g.settings.map((s) => ({
+        type: s.type,
+        id: s.id,
+        label: s.label.slice(0, 50),
+      })),
+    })),
+    presets: [{ name: `Preserved ${p.id}`.slice(0, 50) }],
+  };
+  const liquid = `<div id="csp-sec-${p.id}" data-preserved-section="${p.id}">
+${css.trim() ? `<style>${css}</style>` : ""}
+${html}
+</div>
+${schemaJson(schema)}`;
+  return { liquid, blocks, blockOrder };
+}
+
 function genericSection(
   form: CloneForm,
   opts: ExportOptions,
@@ -1093,9 +1174,23 @@ export function buildShopifyProject(
         settings: { custom_liquid: toAssetRefs(fragment) },
       });
     } else if (mod.id === "generic_block") {
+      // Tier B (Phase 2): preserved sections export as their own
+      // sections/csp-<id>.liquid with generated {% schema %}.
+      for (const p of preservedSectionsFor(form)) {
+        const built = preservedSectionLiquid(p);
+        push({
+          key: `preserved_${p.id}`,
+          type: `csp-${p.id}`,
+          moduleId: mod.id,
+          liquid: built.liquid,
+          settings: {},
+          blocks: built.blocks,
+          blockOrder: built.blockOrder,
+        });
+      }
       // Wave 0 generic capture: a custom-liquid section carrying
-      // the scoped, purified HTML of every preserved region.
-      const html = genericBlocksHtml(form);
+      // the scoped, purified HTML of every generic-fallback region.
+      const html = genericBlocksHtml(form, { includePreserved: false });
       if (html.trim()) {
         push({
           key: sectionKeyFor(mod.id),
@@ -1272,6 +1367,7 @@ const KEY_TO_MODULE: Record<string, string> = {
 
 function moduleIdForSectionKey(key: string): string | null {
   if (KEY_TO_MODULE[key]) return KEY_TO_MODULE[key] ?? null;
+  if (key.startsWith("preserved_")) return "generic_block";
   if (key.startsWith("clone_trust_marquee")) return "trust_marquee";
   if (key === "clone_header" || key === "clone_media_note") return null;
   if (key.startsWith("clone_")) return key.slice("clone_".length);

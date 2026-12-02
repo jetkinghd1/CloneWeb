@@ -8268,6 +8268,29 @@ export function EditorView({
                     : ""}
                 </dd>
               </div>
+              {(form.preservedSections ?? []).length > 0 ||
+              (coverage?.assignments ?? []).some(
+                (a) => (a as { engine?: string }).engine === "generic_fallback",
+              ) ? (
+                <div className="flex gap-2">
+                  <dt className="w-[110px] shrink-0 font-semibold text-[#6d7175]">Tier B</dt>
+                  <dd>
+                    {(form.preservedSections ?? []).length} vùng preserved
+                    (DOM + CSS scoped, engine: preservation)
+                    {(() => {
+                      const fb = (coverage?.assignments ?? []).filter(
+                        (a) =>
+                          (a as { engine?: string }).engine ===
+                          "generic_fallback",
+                      ).length;
+                      return fb > 0 ? ` · ${fb} vùng generic fallback` : "";
+                    })()}
+                    {(form.animations ?? []).length > 0
+                      ? ` · ${(form.animations ?? []).length} animation đã ghi (bỏ qua theo Binary Animation Policy)`
+                      : ""}
+                  </dd>
+                </div>
+              ) : null}
               <div className="flex gap-2">
                 <dt className="w-[110px] shrink-0 font-semibold text-[#6d7175]">Media</dt>
                 <dd>

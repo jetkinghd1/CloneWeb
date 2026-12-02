@@ -447,10 +447,19 @@ describe("feetyfirst — corrected ground truth", () => {
     // The Judge.me app-block region sits INSIDE the review
     // section region; capturing both rendered the widget twice
     // (live draft 70). The reconciler subsumes the inner capture:
-    // exactly one generic block carries the widget markup.
-    const withWidget = draft.genericBlocks.filter((b) =>
-      b.html.includes("jdgm-rev-widg__title"),
-    );
+    // exactly one capture carries the widget markup.
+    // [SUPERSEDED READING, Reset Phase 2 / Tier B 2026-12-02: the
+    // capture may now be a PRESERVED section instead of a generic
+    // block — the invariant is unchanged (exactly one capture,
+    // never two), only the storage surface moved.]
+    const withWidget = [
+      ...draft.genericBlocks.filter((b) =>
+        b.html.includes("jdgm-rev-widg__title"),
+      ),
+      ...(draft.preservedSections ?? []).filter((p) =>
+        p.html.includes("jdgm-rev-widg__title"),
+      ),
+    ];
     expect(withWidget.length).toBe(1);
     const cov = JSON.parse(draft.coverageJson) as {
       assignments: { reason?: string }[];
