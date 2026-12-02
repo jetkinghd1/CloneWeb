@@ -9032,7 +9032,7 @@ export function evaluateConservation(
  *  existing critical flow then forces partial + note). */
 export const CONSERVATION_SCORE_CAP = 55;
 
-function applyConservationGate(
+export function applyConservationGate(
   draft: FormDraft,
   gate: AnalysisDiff,
   mass: SourceMass,
