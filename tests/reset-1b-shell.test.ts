@@ -92,7 +92,7 @@ function manifest(
     // carries the Companion capture stamps — without them the
     // freshness gate blocks as BLOCKED_STALE_COMPANION_CAPTURE
     // before the build-mismatch check these tests exercise.
-    companionVersion: "1.13.0", // current capture (1.12.0 in 3A; 1.13.0 supersedes in Handoff 3B)
+    companionVersion: "1.14.0", // current capture (1.13.0 in 3B; 1.14.0 supersedes in Handoff 4A — ingestion payload)
     probeContractVersion: "1.0",
     videos: [],
     countdown: { present: false, textAt0: null, textAt1200: null, format: null },

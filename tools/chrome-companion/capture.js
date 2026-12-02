@@ -22,7 +22,7 @@
   // the app can fail closed on a stale capture
   // (BLOCKED_STALE_COMPANION_CAPTURE). COMPANION_VERSION must
   // equal manifest.json's "version".
-  var COMPANION_VERSION = "1.13.0";
+  var COMPANION_VERSION = "1.14.0";
   var PROBE_CONTRACT_VERSION = "1.0";
 
   function sleep(ms) {
@@ -1429,7 +1429,83 @@
     };
   }
 
+  // Companion-Sufficient Ingestion (Handoff 4A, WS1;
+  // Companion 1.14.0): everything the server needs to build a
+  // full draft from THIS tab when its own fetch is bot-blocked —
+  // the post-JS rendered DOM, the same-origin product JSON
+  // fetched in-tab, and the stylesheet texts this tab already
+  // resolved. All three are best-effort: a part that cannot be
+  // captured is null/empty, never an error.
+  function captureIngestion() {
+    var renderedHtml = null;
+    try {
+      var html = document.documentElement.outerHTML;
+      // The analyzeSnapshot envelope caps html at 6,000,000 —
+      // an over-cap DOM is omitted rather than truncated (a
+      // truncated document parses into a wrong page).
+      renderedHtml = html.length <= 6000000 ? html : null;
+    } catch (e) {
+      renderedHtml = null;
+    }
+    var sheets = [];
+    try {
+      var list = document.styleSheets;
+      for (var i = 0; i < list.length && sheets.length < 12; i++) {
+        try {
+          var rules = list[i].cssRules;
+          if (!rules) continue;
+          var text = "";
+          for (var j = 0; j < rules.length; j++) {
+            text += rules[j].cssText + "\n";
+            if (text.length > 600000) break;
+          }
+          if (text.trim()) sheets.push(text.slice(0, 600000));
+        } catch (e2) {
+          // Cross-origin sheet: unreadable here; the server's
+          // own fetch may still get it on the non-blocked path.
+        }
+      }
+    } catch (e3) {
+      sheets = [];
+    }
+    var productJsPromise = Promise.resolve(null);
+    try {
+      var m = window.location.pathname.match(/\/products\/([^\/?#]+)/);
+      if (m) {
+        productJsPromise = fetch(
+          window.location.origin + "/products/" + m[1] + ".js",
+          { credentials: "same-origin" },
+        )
+          .then(function (r) {
+            return r.ok ? r.text() : null;
+          })
+          .then(function (text) {
+            if (!text || text.length > 2000000) return null;
+            try {
+              JSON.parse(text);
+              return text;
+            } catch (e) {
+              return null;
+            }
+          })
+          .catch(function () {
+            return null;
+          });
+      }
+    } catch (e4) {
+      productJsPromise = Promise.resolve(null);
+    }
+    return productJsPromise.then(function (productJs) {
+      return {
+        renderedHtml: renderedHtml,
+        sameOriginProductJs: productJs,
+        resolvedStylesheets: sheets,
+      };
+    });
+  }
+
   function captureNow() {
+    var ingestionPromise = captureIngestion();
     var countdownPromise = captureCountdown();
     var galleryPromise = captureGallery();
     var probesPromise = captureLayoutProbes();
@@ -1450,6 +1526,8 @@
               scan = null;
             }
             var prices = capturePrices();
+            // (WS1 ingestion fields are merged below, just
+            // before the manifest object is returned.)
             var legacyAcc = captureAccordions();
             if (scan && scan.buyBoxFound) {
               gallery = {
@@ -1462,6 +1540,7 @@
             } else {
               gallery.countVia = "legacy";
             }
+            return ingestionPromise.then(function (ing) {
             return {
               url: window.location.href,
               capturedAt: new Date().toISOString(),
@@ -1469,6 +1548,12 @@
               schemaVersion: "2.0",
               companionVersion: COMPANION_VERSION,
               probeContractVersion: PROBE_CONTRACT_VERSION,
+              // WS1 ingestion payload (1.14.0): the behavior
+              // manifest above IS the behaviorManifest; these
+              // three siblings complete the capture payload.
+              renderedHtml: ing.renderedHtml,
+              sameOriginProductJs: ing.sameOriginProductJs,
+              resolvedStylesheets: ing.resolvedStylesheets,
               sourceMass: captureSourceMass(),
               videos: captureVideos(),
               videosScoped: scan ? scan.videos : null,
@@ -1489,6 +1574,7 @@
               selectedVariant: captureSelectedVariant(),
               bundleBehavior: bundleBehavior,
             };
+            });
             });
             });
           });
@@ -1523,6 +1609,9 @@
           marqueeStrips: [],
           layoutProbes: [],
           roleBoxes: [],
+          renderedHtml: null,
+          sameOriginProductJs: null,
+          resolvedStylesheets: [],
           captureError: String((err && err.message) || err).slice(0, 300),
         };
       });

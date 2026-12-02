@@ -556,6 +556,16 @@ export const formDraftSchema = z.object({
   // wrapper. 0 = unmeasured → archetype padding as before.
   useCasePadTopPx: z.number().default(0),
   useCasePadBottomPx: z.number().default(0),
+  // WS3 (Handoff 4A): the buy box's own <details> disclosures
+  // (V2 wall — buy-box content, rendered inside the buy box,
+  // never mixed into the body FAQ), and the mountZone tags of
+  // the countdown / marquee models (V4):
+  // "announcement_bar" | "buy_box" | "body_section" | "cart_drawer" | "".
+  buyBoxDisclosures: z
+    .array(z.object({ q: z.string(), a: z.string() }))
+    .default([]),
+  countdownMountZone: z.string().default(""),
+  marqueeMountZone: z.string().default(""),
   // Default Variant Fidelity (Reset 2B item 1): the source's
   // initially-selected color, verbatim from the payload's
   // selected variant or the Companion's observed checked swatch
@@ -812,6 +822,9 @@ export const formDraftSchema = z.object({
         label: z.string(),
         order: z.number().default(0),
         basis: z.string().default(""),
+        // WS3-V4 (Handoff 4A): "announcement_bar" marks the ONE
+        // preserved top bar; absent/"" = body flow.
+        zone: z.string().optional(),
         html: z.string(),
         css: z.string(),
         settings: z
@@ -2055,10 +2068,11 @@ async function transportFetch(
 async function fetchText(
   ctx: Ctx,
   url: string,
+  timeoutMs = 20000,
 ): Promise<{ ok: boolean; status: number; text: string }> {
   const r = await transportFetch(ctx, url, {
     headers: { "User-Agent": UA, Accept: "text/html,application/json,*/*" },
-    timeoutMs: 20000,
+    timeoutMs,
   });
   return {
     ok: r.status >= 200 && r.status < 300,
@@ -6739,6 +6753,9 @@ function basicDraft(facts: ShopifyFacts): FormDraft {
     differenceTextVAlign: "",
     useCasePadTopPx: 0,
     useCasePadBottomPx: 0,
+    buyBoxDisclosures: [],
+    countdownMountZone: "",
+    marqueeMountZone: "",
     defaultColorName: "",
     bundlePriceSyncTargets: [],
     bundleShowTotal: false,
@@ -7748,6 +7765,19 @@ export function applyBundleModelToDraft(
  *  the draft already carries untouched. A null model is the
  *  pipeline's true no-countdown verdict (fetch ok, zero footprint,
  *  no candidate) and resets the fields to their defaults. */
+/** WS3-V4 (Handoff 4A): normalize a countdown placement to a
+ *  mountZone — "announcement_bar" | "buy_box" | "body_section"
+ *  | "cart_drawer" (renders nowhere). */
+export function mountZoneOfPlacement(placement: string): string {
+  return placement === "announcement_bar"
+    ? "announcement_bar"
+    : placement === "buy_box"
+      ? "buy_box"
+      : placement === "cart_drawer"
+        ? "cart_drawer"
+        : "body_section";
+}
+
 export function applyCountdownModelToDraft(
   draft: FormDraft,
   model: CountdownModel | null,
@@ -7755,6 +7785,7 @@ export function applyCountdownModelToDraft(
   if (!model) {
     draft.countdownRenderTier = 0;
     draft.countdownPlacement = "";
+    draft.countdownMountZone = "";
     draft.countdownLayout = "boxed_digits";
     draft.countdownHeading = "";
     draft.countdownSubtext = "";
@@ -7802,9 +7833,13 @@ export function applyCountdownModelToDraft(
     // card shows, not a render field. Other render fields stay
     // as they were.
     draft.countdownPlacement = model.placement;
+    draft.countdownMountZone = mountZoneOfPlacement(model.placement);
     return draft;
   }
   draft.countdownPlacement = model.placement;
+  // WS3-V4 mountZone (Handoff 4A): the countdown model's zone
+  // is its physical placement, normalized to the render zones.
+  draft.countdownMountZone = mountZoneOfPlacement(model.placement);
   draft.countdownLayout = model.layout;
   draft.countdownHeading = (model.heading_text ?? "").slice(0, 200);
   draft.countdownSubtext = (model.subtext ?? "").slice(0, 300);
@@ -8164,6 +8199,9 @@ export interface CoverageAccounting {
   unaccounted: CoverageUnaccounted[];
   candidates: UnknownComponentCandidate[];
   nativePct: number;
+  /** WS3-V6 (Handoff 4A): claiming module → smallest domIndex
+   *  among its regions; the builder sorts assembly by it. */
+  moduleDomIndex: Record<string, number>;
 }
 
 /** Which first-class module a region's own HTML slice evidences,
@@ -8248,6 +8286,7 @@ export function applyCoverageToDraft(
     unaccounted: [],
     candidates: [],
     nativePct: 100,
+    moduleDomIndex: {},
   };
   if (!html) return empty;
   const inv = inventoryRegions(html, baseUrl);
@@ -8470,11 +8509,14 @@ export function applyCoverageToDraft(
   // may still engage when the section's own inline styles target
   // it — the distilled CSS being non-empty is the proof either
   // way, and an empty distill falls back to the generic capture.
-  const inlineCss: string[] = [];
+  // CS-3 (Handoff 4A): the pool carries each sheet's own URL —
+  // relative url(...) inside a distilled @font-face resolves
+  // against the sheet it came from, never the page base.
+  const inlineCss: { url: string; css: string }[] = [];
   for (const m of html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)) {
-    if (m[1] && m[1].trim()) inlineCss.push(m[1]);
+    if (m[1] && m[1].trim()) inlineCss.push({ url: baseUrl, css: m[1] });
   }
-  const externalCss = (opts?.stylesheets ?? []).map((s) => s.css);
+  const externalCss = opts?.stylesheets ?? [];
   const cssPool =
     opts?.stylesheetComplete === true
       ? [...inlineCss, ...externalCss]
@@ -8661,6 +8703,60 @@ export function applyCoverageToDraft(
       order: captureOrder,
     });
   }
+  // WS3-V4 (Handoff 4A): when the countdown's mountZone is the
+  // announcement bar, preserve AT MOST ONE top bar above <main>
+  // via Tier B — the bar carries its sale text, marquee strip
+  // and countdown digits as one unit, exactly as the source
+  // composes it. The bar region is searched in the FULL
+  // inventory (header chrome is outside the reconciler scope):
+  // the header region whose own markup holds a timer cluster,
+  // else the first announcement-named header region.
+  if (
+    draft.countdownMountZone === "announcement_bar" &&
+    !preservedSections.some((p) => p.zone === "announcement_bar") &&
+    cssPool.length > 0
+  ) {
+    const mainStart = mainSectionStart(html);
+    const headerRegions = inv.regions.filter(
+      (r) => r.placement === "header" && r.offset < mainStart,
+    );
+    const barRegion =
+      headerRegions.find((r) => /\d{1,2}\s*:\s*\d{2}/.test(r.htmlSnippet)) ??
+      headerRegions.find((r) => /announcement/i.test(r.selector));
+    if (barRegion) {
+      try {
+        const el = extractElementAt(html, barRegion.offset);
+        const data = buildPreservedSection({
+          sectionId: "sec-announcement-bar",
+          rawHtml: el.slice(0, 60_000),
+          sourceOrigin,
+          cssTexts: cssPool,
+        });
+        if (data.css.trim().length > 0 || /\sstyle\s*=/i.test(el)) {
+          preservedSections.push({
+            id: "sec-announcement-bar",
+            regionId: barRegion.id,
+            label: barRegion.selector.slice(0, 120),
+            order: 0,
+            basis: preservationBasis,
+            zone: "announcement_bar",
+            html: data.html,
+            css: data.css,
+            settings: data.settings,
+            blocks: data.blocks,
+            animations: data.animations.map((an) => ({
+              name: an.name,
+              trigger: an.trigger,
+              action: an.action,
+            })),
+          });
+        }
+      } catch {
+        // Bar preservation is additive; a failure leaves the
+        // countdown module rendering as the honest fallback.
+      }
+    }
+  }
   const candidates = unknownCandidates(scopedInv, reconciled.assignments, baseUrl, html);
   const coverageJson = JSON.stringify({
     score: reconciled.coverageScore,
@@ -8668,6 +8764,9 @@ export function applyCoverageToDraft(
       regionId: a.regionId,
       selector: a.selector,
       placement: a.placement,
+      ...(scoped.find((r) => r.id === a.regionId)?.domIndex !== undefined
+        ? { domIndex: scoped.find((r) => r.id === a.regionId)!.domIndex }
+        : {}),
       by: assignmentByOverride.get(a.regionId) ?? a.by,
       tier: assignmentTierOverride.get(a.regionId) ?? a.tier,
       engine:
@@ -8717,6 +8816,18 @@ export function applyCoverageToDraft(
       action: an.action,
     })),
   );
+  // WS3-V6 (Handoff 4A): each claiming module's domIndex = the
+  // smallest domIndex among the regions it claimed — the
+  // builder sorts the final assembly strictly by it.
+  const moduleDomIndex: Record<string, number> = {};
+  for (const a of reconciled.assignments) {
+    const region = scoped.find((r) => r.id === a.regionId);
+    if (region?.domIndex === undefined) continue;
+    const by = assignmentByOverride.get(a.regionId) ?? a.by;
+    if (moduleDomIndex[by] === undefined || region.domIndex < moduleDomIndex[by]!) {
+      moduleDomIndex[by] = region.domIndex;
+    }
+  }
   return {
     coverageJson,
     genericBlocks,
@@ -8724,6 +8835,7 @@ export function applyCoverageToDraft(
     unaccounted,
     candidates,
     nativePct: reconciled.coverageScore.nativePct,
+    moduleDomIndex,
   };
 }
 
@@ -10133,14 +10245,44 @@ function extractFaqQuestions(html: string): string[] {
  * ligature word stripped. Structural pattern only — no theme
  * class names.
  */
-export function extractFaqPairs(html: string): { q: string; a: string }[] {
+/** The buy box's source range: the outermost shopify-section
+ *  element containing a /cart/add form. The WS3-V2 wall
+ *  (Handoff 4A) is drawn on this range: body-section extractors
+ *  never read inside it, and its <details> belong to the buy
+ *  box alone. */
+export function buyBoxRangeOf(html: string): [number, number] | null {
+  if (!html) return null;
+  const formIdx = html.search(/<form[^>]*action\s*=\s*["'][^"']*\/cart\/add/i);
+  if (formIdx < 0) return null;
+  let best: [number, number] | null = null;
+  for (const m of html.matchAll(/id\s*=\s*["']shopify-section-[\w-]+["']/gi)) {
+    const start = html.lastIndexOf("<", m.index ?? 0);
+    if (start < 0) continue;
+    const el = extractElementAt(html, start);
+    if (!el) continue;
+    const end = start + el.length;
+    if (formIdx >= start && formIdx <= end) {
+      if (!best || start < best[0]) best = [start, end];
+    }
+  }
+  return best;
+}
+
+/** Every answered <details> pair on the page, in document
+ *  order, positions in ORIGINAL document coordinates (page
+ *  chrome is blanked length-preservingly so positions never
+ *  shift — the V2 wall compares them against source ranges). */
+export function collectDetailsPairs(
+  html: string,
+): { q: string; a: string; pos: number }[] {
   if (!html) return [];
-  // Strip page chrome so nav/header <details> (menus, search,
-  // country pickers) never enter the FAQ list.
+  // Blank page chrome so nav/header <details> (menus, search,
+  // country pickers) never enter the pair list.
+  const blank = (m: string) => " ".repeat(m.length);
   const body = html
-    .replace(/<header[\s\S]*?<\/header>/gi, " ")
-    .replace(/<footer[\s\S]*?<\/footer>/gi, " ")
-    .replace(/<nav[\s\S]*?<\/nav>/gi, " ");
+    .replace(/<header[\s\S]*?<\/header>/gi, blank)
+    .replace(/<footer[\s\S]*?<\/footer>/gi, blank)
+    .replace(/<nav[\s\S]*?<\/nav>/gi, blank);
   const found: { q: string; a: string; pos: number }[] = [];
   const seen = new Set<string>();
   for (const m of body.matchAll(/<details[^>]*>([\s\S]*?)<\/details>/gi)) {
@@ -10168,6 +10310,28 @@ export function extractFaqPairs(html: string): { q: string; a: string }[] {
     found.push({ q: q.slice(0, 300), a: a.slice(0, 1200), pos: m.index ?? 0 });
     if (found.length >= 40) break;
   }
+  return found;
+}
+
+export function extractFaqPairs(
+  html: string,
+  opts?: { excludeRanges?: [number, number][] },
+): { q: string; a: string }[] {
+  const all = collectDetailsPairs(html);
+  // WS3-V2 wall (Handoff 4A): pairs inside an excluded range
+  // (the buy box) NEVER enter the body FAQ list — they are the
+  // buy box's own disclosures, extracted separately into
+  // draft.buyBoxDisclosures. (Supersedes the build-36 note
+  // below that took a lone buy-box group as the page FAQ: the
+  // owner's eye pass on draft 134 showed the clone's FAQ
+  // carrying the buy-box set while the source's real FAQ
+  // section was missing — STEP-V2 in the defect ledger.)
+  const found = (opts?.excludeRanges?.length
+    ? all.filter(
+        (f) =>
+          !opts.excludeRanges!.some(([a, b]) => f.pos >= a && f.pos <= b),
+      )
+    : all) as { q: string; a: string; pos: number }[];
   if (found.length === 0) return [];
   // Cluster selection: a page can carry SEVERAL accordion
   // groups — buy-box product accordions (shipping, fit, order
@@ -10196,7 +10360,7 @@ export function extractFaqPairs(html: string): { q: string; a: string }[] {
     const scored = clusters
       .filter((c) => c.items.length >= 2)
       .map((c) => {
-        const before = body.slice(Math.max(0, c.start - 4000), c.start);
+        const before = html.slice(Math.max(0, c.start - 4000), c.start);
         const headed = /frequently asked questions|\bfaq\b/i.test(before) ? 100 : 0;
         const questions = c.items.filter((i) => i.q.trimEnd().endsWith("?")).length * 10;
         return { c, score: headed + questions + c.items.length };
@@ -10237,6 +10401,9 @@ function emptyDeterministicBase(): FormDraft {
     differenceTextVAlign: "",
     useCasePadTopPx: 0,
     useCasePadBottomPx: 0,
+    buyBoxDisclosures: [],
+    countdownMountZone: "",
+    marqueeMountZone: "",
     defaultColorName: "",
     bundlePriceSyncTargets: [],
     bundleShowTotal: false,
@@ -10382,13 +10549,38 @@ export function buildDeterministicDraft(
   // FAQ (build-36 round, Mục B): answered <details> pairs win;
   // the heading-question scan remains only as a stub fallback
   // for pages whose accordion bodies are not in the static HTML.
-  const faqPairs = extractFaqPairs(html);
+  // WS3-V2 wall (Handoff 4A): the buy box's own <details> are
+  // extracted into buyBoxDisclosures (rendered inside the buy
+  // box); the body FAQ extractor never reads inside the
+  // buy-box range.
+  const buyBoxRange = buyBoxRangeOf(html);
+  draft.buyBoxDisclosures = buyBoxRange
+    ? collectDetailsPairs(html)
+        .filter((f) => f.pos >= buyBoxRange[0] && f.pos <= buyBoxRange[1])
+        .slice(0, 8)
+        .map(({ q, a }) => ({ q, a }))
+    : [];
+  const faqPairs = extractFaqPairs(html, {
+    excludeRanges: buyBoxRange ? [buyBoxRange] : [],
+  });
   draft.faqs =
     faqPairs.length > 0
       ? faqPairs
       : extractFaqQuestions(html).map((q) => ({ q, a: "" }));
   const faqQuestions = draft.faqs.map((f) => f.q);
   draft.marqueeItems = extractMarqueeItems(html).slice(0, 8);
+  // WS3-V4 mountZone (Handoff 4A): the first strip's physical
+  // position decides the marquee model's zone — a strip above
+  // <main> lives in the announcement bar; a strip inside the
+  // body is a body_section.
+  {
+    const firstStrip = extractMarqueeStrips(html)[0];
+    draft.marqueeMountZone = firstStrip
+      ? firstStrip.offset < mainSectionStart(html)
+        ? "announcement_bar"
+        : "body_section"
+      : "";
+  }
   draft.marqueeStrips = extractMarqueeStrips(html).map((s) => ({
     items: s.items.slice(0, 8),
   }));
@@ -10813,6 +11005,24 @@ export function buildDeterministicDraft(
     else sections.push("generic_block");
     draft.detectedSections = normalizeDetectedSections(
       sections,
+    ) as FormDraft["detectedSections"];
+  }
+
+  // WS3-V6 (Handoff 4A): final assembly order = source DOM
+  // order. Modules sort strictly by the domIndex of the region
+  // that claimed them (stable: unclaimed modules keep their
+  // relative order at the end; the gallery/product_details
+  // pair shares the buy-box region's index and stays adjacent
+  // via normalizeDetectedSections).
+  if (Object.keys(coverage.moduleDomIndex).length > 0) {
+    const decorated = draft.detectedSections.map((id, i) => ({
+      id,
+      i,
+      d: coverage.moduleDomIndex[id] ?? Number.MAX_SAFE_INTEGER,
+    }));
+    decorated.sort((a, b) => a.d - b.d || a.i - b.i);
+    draft.detectedSections = normalizeDetectedSections(
+      decorated.map((x) => x.id),
     ) as FormDraft["detectedSections"];
   }
 
@@ -11973,7 +12183,15 @@ export const Actions = {
       // deliberately NOT routed through this memoizer: their
       // per-request challenge retry is a real recovery path and
       // stays fresh on every pass.
-      const fetchPageText = createFetchOnce((u: string) => fetchText(ctx, u));
+      // WS1 (Handoff 4A, Companion-Sufficient Ingestion): the
+      // direct page fetch is a SINGLE non-retrying 4000ms
+      // OPTIONAL attempt (createFetchOnce memoizes it per run).
+      // When it is blocked (403 / reset / hang up / timeout),
+      // a stored Companion payload for the URL takes over —
+      // bot protection can no longer abort an analysis.
+      const fetchPageText = createFetchOnce((u: string) =>
+        fetchText(ctx, u, 4000),
+      );
       // Wave 1: geometric layout probes from the latest saved
       // Source Behavior Manifest for this URL (Companion 1.7.0+
       // captures them on the real page). Loaded once per run;
@@ -11990,6 +12208,15 @@ export const Actions = {
         mainFollows?: boolean;
         stickyFollows?: boolean;
         showsTotal?: boolean;
+      } | null = null;
+      // WS1 (Handoff 4A): the Companion ingestion payload stored
+      // with the manifest (Companion 1.14.0+): the rendered DOM,
+      // the in-tab product JSON and the resolved stylesheet
+      // texts from the user's own open tab.
+      let savedPayload: {
+        renderedHtml: string;
+        sameOriginProductJs: string;
+        resolvedStylesheets: string[];
       } | null = null;
       try {
         const mrows = await ctx
@@ -12014,6 +12241,29 @@ export const Actions = {
               showsTotal?: boolean;
             } | null;
           };
+          if (
+            typeof (parsed as { renderedHtml?: unknown }).renderedHtml ===
+              "string" &&
+            ((parsed as { renderedHtml?: string }).renderedHtml ?? "").length > 0
+          ) {
+            const pl = parsed as {
+              renderedHtml: string;
+              sameOriginProductJs?: unknown;
+              resolvedStylesheets?: unknown;
+            };
+            savedPayload = {
+              renderedHtml: pl.renderedHtml,
+              sameOriginProductJs:
+                typeof pl.sameOriginProductJs === "string"
+                  ? pl.sameOriginProductJs
+                  : "",
+              resolvedStylesheets: Array.isArray(pl.resolvedStylesheets)
+                ? pl.resolvedStylesheets.filter(
+                    (x): x is string => typeof x === "string",
+                  )
+                : [],
+            };
+          }
           if (Array.isArray(parsed.layoutProbes))
             savedLayoutProbes = parsed.layoutProbes;
           if (Array.isArray(parsed.roleBoxes))
@@ -12032,6 +12282,7 @@ export const Actions = {
         savedSourceMass = null;
         savedSelectedVariant = null;
         savedBundleBehavior = null;
+        savedPayload = null;
       }
       // One full fetch + extraction pass, kept as a closure so the
       // handler can re-run the WHOLE pass (fresh Shopify endpoints +
@@ -12203,9 +12454,35 @@ export const Actions = {
           htmlFetchFailed = `Trang nguồn trả HTTP ${r.status} khi tải HTML của trang (có thể chặn bot 403/429).`;
         }
       }
+      // WS1 (Handoff 4A): the direct fetch delivered no page
+      // HTML (blocked / reset / timeout / HTTP error) — adopt
+      // the Companion payload for this URL when one is stored.
+      // The payload's rendered DOM becomes the page; its in-tab
+      // product JSON becomes the facts when the endpoint chain
+      // also failed; its resolved stylesheets feed the CSS
+      // legs below. The draft records the swap on its fetch
+      // step (fetchNote) — never silently.
+      let payloadAdopted = false;
+      if (!pageHtml && savedPayload?.renderedHtml) {
+        payloadAdopted = true;
+        pageHtml = savedPayload.renderedHtml;
+        pageText = htmlToText(pageHtml).slice(0, 24000);
+        if (!pageTitle) {
+          const tm = pageHtml.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+          if (tm?.[1]) pageTitle = htmlToText(tm[1]).slice(0, 200);
+        }
+        if (!facts && savedPayload.sameOriginProductJs) {
+          facts = parseShopifyJson(savedPayload.sameOriginProductJs);
+          if (facts) factsRaw = savedPayload.sameOriginProductJs;
+        }
+        pageStatus = 200;
+      }
       fetchMs = Date.now() - phaseStart;
       const fetchNote = [
-        htmlFetchFailed && facts
+        payloadAdopted
+          ? `Tải trực tiếp bị chặn (${htmlFetchFailed || "không có HTML"}) — đã phân tích từ Companion payload của tab đang mở (browser_snapshot).`
+          : "",
+        htmlFetchFailed && facts && !payloadAdopted
           ? `${htmlFetchFailed} Đã tiếp tục bằng dữ liệu Shopify JSON.`
           : "",
         !facts ? shopifyNote : "",
@@ -12273,6 +12550,16 @@ export const Actions = {
           productJsonRaw: factsRaw || undefined,
           layoutProbes: savedLayoutProbes,
           roleBoxes: savedRoleBoxes,
+          ...(payloadAdopted
+            ? {
+                inputSource: "browser_snapshot" as const,
+                stylesheets: (savedPayload?.resolvedStylesheets ?? []).map(
+                  (css, i) => ({ url: `${url}#companion-css-${i}`, css }),
+                ),
+                stylesheetComplete:
+                  (savedPayload?.resolvedStylesheets.length ?? 0) > 0,
+              }
+            : {}),
         }).draft;
       } catch (detErr) {
         if (!facts) throw detErr;
@@ -12685,7 +12972,14 @@ export const Actions = {
         // resolver. A failed file stays a null entry: consumers
         // flag the values it might have held instead of guessing.
         const pageStylesheets: { url: string; css: string | null }[] =
-          await (async () => {
+          payloadAdopted && (savedPayload?.resolvedStylesheets.length ?? 0) > 0
+            ? // WS1: the Companion already resolved these sheets
+              // in the user's tab — no network leg at all.
+              savedPayload!.resolvedStylesheets.map((css, i) => ({
+                url: `${url}#companion-css-${i}`,
+                css: css.slice(0, 500_000),
+              }))
+            : await (async () => {
             try {
               const hrefs = stylesheetHrefs(pageHtml).slice(0, STYLESHEET_FETCH_LIMIT);
               return await Promise.all(

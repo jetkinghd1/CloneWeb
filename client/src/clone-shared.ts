@@ -102,6 +102,9 @@ export interface PreservedSectionForm {
    *  module this preserved section replaces at render time,
    *  when the router linked them. Absent = generic flow. */
   moduleId?: string;
+  /** WS3-V4 (Handoff 4A): "announcement_bar" for the ONE
+   *  preserved top bar above <main>; absent = body flow. */
+  zone?: string;
   html: string;
   css: string;
   settings: PreservedSettingForm[];
@@ -685,6 +688,13 @@ export interface CloneForm {
   differenceMediaPct?: number;
   differenceMediaSide?: string;
   differenceTextVAlign?: string;
+  // WS3 (Handoff 4A): the buy box's own <details> disclosures
+  // (V2 — rendered inside the buy box, never the body FAQ),
+  // and the mountZone tags for the countdown / marquee models
+  // (V4 — "announcement_bar" | "buy_box" | "body_section" | "").
+  buyBoxDisclosures?: { q: string; a: string }[];
+  countdownMountZone?: string;
+  marqueeMountZone?: string;
   // The USE-CASES section's measured vertical padding
   // (Handoff 3B, Việc 2), stamped as --sec-pt / --sec-pb on
   // the module wrapper. 0 = unmeasured.
@@ -3709,6 +3719,9 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
     introMediaPct: draft.introMediaPct ?? base.introMediaPct,
     introMediaSide: draft.introMediaSide ?? base.introMediaSide,
     introTextVAlign: draft.introTextVAlign ?? base.introTextVAlign,
+    buyBoxDisclosures: draft.buyBoxDisclosures ?? base.buyBoxDisclosures,
+    countdownMountZone: draft.countdownMountZone ?? base.countdownMountZone,
+    marqueeMountZone: draft.marqueeMountZone ?? base.marqueeMountZone,
     differenceMediaPct: draft.differenceMediaPct ?? base.differenceMediaPct,
     differenceMediaSide: draft.differenceMediaSide ?? base.differenceMediaSide,
     differenceTextVAlign:

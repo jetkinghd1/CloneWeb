@@ -1387,6 +1387,18 @@ export function buyBoxColumnHtml(
     });
   let html = buyBoxAnchorHtml() + parts.join("");
   html += slotsHtml;
+  // WS3-V2 (Handoff 4A): the buy box's OWN <details> disclosures
+  // render inside the buy box — they are buy-box content, never
+  // the body FAQ section's items.
+  const disclosures = form.buyBoxDisclosures ?? [];
+  if (disclosures.length > 0) {
+    html += `<div data-buy-box-disclosures>${disclosures
+      .map(
+        (d) =>
+          `<details style="border-top:1px solid #e5e7eb;padding:10px 0"><summary style="cursor:pointer;font-weight:600">${esc(d.q)}</summary><div style="padding-top:8px;color:#444">${esc(d.a)}</div></details>`,
+      )
+      .join("")}</div>`;
+  }
   // The Product Details Gap setting (schema product_details.gap):
   // once the user stores a value, the column becomes a flex
   // column with that gap — the behaviour the React canvas had;
@@ -1724,6 +1736,47 @@ const PRESERVED_SLIDER_SCRIPT = `<script>(function(){var s=document.currentScrip
 // slider controller owns those).
 const PRESERVED_MEDIA_SCRIPT = `<script>(function(){var s=document.currentScript;var root=s&&s.parentElement;if(!root)return;var btns=root.querySelectorAll("button");for(var i=0;i<btns.length;i++){(function(b){if(/arrow|prev|next|swiper-button/i.test(b.className||""))return;var card=b.parentElement,vid=null;while(card&&root.contains(card)){var v=card.querySelector("video");if(v){vid=v;break;}card=card.parentElement;}if(!vid)return;b.addEventListener("click",function(ev){ev.preventDefault();if(vid.paused){var pr=vid.play();if(pr&&pr.catch)pr.catch(function(){});}else{vid.pause();}});})(btns[i]);}})();</script>`;
 
+/** Fail-closed token sweep (CS-1, Handoff 4A): after every
+ *  substitution pass, NO raw [[csp-…]] placeholder may reach a
+ *  rendered surface — a legacy stored draft whose block values
+ *  predate path-bound binding can still carry keys the template
+ *  no longer fills. Unfilled tokens render as nothing, never as
+ *  visible text. */
+export function sweepCspTokens(html: string): string {
+  return html.replace(/\[\[csp-(?:set|block):[\w-]+\]\]/g, "");
+}
+
+/** CS-4 overflow guard (Handoff 4A): media inside a preserved
+ *  section can never blow out past its container — unless the
+ *  element was explicitly marked as an ambient background
+ *  cover at sanitize time (data-csp-cover). */
+export const preservedOverflowGuardCss = (scopeId: string) =>
+  `#${scopeId} img:not([data-csp-cover]),#${scopeId} svg,#${scopeId} video:not([data-csp-cover]){max-width:100%;height:auto}`;
+
+/** CS-3 PUA fallback (Handoff 4A): when the section's icon
+ *  webfont (a distilled @font-face) fails to load — cross-origin
+ *  blocked or missing — private-use-area glyphs in rating/star
+ *  elements would render as empty boxes. After fonts settle,
+ *  any family that failed its check has its PUA glyphs inside
+ *  star/rating elements replaced with a plain ★. Plain page
+ *  APIs only. */
+const PRESERVED_FONT_FALLBACK_SCRIPT = `<script>(function(){var s=document.currentScript;var root=s&&s.parentElement;if(!root||!document.fonts||!document.fonts.check)return;var styleText="";var styles=root.querySelectorAll("style");for(var i=0;i<styles.length;i++)styleText+=styles[i].textContent||"";var fams=[];var re=/@font-face\s*\{[^}]*font-family\s*:\s*([^;}]+)/gi;var m;while((m=re.exec(styleText))){var f=m[1].trim().replace(/["']/g,"");if(f&&fams.indexOf(f)<0)fams.push(f);}if(!fams.length)return;document.fonts.ready.then(function(){var failed=false;for(var i=0;i<fams.length;i++){try{if(!document.fonts.check('16px "'+fams[i]+'"'))failed=true;}catch(e){}}if(!failed)return;var els=root.querySelectorAll('[class*="star" i],[class*="rating" i],[class*="jdgm" i]');for(var j=0;j<els.length;j++){var el=els[j];var walker=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);var nodes=[];var n;while((n=walker.nextNode()))nodes.push(n);for(var k=0;k<nodes.length;k++){if(/[\uE000-\uF8FF]/.test(nodes[k].nodeValue||""))nodes[k].nodeValue=(nodes[k].nodeValue||"").replace(/[\uE000-\uF8FF]/g,"\u2605");}}});})();</script>`;
+
+/** Announcement-bar countdown hydration (WS3-V4, Handoff 4A):
+ *  a preserved announcement bar carries the source's static
+ *  timer digits; this wiring finds the digit cluster (the last
+ *  three bare digit text nodes — HH MM SS, or the last two —
+ *  MM SS) inside the bar and ticks it down once per second,
+ *  preserving each node's zero-padded width. Plain page APIs. */
+const ANNOUNCEMENT_HYDRATION_SCRIPT = `<script>(function(){var s=document.currentScript;var root=s&&s.parentElement;if(!root)return;var walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);var digits=[];var n;while((n=walker.nextNode())){var t=(n.nodeValue||"").trim();if(/^\d{1,3}$/.test(t))digits.push({node:n,text:t});}if(digits.length<2)return;var groups=digits.slice(-3);var vals=groups.map(function(g){return parseInt(g.text,10);});var total=vals.length===3?vals[0]*3600+vals[1]*60+vals[2]:vals[0]*60+vals[1];if(!(total>0))return;setInterval(function(){total=total>0?total-1:0;var v=vals.length===3?[Math.floor(total/3600),Math.floor(total%3600/60),total%60]:[Math.floor(total/60),total%60];for(var i=0;i<groups.length;i++){var str=String(v[i]);while(str.length<groups[i].text.length)str="0"+str;groups[i].node.nodeValue=str;groups[i].text=str;}},1000);})();</script>`;
+
+export function announcementBarHtml(form: CloneForm): string {
+  const bar = preservedSectionsFor(form).find(
+    (p) => p.zone === "announcement_bar",
+  );
+  return bar ? preservedSectionHtml(bar) : "";
+}
+
 export function preservedSectionHtml(
   p: PreservedSectionForm,
 ): string {
@@ -1742,15 +1795,19 @@ export function preservedSectionHtml(
       .split(`<div data-csp-blocks="${g.id}"></div>`)
       .join(items);
   }
-  const css = substitutePreservedSettings(p.css, p.settings);
+  html = sweepCspTokens(html);
+  const css = sweepCspTokens(substitutePreservedSettings(p.css, p.settings));
   // Handoff 3B: the wrapper carries the module identity so
   // Stage 3 role-box pairing sees preserved sections as the
   // modules they replaced (moduleId) or as generic_block.
   const moduleAttr = p.moduleId ?? "generic_block";
   const isSlider = /splide|swiper|flickity/i.test(html);
   const hasPlayableMedia = /<video\b/i.test(html) && /<button\b/i.test(html);
+  const needsFontFallback =
+    css.includes("@font-face") && /[\uE000-\uF8FF]/.test(html);
+  const isBar = p.zone === "announcement_bar";
   const scopeId = `csp-sec-${esc(p.id)}`;
-  return `<div class="csp-preserved-scope" id="${scopeId}" data-preserved-section="${esc(p.id)}" data-csp-module="${esc(moduleAttr)}">${css.trim() ? `<style>${css}</style>` : ""}${isSlider ? `<style>${PRESERVED_SLIDER_CSS(scopeId)}</style>` : ""}${html}${isSlider ? PRESERVED_SLIDER_SCRIPT : ""}${hasPlayableMedia ? PRESERVED_MEDIA_SCRIPT : ""}</div>`;
+  return `<div class="csp-preserved-scope" id="${scopeId}" data-preserved-section="${esc(p.id)}" data-csp-module="${esc(moduleAttr)}">${css.trim() ? `<style>${css}</style>` : ""}<style>${preservedOverflowGuardCss(scopeId)}</style>${isSlider ? `<style>${PRESERVED_SLIDER_CSS(scopeId)}</style>` : ""}${html}${isSlider ? PRESERVED_SLIDER_SCRIPT : ""}${hasPlayableMedia ? PRESERVED_MEDIA_SCRIPT : ""}${needsFontFallback ? PRESERVED_FONT_FALLBACK_SCRIPT : ""}${isBar ? ANNOUNCEMENT_HYDRATION_SCRIPT : ""}</div>`;
 }
 
 export function genericBlocksHtml(
@@ -2034,6 +2091,17 @@ export function sectionHtml(
     case "product_details":
       return sectionWrap(form, "product_details", buyBoxColumnHtml(form, ""));
     case "trust_marquee": {
+      // WS3-V4 (Handoff 4A): when the strip's source position is
+      // the announcement bar AND that bar was preserved whole,
+      // the bar already carries the strip (with its sale text
+      // and countdown) — rendering the animated module too
+      // would duplicate it.
+      if (
+        form.marqueeMountZone === "announcement_bar" &&
+        preservedSectionsFor(form).some((p) => p.zone === "announcement_bar")
+      ) {
+        return null;
+      }
       // The module's own strip = the first strip's items
       // (form.marqueeItems); anchored repeats render their own
       // strips via marqueeStripHtml at the splice sites.
@@ -2059,6 +2127,19 @@ export function sectionHtml(
       return sectionWrap(form, "upsell", inner);
     }
     case "countdown": {
+      // WS3-V4 mountZone (Handoff 4A): a countdown whose source
+      // node lives in the announcement bar renders THERE (the
+      // preserved bar carries its digits + hydration), never as
+      // a transplanted buy-box block. Without a preserved bar
+      // the module still renders (honest fallback — the timer
+      // must not silently vanish).
+      if (
+        form.countdownMountZone === "announcement_bar" &&
+        preservedSectionsFor(form).some((p) => p.zone === "announcement_bar")
+      ) {
+        return null;
+      }
+      if (form.countdownMountZone === "cart_drawer") return null;
       const cdTier = form.countdownRenderTier ?? 0;
       if (cdTier === 1) {
         // Universal Countdown Cloning Tier 1: the module's own
@@ -3329,8 +3410,14 @@ export function buildPreviewBodyHtml(
 ): string {
   const { parts, headerAt } = buildPreviewParts(form, modules, opts);
   if (parts.length > 0) parts.splice(headerAt, 0, headerHtml(form));
+  // WS3-V4 (Handoff 4A): the preserved announcement bar sits
+  // above everything — it IS the page's top strip in the source.
+  const bar = announcementBarHtml(form);
   return hoistFixedLayers(
-    applyMediaLoadingPolicy(`${CSP_PAGE_OPEN}${parts.join("\n")}</div>`, form),
+    applyMediaLoadingPolicy(
+      `${CSP_PAGE_OPEN}${bar}${parts.join("\n")}</div>`,
+      form,
+    ),
   );
 }
 

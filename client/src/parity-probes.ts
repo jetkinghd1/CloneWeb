@@ -39,7 +39,7 @@ export const PROBE_CONTRACT_VERSION = "1.0";
 
 /** The Companion release that first stamps
  *  PROBE_CONTRACT_VERSION + capturedAt under these semantics. */
-export const CURRENT_COMPANION_VERSION = "1.13.0";
+export const CURRENT_COMPANION_VERSION = "1.14.0";
 
 // ---------------------------------------------------------------------
 // Timer text — pure string functions (identical on both sides;

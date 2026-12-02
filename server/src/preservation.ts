@@ -203,9 +203,63 @@ export function sanitizeForPreservation(
             .join(" "),
         );
       }
+      // CS-4 (Handoff 4A): lazy-media hydration — promote
+      // data-src / data-srcset / data-lazy to the real attributes
+      // BEFORE the mirror pass harvests URLs, and normalize
+      // protocol-relative URLs to https:. An <img> whose src is
+      // absent or a data: placeholder takes its data-src.
+      if (el.tag === "img") {
+        const src = attrOf(el, "src");
+        const dataSrc = attrOf(el, "data-src") || attrOf(el, "data-lazy");
+        if (dataSrc && (!src || src.startsWith("data:"))) {
+          setAttr(el, "src", dataSrc);
+        }
+        if (!attrOf(el, "srcset")) {
+          const dss = attrOf(el, "data-srcset");
+          if (dss) setAttr(el, "srcset", dss);
+        }
+      }
+      if (el.tag === "source") {
+        if (!attrOf(el, "srcset")) {
+          const dss = attrOf(el, "data-srcset") || attrOf(el, "data-src");
+          if (dss) setAttr(el, "srcset", dss);
+        }
+      }
+      if (el.tag === "video") {
+        const vsrc = attrOf(el, "src");
+        const vdata = attrOf(el, "data-src");
+        if (vdata && !vsrc) setAttr(el, "src", vdata);
+      }
+      for (const name of ["src", "srcset", "poster"]) {
+        const v = attrOf(el, name);
+        if (v && v.includes("//")) {
+          setAttr(
+            el,
+            name,
+            v.replace(/(^|\s|,)\s*\/\//g, "$1https://"),
+          );
+        }
+      }
+      // CS-4: mark explicit ambient background covers (absolutely
+      // positioned + object-fit cover) so the renderer's overflow
+      // guard can exempt exactly those elements.
+      {
+        const st = attrOf(el, "style");
+        if (
+          st &&
+          /position\s*:\s*absolute/i.test(st) &&
+          (/object-fit\s*:\s*cover/i.test(st) || /inset\s*:\s*0/i.test(st))
+        ) {
+          setAttr(el, "data-csp-cover", "1");
+        }
+      }
       // Inline initial-hidden traps: style="opacity: 0" etc. set by
       // a reveal library's inline bootstrap.
       const style = attrOf(el, "style");
+      // WS4: deterrent inline CSS never survives sanitization.
+      if (style && /user-select\s*:\s*none/i.test(style)) {
+        setAttr(el, "style", stripDeterrentDeclarations(style));
+      }
       if (style && /opacity\s*:\s*0(\.0+)?\s*(;|$)/i.test(style)) {
         animations.push({
           sectionId,
@@ -315,13 +369,25 @@ function selectorTouchesSection(
 
 const REVEALISH_RE = /reveal|aos|wow|fade|slide-?(in|up)|appear|inview/i;
 
+/** WS4 (Handoff 4A, FeetyFirst family ruling): deterrent CSS —
+ *  user-select:none (and vendor prefixes) is an anti-copy
+ *  mechanism of the SOURCE page; a clone never inherits it.
+ *  Strips those declarations from a declaration block or an
+ *  inline style value. */
+export function stripDeterrentDeclarations(body: string): string {
+  return body
+    .replace(/(^|;)\s*(-webkit-|-moz-|-ms-)?user-select\s*:\s*none\s*;?/gi, "$1")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
 function neutralizeDeclarations(
   body: string,
   selectorForRecord: string,
   sectionId: string,
   animations: AnimationRecord[],
 ): string {
-  let out = body;
+  let out = stripDeterrentDeclarations(body);
   const hiddenOpacity = /opacity\s*:\s*0(\.0+)?\s*(;|$)/i;
   if (hiddenOpacity.test(out)) {
     animations.push({
@@ -370,8 +436,32 @@ export interface DistilledCss {
   colorCounts: [string, number][];
 }
 
+/** Rewrite url(...) references inside a CSS body against the
+ *  stylesheet's OWN source URL (CS-3, Handoff 4A): a relative
+ *  font/asset URL resolves against the sheet it was written in,
+ *  never against the page or the clone's blob: base. data: and
+ *  absolute http(s) URLs pass through; protocol-relative gains
+ *  https:. */
+export function rewriteCssUrls(body: string, baseUrl: string): string {
+  return body.replace(
+    /url\(\s*(["']?)([^"')]+)\1\s*\)/g,
+    (whole, _q: string, raw: string) => {
+      const u = raw.trim();
+      if (!u || u.startsWith("data:") || u.startsWith("#")) return whole;
+      if (/^https?:\/\//i.test(u)) return whole;
+      if (u.startsWith("//")) return `url("https:${u}")`;
+      if (!baseUrl) return whole;
+      try {
+        return `url("${new URL(u, baseUrl).href}")`;
+      } catch {
+        return whole;
+      }
+    },
+  );
+}
+
 export function distillSectionCss(
-  cssTexts: string[],
+  cssTexts: (string | { url: string; css: string })[],
   root: El,
   sectionId: string,
 ): DistilledCss {
@@ -380,8 +470,11 @@ export function distillSectionCss(
   const animations: AnimationRecord[] = [];
   const keyframeNames = new Map<string, string>();
   const kept: string[] = [];
+  // CS-3: @font-face candidates, held back until the kept rules
+  // reveal which families the section actually uses.
+  const fontFaceCandidates: { family: string; body: string; sheetUrl: string }[] = [];
 
-  const processRules = (rules: CssRule[]): string[] => {
+  const processRules = (rules: CssRule[], sheetUrl: string): string[] => {
     const out: string[] = [];
     for (const rule of rules) {
       const prelude = rule.prelude.trim();
@@ -400,11 +493,17 @@ export function distillSectionCss(
         continue;
       }
       if (/^@(media|supports)\b/i.test(prelude)) {
-        const inner = processRules(splitCssRules(rule.body));
+        const inner = processRules(splitCssRules(rule.body), sheetUrl);
         if (inner.length > 0) out.push(`${prelude} { ${inner.join(" ")} }`);
         continue;
       }
-      if (prelude.startsWith("@")) continue; // @font-face/@import/@charset: theme-owned
+      if (/^@font-face\b/i.test(prelude)) {
+        const fam =
+          rule.body.match(/font-family\s*:\s*([^;]+)/i)?.[1]?.trim().replace(/["']/g, "") ?? "";
+        fontFaceCandidates.push({ family: fam, body: rule.body, sheetUrl });
+        continue;
+      }
+      if (prelude.startsWith("@")) continue; // @import/@charset: theme-owned
       const selectors = prelude
         .split(",")
         .map((s) => s.trim())
@@ -426,10 +525,37 @@ export function distillSectionCss(
     return out;
   };
 
-  for (const css of cssTexts) {
-    kept.push(...processRules(splitCssRules(css)));
+  for (const sheet of cssTexts) {
+    const text = typeof sheet === "string" ? sheet : sheet.css;
+    const sheetUrl = typeof sheet === "string" ? "" : sheet.url;
+    kept.push(...processRules(splitCssRules(text), sheetUrl));
   }
+  // CS-3: emit the @font-face blocks the section actually needs —
+  // a family referenced by a kept rule, or ANY candidate when the
+  // section's own markup carries private-use-area glyphs (icon
+  // fonts speak in PUA codepoints; without the face they render
+  // as empty boxes). URLs resolve against the sheet's own URL.
   let css = kept.join("\n");
+  if (fontFaceCandidates.length > 0) {
+    const referenced = new Set<string>();
+    for (const m of css.matchAll(/font-family\s*:\s*([^;}]+)/gi)) {
+      for (const part of m[1]!.split(",")) {
+        const fam = part.trim().replace(/["']/g, "");
+        if (fam) referenced.add(fam.toLowerCase());
+      }
+    }
+    const sectionText = textOf(root);
+    const hasPua = /[\uE000-\uF8FF]/.test(sectionText);
+    const faces = fontFaceCandidates.filter(
+      (c) => hasPua || referenced.has(c.family.toLowerCase()),
+    );
+    if (faces.length > 0) {
+      const faceCss = faces
+        .map((c) => `@font-face { ${rewriteCssUrls(c.body, c.sheetUrl)} }`)
+        .join("\n");
+      css = css ? `${faceCss}\n${css}` : faceCss;
+    }
+  }
   // Rewrite animation references to the namespaced keyframes.
   for (const [orig, renamed] of keyframeNames) {
     css = css.replace(
@@ -540,6 +666,129 @@ function parameterizeTree(
   );
 }
 
+// ---------------------------------------------------------------------
+// Block-group leaves, bound by STRUCTURAL PATH (CS-1/CS-2,
+// Handoff 4A). The old binding was POSITIONAL: a counter walking
+// each item in document order. Real repeater items are NOT
+// uniform — one card carries a badge, another lacks an image,
+// a review's first leaf is its author while the template's is
+// its body — so positional binding shifted values into the
+// wrong slots (every card showing item 0's title) and left
+// tokens for leaves an item did not have (raw [[csp-block:…]]
+// leaking into the rendered page). Binding by path — tag +
+// index among same-tag siblings, from the item root — survives
+// inserted/omitted elements of other tags, and a leaf an item
+// lacks binds to "" (never a token, never a sibling's value).
+// ---------------------------------------------------------------------
+
+interface BoundLeaf {
+  key: string;
+  type: PreservedSetting["type"];
+  label: string;
+  read: () => string;
+  write: (placeholder: string) => void;
+}
+
+function collectBoundLeaves(root: El): BoundLeaf[] {
+  const out: BoundLeaf[] = [];
+  const visit = (el: El, steps: string[]): void => {
+    const key = steps.join("/");
+    if (/^h[1-6]$/.test(el.tag)) {
+      const text = textOf(el).trim();
+      if (text.length >= 2 && el.children.every((c) => typeof c === "string")) {
+        out.push({
+          key,
+          type: "text",
+          label: `Heading (${el.tag})`,
+          read: () => text,
+          write: (ph) => {
+            el.children = [ph];
+          },
+        });
+      }
+      return;
+    }
+    if (el.tag === "img") {
+      const src = attrOf(el, "src") || attrOf(el, "data-src");
+      if (src) {
+        out.push({
+          key: `${key}@src`,
+          type: "image_picker",
+          label: "Image",
+          read: () => src,
+          write: (ph) => setAttr(el, "src", ph),
+        });
+      }
+      return;
+    }
+    if (el.tag === "video") {
+      const poster = attrOf(el, "poster");
+      if (poster) {
+        out.push({
+          key: `${key}@poster`,
+          type: "image_picker",
+          label: "Video poster",
+          read: () => poster,
+          write: (ph) => setAttr(el, "poster", ph),
+        });
+      }
+      const src = attrOf(el, "src");
+      if (src) {
+        out.push({
+          key: `${key}@src`,
+          type: "url",
+          label: "Video URL",
+          read: () => src,
+          write: (ph) => setAttr(el, "src", ph),
+        });
+      }
+      return;
+    }
+    if (el.tag === "a") {
+      const href = attrOf(el, "href");
+      if (href && href !== "#") {
+        out.push({
+          key: `${key}@href`,
+          type: "url",
+          label: "Link",
+          read: () => href,
+          write: (ph) => setAttr(el, "href", ph),
+        });
+      }
+      return;
+    }
+    if (
+      ["p", "li", "blockquote", "span", "div", "td"].includes(el.tag) &&
+      el.children.length > 0 &&
+      el.children.every((c) => typeof c === "string")
+    ) {
+      const text = textOf(el).trim();
+      if (text.length >= 12) {
+        out.push({
+          key,
+          type: text.length > 140 ? "richtext" : "text",
+          label: "Text",
+          read: () => text,
+          write: (ph) => {
+            el.children = [ph];
+          },
+        });
+        return;
+      }
+    }
+    // Not a leaf: descend, tracking same-tag sibling indices.
+    const seen = new Map<string, number>();
+    for (const c of el.children) {
+      if (typeof c === "string") continue;
+      const idx = seen.get(c.tag) ?? 0;
+      seen.set(c.tag, idx + 1);
+      visit(c, [...steps, `${c.tag}[${idx}]`]);
+    }
+  };
+  visit(root, [`${root.tag}[0]`]);
+  return out;
+}
+
 /** Find a repeating uniform sibling group (≥3 siblings sharing
  *  tag + first class token) — the block-group candidate. */
 function findBlockGroup(
@@ -572,7 +821,7 @@ export function buildPreservedSection(args: {
   sectionId: string;
   rawHtml: string;
   sourceOrigin: string;
-  cssTexts: string[];
+  cssTexts: (string | { url: string; css: string })[];
 }): PreservedSectionData {
   const { sectionId } = args;
   const sanitized = sanitizeForPreservation(
@@ -614,50 +863,55 @@ export function buildPreservedSection(args: {
   const blocks: PreservedBlockGroup[] = [];
   const group = findBlockGroup(root);
   if (group && settings.length <= MAX_SECTION_SETTINGS - 4) {
-    const itemSettings: PreservedBlockGroup["settings"] = [];
-    const items: { values: Record<string, string> }[] = [];
-    const templateRoot = parseHtml(serializeHtml(group.items[0]!));
-    const templateEl = templateRoot.children.find(
-      (c) => typeof c !== "string",
-    ) as El | undefined;
-    if (templateEl) {
-      // Parameterize the template with block placeholders.
-      const blockCounters = { n: 0 };
-      const makeBlockSetting = (
-        type: PreservedSetting["type"],
-        label: string,
-        _value: string,
-        placeholder: (id: string) => string,
-      ): string | null => {
-        if (itemSettings.length >= 12) return null;
-        blockCounters.n += 1;
-        const id = `item_${blockCounters.n}`;
-        itemSettings.push({ id, type, label });
-        return placeholder(id);
-      };
-      parameterizeTree(templateEl, makeBlockSetting, BLOCK_PLACEHOLDER);
-      // Read each real item's values by parameterizing clones with
-      // a capturing maker (values recorded, placeholders discarded).
-      for (const item of group.items) {
-        const clone = parseHtml(serializeHtml(item)).children.find(
-          (c) => typeof c !== "string",
-        ) as El | undefined;
-        if (!clone) continue;
+    // Template = the RICHEST item (most bound leaves), not item 0:
+    // an atypical first item (no image, no badge) must not shrink
+    // the card shape for every sibling (CS-2).
+    const parsed = group.items.map((item) => {
+      const el = parseHtml(serializeHtml(item)).children.find(
+        (c) => typeof c !== "string",
+      ) as El | undefined;
+      return el;
+    });
+    let templateIdx = -1;
+    let templateLeaves: BoundLeaf[] = [];
+    parsed.forEach((el, i) => {
+      if (!el) return;
+      const leaves = collectBoundLeaves(el);
+      if (leaves.length > templateLeaves.length) {
+        templateLeaves = leaves;
+        templateIdx = i;
+      }
+    });
+    const templateEl = templateIdx >= 0 ? parsed[templateIdx] : undefined;
+    if (templateEl && templateLeaves.length > 0) {
+      const capped = templateLeaves.slice(0, 12);
+      const itemSettings: PreservedBlockGroup["settings"] = capped.map(
+        (leaf, i) => ({
+          id: `item_${i + 1}`,
+          type: leaf.type,
+          label: leaf.label,
+        }),
+      );
+      const keyToId = new Map(capped.map((leaf, i) => [leaf.key, `item_${i + 1}`]));
+      // Read EVERY item's values BEFORE writing placeholders into
+      // the template — the template is one of the items, and its
+      // own leaves are about to be replaced by the tokens.
+      const items: { values: Record<string, string> }[] = [];
+      for (const el of parsed) {
+        if (!el) continue;
+        const byKey = new Map(
+          collectBoundLeaves(el).map((l) => [l.key, l.read()]),
+        );
         const values: Record<string, string> = {};
-        let n = 0;
-        const capture = (
-          _type: PreservedSetting["type"],
-          _label: string,
-          value: string,
-        ): string | null => {
-          n += 1;
-          values[`item_${n}`] = value;
-          return value;
-        };
-        parameterizeTree(clone, capture as never);
+        // EVERY template key is present in EVERY item — "" when
+        // the item lacks that leaf — so expansion can never leave
+        // a raw token behind (CS-1).
+        for (const [key, id] of keyToId) values[id] = byKey.get(key) ?? "";
         items.push({ values });
       }
-      if (itemSettings.length > 0 && items.length >= 3) {
+      // Write placeholders into the template at the SAME leaves.
+      capped.forEach((leaf, i) => leaf.write(BLOCK_PLACEHOLDER(`item_${i + 1}`)));
+      if (items.length >= 3) {
         blocks.push({
           id: `items`,
           label: `Items (${group.signature})`,

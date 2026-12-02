@@ -255,7 +255,7 @@ function manifest(
     capturedAt: new Date().toISOString(),
     source: "chrome-companion",
     schemaVersion: "2.0",
-    companionVersion: "1.13.0", // current capture (was 1.12.0 in 3A; Handoff 3B bumps the scan semantics)
+    companionVersion: "1.14.0", // current capture (was 1.13.0 in 3B; Handoff 4A bumps the ingestion payload)
     probeContractVersion: PROBE_CONTRACT_VERSION,
     videos: [],
     countdown: { present: true, textAt0: "14:59", textAt1200: "14:58", format: "MM:SS" },
@@ -528,7 +528,7 @@ describe("mirror equivalence — the contract holds across implementations", () 
     expect(captureSrc).toContain(
       `var PROBE_CONTRACT_VERSION = "${PROBE_CONTRACT_VERSION}"`,
     );
-    expect(CURRENT_COMPANION_VERSION).toBe("1.13.0");
+    expect(CURRENT_COMPANION_VERSION).toBe("1.14.0");
   });
 
   test("rolebox.ts carries the shared pick markers the mirror implements", () => {

@@ -925,9 +925,16 @@ function preservedSectionLiquid(
     })),
     presets: [{ name: `Preserved ${p.id}`.slice(0, 50) }],
   };
+  // CS-4 overflow guard + CS-1 fail-closed sweep (Handoff 4A):
+  // same contract as the standalone renderer — media never
+  // blows out of the section, and no raw placeholder token may
+  // survive into the exported liquid.
+  const guard = `#csp-sec-${p.id} img:not([data-csp-cover]),#csp-sec-${p.id} svg,#csp-sec-${p.id} video:not([data-csp-cover]){max-width:100%;height:auto}`;
+  const cleanHtml = html.replace(/\[\[csp-(?:set|block):[\w-]+\]\]/g, "");
+  const cleanCss = css.replace(/\[\[csp-(?:set|block):[\w-]+\]\]/g, "");
   const liquid = `<div id="csp-sec-${p.id}" data-preserved-section="${p.id}">
-${css.trim() ? `<style>${css}</style>` : ""}
-${html}
+<style>${cleanCss}${cleanCss.trim() ? "\n" : ""}${guard}</style>
+${cleanHtml}
 </div>
 ${schemaJson(schema)}`;
   return { liquid, blocks, blockOrder };

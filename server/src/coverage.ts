@@ -138,8 +138,23 @@ export function sanitizeSnippet(html: string, sourceOrigin = ""): string {
     .replace(/<script[\s\S]*?<\/script>/gi, "")
     .replace(/<style[\s\S]*?<\/style>/gi, "")
     .replace(/<!--[\s\S]*?-->/g, "");
-  // Strip on* event-handler attributes.
+  // Strip on* event-handler attributes (includes the WS4
+  // deterrent set: oncontextmenu, onselectstart, oncopy,
+  // ondragstart, onkeydown — FeetyFirst family ruling, Handoff
+  // 4A: a clone never inherits the source's anti-copy traps).
   out = out.replace(/\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "");
+  // WS4: deterrent CSS — user-select:none declarations inside
+  // inline style attributes are stripped the same way.
+  out = out.replace(
+    /(style\s*=\s*")([^"]*)(")/gi,
+    (_m, a: string, body: string, b: string) =>
+      `${a}${body.replace(/(-webkit-|-moz-|-ms-)?user-select\s*:\s*none\s*;?/gi, "")}${b}`,
+  );
+  out = out.replace(
+    /(style\s*=\s*')([^']*)(')/gi,
+    (_m, a: string, body: string, b: string) =>
+      `${a}${body.replace(/(-webkit-|-moz-|-ms-)?user-select\s*:\s*none\s*;?/gi, "")}${b}`,
+  );
   // Neutralize javascript: URLs.
   out = out.replace(/(href|src)\s*=\s*(["'])\s*javascript:[^"']*\2/gi, '$1="#"');
   // Strip links pointing back at the source domain.
@@ -187,6 +202,17 @@ export interface SourceRegion {
   interactiveControls: string[];
   /** Tag name of the region root (extra field for the reconciler). */
   tagName: string;
+  /** WS3-V6 (Handoff 4A): monotonic index among the page's
+   *  top-level <main> section anchors, in document order —
+   *  the assembly sorts strictly by it. Undefined for
+   *  non-main regions. */
+  domIndex?: number;
+  /** WS3-V6 (Handoff 4A): the region root's own markup proves
+   *  it is NOT laid out in normal flow (hidden attribute,
+   *  display:none inline, <template>, role="dialog", fixed
+   *  positioning) — e.g. a hidden upsell template that must
+   *  never render as page content. */
+  flowHidden?: boolean;
   /** True when the root tag is a custom element (contains '-'). */
   isCustomElement: boolean;
   /** Sanitized HTML of the region (capped), for Tier 2 assignment. */
@@ -442,6 +468,17 @@ export function inventoryRegions(html: string, baseUrl: string): RegionInventory
   regions.forEach((r, i) => {
     r.id = `region-${i}`;
   });
+  // WS3-V6 (Handoff 4A): stamp the visible-flow evidence and
+  // the monotonic domIndex over the top-level <main> anchors.
+  for (const r of regions) {
+    r.flowHidden = regionFlowHidden(r.htmlSnippet, r.tagName);
+  }
+  const mainAnchors = regions
+    .filter((r) => r.placement === "main_section")
+    .sort((a, b) => a.offset - b.offset);
+  mainAnchors.forEach((r, i) => {
+    r.domIndex = i;
+  });
   return { regions, ignoredCount };
 }
 
@@ -595,6 +632,22 @@ export interface ReconcileResult {
 
 const TIER_RANK: Record<string, number> = { "1": 0, hydration: 1, "2": 2, "3": 3 };
 
+/** WS3-V6 visible-flow evidence from a region root's own start
+ *  tag (read from the region's HTML snippet, which begins at
+ *  the root element). Only the root's OWN attributes count —
+ *  a descendant's display:none is content, not flow evidence. */
+export function regionFlowHidden(snippet: string, tagName: string): boolean {
+  if (tagName === "template") return true;
+  const openTag = snippet.slice(0, snippet.indexOf(">") + 1);
+  if (!openTag) return false;
+  if (/\shidden(\s|=|>)/i.test(openTag)) return true;
+  if (/\srole\s*=\s*["']dialog["']/i.test(openTag)) return true;
+  const style = openTag.match(/style\s*=\s*"([^"]*)"/i)?.[1] ?? "";
+  if (/display\s*:\s*none/i.test(style)) return true;
+  if (/position\s*:\s*fixed/i.test(style)) return true;
+  return false;
+}
+
 export function reconcileRegions(
   inventory: RegionInventory,
   claims: RegionClaim[],
@@ -636,10 +689,15 @@ export function reconcileRegions(
 
   // Unclaimed regions: empty / JS-only mounts → Tier 3 stub;
   // anything with real static content → Tier 2 generic capture.
+  // WS3-V6: a region proven non-flow by its own markup (hidden
+  // upsell templates, dialogs, drawers) is accounted as a stub
+  // with the hidden_non_flow reason — never captured, never
+  // rendered.
   for (const region of inventory.regions) {
     if (byRegion.has(region.id)) continue;
     const isEmptyMount =
-      region.textPreview.trim().length === 0 && region.mediaCount === 0;
+      region.flowHidden === true ||
+      (region.textPreview.trim().length === 0 && region.mediaCount === 0);
     const assignment: ReconciledAssignment = isEmptyMount
       ? {
           regionId: region.id,

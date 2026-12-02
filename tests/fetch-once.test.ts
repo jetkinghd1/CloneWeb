@@ -77,9 +77,9 @@ describe("F2 — actions.ts wiring: page HTML goes through fetch-once, Shopify r
     expect(actionsSrc).toContain(
       'import { createFetchOnce } from "./fetch-once";',
     );
-    expect(actionsSrc).toContain(
-      "const fetchPageText = createFetchOnce((u: string) => fetchText(ctx, u));",
-    );
+    // WS1 (Handoff 4A): the page leg is now the single bounded
+    // 4000ms attempt — the literal carries the timeout.
+    expect(actionsSrc).toContain("fetchText(ctx, u, 4000)");
   });
 
   test("extractOnce reads the page HTML via fetchPageText, not a raw fetchText", () => {
