@@ -19,7 +19,7 @@ blobs/
 diagnostics/
 
 # Tooling / harness output
-*.tsbuildinfo
+*.tsbuildinfo*
 .bun-cache/
 .harness/
 audits/
