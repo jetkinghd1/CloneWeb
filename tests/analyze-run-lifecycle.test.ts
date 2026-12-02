@@ -406,8 +406,12 @@ describe("T8 — layout mode follows the page container's width (đợt 1 phần
     expect(exportSrc).toContain("container-type:inline-size");
     expect(exportSrc).toContain("container-name:csp-page");
     expect(exportSrc).toContain("@container csp-page (min-width:768px){.cspebook{display:flex;");
-    expect(exportSrc).toContain("@container csp-page (min-width:768px){.cspuc-card{flex-basis:33.333%}}");
-    expect(exportSrc).toContain("@container csp-page (min-width:990px){.cspg-wrap{position:sticky;top:30px}}");
+    // Build-36 round, Mục A: the card basis is the IR-measured
+    // slide share (the ucBasis interpolation) — 33.333 stays the unmeasured
+    // default in the ucBasis fallback (pinned by the
+    // reset-b36-geometry renderer tests).
+    expect(exportSrc).toContain("@container csp-page (min-width:768px){.cspuc-card{flex-basis:${ucBasis}%}}");
+    expect(exportSrc).toContain("@container csp-page (min-width:990px){[data-csp-unit=\"gallery\"]{position:sticky;top:30px}}");
     expect(exportSrc).not.toContain("@media(min-width:768px)");
     expect(exportSrc).not.toContain("@media (min-width:990px)");
     // The use-case carousel's JS visible-count reads the same

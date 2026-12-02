@@ -780,7 +780,13 @@ describe("sticky buy-box gallery (desktop)", () => {
 
   test("the gallery carries the desktop sticky rule by default", () => {
     const page = buildPreviewHtml(withGallery({}), [{ id: "gallery", enabled: true } as never], {} as never);
-    expect(page).toContain("@container csp-page (min-width:990px){.cspg-wrap{position:sticky;top:30px}}");
+    // [SUPERSEDED READING, build-36 round Mục A]: the sticky
+    // element moved from the inner .cspg-wrap to the buy-box
+    // row's gallery column itself, so the column's box is its
+    // content height (the source's measured media/text column
+    // ratio ~0.30, not a stretched 1.00). Same setting, same
+    // container query, same top offset.
+    expect(page).toContain('@container csp-page (min-width:990px){[data-csp-unit="gallery"]{position:sticky;top:30px}}');
   });
 
   test("the schema setting can switch it off per clone", () => {
@@ -788,7 +794,7 @@ describe("sticky buy-box gallery (desktop)", () => {
       schemaValues: { gallery: { sticky_gallery: false } } as never,
     });
     const page = buildPreviewHtml(form, [{ id: "gallery", enabled: true } as never], {} as never);
-    expect(page).not.toContain(".cspg-wrap{position:sticky");
+    expect(page).not.toContain('[data-csp-unit="gallery"]{position:sticky');
     const lib = read("client/src/schema-library.ts");
     expect(lib).toContain('id: "sticky_gallery"');
     expect(lib).toContain("default: true");

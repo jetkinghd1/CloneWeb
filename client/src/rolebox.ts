@@ -378,6 +378,16 @@ export function measureRoleBoxes(doc: any): RoleBoxSection[] {
       rb.heading = { x: hb.x, y: hb.y, w: hb.w };
     }
     const ctas = sec.querySelectorAll("a,button");
+    // Primary-CTA semantics (build-36 round, Mục A): the role
+    // is the section's primary conversion action, so a control
+    // whose text names that action (add to cart / buy now /
+    // checkout) wins over the merely-first large link — the old
+    // first-big rule measured the buy box's "See all reviews"
+    // anchor on the clone while the source's first big control
+    // was its tier button, a population mismatch that failed
+    // the role on position alone. Fallback stays first-big for
+    // sections with no conversion-named control.
+    let firstBig: any = null;
     for (let i = 0; i < ctas.length; i++) {
       const el = ctas[i];
       if (!visible(el)) continue;
@@ -386,9 +396,15 @@ export function measureRoleBoxes(doc: any): RoleBoxSection[] {
       const txt = String(el.textContent || "").trim();
       if (txt.length < 2) continue;
       if (content && r.left >= rect(content).left - 2 && r.right <= rect(content).right + 2 && r.top >= rect(content).top - 2 && r.bottom <= rect(content).bottom + 2) continue;
-      const cb = norm(r);
+      if (!firstBig) firstBig = el;
+      if (/add to cart|buy now|checkout/i.test(txt)) {
+        firstBig = el;
+        break;
+      }
+    }
+    if (firstBig) {
+      const cb = norm(rect(firstBig));
       rb.cta = { x: cb.x, y: cb.y, w: cb.w };
-      break;
     }
     out.push(rb);
     if (out.length >= 24) break;

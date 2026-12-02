@@ -672,6 +672,16 @@ export interface CloneForm {
   // contract as the ebook pair, anchored on the intro section.
   introMediaPct?: number;
   introMediaSide?: string;
+  // Measured text-column vertical alignment of the split
+  // sections (build-36 round, Mục A): "center" | "top" | "".
+  introTextVAlign?: string;
+  // Use-case carousel geometry (build-36 round, Mục A),
+  // Companion role-box measured; 0/false/"" = unmeasured.
+  useCaseSlidePct?: number;
+  useCaseMediaAspect?: number;
+  useCaseNav?: boolean;
+  useCaseFullBleed?: boolean;
+  useCaseHeadingAlign?: string;
   // Default Variant Fidelity (Reset 2B item 1): the source's
   // initially-selected color (payload selected variant or
   // Companion-observed swatch). Absent/"" = unmeasured.
@@ -3668,6 +3678,12 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
     ebookMediaPct: draft.ebookMediaPct ?? base.ebookMediaPct,
     introMediaPct: draft.introMediaPct ?? base.introMediaPct,
     introMediaSide: draft.introMediaSide ?? base.introMediaSide,
+    introTextVAlign: draft.introTextVAlign ?? base.introTextVAlign,
+    useCaseSlidePct: draft.useCaseSlidePct ?? base.useCaseSlidePct,
+    useCaseMediaAspect: draft.useCaseMediaAspect ?? base.useCaseMediaAspect,
+    useCaseNav: draft.useCaseNav ?? base.useCaseNav,
+    useCaseFullBleed: draft.useCaseFullBleed ?? base.useCaseFullBleed,
+    useCaseHeadingAlign: draft.useCaseHeadingAlign ?? base.useCaseHeadingAlign,
     defaultColorName: draft.defaultColorName ?? base.defaultColorName,
     bundlePriceSyncTargets:
       draft.bundlePriceSyncTargets ?? base.bundlePriceSyncTargets,

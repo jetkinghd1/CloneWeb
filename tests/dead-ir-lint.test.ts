@@ -36,6 +36,13 @@ const REGISTRY: RegistryEntry[] = [
   // split renderer.
   { field: "introSplitMedia.pct", consumerToken: "form.introMediaPct" },
   { field: "introSplitMedia.side", consumerToken: "form.introMediaSide" },
+  // Build-36 round, Mục A: split text-column alignment +
+  // use-case carousel geometry travel through the draft's IR
+  // fields into the shared renderers.
+  { field: "introSplitMedia.textVAlign", consumerToken: "form.introTextVAlign" },
+  { field: "useCaseCarousel.slidePct", consumerToken: "form.useCaseSlidePct" },
+  { field: "useCaseCarousel.mediaAspect", consumerToken: "form.useCaseMediaAspect" },
+  { field: "useCaseCarousel.nav", consumerToken: "form.useCaseNav" },
   // Other measured layout scalars with renderer consumers.
   { field: "ugcPlayPx", consumerToken: "ugcPlayPx" },
   { field: "marqueeFontPx", consumerToken: "marqueeFontPx" },

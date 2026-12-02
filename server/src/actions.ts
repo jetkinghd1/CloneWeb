@@ -489,6 +489,11 @@ export const formDraftSchema = z.object({
   // existed (Steppillow bản 124: 7 × usecase_image_missing with
   // every image present in the mirror). Reset 2B item 7.
   useCaseImages: z.array(z.string()).default([]),
+  useCaseSlidePct: z.number().default(0),
+  useCaseMediaAspect: z.number().default(0),
+  useCaseNav: z.boolean().default(false),
+  useCaseFullBleed: z.boolean().default(false),
+  useCaseHeadingAlign: z.string().default(""),
   reviews: z
     .array(
       z.object({
@@ -532,6 +537,7 @@ export const formDraftSchema = z.object({
   // two-column, clone one-column).
   introMediaPct: z.number().min(10).max(90).optional(),
   introMediaSide: z.string().default(""),
+  introTextVAlign: z.string().default(""),
   // Default Variant Fidelity (Reset 2B item 1): the source's
   // initially-selected color, verbatim from the payload's
   // selected variant or the Companion's observed checked swatch
@@ -1309,6 +1315,13 @@ export interface SplitResolution {
    *  Promotion) — present only on the observed tier. */
   frameMode?: "adapt" | "stretch" | "fixed";
   frameAspect?: number;
+  /** Where the source's text column carries its content
+   *  vertically (build-36 round, Mục A): derived from the role
+   *  box — the heading's relative Y inside the text column.
+   *  "center" when the heading sits well below the column top
+   *  (the source's split sections center their text block);
+   *  "top" otherwise. Present only on the observed tiers. */
+  textVAlign?: "top" | "center";
 }
 
 /** djb2 over the normalized heading text — MUST match the
@@ -1362,6 +1375,41 @@ export function resolveSplitMedia(input: {
   fallbackPct?: number;
 }): SplitResolution {
   const round1 = (n: number) => Math.round(n * 10) / 10;
+  // Text-column vertical alignment + column-relative split,
+  // read off a matched role box (build-36 round, Mục A). The
+  // split pct is COLUMNS-relative (media column width over the
+  // two columns' total) — the 2B tier used the media frame's
+  // MODULE-relative width, which understated the split by the
+  // container/module ratio (Stepprs intro: 33.1% module-relative
+  // = the source's true 50% of its container).
+  const fromRoleBox = (
+    rb: RoleBoxSection | undefined,
+  ): { pct?: number; side?: "left" | "right"; textVAlign?: "top" | "center" } => {
+    if (!rb) return {};
+    const out: { pct?: number; side?: "left" | "right"; textVAlign?: "top" | "center" } = {};
+    const cols = rb.columns?.boxes ?? [];
+    const media = rb.media;
+    if (cols.length === 2 && media) {
+      const [a, b] = cols as unknown as [{ x: number; w: number; y: number; h: number }, { x: number; w: number; y: number; h: number }];
+      const overlap = (c: { x: number; w: number }) =>
+        Math.max(0, Math.min(c.x + c.w, (media.frameX ?? 0) + (media.frameW ?? 0)) - Math.max(c.x, media.frameX ?? 0));
+      const mediaBox = overlap(a) >= overlap(b) ? a : b;
+      const textBox = mediaBox === a ? b : a;
+      const total = a.w + b.w;
+      if (total > 0.05) {
+        out.pct = round1((mediaBox.w / total) * 100);
+        out.side = mediaBox.x > textBox.x ? "right" : "left";
+      }
+      if (rb.heading && textBox) {
+        const tb = textBox as unknown as { y: number; h: number };
+        if (tb.h > 0.05) {
+          const relY = (rb.heading.y - tb.y) / tb.h;
+          out.textVAlign = relY > 0.22 ? "center" : "top";
+        }
+      }
+    }
+    return out;
+  };
   const probes = input.probes ?? [];
   let probe: LayoutProbeShape | undefined;
   if (input.sectionId) {
@@ -1396,11 +1444,13 @@ export function resolveSplitMedia(input: {
         frameAspect: Math.round(rb.media.frameAR * 1000) / 1000,
       };
     }
+    const rbBits = fromRoleBox(rb);
     return {
       pct: round1(probe.mediaWidthPct),
       side: probe.mediaSide,
       provenance: "observed",
       source: "companion-geometry",
+      ...(rbBits.textVAlign ? { textVAlign: rbBits.textVAlign } : {}),
       ...(typeof probe.mediaAspectRatio === "number"
         ? { aspect: probe.mediaAspectRatio }
         : {}),
@@ -1433,13 +1483,15 @@ export function resolveSplitMedia(input: {
       fw < 0.85 &&
       (rb.viewportWidth ?? 1440) >= 1024
     ) {
+      const bits = fromRoleBox(rb);
       return {
-        pct: round1(fw * 100),
-        side: (media.frameX ?? 0) > 0.4 ? "right" : "left",
+        pct: bits.pct ?? round1(fw * 100),
+        side: bits.side ?? ((media.frameX ?? 0) > 0.4 ? "right" : "left"),
         provenance: "observed",
         source: "companion-geometry",
         frameMode: classifyFrameMode(media),
         frameAspect: Math.round((media.frameAR ?? 0) * 1000) / 1000,
+        ...(bits.textVAlign ? { textVAlign: bits.textVAlign } : {}),
       };
     }
   }
@@ -1456,6 +1508,49 @@ export function resolveSplitMedia(input: {
     side: input.inferredSide ?? "left",
     provenance: "unknown",
     source: "renderer-default",
+  };
+}
+
+/**
+ * Use-case carousel geometry from the section's role box
+ * (build-36 round, Mục A): the source slider's slide share of
+ * its stage (items.w / frameW), the rendered content aspect,
+ * whether it carries edge nav controls, whether its stage
+ * bleeds the full module width, and its heading alignment —
+ * the values the clone's carousel primitive must consume
+ * instead of its fitted defaults (33.333% / 4:5 / dots-only /
+ * container-bound). Matched by the section heading's hash;
+ * null when no role box matches (unmeasured — the renderer
+ * keeps its neutral defaults).
+ */
+export function resolveUseCaseGeometry(
+  roleBoxes: RoleBoxSection[] | undefined,
+  headingText: string,
+): {
+  slidePct: number;
+  mediaAspect: number;
+  nav: boolean;
+  fullBleed: boolean;
+  headingAlign: "center" | "left";
+} | null {
+  if (!roleBoxes?.length || !headingText) return null;
+  const hash = headingHashOf(headingText);
+  const rb = roleBoxes.find((b) => b.headingHash === hash);
+  if (!rb || !rb.items || !rb.media) return null;
+  const frameW = rb.media.frameW ?? 0;
+  const itemW = rb.items.w ?? 0;
+  if (frameW < 0.2 || itemW <= 0) return null;
+  const slidePct = Math.round((itemW / frameW) * 1000) / 10;
+  if (slidePct < 10 || slidePct > 62) return null;
+  const mediaAspect = Math.round((rb.media.contentAR ?? 0) * 1000) / 1000;
+  if (mediaAspect < 0.3 || mediaAspect > 3.2) return null;
+  const headingCx = rb.heading ? rb.heading.x + rb.heading.w / 2 : 0;
+  return {
+    slidePct,
+    mediaAspect,
+    nav: !!rb.nav,
+    fullBleed: frameW > 0.9,
+    headingAlign: rb.heading && Math.abs(headingCx - 0.5) <= 0.07 ? "center" : "left",
   };
 }
 
@@ -1544,12 +1639,27 @@ export function stampEvidence(
   draft: FormDraft,
   scan: EvidenceScanInputs,
 ): void {
-  const ev: Record<string, unknown> = {};
+  // Merge, never replace (build-36 round, Mục A): analyzeUrl
+  // stamps twice — once in the deterministic build (which knows
+  // the intro split) and once after the inference-path split
+  // re-resolution (which does not). A fresh-envelope stamp wiped
+  // introSplitMedia from every production draft (127/133 carry
+  // introMediaPct in the IR but no provenance in the envelope).
+  // Keys a scan provides are overwritten; keys it does not are
+  // preserved from the previous stamp.
+  const ev: Record<string, unknown> = (() => {
+    try {
+      return JSON.parse(draft.evidenceJson || "{}") as Record<string, unknown>;
+    } catch {
+      return {};
+    }
+  })();
   ev.splitMedia = {
     pct: scan.split.pct,
     side: scan.split.side,
     provenance: scan.split.provenance,
     source: scan.split.source,
+
     ...(typeof scan.split.aspect === "number"
       ? { aspect: scan.split.aspect }
       : {}),
@@ -1564,6 +1674,9 @@ export function stampEvidence(
       side: scan.introSplit.side,
       provenance: scan.introSplit.provenance,
       source: scan.introSplit.source,
+      ...(scan.introSplit.textVAlign
+        ? { textVAlign: scan.introSplit.textVAlign }
+        : {}),
     };
   }
   const strips = draft.marqueeStrips?.length ?? 0;
@@ -6436,7 +6549,13 @@ function basicDraft(facts: ShopifyFacts): FormDraft {
     features: [],
     useCases: [],
     useCaseImages: [],
+    useCaseSlidePct: 0,
+    useCaseMediaAspect: 0,
+    useCaseNav: false,
+    useCaseFullBleed: false,
+    useCaseHeadingAlign: "",
     introMediaSide: "",
+    introTextVAlign: "",
     defaultColorName: "",
     bundlePriceSyncTargets: [],
     bundleShowTotal: false,
@@ -6624,9 +6743,32 @@ export function mergeInferenceFillEmpty(
     v === undefined ||
     (typeof v === "string" && v.trim() === "") ||
     (Array.isArray(v) && v.length === 0);
+  // Paired-content rule (build-36 round, Mục B): a faqs list
+  // whose answers are ALL empty is a question-stub list, not an
+  // extraction — it counts as empty here so an answered list
+  // from the other pass replaces it instead of being blocked
+  // by it (the exact mechanism that zeroed the Stepprs buy-box
+  // accordion in build 36: 1 stub blocked 7 answered pairs).
+  const effectivelyEmpty = (k: string, v: unknown): boolean => {
+    if (!empty(v)) {
+      if (
+        k === "faqs" &&
+        Array.isArray(v) &&
+        v.every(
+          (f) =>
+            !f ||
+            typeof f !== "object" ||
+            String((f as { a?: unknown }).a ?? "").trim() === "",
+        )
+      )
+        return true;
+      return false;
+    }
+    return true;
+  };
   for (const k of Object.keys(s)) {
     if (k === "layoutHints") continue;
-    if (empty(b[k]) && !empty(s[k])) b[k] = s[k];
+    if (effectivelyEmpty(k, b[k]) && !effectivelyEmpty(k, s[k])) b[k] = s[k];
   }
   const baseHints = (base.layoutHints ?? []) as { section: string }[];
   const seen = new Set(baseHints.map((h) => h.section));
@@ -6652,6 +6794,19 @@ const MAX_ANALYZE_ATTEMPTS = 3;
 // slow page cannot burn the whole UI wait window (~4 minutes) in
 // repair rounds and die before the mirror + save ever happen.
 const ANALYZE_REPAIR_BUDGET_MS = 150_000;
+
+/**
+ * How many of a page's linked stylesheets one analysis fetches
+ * (build-36 round, Mục C). The bound used to be 3 — but themes
+ * link dozens of files (CloudSole: 79) and a section's declaring
+ * CSS routinely sits past the third file: CloudSole's comparison
+ * heading resolved to nothing but html_root_default fallbacks
+ * with 3 files and resolved fully (stylesheet_css/high on every
+ * field) with 12. The fetch is parallel with a per-file timeout
+ * and byte cap, so a wider set costs the slowest file's time,
+ * not the sum.
+ */
+const STYLESHEET_FETCH_LIMIT = 12;
 
 // Deadline round (2026-12-01): a repair round's FRESH extract
 // (full fetch chain + a new inference call) may only start
@@ -7208,7 +7363,7 @@ export interface SourceInventory {
   // extraction gap (critical heading_needs_review). Undefined
   // = completeness unknown → the gate keeps the critical
   // (fail-closed).
-  stylesheetFetch?: { attempted: number; fetched: number };
+  stylesheetFetch?: { attempted: number; fetched: number; total?: number };
   headingCssComplete?: boolean;
   // Modules whose heading assignment is FIRM (verbatim/construct
   // match — order-independent; see mapHeadingsDetailed). The gate
@@ -7542,7 +7697,7 @@ export function buildSourceInventory(
   baseUrl: string,
   descriptionText = "",
   stylesheets?: HeadingStylesheetInput[],
-  stylesheetFetch?: { attempted: number; fetched: number },
+  stylesheetFetch?: { attempted: number; fetched: number; total?: number },
 ): SourceInventory {
   const inv: SourceInventory = {
     sections: [],
@@ -9035,9 +9190,34 @@ export function compareDraftWithSource(
           );
         }
       } else {
+        // Specific reason (build-36 round, Mục C): name the exact
+        // fields that stayed unresolved, where each one came
+        // from, and the fetch scope — a reviewer must be able to
+        // tell WHAT is missing and WHERE it should have come
+        // from without re-running the analysis. (CloudSole's
+        // comparison heading: every field was html_root_default
+        // because its declaring CSS sat past the old 3-file
+        // fetch bound — the fetch is wider now; whatever still
+        // fails gets this precise bill.)
+        const unresolved: string[] = [];
+        const fieldMap: [string, { source?: string; confidence?: string } | undefined][] = [
+          ["fontSizeDesktop", src.fontSizeDesktop],
+          ["fontSizeMobile", src.fontSizeMobile],
+          ["fontWeight", src.fontWeight],
+          ["color", src.color],
+        ];
+        for (const [name, v] of fieldMap) {
+          if (v && (v.confidence === "low" || v.source === "unresolved" || v.source === "html_root_default"))
+            unresolved.push(`${name}=${v.source ?? "?"}`);
+        }
+        if (src.spans.some((s) => s.accentFallback))
+          unresolved.push("spanHighlight=accent_fallback");
+        const scope = inv.stylesheetFetch
+          ? ` Đã đọc ${inv.stylesheetFetch.fetched}/${inv.stylesheetFetch.attempted} stylesheet được lấy mẫu${typeof inv.stylesheetFetch.total === "number" ? ` (trang link tổng ${inv.stylesheetFetch.total} file)` : ""}.`
+          : "";
         pushHeading(
           "heading_needs_review",
-          `Heading của module ${mod} (“${src.text.slice(0, 60)}”) có giá trị typography chưa resolve chắc chắn từ CSS trang nguồn (biến CSS không đọc được, stylesheet bị chặn, hoặc đoạn highlight phải dùng màu accent dự phòng) — cần kiểm tra lại, cổng không cho qua im lặng.`,
+          `Heading của module ${mod} (“${src.text.slice(0, 60)}”) có giá trị typography chưa resolve chắc chắn từ CSS trang nguồn — chưa resolve: ${unresolved.join(", ") || "không rõ trường"}.${scope} Cần kiểm tra lại, cổng không cho qua im lặng.`,
           mod,
         );
       }
@@ -9543,6 +9723,99 @@ function extractFaqQuestions(html: string): string[] {
   return out;
 }
 
+/**
+ * Deterministic FAQ Q&A pairs from <details> accordion markup
+ * (build-36 round, Mục B): the buy-box accordion on Dawn-family
+ * themes is <details><summary>…<h2>Question</h2></summary>…answer
+ * body…</details>. The old deterministic FAQ read only scanned
+ * h3/h4 headings ending in "?" and stored QUESTION-ONLY stubs —
+ * and a non-empty stub list then blocked the inference pass's
+ * answered list in the fill-empty merge, so the clone shipped
+ * with zero accordion items (regression vs the pre-Reset flow,
+ * proven by draft 121's 7 answered pairs vs draft 127's 1 stub).
+ * Rules: pairs only (an answer body of >= 15 chars after the
+ * summary); header/footer/nav details excluded (chrome widgets,
+ * not FAQs); the question is the summary's heading text when it
+ * has one, else the summary text with a leading material-icon
+ * ligature word stripped. Structural pattern only — no theme
+ * class names.
+ */
+export function extractFaqPairs(html: string): { q: string; a: string }[] {
+  if (!html) return [];
+  // Strip page chrome so nav/header <details> (menus, search,
+  // country pickers) never enter the FAQ list.
+  const body = html
+    .replace(/<header[\s\S]*?<\/header>/gi, " ")
+    .replace(/<footer[\s\S]*?<\/footer>/gi, " ")
+    .replace(/<nav[\s\S]*?<\/nav>/gi, " ");
+  const found: { q: string; a: string; pos: number }[] = [];
+  const seen = new Set<string>();
+  for (const m of body.matchAll(/<details[^>]*>([\s\S]*?)<\/details>/gi)) {
+    const inner = m[1] ?? "";
+    const sm = inner.match(/<summary[^>]*>([\s\S]*?)<\/summary>/i);
+    if (!sm) continue;
+    const summaryHtml = sm[1] ?? "";
+    const heading = summaryHtml.match(/<h[1-6][^>]*>([\s\S]*?)<\/h[1-6]>/i);
+    let q = htmlToText(heading ? (heading[1] ?? "") : summaryHtml)
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!heading) {
+      // Material-icon ligatures render as a leading lowercase
+      // word ("steps Will Stepprs Fit…") — strip one leading
+      // all-lowercase token when the rest looks like a title.
+      q = q.replace(/^[a-z][a-z_]{1,20}\s+(?=[A-Z0-9])/, "");
+    }
+    const a = htmlToText(inner.slice((sm.index ?? 0) + sm[0].length))
+      .replace(/\s+/g, " ")
+      .trim();
+    if (q.length < 6 || a.length < 15) continue;
+    const key = q.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    found.push({ q: q.slice(0, 300), a: a.slice(0, 1200), pos: m.index ?? 0 });
+    if (found.length >= 40) break;
+  }
+  if (found.length === 0) return [];
+  // Cluster selection: a page can carry SEVERAL accordion
+  // groups — buy-box product accordions (shipping, fit, order
+  // instructions) AND a standalone FAQ section. Only ONE group
+  // is the page's FAQ content; taking every <details> on the
+  // page mixes them and drags faqQuestionsOffset to the first
+  // buy-box item, which un-assigns the FAQ section's own
+  // heading (FeetyFirst regression caught by the D2 gate:
+  // "Order special instructions" at ~306k vs the FAQ cluster
+  // under its "Frequently Asked Questions" heading at ~1005k).
+  // Groups are split on document distance; the FAQ group is
+  // the one headed by an FAQ-titled heading and/or dominated
+  // by question-shaped items. A single group (the Stepprs
+  // buy-box case, whose accordion IS the page's FAQ content)
+  // is taken as-is.
+  const clusters: { items: typeof found; start: number }[] = [];
+  for (const item of found) {
+    const last = clusters[clusters.length - 1];
+    if (last && item.pos - (last.items[last.items.length - 1]?.pos ?? last.start) < 60000) {
+      last.items.push(item);
+    } else {
+      clusters.push({ items: [item], start: item.pos });
+    }
+  }
+  if (clusters.length > 1) {
+    const scored = clusters
+      .filter((c) => c.items.length >= 2)
+      .map((c) => {
+        const before = body.slice(Math.max(0, c.start - 4000), c.start);
+        const headed = /frequently asked questions|\bfaq\b/i.test(before) ? 100 : 0;
+        const questions = c.items.filter((i) => i.q.trimEnd().endsWith("?")).length * 10;
+        return { c, score: headed + questions + c.items.length };
+      })
+      .sort((x, y) => y.score - x.score);
+    if (scored.length > 0) {
+      return scored[0]!.c.items.slice(0, 10).map(({ q, a }) => ({ q, a }));
+    }
+  }
+  return found.slice(0, 10).map(({ q, a }) => ({ q, a }));
+}
+
 function emptyDeterministicBase(): FormDraft {
   return formDraftSchema.parse({
     brand: "",
@@ -9560,7 +9833,13 @@ function emptyDeterministicBase(): FormDraft {
     features: [],
     useCases: [],
     useCaseImages: [],
+    useCaseSlidePct: 0,
+    useCaseMediaAspect: 0,
+    useCaseNav: false,
+    useCaseFullBleed: false,
+    useCaseHeadingAlign: "",
     introMediaSide: "",
+    introTextVAlign: "",
     defaultColorName: "",
     bundlePriceSyncTargets: [],
     bundleShowTotal: false,
@@ -9703,8 +9982,15 @@ export function buildDeterministicDraft(
   draft.statsCta = statsMeta.cta;
   const profReviews = html ? extractProfessionReviews(html, url) : [];
   if (profReviews.length >= 2) draft.reviews = profReviews.slice(0, 6);
-  const faqQuestions = extractFaqQuestions(html);
-  draft.faqs = faqQuestions.map((q) => ({ q, a: "" }));
+  // FAQ (build-36 round, Mục B): answered <details> pairs win;
+  // the heading-question scan remains only as a stub fallback
+  // for pages whose accordion bodies are not in the static HTML.
+  const faqPairs = extractFaqPairs(html);
+  draft.faqs =
+    faqPairs.length > 0
+      ? faqPairs
+      : extractFaqQuestions(html).map((q) => ({ q, a: "" }));
+  const faqQuestions = draft.faqs.map((f) => f.q);
   draft.marqueeItems = extractMarqueeItems(html).slice(0, 8);
   draft.marqueeStrips = extractMarqueeStrips(html).map((s) => ({
     items: s.items.slice(0, 8),
@@ -9880,6 +10166,36 @@ export function buildDeterministicDraft(
     draft.detectedSections,
     draft.headingRecords,
   ) as FormDraft["headingAbsent"];
+  // Use-case carousel geometry (build-36 round, Mục A): from
+  // the section's Companion role box, matched by its heading.
+  const ucGeo = resolveUseCaseGeometry(
+    opts?.roleBoxes,
+    headingMap.get("use_cases")?.text ?? "",
+  );
+  if (ucGeo) {
+    draft.useCaseSlidePct = ucGeo.slidePct;
+    draft.useCaseMediaAspect = ucGeo.mediaAspect;
+    draft.useCaseNav = ucGeo.nav;
+    draft.useCaseFullBleed = ucGeo.fullBleed;
+    draft.useCaseHeadingAlign = ucGeo.headingAlign;
+    // Provenance for the geometry (evidence envelope; the
+    // stamp's merge semantics preserve the key).
+    try {
+      const ev = JSON.parse(draft.evidenceJson || "{}") as Record<string, unknown>;
+      ev.useCaseCarousel = {
+        slidePct: ucGeo.slidePct,
+        mediaAspect: ucGeo.mediaAspect,
+        nav: ucGeo.nav,
+        fullBleed: ucGeo.fullBleed,
+        headingAlign: ucGeo.headingAlign,
+        provenance: "observed",
+        source: "companion-geometry",
+      };
+      draft.evidenceJson = JSON.stringify(ev);
+    } catch {
+      // envelope stays as stamped; the IR fields still carry it
+    }
+  }
   const highlights: Record<string, string> = {};
   for (const [mod, h] of headingMap) {
     if (h.highlight) highlights[mod] = h.highlight;
@@ -9977,6 +10293,7 @@ export function buildDeterministicDraft(
   if (introResDet.provenance !== "unknown") {
     draft.introMediaPct = Math.min(90, Math.max(10, introResDet.pct));
     draft.introMediaSide = introResDet.side;
+    if (introResDet.textVAlign) draft.introTextVAlign = introResDet.textVAlign;
   } else if (introSideDet != null) {
     draft.introMediaSide = introSideDet;
   }
@@ -11275,7 +11592,7 @@ export const Actions = {
         // (bounded: ≤3 files), shared with the comparison gate so
         // its heading inventory resolves against the same CSS.
         stylesheets: HeadingStylesheetInput[];
-        stylesheetFetch: { attempted: number; fetched: number };
+        stylesheetFetch: { attempted: number; fetched: number; total?: number };
         // Phase timings of this pass (deadline round, 2026-12-01).
         timings: { fetchMs: number; inferenceMs: number; mapMs: number };
         // Repair-pass note (set only by targetedFix): a fresh
@@ -11547,6 +11864,7 @@ export const Actions = {
       // inventory); stays empty when the page fetch had no HTML.
       let fetchedStylesheets: HeadingStylesheetInput[] = [];
       let stylesheetAttempted = 0;
+      let stylesheetTotalLinks = 0;
       try {
       // Post-process: trustworthy Shopify facts win over model guesses, and
       // every color gets a valid hex.
@@ -11892,15 +12210,15 @@ export const Actions = {
         // how much CSS it reads; failures here are ignored — the
         // pipeline flags uncertain tokens rather than guessing).
         // External stylesheets, fetched ONCE per analysis (budget:
-        // max 3 files, ~2.5s each, ~500KB each — the same files the
-        // page fetch already linked) and shared by every consumer:
+        // STYLESHEET_FETCH_LIMIT files, ~2.5s each, ~500KB each —
+        // the same files the page fetch already linked) and shared by every consumer:
         // bundle token resolution and the heading typography
         // resolver. A failed file stays a null entry: consumers
         // flag the values it might have held instead of guessing.
         const pageStylesheets: { url: string; css: string | null }[] =
           await (async () => {
             try {
-              const hrefs = stylesheetHrefs(pageHtml).slice(0, 3);
+              const hrefs = stylesheetHrefs(pageHtml).slice(0, STYLESHEET_FETCH_LIMIT);
               return await Promise.all(
                 hrefs.map(async (h) => {
                   let cssUrl = h;
@@ -11931,6 +12249,13 @@ export const Actions = {
             }
           })();
         stylesheetAttempted = pageStylesheets.length;
+        stylesheetTotalLinks = (() => {
+          try {
+            return stylesheetHrefs(pageHtml).length;
+          } catch {
+            return pageStylesheets.length;
+          }
+        })();
         fetchedStylesheets = pageStylesheets.filter(
           (s): s is { url: string; css: string } => s.css !== null,
         );
@@ -12464,6 +12789,7 @@ export const Actions = {
         stylesheetFetch: {
           attempted: stylesheetAttempted,
           fetched: fetchedStylesheets.length,
+          total: stylesheetTotalLinks,
         },
         timings: {
           fetchMs,
@@ -13715,7 +14041,7 @@ export const Actions = {
       url: z.string().trim().min(1).max(2048),
       html: z.string().min(1).max(6_000_000),
       product_json: z.string().max(2_000_000).optional(),
-      stylesheets: z.array(z.string().max(600_000)).max(3).optional(),
+      stylesheets: z.array(z.string().max(600_000)).max(12).optional(),
       // Accepted for envelope completeness; the deterministic
       // pipeline resolves styles from the stylesheets + inline CSS
       // today, so computed styles are recorded, not consumed.
@@ -14015,7 +14341,7 @@ export const Actions = {
           // records stay unflagged rather than guessed at).
           let reopenStylesheets: HeadingStylesheetInput[] = [];
           try {
-            const hrefs = stylesheetHrefs(r.text).slice(0, 3);
+            const hrefs = stylesheetHrefs(r.text).slice(0, STYLESHEET_FETCH_LIMIT);
             const fetched = await Promise.all(
               hrefs.map(async (h) => {
                 try {

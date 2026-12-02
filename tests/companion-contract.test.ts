@@ -68,7 +68,16 @@ describe("companion manifest", () => {
     // observed selected variant (checked swatch/radio) and the
     // bundle click behavior (tier click → main/sticky price +
     // total), both in the success manifest shape.
-    expect(manifest.version).toBe("1.10.0");
+    // 1.11.0 (2026-12-02, build-36 round Mục A): the role-box
+    // CTA role gains primary-CTA semantics in BOTH the TS
+    // measure and this ES5 mirror — a conversion-named control
+    // wins over the first large link.
+    expect(manifest.version).toBe("1.11.0");
+  });
+
+  test("CTA semantics mirror (1.11.0): the capture.js role-box CTA prefers conversion-named controls", () => {
+    expect(captureSrc).toContain("/add to cart|buy now|checkout/i.test(txt2)");
+    expect(captureSrc).toContain("if (!firstBig) firstBig = el;");
   });
 
   test("variant + bundle behavior capture (1.10.0): both functions exist and ride the manifest", () => {

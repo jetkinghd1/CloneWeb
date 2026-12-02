@@ -741,19 +741,28 @@
           rb.heading = { x: hb.x, y: hb.y, w: hb.w };
         }
         var ctas = sec.querySelectorAll("a,button");
+        // Primary-CTA semantics mirror (rolebox.ts, build-36
+        // round Mục A): a conversion-named control (add to
+        // cart / buy now / checkout) wins over the first large
+        // link; fallback is first-big.
+        var firstBig = null;
         for (var ti = 0; ti < ctas.length; ti++) {
           var el = ctas[ti];
           if (!rbVisible(el)) continue;
           var r2 = rbRect(el);
           if (r2.width * r2.height < 1500) continue;
-          if (String(el.textContent || "").trim().length < 2) continue;
+          var txt2 = String(el.textContent || "").trim();
+          if (txt2.length < 2) continue;
           if (content) {
             var cr3 = rbRect(content);
             if (r2.left >= cr3.left - 2 && r2.right <= cr3.right + 2 && r2.top >= cr3.top - 2 && r2.bottom <= cr3.bottom + 2) continue;
           }
-          var cb = norm(r2);
+          if (!firstBig) firstBig = el;
+          if (/add to cart|buy now|checkout/i.test(txt2)) { firstBig = el; break; }
+        }
+        if (firstBig) {
+          var cb = norm(rbRect(firstBig));
           rb.cta = { x: cb.x, y: cb.y, w: cb.w };
-          break;
         }
         out.push(rb);
         if (out.length >= 24) break;

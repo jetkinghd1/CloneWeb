@@ -58,7 +58,13 @@ describe("Reset 2B item 4: intro split IR", () => {
     const { draft } = buildDeterministicDraft(stepprs, URL1, {
       roleBoxes: roleBoxes as never,
     });
-    expect(draft.introMediaPct).toBe(48);
+    // Build-36 round, Mục A SUPERSESSION: the pct basis is the
+    // media column's share of the two columns (the renderer's
+    // flex basis), not the module-relative frameW — production
+    // report 129 showed the frameW basis rendering a 50/50
+    // source split as 33/67. This box's columns are equal
+    // (0.48/0.48), so the resolved share is 50, not 48.
+    expect(draft.introMediaPct).toBe(50);
     expect(draft.introMediaSide).toBe("right");
     const ev = parseEvidence(draft as never);
     expect(
@@ -89,13 +95,24 @@ describe("Reset 2B item 4: split renderer counterfactuals", () => {
     expect(html).toContain("flex-wrap:nowrap");
   });
 
-  test("measured 50% right renders row-reverse at 50/50", () => {
+  test("measured 50% right renders the media rightmost at 50/50", () => {
+    // Build-36 round, Mục A SUPERSESSION: the 2B pin asserted
+    // row-reverse, but the intro layout is TEXT-FIRST in the
+    // DOM — row-reverse + text-first DOM put the media on the
+    // LEFT, the opposite of the measured side (production
+    // role-box heading x: source text column left, clone text
+    // column right). The shared split row now composes DOM
+    // order x direction so the media lands on the IR's side:
+    // text-first DOM + row = media rightmost.
     const html = sectionHtml("intro", formWith({ introMediaPct: 50, introMediaSide: "right" }), {
       showImageFrames: false,
       showVideoFrame: false,
     });
-    expect(html).toContain("flex-direction:row-reverse");
+    expect(html).toContain("flex-direction:row\"");
     expect(html).toContain("flex:50 1 0%");
+    expect(html!.indexOf("Walk Pain-Free")).toBeLessThan(
+      html!.indexOf("cdn.example.com/intro.webp"),
+    );
   });
 
   test("no measurement + stack hint renders the stacked layout (no split row)", () => {

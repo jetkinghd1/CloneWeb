@@ -464,10 +464,15 @@ function galleryCarouselHtml(form: CloneForm, opts: ExportOptions): string {
   // the canvas, the previews and the Shopify export. Mobile
   // stacks the columns, where the rule is disabled by the
   // min-width media query.
-  const stickyCss =
-    gv.sticky_gallery !== false
-      ? `<style>@container csp-page (min-width:990px){.cspg-wrap{position:sticky;top:30px}}</style>`
-      : "";
+  // Sticky moved OUT of the wrap (build-36 round, Mục A): the
+  // pinning element is now the buy-box row's gallery column
+  // itself (see the page assembly), so the column's BOX is its
+  // content height — the source's measured geometry (its media
+  // column reads ~0.30 of the module height while the details
+  // column runs full height; a stretched wrap made the clone's
+  // columns read 1.00). The sticky_gallery setting now gates
+  // the assembly-level rule instead of this wrap.
+  const stickyCss = "";
   if (imgs.length === 0) {
     return opts.showImageFrames
       ? frame(
@@ -724,6 +729,22 @@ function useCasesCarouselHtml(form: CloneForm, opts: ExportOptions): string {
         opts.editorCanvas === true ||
         (opts.showImageFrames && opts.shadowSurface !== true),
     );
+  // Measured carousel geometry (build-36 round, Mục A): slide
+  // share of the stage, content aspect, edge nav, full-bleed
+  // stage — from the section's role box via the IR. Unmeasured
+  // (0/false) keeps the archetype's neutral defaults exactly.
+  const ucBasis =
+    typeof form.useCaseSlidePct === "number" && form.useCaseSlidePct >= 10 && form.useCaseSlidePct <= 62
+      ? form.useCaseSlidePct
+      : 33.333;
+  const ucVis = Math.max(1, Math.floor(100 / ucBasis));
+  const ucAspectCss =
+    typeof form.useCaseMediaAspect === "number" && form.useCaseMediaAspect >= 0.3 && form.useCaseMediaAspect <= 3.2
+      ? `${form.useCaseMediaAspect}/1`
+      : "4/5";
+  const ucArrows = form.useCaseNav
+    ? `<button type="button" class="cspuc-arrow prev" data-uc-prev aria-label="Previous"><span aria-hidden="true"></span></button><button type="button" class="cspuc-arrow next" data-uc-next aria-label="Next"><span aria-hidden="true"></span></button>`
+    : "";
   const cards = cases
     .map((u) => {
       const img = useCaseImage(form, u);
@@ -731,7 +752,7 @@ function useCasesCarouselHtml(form: CloneForm, opts: ExportOptions): string {
         !img && opts.editorCanvas === true && !opts.showImageFrames
           ? `<div style="aspect-ratio:4/5;background:#eef1f4;border-radius:10px"></div>`
           : frame(`Use case: ${u.label}`, "4/5");
-      return `<div class="cspuc-card">${img ? `<img src="${esc(img.url)}" alt="${esc(u.label)}" loading="lazy" draggable="false" style="width:100%;aspect-ratio:4/5;object-fit:cover;${focusPosition(u) ? `object-position:${focusPosition(u)};` : ""}border-radius:10px;display:block">` : unresolved}<p style="font-weight:700;margin:8px 0 0;font-size:14px">${esc(u.label)}</p></div>`;
+      return `<div class="cspuc-card">${img ? `<img src="${esc(img.url)}" alt="${esc(u.label)}" loading="lazy" draggable="false" style="width:100%;aspect-ratio:${ucAspectCss};object-fit:cover;${focusPosition(u) ? `object-position:${focusPosition(u)};` : ""}border-radius:10px;display:block">` : unresolved}<p style="font-weight:700;margin:8px 0 0;font-size:14px">${esc(u.label)}</p></div>`;
     })
     .join("");
   const dots = cases
@@ -746,18 +767,23 @@ function useCasesCarouselHtml(form: CloneForm, opts: ExportOptions): string {
 .cspuc-track{display:flex;transition:transform .45s ease}
 .cspuc-card{flex:0 0 100%;padding:0 5px;box-sizing:border-box;text-align:center}
 .cspuc-card img{-webkit-user-drag:none;user-select:none}
-@container csp-page (min-width:768px){.cspuc-card{flex-basis:33.333%}}
+@container csp-page (min-width:768px){.cspuc-card{flex-basis:${ucBasis}%}}
+.cspuc{position:relative}${form.useCaseNav ? `
+.cspuc-arrow{position:absolute;top:38%;z-index:5;width:40px;height:40px;border-radius:50%;border:0;background:rgba(0,0,0,.7);cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0}
+.cspuc-arrow span{width:11px;height:11px;border-top:3px solid #fff;border-left:3px solid #fff;display:block}
+.cspuc-arrow.prev{left:10px}.cspuc-arrow.prev span{transform:rotate(-45deg);margin-left:4px}
+.cspuc-arrow.next{right:10px}.cspuc-arrow.next span{transform:rotate(135deg);margin-right:4px}` : ""}
 .cspuc-nav{display:flex;align-items:center;justify-content:center;margin-top:10px}
 .cspuc-dots{display:flex;gap:6px}
 .cspuc-dot{width:9px;height:9px;border-radius:50%;border:0;background:#cfd6dd;cursor:pointer;padding:0}
 .cspuc-dot.on{background:${accent}}
 </style>
-<div class="cspuc" data-uc-carousel>
-<div class="cspuc-view"><div class="cspuc-track" data-uc-track>${cards}</div></div>
+<div class="cspuc" data-uc-carousel${form.useCaseFullBleed ? ` style="width:100cqw;margin-left:calc(50% - 50cqw)"` : ""}>
+<div class="cspuc-view"><div class="cspuc-track" data-uc-track>${cards}</div></div>${ucArrows}
 <div class="cspuc-nav"><span class="cspuc-dots">${dots}</span></div>
 </div>
 <script>
-(function(){var w=document.currentScript.parentElement;if(!w)return;var view=w.querySelector('.cspuc-view');var track=w.querySelector('[data-uc-track]');var cards=w.querySelectorAll('.cspuc-card');var dots=w.querySelectorAll('[data-uc-dot]');var i=0;function vis(){var cw=w.closest('.csp-page');return (cw?cw.clientWidth:window.innerWidth)>=768?3:1;}function max(){return Math.max(0,cards.length-vis());}function go(n){i=Math.max(0,Math.min(max(),n));track.style.transform='translateX(-'+(i*(100/vis()))+'%)';dots.forEach(function(d,k){d.classList.toggle('on',k===i)});}dots.forEach(function(d,k){d.addEventListener('click',function(){go(k)})});var sx=null,dx=0;view.addEventListener('pointerdown',function(e){if(e.target.closest('button'))return;e.preventDefault();try{view.setPointerCapture(e.pointerId);}catch(_){}sx=e.clientX;dx=0;track.style.transition='none';});view.addEventListener('pointermove',function(e){if(sx===null)return;dx=e.clientX-sx;track.style.transform='translateX(calc(-'+(i*(100/vis()))+'% + '+dx+'px))';});function endDrag(){if(sx===null)return;track.style.transition='';var th=Math.max(48,view.clientWidth*0.18);if(dx<=-th)go(i+1);else if(dx>=th)go(i-1);else go(i);sx=null;dx=0;}view.addEventListener('pointerup',endDrag);view.addEventListener('pointercancel',endDrag);go(0);})();
+(function(){var w=document.currentScript.parentElement;if(!w)return;var view=w.querySelector('.cspuc-view');var track=w.querySelector('[data-uc-track]');var cards=w.querySelectorAll('.cspuc-card');var dots=w.querySelectorAll('[data-uc-dot]');var i=0;function vis(){var cw=w.closest('.csp-page');return (cw?cw.clientWidth:window.innerWidth)>=768?${ucVis}:1;}function stepPct(){var cw=w.closest('.csp-page');return (cw?cw.clientWidth:window.innerWidth)>=768?${ucBasis}:100;}function max(){return Math.max(0,cards.length-vis());}function go(n){i=Math.max(0,Math.min(max(),n));track.style.transform='translateX(-'+(i*stepPct())+'%)';dots.forEach(function(d,k){d.classList.toggle('on',k===i)});}${form.useCaseNav ? "var pv=w.querySelector('[data-uc-prev]');if(pv)pv.addEventListener('click',function(){go(i-1)});var nx=w.querySelector('[data-uc-next]');if(nx)nx.addEventListener('click',function(){go(i+1)});" : ""}dots.forEach(function(d,k){d.addEventListener('click',function(){go(k)})});var sx=null,dx=0;view.addEventListener('pointerdown',function(e){if(e.target.closest('button'))return;e.preventDefault();try{view.setPointerCapture(e.pointerId);}catch(_){}sx=e.clientX;dx=0;track.style.transition='none';});view.addEventListener('pointermove',function(e){if(sx===null)return;dx=e.clientX-sx;track.style.transform='translateX(calc(-'+(i*stepPct())+'% + '+dx+'px))';});function endDrag(){if(sx===null)return;track.style.transition='';var th=Math.max(48,view.clientWidth*0.18);if(dx<=-th)go(i+1);else if(dx>=th)go(i-1);else go(i);sx=null;dx=0;}view.addEventListener('pointerup',endDrag);view.addEventListener('pointercancel',endDrag);go(0);})();
 </script>
 </div>`;
 }
@@ -1863,8 +1889,17 @@ function splitMediaRowHtml(
   textHtml: string,
   mediaSide: string,
   measuredPct?: number,
+  textVAlign?: string,
 ): string {
-  const dir = mediaSide === "right" ? "row-reverse" : "row";
+  // Visual media side = DOM order COMPOSED with flex direction:
+  // mediaFirst layouts (expert) were correct under the old
+  // side-only rule, but text-first layouts (intro) rendered the
+  // media on the OPPOSITE side from the IR (build-36 round,
+  // Mục A — the role-box heading x exposed it: source text
+  // column left, clone text column right). Direction must flip
+  // exactly when the DOM order and the wanted side disagree.
+  const dir =
+    layout.mediaFirst !== (mediaSide === "left") ? "row-reverse" : "row";
   // Measured split (Reset 2B item 4): when the IR carries the
   // section's own split, the row honors it exactly — flex shares
   // from the measurement, no min-widths that could wrap the row
@@ -1879,9 +1914,18 @@ function splitMediaRowHtml(
   ) {
     const pct = Math.round(measuredPct);
     const mediaDiv = `<div style="flex:${pct} 1 0%;min-width:0">${mediaHtml}</div>`;
-    const textDiv = `<div style="flex:${100 - pct} 1 0%;min-width:0">${textHtml}</div>`;
+    // Measured geometry (build-36 round, Mục A): the source's
+    // split columns are EQUAL-HEIGHT (its role box reads
+    // mediaTextHRatio 1.00) — the row stretches both columns,
+    // and the text column carries its content at the measured
+    // vertical alignment (the source's split headings sit
+    // mid-column, not at the top). The media frame inside keeps
+    // its own aspect (frameOf measures the frame element, not
+    // the stretched column), so fill ratios are untouched.
+    const justify = textVAlign === "center" ? "center" : "flex-start";
+    const textDiv = `<div style="flex:${100 - pct} 1 0%;min-width:0;display:flex;flex-direction:column;justify-content:${justify}">${textHtml}</div>`;
     const inner = layout.mediaFirst ? mediaDiv + textDiv : textDiv + mediaDiv;
-    return `<div class="cspsplit-row" style="${layout.containerStyle}display:flex;gap:${layout.gapPx}px;flex-wrap:nowrap;align-items:flex-start;flex-direction:${dir}">${inner}</div>`;
+    return `<div class="cspsplit-row" style="${layout.containerStyle}display:flex;gap:${layout.gapPx}px;flex-wrap:nowrap;align-items:stretch;flex-direction:${dir}">${inner}</div>`;
   }
   const mediaDiv = `<div style="flex:${layout.mediaFlex};min-width:${layout.mediaMinPx}px">${mediaHtml}</div>`;
   const textDiv = `<div style="flex:${layout.textFlex};min-width:${layout.textMinPx}px">${textHtml}</div>`;
@@ -2107,6 +2151,7 @@ export function sectionHtml(
             `${h2s(form, "intro", introHead)}${introBody}`,
             introSide,
             introPct,
+            form.introTextVAlign,
           ),
         );
       }
@@ -2158,7 +2203,7 @@ export function sectionHtml(
       return sectionWrap(
         form,
         "use_cases",
-        `${h2s(form, "use_cases", "Built for All Purposes")}${useCasesCarouselHtml(form, opts)}`,
+        `${form.useCaseHeadingAlign === "center" ? `<div style="display:flex;justify-content:center">${h2s(form, "use_cases", "Built for All Purposes")}</div>` : h2s(form, "use_cases", "Built for All Purposes")}${useCasesCarouselHtml(form, opts)}`,
       );
     }
     case "reviews": {
@@ -2871,7 +2916,7 @@ function buildPreviewParts(
         sectionWrap(
           form,
           "product_details",
-          `<div style="display:flex;gap:20px;flex-wrap:wrap"><div data-csp-unit="gallery" style="flex:1.08;min-width:260px">${galleryHtml}</div><div data-csp-unit="product_details" style="flex:1;min-width:260px">${columnHtml}</div></div>`,
+          `${libraryValuesFor(form, "gallery")["sticky_gallery"] !== false ? `<style>@container csp-page (min-width:990px){[data-csp-unit="gallery"]{position:sticky;top:30px}}</style>` : ""}<div style="display:flex;gap:20px;flex-wrap:wrap"><div data-csp-unit="gallery" style="flex:1.08;min-width:260px;align-self:flex-start">${galleryHtml}</div><div data-csp-unit="product_details" style="flex:1;min-width:260px">${columnHtml}</div></div>`,
         ),
       );
       partIds.push("buy_box");
