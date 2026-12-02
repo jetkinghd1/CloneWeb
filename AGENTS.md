@@ -97,3 +97,11 @@ Full protocol: `docs/agents/handoff-protocol.md`. Binding summary:
 - **Section ratchet:** when a section reaches VERIFIED_LOCKED, its output contract (order index, text fingerprint, item/media counts, 0 raw tokens) is snapshotted into `docs/qa/ratchet-locks.json`; `npm run verify` re-runs Extract → Render on all 4 stored benchmark fixtures and FAILS if any locked section drifts on any store. Locked counts only ever increase.
 - **Eye-pass findings become permanent assertions:** every defect class found by a visual comparison is encoded as a deterministic probe in the same fix round that fixes it — an un-encoded finding is not closed.
 - **Anti-clone family:** deterrent scripts never justify a second scraping mechanism (Companion rendered-DOM capture only; sanitizer strips deterrent attrs/CSS). The 5-trigger CLONEABILITY pre-flight verdict (SKIP_UNSUPPORTED) and the 2-build cap per non-core widget (then clean app_slot) are binding — see the Carbon ruling in `docs/qa/defect-ledger.json` history and the 4A/4B briefs.
+
+## Build Scope Closure Gate (Pre-Stage-3)
+- **No Stage 3 on Partial Builds:** Main may NOT schedule or request Stage 3 for Build N until Build N reaches `READY_FOR_STAGE_3` (zero `OPEN`, `IN_PROGRESS`, or `AWAITING_APPROVAL` items in Build N's Scope Manifest).
+- **Two-Class Triage:**
+  - **Class A (Hard Blockers — cannot defer):** Build N's approved fixes, red CI/ratchet-locks, and any verification-plane bug (build stamp, Companion capture/DB persistence, bridge serving, save/reopen schema). All Class A items must be `CODE_COMMITTED` and live before Stage 3.
+  - **Class B (Build-Spawned Audit Findings — deferrable):** Non-telemetry defects surfaced during Build N's audit. Before Stage 3, Owner must either approve them into one pre-verify fix batch or mark them `OWNER_DEFERRED -> Build N+1` (with 1-line reason). Main may never defer silently.
+  - **Class C (Independent Backlog):** Items already assigned to future builds or unrelated stores never enter Build N's manifest and never block Stage 3.
+- **Immutable Builds After Stage 3:** Stage 3 never reopens Build N. Passing items close as `FIXED` (and lock into Frozen-Parts); failed or newly spotted defects route directly to Build N+1's batch queue. If Stage 3 evidence is corrupted, mark Build N `VERIFY_ABORTED` and ship a fresh build stamp (Build N+1).
