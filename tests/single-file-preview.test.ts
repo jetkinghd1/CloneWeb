@@ -130,8 +130,13 @@ describe("Single-file preview (.html)", () => {
     expect(
       built.skipped.some((s) => s.reason.includes("ngân sách")),
     ).toBe(true);
-    // Total stays within budget + the small fixed badge/meta tail.
-    expect(built.totalBytes).toBeLessThanOrEqual(200_000 + 5_000);
+    // Total stays within budget + the small badge/meta tail.
+    // [Allowance raised 5_000 -> 8_000, Reset 2B 2026-12-02: the
+    // buy-box behavior scripts grew the base HTML (color readout
+    // + bundle price sync), so more images are budget-skipped
+    // and the embedded skip report in the meta tail grows with
+    // them. The invariant — skip, never truncate — is unchanged.]
+    expect(built.totalBytes).toBeLessThanOrEqual(200_000 + 8_000);
     expect(built.inlinedCount).toBeGreaterThan(0);
   });
 

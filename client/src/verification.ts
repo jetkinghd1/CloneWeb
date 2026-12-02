@@ -102,6 +102,16 @@ export interface CloneProbeTelemetry {
    *  the same six-role measurement the Companion records on
    *  the source — parity_rolebox diffs the two. */
   roleBoxes?: import("./rolebox").RoleBoxSection[];
+  /** Universal Interaction Sweep (Reset 2B item 5): every
+   *  visible interactive element on the clone, discovered from
+   *  the DOM and click-tested with navigation/cart intercepted.
+   *  dead === 0 is the invariant for a clean report. Absent on
+   *  probes older than the sweep. */
+  interactionSweep?: {
+    total: number;
+    dead: number;
+    controls: { label: string; module: string; ok: boolean; effect: string }[];
+  } | null;
   /** Total rendered height of the clone page's <main> (Reset
    *  P1.4 tail): feeds the Conservation-of-Mass spanY ratio on
    *  the server when the report is saved. Null when unmeasured. */
@@ -403,6 +413,18 @@ export interface SourceBehaviorManifest {
    *  (client/src/rolebox.ts). Absent on captures older
    *  than 1.8.0. */
   roleBoxes?: import("./rolebox").RoleBoxSection[];
+  /** Companion 1.10.0 (Reset 2B): the source's observed initial
+   *  variant selection + bundle click behavior. Absent on older
+   *  manifests — the analyzer then leaves those IR fields
+   *  unmeasured, honestly. */
+  selectedVariant?: { colorName?: string; sizeName?: string } | null;
+  bundleBehavior?: {
+    measured?: boolean;
+    themeOwned?: boolean;
+    mainFollows?: boolean;
+    stickyFollows?: boolean;
+    showsTotal?: boolean;
+  } | null;
 }
 
 // ---------------------------------------------------------------------
@@ -585,6 +607,7 @@ const CLONE_CHECK_DEFS: { id: string; label: string }[] = [
   { id: "countdown", label: "Countdown đếm thật (text đổi sau ~1,2s)" },
   { id: "gallery", label: "Gallery: bấm chấm phân trang đổi slide" },
   { id: "accordion", label: "Accordion: bấm mục đầu đổi trạng thái mở" },
+  { id: "interaction_sweep", label: "Quét tương tác toàn trang: mọi nút/link bấm được đều có hiệu ứng (deadInteractiveCount = 0)" },
   { id: "console", label: "Không lỗi console" },
   { id: "requests", label: "Không request media hỏng" },
   { id: "prices", label: "Giá đã render đúng ký hiệu + định dạng nguồn" },
@@ -896,6 +919,44 @@ export function computeVerificationReport(input: {
       state: "VERIFIED_FAIL",
       evidence: `Text đứng yên ở “${t.countdown.textAt0 ?? ""}” sau ~1,2s`,
       needsCodeFix: !input.manifest?.countdown.present,
+    });
+  }
+
+  // --- interaction sweep (Reset 2B item 5) -----------------------------
+  if (stepErr("sweep")) {
+    pushProbeError("interaction_sweep", "sweep");
+  } else if (!t.interactionSweep) {
+    push({
+      ...def("interaction_sweep"),
+      state: "UNVERIFIED",
+      reason: "vacuous_both_absent",
+      evidence:
+        "Đầu dò chưa có kết quả quét tương tác (đầu dò cũ) — UNVERIFIED, không tính đạt",
+    });
+  } else if (t.interactionSweep.dead === 0 && t.interactionSweep.total > 0) {
+    push({
+      ...def("interaction_sweep"),
+      state: "VERIFIED_PASS",
+      evidence: `${t.interactionSweep.total} nút/link được bấm thử — tất cả đều có hiệu ứng quan sát được (deadInteractiveCount = 0)`,
+    });
+  } else if (t.interactionSweep.total === 0) {
+    push({
+      ...def("interaction_sweep"),
+      state: "UNVERIFIED",
+      reason: "vacuous_both_absent",
+      evidence: "Quét không thấy nút/link nào hiện hữu trên trang clone",
+    });
+  } else {
+    const deadList = (t.interactionSweep.controls ?? [])
+      .filter((c) => !c.ok)
+      .slice(0, 6)
+      .map((c) => `${c.module || "page"}: ${c.label}`)
+      .join(" · ");
+    push({
+      ...def("interaction_sweep"),
+      state: "VERIFIED_FAIL",
+      evidence: `deadInteractiveCount = ${t.interactionSweep.dead}/${t.interactionSweep.total} — nút chết: ${deadList}`,
+      needsCodeFix: true,
     });
   }
 

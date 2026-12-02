@@ -70,6 +70,7 @@ export function bundleCustomLiquid(
     `${S} .csp-bundle-header .rule{flex:1;border-top:2px solid #1c1c1e}`,
     `${S} .csp-bundle-header .txt{font-size:15px;font-weight:800;text-transform:uppercase;letter-spacing:.02em}`,
     `${S} .csp-bundle-tiers{display:flex;flex-direction:column;gap:8px}`,
+    `${S} .csp-bundle-total{display:flex;justify-content:space-between;align-items:center;margin-top:10px;padding-top:10px;border-top:1px solid #e3e6ea;font-weight:700}`,
     `${S} .csp-bundle-tiers.has-floating{padding-top:10px;gap:10px}`,
     `${S} .csp-bundle-tier{position:relative;display:flex;flex-direction:column;width:100%;text-align:left;font:inherit;font-size:15px;padding:0;background:#fff;border:2px solid #d5dbe1;border-radius:${tokens.radiusPx}px;cursor:pointer;box-sizing:border-box}`,
     `${S} .csp-bundle-tier.is-selected{border-color:${accent};background:${tokens.selectedBg}}`,
@@ -143,8 +144,17 @@ export function bundleCustomLiquid(
   // way the source widget's per-tier variant pickers follow
   // the main picker. Plain page APIs only (serialized-code
   // discipline) — textContent, no setAttribute.
-  const script = `<script>(function(){var r=document.currentScript.parentElement;if(!r)return;var ts=r.querySelectorAll('[data-bundle-tier]');ts.forEach(function(b){b.addEventListener('click',function(){ts.forEach(function(x){x.classList.remove('is-selected');x.setAttribute('aria-pressed','false');});b.classList.add('is-selected');b.setAttribute('aria-pressed','true');});});document.addEventListener('csp:color-change',function(e){var d=e&&e.detail;if(!d||!d.name||!d.label)return;var needle=(String(d.label)+':').toLowerCase();r.querySelectorAll('.csp-bundle-variants span').forEach(function(s){var t=s.textContent;var i=t.toLowerCase().indexOf(needle);if(i<0)return;var v=i+needle.length;var end=t.indexOf('\\u00B7',v);if(end<0)end=t.length;var seg=t.slice(v,end);var trimmed=seg.trim();if(!trimmed)return;s.textContent=t.slice(0,v)+seg.replace(trimmed,String(d.name))+t.slice(end);});});})();</script>`;
-  return `<div id="${esc(scope)}" class="csp-bundle" data-csp-bundle><style>${css}</style>${headerHtml}<div class="csp-bundle-tiers${anyFloating ? " has-floating" : ""}">${tiersHtml}</div>${script}</div>`;
+  const priceTable = data.tiers.map((t) => ({
+    p: t.price ? formatBundleMoney(t.price, data.currency, data.priceFormat) : "",
+    c: t.compareAtPrice
+      ? formatBundleMoney(t.compareAtPrice, data.currency, data.priceFormat)
+      : "",
+  }));
+  const totalHtml = data.showTotal
+    ? `<div class="csp-bundle-total" data-bundle-total><span>Total</span><strong data-bundle-total-price>${esc(priceTable[sel]?.p ?? "")}</strong></div>`
+    : "";
+  const script = `<script>(function(){var r=document.currentScript.parentElement;if(!r)return;var prices=${JSON.stringify(priceTable)};var ts=r.querySelectorAll('[data-bundle-tier]');ts.forEach(function(b,bi){b.addEventListener('click',function(){ts.forEach(function(x){x.classList.remove('is-selected');x.setAttribute('aria-pressed','false');});b.classList.add('is-selected');b.setAttribute('aria-pressed','true');var pr=prices[bi];if(pr&&pr.p){document.dispatchEvent(new CustomEvent('csp:bundle-tier-change',{detail:{priceText:pr.p,compareText:pr.c}}));var tp=r.querySelector('[data-bundle-total-price]');if(tp)tp.textContent=pr.p;}});});document.addEventListener('csp:color-change',function(e){var d=e&&e.detail;if(!d||!d.name||!d.label)return;var needle=(String(d.label)+':').toLowerCase();r.querySelectorAll('.csp-bundle-variants span').forEach(function(s){var t=s.textContent;var i=t.toLowerCase().indexOf(needle);if(i<0)return;var v=i+needle.length;var end=t.indexOf('\\u00B7',v);if(end<0)end=t.length;var seg=t.slice(v,end);var trimmed=seg.trim();if(!trimmed)return;s.textContent=t.slice(0,v)+seg.replace(trimmed,String(d.name))+t.slice(end);});});})();</script>`;
+  return `<div id="${esc(scope)}" class="csp-bundle" data-csp-bundle><style>${css}</style>${headerHtml}<div class="csp-bundle-tiers${anyFloating ? " has-floating" : ""}">${tiersHtml}</div>${totalHtml}${script}</div>`;
 }
 
 /** The standalone HTML export's bundle fragment (fixed scope id). */

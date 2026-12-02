@@ -480,6 +480,15 @@ export const formDraftSchema = z.object({
     )
     ,
   useCases: z.array(z.string()),
+  // The use-case slides' OWN images, paired inside each slide
+  // element at extraction time (extractUseCaseSlides) and kept
+  // index-aligned with useCases. The binding layer resolves a
+  // slide to its paired image by media key BEFORE the filename-
+  // word matcher — pages whose slide files carry no label words
+  // (UUID names, anh_1.webp) bound nothing before this field
+  // existed (Steppillow bản 124: 7 × usecase_image_missing with
+  // every image present in the mirror). Reset 2B item 7.
+  useCaseImages: z.array(z.string()).default([]),
   reviews: z
     .array(
       z.object({
@@ -515,6 +524,27 @@ export const formDraftSchema = z.object({
   // analyses saved before the measurement carry none and the
   // renderer uses the archetype's neutral split.
   ebookMediaPct: z.number().min(10).max(90).optional(),
+  // The INTRO section's own measured split (Reset 2B item 4):
+  // same extractors + probe resolution as the ebook's, anchored
+  // on the intro image/heading. Before these fields existed the
+  // intro renderer used a fixed 50/50 flex record and the
+  // measured split never reached it (report 128: source intro
+  // two-column, clone one-column).
+  introMediaPct: z.number().min(10).max(90).optional(),
+  introMediaSide: z.string().default(""),
+  // Default Variant Fidelity (Reset 2B item 1): the source's
+  // initially-selected color, verbatim from the payload's
+  // selected variant or the Companion's observed checked swatch
+  // (provenance in evidenceJson.defaultVariant). "" = unmeasured;
+  // the renderer then opens on the first color, as before.
+  defaultColorName: z.string().default(""),
+  // Bundle price propagation (Reset 2B item 6), MEASURED by the
+  // Companion on the source: which price surfaces follow a tier
+  // click ("main" | "sticky") and whether the widget shows a
+  // bundle total. Empty/false = unmeasured or app-owned — the
+  // renderer changes nothing.
+  bundlePriceSyncTargets: z.array(z.string()).default([]),
+  bundleShowTotal: z.boolean().default(false),
   ebookMediaSide: z.enum(["left", "right"]).optional(),
   ctaHeadline: z.string(),
   ctaSubtext: z.string(),
@@ -1236,6 +1266,7 @@ export function serializeDraft(draft: FormDraft): string {
 //   `observed_absent`; unscanned is `unknown`.
 export interface EvidenceScanInputs {
   split: SplitResolution;
+  introSplit?: SplitResolution;
   marqueeScanned: boolean;
   colorJsonScanned: boolean;
   countdownScanned: boolean;
@@ -1376,6 +1407,42 @@ export function resolveSplitMedia(input: {
       ...frame,
     };
   }
+  // Role-box tier (Reset 2B item 4): a section the layout-probe
+  // pass cannot anchor (no shopify-section wrapper of its own —
+  // the Stepprs intro lives inside the product section) can still
+  // carry an OBSERVED split in its role box: two primary columns
+  // plus the media frame's share/offset within the module box.
+  {
+    const boxes = input.roleBoxes ?? [];
+    let rb = input.sectionId
+      ? boxes.find((b) => b.sectionId === input.sectionId)
+      : undefined;
+    if (!rb && input.headingText) {
+      const hash = headingHashOf(input.headingText);
+      rb = boxes.find((b) => b.headingHash === hash);
+    }
+    const cols = rb?.columns?.boxes ?? [];
+    const media = rb?.media;
+    const fw = media?.frameW;
+    if (
+      rb &&
+      media &&
+      cols.length === 2 &&
+      typeof fw === "number" &&
+      fw > 0.15 &&
+      fw < 0.85 &&
+      (rb.viewportWidth ?? 1440) >= 1024
+    ) {
+      return {
+        pct: round1(fw * 100),
+        side: (media.frameX ?? 0) > 0.4 ? "right" : "left",
+        provenance: "observed",
+        source: "companion-geometry",
+        frameMode: classifyFrameMode(media),
+        frameAspect: Math.round((media.frameAR ?? 0) * 1000) / 1000,
+      };
+    }
+  }
   if (input.inferredPct != null) {
     return {
       pct: round1(input.inferredPct),
@@ -1407,6 +1474,72 @@ export function applySplitResolution(
   draft.ebookMediaSide = res.side;
 }
 
+/** Companion-observed defaults (Reset 2B items 1 + 6): the
+ *  manifest's selected variant + bundle click behavior, applied
+ *  to the finished draft. Observed state outranks the payload:
+ *  the default color is set to the draft's OWN canonical color
+ *  name (case-insensitive match), and bundle price-sync fields
+ *  are written only from an actual click measurement. Both land
+ *  in the evidence envelope with provenance "observed". */
+export function applyManifestDefaults(
+  draft: FormDraft,
+  observed: {
+    selectedVariant?: { colorName?: string; sizeName?: string } | null;
+    bundleBehavior?: {
+      measured?: boolean;
+      themeOwned?: boolean;
+      mainFollows?: boolean;
+      stickyFollows?: boolean;
+      showsTotal?: boolean;
+    } | null;
+  },
+): void {
+  const ev: Record<string, unknown> = (() => {
+    try {
+      return JSON.parse(draft.evidenceJson || "{}") as Record<string, unknown>;
+    } catch {
+      return {};
+    }
+  })();
+  const color = (observed.selectedVariant?.colorName ?? "").trim();
+  if (color) {
+    const hit = draft.colors.find(
+      (c) => c.name.trim().toLowerCase() === color.toLowerCase(),
+    );
+    if (hit) {
+      draft.defaultColorName = hit.name;
+      ev.defaultVariant = {
+        name: hit.name,
+        provenance: "observed",
+        source: "companion-checked-swatch",
+      };
+    }
+  }
+  if (!ev.defaultVariant && draft.defaultColorName) {
+    ev.defaultVariant = {
+      name: draft.defaultColorName,
+      provenance: "inferred",
+      source: "payload-selected-variant",
+    };
+  }
+  const bb = observed.bundleBehavior;
+  if (bb?.measured) {
+    const targets: string[] = [];
+    if (bb.mainFollows) targets.push("main");
+    if (bb.stickyFollows) targets.push("sticky");
+    draft.bundlePriceSyncTargets = targets;
+    draft.bundleShowTotal = bb.showsTotal === true;
+    ev.bundlePriceSync = {
+      targets,
+      showTotal: draft.bundleShowTotal,
+      themeOwned: bb.themeOwned === true,
+      provenance: "observed",
+      source: "companion-click-measurement",
+    };
+  }
+  draft.evidenceJson = JSON.stringify(ev);
+}
+
 export function stampEvidence(
   draft: FormDraft,
   scan: EvidenceScanInputs,
@@ -1425,6 +1558,14 @@ export function stampEvidence(
       ? { frameAspect: scan.split.frameAspect }
       : {}),
   };
+  if (scan.introSplit) {
+    ev.introSplitMedia = {
+      pct: scan.introSplit.pct,
+      side: scan.introSplit.side,
+      provenance: scan.introSplit.provenance,
+      source: scan.introSplit.source,
+    };
+  }
   const strips = draft.marqueeStrips?.length ?? 0;
   ev.marquee = {
     count: strips,
@@ -1659,6 +1800,12 @@ interface ShopifyFacts {
    *  each color's featured image). Empty when the data does not
    *  prove per-color sets — the gallery then stays shared. */
   colorMedia: Record<string, string[]>;
+  /** The payload's own selected variant color
+   *  (selected_or_first_available_variant mapped through the
+   *  color option) — the Default Variant Fidelity source when
+   *  no Companion observation exists. "" when the payload names
+   *  no selected variant. */
+  selectedColor: string;
 }
 
 function normalizeMediaUrl(u: string): string {
@@ -6123,6 +6270,16 @@ export function parseShopifyJson(raw: string): ShopifyFacts | null {
         }
       }
     }
+    // Default Variant Fidelity (Reset 2B item 1): the payload's
+    // selected variant, mapped through the color option index.
+    let selectedColor = "";
+    const selVar = j.selected_or_first_available_variant as
+      | Record<string, unknown>
+      | undefined;
+    if (selVar && colorOptionIndex >= 0) {
+      const v = selVar[`option${colorOptionIndex + 1}`];
+      if (typeof v === "string" && v.trim()) selectedColor = v.trim();
+    }
     return {
       title: j.title,
       vendor: typeof j.vendor === "string" ? j.vendor : "",
@@ -6130,6 +6287,7 @@ export function parseShopifyJson(raw: string): ShopifyFacts | null {
       compareMajor: centsToMajor(j.compare_at_price),
       colorValues,
       sizeValues,
+      selectedColor,
       colorOptionName,
       sizeOptionName,
       descriptionText:
@@ -6198,6 +6356,8 @@ export function parseShopifyProductJson(raw: string): ShopifyFacts | null {
         price: toCents(first.price),
         compare_at_price: toCents(first.compare_at_price),
         options: Array.isArray(p.options) ? p.options : [],
+        selected_or_first_available_variant:
+          (p as Record<string, unknown>).selected_or_first_available_variant,
         images,
         // Wave 2 (Single-Path Ingress): the media array rides
         // through VERBATIM — it carries the variant_ids proof
@@ -6275,6 +6435,11 @@ function basicDraft(facts: ShopifyFacts): FormDraft {
     shippingNote: "",
     features: [],
     useCases: [],
+    useCaseImages: [],
+    introMediaSide: "",
+    defaultColorName: "",
+    bundlePriceSyncTargets: [],
+    bundleShowTotal: false,
     reviews: [],
     stats: [],
     expertName: "",
@@ -8181,7 +8346,23 @@ function bestUseCaseMatch(
 function resolveUseCaseImage(
   draft: FormDraft,
   words: string[],
+  slideIndex?: number,
 ): FormDraft["images"][number] | null {
+  // Paired binding first: the image extracted from THIS slide's
+  // own element, matched into the draft's image list by media
+  // key — independent of what the file is named.
+  if (typeof slideIndex === "number") {
+    const paired = (draft.useCaseImages ?? [])[slideIndex] ?? "";
+    if (paired) {
+      const key = mediaFileKey(paired);
+      if (key) {
+        const hit = draft.images.find(
+          (im) => mediaFileKey(im.sourceUrl || im.url) === key,
+        );
+        if (hit) return hit;
+      }
+    }
+  }
   if (words.length === 0) return null;
   const pageImgs = draft.images.filter((im) => im.origin === "page");
   const primary = bestUseCaseMatch(pageImgs, words);
@@ -8191,16 +8372,16 @@ function resolveUseCaseImage(
 
 export function draftUseCasesMissingImages(draft: FormDraft): string[] {
   const missing: string[] = [];
-  for (const raw of draft.useCases) {
+  draft.useCases.forEach((raw, idx) => {
     const label = raw.trim();
-    if (!label) continue;
+    if (!label) return;
     const words = label
       .toLowerCase()
       .split(/[^a-z0-9]+/)
       .filter((w) => w.length >= 3);
-    if (words.length === 0) continue;
-    if (!resolveUseCaseImage(draft, words)) missing.push(label);
-  }
+    if (words.length === 0) return;
+    if (!resolveUseCaseImage(draft, words, idx)) missing.push(label);
+  });
   return missing;
 }
 
@@ -8211,18 +8392,17 @@ export function draftUseCasesMissingImages(draft: FormDraft): string[] {
 // and may legitimately stay unmirrored when the mirror cap cuts.
 export function draftUseCaseImageKeys(draft: FormDraft): Set<string> {
   const used = new Set<string>();
-  for (const raw of draft.useCases) {
+  draft.useCases.forEach((raw, idx) => {
     const words = raw
       .toLowerCase()
       .split(/[^a-z0-9]+/)
       .filter((w) => w.length >= 3);
-    if (words.length === 0) continue;
-    const im = resolveUseCaseImage(draft, words);
+    const im = resolveUseCaseImage(draft, words, idx);
     if (im) {
       const key = mediaFileKey(im.sourceUrl || im.url);
       if (key) used.add(key);
     }
-  }
+  });
   return used;
 }
 
@@ -8663,6 +8843,24 @@ export function compareDraftWithSource(
   // an empty slide on the page, so it is a critical here. Gallery
   // slides render straight from the gallery list: an entry with
   // no URL renders a broken slide.
+  // Zero Dead Triggers (Reset 2B item 3): a size-chart trigger
+  // whose modal content (table rows or chart image) could not be
+  // extracted is flagged honestly — the clone still renders the
+  // wired dialog (title/notes), but the gap is a named warning,
+  // never a silent hollow popup.
+  if (
+    (draft.sizeChartLabel ?? "").trim() &&
+    (draft.sizeChartRows ?? []).filter((r) => r.some((c) => c.trim())).length ===
+      0 &&
+    !(draft.sizeChartImage ?? "").trim()
+  ) {
+    push(
+      "warning",
+      "size_chart_content_missing",
+      "Trang nguồn có nút SIZE CHART nhưng không trích được bảng quy đổi/hình bảng size từ trang — bản clone mở được hộp thoại nhưng thiếu bảng; cần bổ sung nội dung bảng size.",
+      "product_details",
+    );
+  }
   for (const label of draftUseCasesMissingImages(draft).slice(0, 8)) {
     push(
       "critical",
@@ -9361,6 +9559,11 @@ function emptyDeterministicBase(): FormDraft {
     shippingNote: "",
     features: [],
     useCases: [],
+    useCaseImages: [],
+    introMediaSide: "",
+    defaultColorName: "",
+    bundlePriceSyncTargets: [],
+    bundleShowTotal: false,
     reviews: [],
     stats: [],
     expertName: "",
@@ -9570,6 +9773,11 @@ export function buildDeterministicDraft(
   // use-case section (FeetyFirst F1).
   const ucSlides = extractUseCaseSlides(html, url);
   draft.useCases = ucSlides.map((s) => s.label);
+  draft.useCaseImages = ucSlides.map((s) => s.image);
+  // Default Variant Fidelity: the payload's selected variant
+  // color is the draft's default until a Companion observation
+  // overrides it (applyManifestDefaults).
+  if (facts?.selectedColor) draft.defaultColorName = facts.selectedColor;
 
   // Stage 0.5 hydration verdict (before module assembly).
   const hydration = detectHydration(
@@ -9753,8 +9961,28 @@ export function buildDeterministicDraft(
   applySplitResolution(draft, splitResDet);
   if (splitResDet.provenance === "unknown" && sideDet != null)
     draft.ebookMediaSide = sideDet;
+  // Intro split (Reset 2B item 4): the same measurement stack,
+  // anchored on the intro section's own image + heading.
+  const introPctDet = extractImageWithTextSplit(html, draft.introImage);
+  const introSideDet = extractImageWithTextSide(html, draft.introImage);
+  const introResDet = resolveSplitMedia({
+    probes: opts?.layoutProbes,
+    roleBoxes: opts?.roleBoxes,
+    sectionId: shopifySectionIdForImage(html, draft.introImage),
+    headingText: draft.introHeading,
+    inferredPct: introPctDet,
+    inferredSide: introSideDet,
+    fallbackPct: undefined,
+  });
+  if (introResDet.provenance !== "unknown") {
+    draft.introMediaPct = Math.min(90, Math.max(10, introResDet.pct));
+    draft.introMediaSide = introResDet.side;
+  } else if (introSideDet != null) {
+    draft.introMediaSide = introSideDet;
+  }
   stampEvidence(draft, {
     split: splitResDet,
+    introSplit: introResDet,
     marqueeScanned: true,
     colorJsonScanned: facts != null,
     countdownScanned: true,
@@ -10968,6 +11196,15 @@ export const Actions = {
       let savedLayoutProbes: LayoutProbeShape[] = [];
       let savedRoleBoxes: RoleBoxSection[] = [];
       let savedSourceMass: SourceMass | null = null;
+      let savedSelectedVariant: { colorName?: string; sizeName?: string } | null =
+        null;
+      let savedBundleBehavior: {
+        measured?: boolean;
+        themeOwned?: boolean;
+        mainFollows?: boolean;
+        stickyFollows?: boolean;
+        showsTotal?: boolean;
+      } | null = null;
       try {
         const mrows = await ctx
           .db<typeof schema>()
@@ -10982,11 +11219,21 @@ export const Actions = {
             layoutProbes?: LayoutProbeShape[];
             roleBoxes?: RoleBoxSection[];
             sourceMass?: unknown;
+            selectedVariant?: { colorName?: string; sizeName?: string } | null;
+            bundleBehavior?: {
+              measured?: boolean;
+              themeOwned?: boolean;
+              mainFollows?: boolean;
+              stickyFollows?: boolean;
+              showsTotal?: boolean;
+            } | null;
           };
           if (Array.isArray(parsed.layoutProbes))
             savedLayoutProbes = parsed.layoutProbes;
           if (Array.isArray(parsed.roleBoxes))
             savedRoleBoxes = parsed.roleBoxes;
+          savedSelectedVariant = parsed.selectedVariant ?? null;
+          savedBundleBehavior = parsed.bundleBehavior ?? null;
           // Conservation-of-Mass (P1.4): the Companion's
           // browser-measured source totals, when the manifest
           // carries them (schemaVersion 2.0+), beat the
@@ -10997,6 +11244,8 @@ export const Actions = {
         savedLayoutProbes = [];
         savedRoleBoxes = [];
         savedSourceMass = null;
+        savedSelectedVariant = null;
+        savedBundleBehavior = null;
       }
       // One full fetch + extraction pass, kept as a closure so the
       // handler can re-run the WHOLE pass (fresh Shopify endpoints +
@@ -11580,6 +11829,7 @@ export const Actions = {
         // assembly below (same pattern as sale_banner).
         ucSlides = extractUseCaseSlides(pageHtml, url);
         draft.useCases = ucSlides.map((s) => s.label);
+        draft.useCaseImages = ucSlides.map((s) => s.image);
         // The profession-reviews carousel under the UGC section,
         // read verbatim from its testimonial-card markup (photo,
         // stars, role, text, name) — wins over the inference pass's
@@ -12737,6 +12987,13 @@ export const Actions = {
       // .jsonl (best-effort — never fails the analysis).
       await appendUnknownCandidates(ctx, bestCand.coverageCandidates);
       const draft = bestCand.draft;
+      // Companion-observed defaults (Reset 2B items 1 + 6):
+      // selected variant + bundle click behavior from the saved
+      // manifest, applied to the final draft.
+      applyManifestDefaults(draft, {
+        selectedVariant: savedSelectedVariant,
+        bundleBehavior: savedBundleBehavior,
+      });
       // Conservation-of-Mass (Reset P1.4, Directive 3.3):
       // fail-closed evaluation on the FINAL draft, before its
       // gate result is stamped on it — a draft that lost source
@@ -13482,6 +13739,23 @@ export const Actions = {
         )
         .max(24)
         .optional(),
+      // Reset 2B: Companion-observed variant + bundle behavior
+      // captured with the snapshot (Companion 1.10.0+).
+      selected_variant: z
+        .object({
+          colorName: z.string().max(120).optional(),
+          sizeName: z.string().max(120).optional(),
+        })
+        .optional(),
+      bundle_behavior: z
+        .object({
+          measured: z.boolean().optional(),
+          themeOwned: z.boolean().optional(),
+          mainFollows: z.boolean().optional(),
+          stickyFollows: z.boolean().optional(),
+          showsTotal: z.boolean().optional(),
+        })
+        .optional(),
     }),
     response: z.object({
       id: z.number(),
@@ -13512,6 +13786,10 @@ export const Actions = {
         layoutProbes: args.layout_probes,
       });
       const draft = built.draft;
+      applyManifestDefaults(draft, {
+        selectedVariant: args.selected_variant ?? null,
+        bundleBehavior: args.bundle_behavior ?? null,
+      });
       const inv = buildSourceInventory(
         args.html,
         url,

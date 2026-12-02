@@ -64,7 +64,19 @@ describe("companion manifest", () => {
     // top-to-bottom scroll pass + document.fonts.ready BEFORE
     // recording, and the manifest gains schemaVersion "2.0"
     // + sourceMass (Conservation-of-Mass totals).
-    expect(manifest.version).toBe("1.9.0");
+    // 1.10.0 (2026-12-02, Reset 2B): capture also records the
+    // observed selected variant (checked swatch/radio) and the
+    // bundle click behavior (tier click → main/sticky price +
+    // total), both in the success manifest shape.
+    expect(manifest.version).toBe("1.10.0");
+  });
+
+  test("variant + bundle behavior capture (1.10.0): both functions exist and ride the manifest", () => {
+    expect(captureSrc).toContain("function captureSelectedVariant()");
+    expect(captureSrc).toContain("function captureBundleBehavior()");
+    expect(captureSrc).toContain("selectedVariant: captureSelectedVariant(),");
+    expect(captureSrc).toContain("bundleBehavior: bundleBehavior,");
+    expect(captureSrc).toContain("selectedVariant: null,");
   });
 
   test("conservation capture (1.9.0): scroll pass + fonts before recording; schemaVersion + sourceMass in BOTH shapes", () => {

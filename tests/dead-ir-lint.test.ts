@@ -31,6 +31,11 @@ const REGISTRY: RegistryEntry[] = [
   { field: "splitMedia.aspect", consumerToken: "splitEv?.aspect" },
   { field: "splitMedia.frameMode", consumerToken: "splitEv?.frameMode" },
   { field: "splitMedia.frameAspect", consumerToken: "splitEv?.frameAspect" },
+  // Reset 2B item 4: the intro's own split record — pct/side
+  // travel through the draft's intro IR fields into the shared
+  // split renderer.
+  { field: "introSplitMedia.pct", consumerToken: "form.introMediaPct" },
+  { field: "introSplitMedia.side", consumerToken: "form.introMediaSide" },
   // Other measured layout scalars with renderer consumers.
   { field: "ugcPlayPx", consumerToken: "ugcPlayPx" },
   { field: "marqueeFontPx", consumerToken: "marqueeFontPx" },

@@ -214,6 +214,10 @@ export interface BundleData {
   /** The source page's price display format (item 5), when the
    *  analysis extracted one; tier prices render through it. */
   priceFormat?: PriceFormat | null;
+  /** Companion-measured (Reset 2B item 6): the source widget
+   *  shows a bundle total line — render one and keep it on the
+   *  selected tier. */
+  showTotal?: boolean;
 }
 
 export const DEFAULT_BUNDLE_TOKENS: BundleTokens = {
@@ -257,6 +261,7 @@ export interface BundleFormShape {
     priceConfirmed?: boolean;
   }[];
   bundleHeader?: string;
+  bundleShowTotal?: boolean;
   bundleAccent?: string;
   bundleSelectedBg?: string;
   bundleBadgeBg?: string;
@@ -411,6 +416,7 @@ export function bundleDataFromForm(form: BundleFormShape): BundleData {
     fallbackHtml,
     currency: form.currency || "USD",
     priceFormat: form.priceFormat ?? null,
+    showTotal: form.bundleShowTotal === true,
   };
 }
 

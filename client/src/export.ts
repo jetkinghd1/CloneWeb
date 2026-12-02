@@ -408,10 +408,19 @@ export function galleryColorSets(
   });
   const resolved = new Set(perSlide.flat());
   if (resolved.size < 2) return null;
+  const names = sets.map((s) => s.color);
+  // Default Variant Fidelity (Reset 2B item 1): the gallery
+  // opens on the source's default color's set when the IR names
+  // one; the first-slide rule remains only as the unmeasured
+  // fallback.
+  const wanted = (form.defaultColorName ?? "").trim().toLowerCase();
+  const byDefault = wanted
+    ? names.findIndex((n) => n.trim().toLowerCase() === wanted)
+    : -1;
   return {
-    names: sets.map((s) => s.color),
+    names,
     perSlide,
-    defaultSet: perSlide[0]?.[0] ?? 0,
+    defaultSet: byDefault >= 0 ? byDefault : (perSlide[0]?.[0] ?? 0),
   };
 }
 
@@ -592,6 +601,7 @@ function galleryCarouselHtml(form: CloneForm, opts: ExportOptions): string {
 .cspg-chrome-d{display:contents}
 .cspg-chrome-m{display:none}
 @container csp-page (max-width:767.98px){.cspg-chrome-d{display:none}.cspg-chrome-m{display:contents}}
+@container csp-page (max-width:767.98px){.cspsplit-row{flex-direction:column!important}.cspsplit-row>*{flex:none!important;width:100%}}
 .cspg-view{overflow:hidden;border-radius:${radius}px;cursor:grab;touch-action:pan-y${gv.constrain_to_viewport === true ? ";max-height:85vh" : ""}}
 .cspg-track{display:flex;transition:transform .3s ease}
 .cspg-slide{flex:0 0 100%}
@@ -1181,14 +1191,25 @@ export function detailsBlockHtml(
         : "";
       const saleFirst =
         libraryValuesFor(form, "details:price").show_sale_price_first !== false;
-      const saleHtml = esc(money(form, form.price));
+      // Bundle price sync (Reset 2B item 6): only when the
+      // Companion MEASURED the source's main price following
+      // tier clicks does this price follow the bundle here.
+      const syncMain = (form.bundlePriceSyncTargets ?? []).includes("main");
+      const saleHtml = syncMain
+        ? `<span data-sync-price>${esc(money(form, form.price))}</span>`
+        : esc(money(form, form.price));
       const compareHtml = form.compareAtPrice.trim()
-        ? `<s style="color:#999;font-weight:400;font-size:17px">${esc(money(form, form.compareAtPrice))}</s>`
+        ? syncMain
+          ? `<s data-sync-compare style="color:#999;font-weight:400;font-size:17px">${esc(money(form, form.compareAtPrice))}</s>`
+          : `<s style="color:#999;font-weight:400;font-size:17px">${esc(money(form, form.compareAtPrice))}</s>`
         : "";
       const ordered = saleFirst
         ? `${saleHtml} ${compareHtml}`
         : `${compareHtml} ${saleHtml}`;
-      return `<p style="font-size:22px;font-weight:800;margin:6px 0;text-align:${pc.textAlign}${pc.color ? `;color:${pc.color}` : ""}${pc.paddingTop ? `;padding-top:${pc.paddingTop}px` : ""}${pc.paddingBottom ? `;padding-bottom:${pc.paddingBottom}px` : ""}">${ordered}${badgeHtml}</p>`;
+      const syncScript = syncMain
+        ? `<script>(function(){var w=document.currentScript.parentElement;if(!w)return;var p=w.querySelector('[data-sync-price]');var c=w.querySelector('[data-sync-compare]');document.addEventListener('csp:bundle-tier-change',function(e){var d=e&&e.detail;if(!d)return;if(p&&d.priceText)p.textContent=d.priceText;if(c)c.textContent=d.compareText||'';});})();</script>`
+        : "";
+      return `<p style="font-size:22px;font-weight:800;margin:6px 0;text-align:${pc.textAlign}${pc.color ? `;color:${pc.color}` : ""}${pc.paddingTop ? `;padding-top:${pc.paddingTop}px` : ""}${pc.paddingBottom ? `;padding-bottom:${pc.paddingBottom}px` : ""}">${ordered}${badgeHtml}</p>${syncScript}`;
     }
     case "benefits": {
       const bens = buyBoxBenefits(form).filter((b) => b.text.trim());
@@ -1203,10 +1224,20 @@ export function detailsBlockHtml(
       // proved per-color gallery sets, swatches become real
       // pickers — a click paints the ring and broadcasts
       // csp:color-change; the gallery script switches its set.
-      const hasSets =
-        (form.colorGallery ?? []).filter(
-          (s) => s.color.trim() && s.images.length > 0,
-        ).length >= 2;
+      // Default Variant Fidelity + Visible Option Label Readout
+      // (Reset 2B items 1 + 2): the picker opens on the source's
+      // default color, its name reads as text beside the label
+      // ("COLOR: Orange"), and every swatch is a live picker —
+      // a click repaints the ring, updates the readout, and
+      // broadcasts csp:color-change (the gallery set switch
+      // still only engages when per-color sets were proved).
+      const defaultName = (() => {
+        const wanted = (form.defaultColorName ?? "").trim().toLowerCase();
+        const hit = wanted
+          ? colors.find((c) => c.name.trim().toLowerCase() === wanted)
+          : undefined;
+        return (hit ?? colors[0])?.name ?? "";
+      })();
       const swatchHtml = colors
         .map((c) => {
           const mi =
@@ -1214,19 +1245,18 @@ export function detailsBlockHtml(
               ? imageIndexForColor(form, c.name)
               : -1;
           const img = mi >= 0 ? gImgs[mi] : undefined;
-          const attrs = hasSets
-            ? ` data-color-option="${esc(c.name)}"`
-            : "";
-          const cursor = hasSets ? "cursor:pointer;" : "";
+          const attrs = ` data-color-option="${esc(c.name)}"`;
+          const ring =
+            c.name === defaultName
+              ? `outline:2px solid ${accent};outline-offset:2px;`
+              : "";
           return img
-            ? `<span title="${esc(c.name)}"${attrs} style="${cursor}width:30px;height:30px;border-radius:50%;background:${normalizeHex(c.hex)};border:2px solid #ddd;display:inline-block;overflow:hidden;vertical-align:middle"><img src="${esc(img.url)}" alt="" loading="lazy" style="width:100%;height:100%;object-fit:cover;display:block"></span>`
-            : `<span title="${esc(c.name)}"${attrs} style="${cursor}width:30px;height:30px;border-radius:50%;background:${normalizeHex(c.hex)};border:2px solid #ddd;display:inline-block"></span>`;
+            ? `<span title="${esc(c.name)}"${attrs} style="cursor:pointer;${ring}width:30px;height:30px;border-radius:50%;background:${normalizeHex(c.hex)};border:2px solid #ddd;display:inline-block;overflow:hidden;vertical-align:middle"><img src="${esc(img.url)}" alt="" loading="lazy" style="width:100%;height:100%;object-fit:cover;display:block"></span>`
+            : `<span title="${esc(c.name)}"${attrs} style="cursor:pointer;${ring}width:30px;height:30px;border-radius:50%;background:${normalizeHex(c.hex)};border:2px solid #ddd;display:inline-block"></span>`;
         })
         .join("");
-      const syncScript = hasSets
-        ? `<script>(function(){var w=document.currentScript.parentElement;if(!w)return;var opts=w.querySelectorAll('[data-color-option]');function paint(sel){opts.forEach(function(o){o.style.outline=o===sel?'2px solid ${accent}':'';o.style.outlineOffset='2px';});}opts.forEach(function(o){o.addEventListener('click',function(){paint(o);document.dispatchEvent(new CustomEvent('csp:color-change',{detail:{name:o.getAttribute('data-color-option'),label:${JSON.stringify(labels.color)}}}));});});})();</script>`
-        : "";
-      return `<p style="margin:10px 0 4px;font-weight:700">${esc(labels.color)}</p><div style="display:flex;gap:8px">${swatchHtml}</div>${syncScript}`;
+      const syncScript = `<script>(function(){var w=document.currentScript.parentElement;if(!w)return;var opts=w.querySelectorAll('[data-color-option]');var readout=w.querySelector('[data-color-readout]');function paint(sel){opts.forEach(function(o){o.style.outline=o===sel?'2px solid ${accent}':'';o.style.outlineOffset='2px';});}opts.forEach(function(o){o.addEventListener('click',function(){paint(o);var n=o.getAttribute('data-color-option');if(readout)readout.textContent=n;document.dispatchEvent(new CustomEvent('csp:color-change',{detail:{name:n,label:${JSON.stringify(labels.color)}}}));});});})();</script>`;
+      return `<p style="margin:10px 0 4px;font-weight:700">${esc(labels.color)}: <span data-color-readout>${esc(defaultName)}</span></p><div style="display:flex;gap:8px">${swatchHtml}</div>${syncScript}`;
     }
     case "sizes": {
       // Variant picker construct: the option list as an EVEN pill
@@ -1832,8 +1862,27 @@ function splitMediaRowHtml(
   mediaHtml: string,
   textHtml: string,
   mediaSide: string,
+  measuredPct?: number,
 ): string {
   const dir = mediaSide === "right" ? "row-reverse" : "row";
+  // Measured split (Reset 2B item 4): when the IR carries the
+  // section's own split, the row honors it exactly — flex shares
+  // from the measurement, no min-widths that could wrap the row
+  // into one column at desktop, tops aligned like the source's
+  // split construct. The .cspsplit-row class stacks the row at
+  // the page container's mobile width (rule in the page CSS).
+  if (
+    typeof measuredPct === "number" &&
+    Number.isFinite(measuredPct) &&
+    measuredPct >= 10 &&
+    measuredPct <= 90
+  ) {
+    const pct = Math.round(measuredPct);
+    const mediaDiv = `<div style="flex:${pct} 1 0%;min-width:0">${mediaHtml}</div>`;
+    const textDiv = `<div style="flex:${100 - pct} 1 0%;min-width:0">${textHtml}</div>`;
+    const inner = layout.mediaFirst ? mediaDiv + textDiv : textDiv + mediaDiv;
+    return `<div class="cspsplit-row" style="${layout.containerStyle}display:flex;gap:${layout.gapPx}px;flex-wrap:nowrap;align-items:flex-start;flex-direction:${dir}">${inner}</div>`;
+  }
   const mediaDiv = `<div style="flex:${layout.mediaFlex};min-width:${layout.mediaMinPx}px">${mediaHtml}</div>`;
   const textDiv = `<div style="flex:${layout.textFlex};min-width:${layout.textMinPx}px">${textHtml}</div>`;
   const inner = layout.mediaFirst ? mediaDiv + textDiv : textDiv + mediaDiv;
@@ -1963,7 +2012,7 @@ export function sectionHtml(
       return sectionWrap(
         form,
         "sticky_bar",
-        `<div data-sticky-bar data-sticky-atc style="position:fixed;left:0;right:0;bottom:0;z-index:80;background:rgba(255,255,255,.98);border-top:1px solid #d5dbe1;box-shadow:0 -6px 24px rgba(0,0,0,.14);padding:10px 16px;transform:translateY(110%);transition:transform .3s ease">${SMOOTH_SCROLL_STYLE}<div style="max-width:1100px;margin:0 auto;display:flex;align-items:center;gap:12px">${thumb ? `<img src="${esc(thumb.url)}" alt="" loading="lazy" style="width:44px;height:44px;border-radius:8px;object-fit:cover;flex:none">` : ""}<div style="flex:1;min-width:0"><div style="font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(form.productName)}</div><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span style="color:${accent};font-weight:800">${esc(money(form, form.price))}</span>${compare ? `<span style="color:#8a94a0;text-decoration:line-through;font-size:13px">${esc(money(form, compare))}</span>` : ""}${badge ? `<span style="background:${accent};color:#fff;font-size:11px;font-weight:800;padding:2px 8px;border-radius:999px">${esc(badge)}</span>` : ""}</div></div><a data-sticky-atc-button href="${esc(href)}" style="background:${accent};color:#fff;padding:11px 20px;border-radius:999px;font-weight:700;text-decoration:none;flex:none">${esc(btnLabel)}</a></div></div><script>(function(){var bar=document.querySelector('[data-sticky-atc]');if(!bar)return;var main=document.querySelector('[data-atc-button]');function show(v){bar.style.transform=v?'translateY(0)':'translateY(110%)';}if(main&&'IntersectionObserver' in window){var io=new IntersectionObserver(function(es){es.forEach(function(e){show(!e.isIntersecting&&window.scrollY>120);});},{threshold:0});io.observe(main);}else{window.addEventListener('scroll',function(){show(window.scrollY>600);},{passive:true});}})();</script>`,
+        `<div data-sticky-bar data-sticky-atc style="position:fixed;left:0;right:0;bottom:0;z-index:80;background:rgba(255,255,255,.98);border-top:1px solid #d5dbe1;box-shadow:0 -6px 24px rgba(0,0,0,.14);padding:10px 16px;transform:translateY(110%);transition:transform .3s ease">${SMOOTH_SCROLL_STYLE}<div style="max-width:1100px;margin:0 auto;display:flex;align-items:center;gap:12px">${thumb ? `<img src="${esc(thumb.url)}" alt="" loading="lazy" style="width:44px;height:44px;border-radius:8px;object-fit:cover;flex:none">` : ""}<div style="flex:1;min-width:0"><div style="font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(form.productName)}</div><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span data-sticky-price style="color:${accent};font-weight:800">${esc(money(form, form.price))}</span>${compare ? `<span data-sticky-compare style="color:#8a94a0;text-decoration:line-through;font-size:13px">${esc(money(form, compare))}</span>` : ""}${badge ? `<span style="background:${accent};color:#fff;font-size:11px;font-weight:800;padding:2px 8px;border-radius:999px">${esc(badge)}</span>` : ""}</div></div><a data-sticky-atc-button href="${esc(href)}" style="background:${accent};color:#fff;padding:11px 20px;border-radius:999px;font-weight:700;text-decoration:none;flex:none">${esc(btnLabel)}</a></div></div><script>(function(){var bar=document.querySelector('[data-sticky-atc]');if(!bar)return;var main=document.querySelector('[data-atc-button]');function show(v){bar.style.transform=v?'translateY(0)':'translateY(110%)';}if(main&&'IntersectionObserver' in window){var io=new IntersectionObserver(function(es){es.forEach(function(e){show(!e.isIntersecting&&window.scrollY>120);});},{threshold:0});io.observe(main);}else{window.addEventListener('scroll',function(){show(window.scrollY>600);},{passive:true});}if(${JSON.stringify((form.bundlePriceSyncTargets ?? []).includes("sticky"))}){var sp=bar.querySelector('[data-sticky-price]');var sc=bar.querySelector('[data-sticky-compare]');document.addEventListener('csp:bundle-tier-change',function(e){var d=e&&e.detail;if(!d)return;if(sp&&d.priceText)sp.textContent=d.priceText;if(sc)sc.textContent=d.compareText||'';});}})();</script>`,
         { container: false },
       );
     }
@@ -2034,7 +2083,21 @@ export function sectionHtml(
       const mediaHtml =
         assigned ?? video ?? (opts.showVideoFrame ? videoFrame() : "");
       const introStyle = moduleStyleFor(form, "intro");
-      if (introStyle.mediaSide !== "stack") {
+      // Measured split first (Reset 2B item 4): the IR's own
+      // pct/side for THIS section outrank the layout hint — a
+      // two-column measurement renders two columns at desktop.
+      const introPct =
+        typeof form.introMediaPct === "number" &&
+        Number.isFinite(form.introMediaPct)
+          ? form.introMediaPct
+          : undefined;
+      const introSide =
+        form.introMediaSide === "right"
+          ? "right"
+          : form.introMediaSide === "left"
+            ? "left"
+            : introStyle.mediaSide;
+      if (introSide !== "stack") {
         return sectionWrap(
           form,
           "intro",
@@ -2042,7 +2105,8 @@ export function sectionHtml(
             SPLIT_MEDIA_LAYOUTS.intro,
             mediaHtml,
             `${h2s(form, "intro", introHead)}${introBody}`,
-            introStyle.mediaSide,
+            introSide,
+            introPct,
           ),
         );
       }

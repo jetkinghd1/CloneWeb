@@ -668,6 +668,18 @@ export interface CloneForm {
   // it via the grid --reverse modifier). Absent = the
   // archetype's default flow (media left).
   ebookMediaSide?: "left" | "right";
+  // The INTRO section's measured split (Reset 2B item 4) — same
+  // contract as the ebook pair, anchored on the intro section.
+  introMediaPct?: number;
+  introMediaSide?: string;
+  // Default Variant Fidelity (Reset 2B item 1): the source's
+  // initially-selected color (payload selected variant or
+  // Companion-observed swatch). Absent/"" = unmeasured.
+  defaultColorName?: string;
+  // Bundle price propagation (Reset 2B item 6), Companion-
+  // measured: "main" | "sticky" surfaces that follow tier clicks.
+  bundlePriceSyncTargets?: string[];
+  bundleShowTotal?: boolean;
   ctaHeadline: string;
   ctaSubtext: string;
   faqs: {
@@ -3578,13 +3590,23 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
       emptyArr,
     ),
     useCases: keep(
-      normalizeUseCases(draft.useCases).map((u) => {
+      normalizeUseCases(draft.useCases).map((u, i) => {
         const prev = base.useCases.find(
           (x) => x.label.trim().toLowerCase() === u.label.trim().toLowerCase(),
         );
+        const pairedSrc = (draft.useCaseImages ?? [])[i] ?? "";
+        const pairedHit = pairedSrc
+          ? (draft.images ?? []).find((im) => {
+              const cand = im.sourceUrl || im.url;
+              if (cand === pairedSrc) return true;
+              const fileOf = (s: string) =>
+                (s.split("?")[0] ?? s).split("/").pop()?.toLowerCase() ?? "";
+              return fileOf(cand) !== "" && fileOf(cand) === fileOf(pairedSrc);
+            })
+          : undefined;
         return {
           label: u.label,
-          image: prev?.image ?? "",
+          image: prev?.image ? prev.image : (pairedHit?.url ?? ""),
           focusX: prev?.focusX,
           focusY: prev?.focusY,
         };
@@ -3644,6 +3666,12 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
     ebookTitle: keep(draft.ebookTitle, base.ebookTitle, emptyStr),
     ebookText: keep(draft.ebookText, base.ebookText, emptyStr),
     ebookMediaPct: draft.ebookMediaPct ?? base.ebookMediaPct,
+    introMediaPct: draft.introMediaPct ?? base.introMediaPct,
+    introMediaSide: draft.introMediaSide ?? base.introMediaSide,
+    defaultColorName: draft.defaultColorName ?? base.defaultColorName,
+    bundlePriceSyncTargets:
+      draft.bundlePriceSyncTargets ?? base.bundlePriceSyncTargets,
+    bundleShowTotal: draft.bundleShowTotal ?? base.bundleShowTotal,
     ebookMediaSide: draft.ebookMediaSide ?? base.ebookMediaSide,
     ugcPlayPx: draft.ugcPlayPx ?? base.ugcPlayPx,
     ctaHeadline: keep(draft.ctaHeadline, base.ctaHeadline, emptyStr),

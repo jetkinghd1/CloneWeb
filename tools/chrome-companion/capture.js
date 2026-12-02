@@ -764,6 +764,141 @@
     }
   }
 
+  // Selected variant (Reset 2B item 1, Companion 1.10.0): the
+  // buy box's OBSERVED initial selection — a checked variant
+  // radio or the selected option of a variant <select>, read
+  // from the live DOM (never inferred from option order).
+  function captureSelectedVariant() {
+    try {
+      var colorName = "";
+      var sizeName = "";
+      var radios = document.querySelectorAll('input[type="radio"]:checked');
+      for (var i = 0; i < radios.length; i++) {
+        var r = radios[i];
+        var fs = r.closest ? r.closest("fieldset") : null;
+        var legend = "";
+        if (fs) {
+          var lg = fs.querySelector("legend");
+          legend = lg ? String(lg.textContent || "") : "";
+        }
+        var hay = ((r.name || "") + " " + legend).toLowerCase();
+        var label = "";
+        if (r.id) {
+          var lb = document.querySelector('label[for="' + r.id + '"]');
+          if (lb) label = String(lb.textContent || "").trim().replace(/\s+/g, " ");
+        }
+        if (!label) label = String(r.value || "").trim();
+        if (!label) continue;
+        if (!colorName && /colou?r/.test(hay)) colorName = label.slice(0, 60);
+        else if (!sizeName && /size/.test(hay)) sizeName = label.slice(0, 60);
+      }
+      var selects = document.querySelectorAll("select");
+      for (var s = 0; s < selects.length; s++) {
+        var sel = selects[s];
+        var shay = ((sel.name || "") + " " + (sel.getAttribute("aria-label") || "")).toLowerCase();
+        var opt = sel.options && sel.selectedIndex >= 0 ? sel.options[sel.selectedIndex] : null;
+        var oval = opt ? String(opt.textContent || "").trim() : "";
+        if (!oval) continue;
+        if (!colorName && /colou?r/.test(shay)) colorName = oval.slice(0, 60);
+        else if (!sizeName && /size/.test(shay)) sizeName = oval.slice(0, 60);
+      }
+      if (!colorName && !sizeName) return null;
+      return { colorName: colorName, sizeName: sizeName };
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // Bundle click behavior (Reset 2B item 6, Companion 1.10.0):
+  // click a DIFFERENT bundle tier on the source and watch the
+  // main price, the sticky-bar price, and any bundle total —
+  // then click back. Measured, never guessed: fewer than two
+  // tier controls or no readable prices → measured:false.
+  function captureBundleBehavior() {
+    function priceTextOf(el) {
+      if (!el) return "";
+      var t = String(el.textContent || "").trim().replace(/\s+/g, " ");
+      return /[\d]/.test(t) && t.length <= 40 ? t : "";
+    }
+    function findMainPrice() {
+      var scope = document.querySelector('form[action*="/cart/add"]') || document.querySelector("main") || document.body;
+      if (!scope) return null;
+      var cands = scope.querySelectorAll('[class*="price"], [data-price]');
+      for (var i = 0; i < cands.length; i++) {
+        if (priceTextOf(cands[i])) return cands[i];
+      }
+      return null;
+    }
+    function findStickyPrice() {
+      var bars = document.querySelectorAll('[class*="sticky"], [class*="Sticky"]');
+      for (var i = 0; i < bars.length; i++) {
+        var cs = window.getComputedStyle(bars[i]);
+        if (cs.position !== "fixed" && cs.position !== "sticky") continue;
+        var cands = bars[i].querySelectorAll('[class*="price"], [data-price]');
+        for (var j = 0; j < cands.length; j++) {
+          if (priceTextOf(cands[j])) return cands[j];
+        }
+      }
+      return null;
+    }
+    return new Promise(function (resolve) {
+      try {
+        var nodes = document.querySelectorAll(
+          'input[type="radio"][name*="bundle" i], input[type="radio"][name*="quantity" i], [data-bundle-cents]',
+        );
+        var clickables = [];
+        var seenEls = [];
+        for (var i = 0; i < nodes.length; i++) {
+          var n = nodes[i];
+          var click = n;
+          if (n.tagName === "INPUT" && n.id) {
+            var lb = document.querySelector('label[for="' + n.id + '"]');
+            if (lb) click = lb;
+          }
+          if (seenEls.indexOf(click) === -1) {
+            seenEls.push(click);
+            clickables.push(click);
+          }
+        }
+        if (clickables.length < 2) {
+          resolve({ measured: false, themeOwned: false, mainFollows: false, stickyFollows: false, showsTotal: false });
+          return;
+        }
+        var appOwned = !!document.querySelector(
+          '[class*="kaching" i], [class*="pumper" i], [class*="widebundle" i], [id*="kaching" i]',
+        );
+        var mainEl = findMainPrice();
+        var stickyEl = findStickyPrice();
+        var before = { main: priceTextOf(mainEl), sticky: priceTextOf(stickyEl) };
+        var totalBefore = "";
+        var scopeEl = clickables[0];
+        for (var up = 0; up < 5 && scopeEl; up++) {
+          scopeEl = scopeEl.parentElement;
+          if (!scopeEl) break;
+          var t = String(scopeEl.textContent || "");
+          if (/total/i.test(t) && /[$€£¥₫]\s?\d|\d[\d.,]*\s?[$€£¥₫]/.test(t)) {
+            totalBefore = "yes";
+            break;
+          }
+        }
+        clickables[1].click();
+        setTimeout(function () {
+          var after = { main: priceTextOf(mainEl), sticky: priceTextOf(stickyEl) };
+          clickables[0].click();
+          resolve({
+            measured: true,
+            themeOwned: !appOwned,
+            mainFollows: !!before.main && !!after.main && before.main !== after.main,
+            stickyFollows: !!before.sticky && !!after.sticky && before.sticky !== after.sticky,
+            showsTotal: totalBefore === "yes",
+          });
+        }, 600);
+      } catch (e) {
+        resolve({ measured: false, themeOwned: false, mainFollows: false, stickyFollows: false, showsTotal: false });
+      }
+    });
+  }
+
   function captureNow() {
     var cd = findCountdown();
     var cdText0 = null;
@@ -781,6 +916,7 @@
           : null;
         return galleryPromise.then(function (gallery) {
           return probesPromise.then(function (layoutProbes) {
+            return captureBundleBehavior().then(function (bundleBehavior) {
             var prices = capturePrices();
             return {
               url: window.location.href,
@@ -804,7 +940,10 @@
               marqueeStrips: captureMarquee().strips,
               layoutProbes: layoutProbes,
               roleBoxes: captureRoleBoxes(),
+              selectedVariant: captureSelectedVariant(),
+              bundleBehavior: bundleBehavior,
             };
+            });
           });
         });
       })
@@ -827,6 +966,8 @@
           priceSamples: [],
           currencySymbol: "",
           priceFormat: null,
+          selectedVariant: null,
+          bundleBehavior: { measured: false, themeOwned: false, mainFollows: false, stickyFollows: false, showsTotal: false },
           marqueePresent: false,
           marqueeStrips: [],
           layoutProbes: [],

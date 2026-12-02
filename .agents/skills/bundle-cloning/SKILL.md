@@ -584,3 +584,15 @@ code app sau").
   a selected tier's BG is a surface (often white) while its
   BORDER and the radio colour carry the accent. Key on role
   words only — never on a vendor prefix.
+- **Price propagation is MEASURED, never assumed (2026-12-02,
+  Reset 2B):** whether the source's main price / sticky-bar
+  price follow a bundle tier click, and whether a bundle total
+  is shown, is a per-store behavior. Companion 1.10.0 measures
+  it by clicking a tier on the source and re-reading the prices
+  (`bundleBehavior` in the manifest); the analyzer writes
+  `bundlePriceSyncTargets` + `bundleShowTotal` into the IR ONLY
+  from that measurement (`applyManifestDefaults`), and the
+  clone wires its prices to the bundle's
+  `csp:bundle-tier-change` broadcast exactly for the measured
+  targets. Unmeasured = no sync wiring + the fields stay empty;
+  never wire sync because "bundles usually do that".

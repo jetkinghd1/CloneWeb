@@ -195,6 +195,206 @@ function verificationProbeMain(measureRoleBoxesFn?: any): void {
     return r;
   }
 
+  // Universal Interaction Sweep (Reset 2B item 5, Directive 4):
+  // DOM-discovery click test of EVERY visible interactive
+  // element, top-to-bottom — never a hardcoded list. A
+  // capture-phase interceptor blocks external navigation and
+  // real /cart/add submits, recording them as VALID intents
+  // (an intent IS an observable effect). A click passes iff it
+  // produces >= 1 observable effect within ~1.5s: a DOM
+  // mutation (MutationObserver), a dialog opening, a scroll
+  // shift > 10px, media playback/currentTime advance, or an
+  // intercepted valid intent. Already-active controls are
+  // round-tripped: click an inactive sibling first, then the
+  // original again. Dialogs are closed (Esc) between controls.
+  function sweepInteractions(): any {
+    const SEL =
+      'a[href], button, [role="button"], input[type="button"], input[type="submit"], select, summary, [data-color-option], [data-size-option], [data-bundle-tier], [data-atc-button]';
+    const visible = function (el: any): boolean {
+      if (!el || el.disabled) return false;
+      const r = el.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2) return false;
+      const cs = w.getComputedStyle(el);
+      return cs.display !== "none" && cs.visibility !== "hidden";
+    };
+    const inOverlay = function (el: any): boolean {
+      return !!(
+        el.closest &&
+        el.closest("[data-csp-overlay], [id*='csp-overlay'], [class*='csp-overlay']")
+      );
+    };
+    const all = Array.prototype.slice.call(doc.querySelectorAll(SEL));
+    const controls = all
+      .filter(function (el: any) {
+        return visible(el) && !inOverlay(el);
+      })
+      .slice(0, 48);
+    let mutations = 0;
+    let intent = "";
+    const mo = new w.MutationObserver(function () {
+      mutations++;
+    });
+    const onClickCapture = function (e: any) {
+      const a = e.target && e.target.closest ? e.target.closest("a[href]") : null;
+      if (a) {
+        const href = String(a.getAttribute("href") || "");
+        // Any non-anchor navigation is an intent (and would
+        // navigate the probe page away if let through).
+        if (href && !href.startsWith("#")) {
+          intent = "VALID_NAV_INTENT";
+          e.preventDefault();
+        }
+      }
+    };
+    const onSubmitCapture = function (e: any) {
+      const f = e.target;
+      const action = f && f.getAttribute ? String(f.getAttribute("action") || "") : "";
+      if (/\/cart\/add/i.test(action) || /cart/i.test(action)) {
+        intent = "VALID_CART_SUBMIT";
+        e.preventDefault();
+      }
+    };
+    doc.addEventListener("click", onClickCapture, true);
+    doc.addEventListener("submit", onSubmitCapture, true);
+    mo.observe(doc.body, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      characterData: true,
+    });
+    const dialogOpen = function (): boolean {
+      const dlg = Array.prototype.slice.call(
+        doc.querySelectorAll('[role="dialog"], dialog'),
+      );
+      return dlg.some(function (d: any) {
+        if (d.tagName === "DIALOG") return d.open === true;
+        return visible(d);
+      });
+    };
+    const labelOf = function (el: any): string {
+      const t = String(
+        el.getAttribute("aria-label") ||
+          el.textContent ||
+          el.getAttribute("title") ||
+          el.tagName,
+      )
+        .trim()
+        .replace(/\s+/g, " ")
+        .slice(0, 40);
+      return t || el.tagName;
+    };
+    const moduleOf = function (el: any): string {
+      const m = el.closest ? el.closest("[data-csp-module]") : null;
+      return m ? String(m.getAttribute("data-csp-module") || "") : "";
+    };
+    const isActive = function (el: any): boolean {
+      return !!(
+        el.getAttribute("aria-pressed") === "true" ||
+        el.getAttribute("aria-checked") === "true" ||
+        el.checked === true ||
+        (el.classList &&
+          (el.classList.contains("is-selected") ||
+            el.classList.contains("active")))
+      );
+    };
+    const results: { label: string; module: string; ok: boolean; effect: string }[] = [];
+    const testOne = function (el: any): any {
+      const before = {
+        mut: mutations,
+        scroll: w.scrollY,
+        dlg: dialogOpen(),
+        intent: intent,
+      };
+      const vids = Array.prototype.slice.call(doc.querySelectorAll("video"));
+      const times = vids.map(function (v: any) {
+        return v.currentTime || 0;
+      });
+      try {
+        el.scrollIntoView({ block: "center" });
+      } catch (e) {}
+      el.click();
+      const started = Date.now();
+      const poll = function (): any {
+        const effects: string[] = [];
+        if (mutations > before.mut) effects.push("dom-mutation");
+        if (Math.abs(w.scrollY - before.scroll) > 10) effects.push("scroll");
+        if (dialogOpen() !== before.dlg) effects.push("dialog");
+        if (intent && intent !== before.intent) effects.push(intent);
+        for (let vi = 0; vi < vids.length; vi++) {
+          if ((vids[vi].currentTime || 0) > times[vi] + 0.05) {
+            effects.push("media-playback");
+            break;
+          }
+        }
+        if (effects.length > 0) {
+          return { ok: true, effect: effects.join("+") };
+        }
+        if (Date.now() - started > 1400) return { ok: false, effect: "none" };
+        return sleep(120).then(poll);
+      };
+      return poll().then(function (res: any) {
+        // Close any dialog this click opened before moving on.
+        if (dialogOpen()) {
+          doc.dispatchEvent(
+            new w.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+          );
+          const closer = doc.querySelector(
+            "[data-size-chart-close], [data-dialog-close]",
+          );
+          if (closer) closer.click();
+        }
+        return res;
+      });
+    };
+    let chain: any = Promise.resolve();
+    controls.forEach(function (el: any) {
+      chain = chain.then(function () {
+        const rec = { label: labelOf(el), module: moduleOf(el), ok: false, effect: "" };
+        results.push(rec);
+        let first: any = Promise.resolve();
+        // Round-trip: an already-active control is first
+        // deactivated via an inactive sibling in its group.
+        if (isActive(el) && el.parentElement) {
+          const sibs = Array.prototype.slice
+            .call(el.parentElement.children)
+            .filter(function (s: any) {
+              return s !== el && visible(s) && !isActive(s) && s.tagName === el.tagName;
+            });
+          if (sibs.length > 0) {
+            first = testOne(sibs[0]).then(function () {
+              return sleep(120);
+            });
+          }
+        }
+        return first
+          .then(function () {
+            return testOne(el);
+          })
+          .then(function (res: any) {
+            rec.ok = res.ok;
+            rec.effect = res.effect;
+          })
+          .catch(function () {
+            rec.ok = false;
+            rec.effect = "error";
+          });
+      });
+    });
+    return chain.then(function () {
+      mo.disconnect();
+      doc.removeEventListener("click", onClickCapture, true);
+      doc.removeEventListener("submit", onSubmitCapture, true);
+      const dead = results.filter(function (r) {
+        return !r.ok;
+      }).length;
+      telemetry.interactionSweep = {
+        total: results.length,
+        dead: dead,
+        controls: results.slice(0, 60),
+      };
+    });
+  }
+
   function run(): any {
     // Force lazy images to load before judging them (carousel
     // slides sit off-canvas; without this they false-positive as
@@ -680,6 +880,11 @@ function verificationProbeMain(measureRoleBoxesFn?: any): void {
             }
           }
           return null;
+        });
+      })
+      .then(function () {
+        return step("sweep", function () {
+          return sweepInteractions();
         });
       })
       .then(function () {

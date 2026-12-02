@@ -102,6 +102,13 @@ function goodTelemetry(): CloneProbeTelemetry {
       openAfter: true,
       clickChangesState: true,
     },
+    // Reset 2B item 5: a healthy page's sweep finds controls
+    // and every one of them produces an observable effect.
+    interactionSweep: {
+      total: 14,
+      dead: 0,
+      controls: [{ label: "ADD TO CART", module: "product_details", ok: true, effect: "dom-mutation" }],
+    },
     consoleErrors: [],
     failedRequests: [],
     priceSamples: ["526.000₫", "967.840₫"],
@@ -176,8 +183,33 @@ function compute(
 describe("computeVerificationReport — clone-side checks", () => {
   test("healthy telemetry → every clone check VERIFIED_PASS", () => {
     const r = compute();
-    expect(r.checks).toHaveLength(8);
+    // 9 since Reset 2B item 5 added the interaction_sweep check.
+    expect(r.checks).toHaveLength(9);
     expect(r.checks.every((c) => c.state === "VERIFIED_PASS")).toBe(true);
+  });
+
+  test("sweep with a dead control → interaction_sweep VERIFIED_FAIL naming it (Reset 2B)", () => {
+    const t = goodTelemetry();
+    t.interactionSweep = {
+      total: 10,
+      dead: 1,
+      controls: [
+        { label: "SIZE CHART", module: "product_details", ok: false, effect: "none" },
+      ],
+    };
+    const r = compute({ telemetry: t });
+    const sweep = r.checks.find((c) => c.id === "interaction_sweep");
+    expect(sweep?.state).toBe("VERIFIED_FAIL");
+    expect(sweep?.evidence).toContain("deadInteractiveCount = 1/10");
+    expect(sweep?.evidence).toContain("SIZE CHART");
+  });
+
+  test("sweep absent (old probe) → interaction_sweep UNVERIFIED, never a hollow pass", () => {
+    const t = goodTelemetry();
+    delete t.interactionSweep;
+    const r = compute({ telemetry: t });
+    const sweep = r.checks.find((c) => c.id === "interaction_sweep");
+    expect(sweep?.state).toBe("UNVERIFIED");
   });
 
   test("bridge offline → all UNVERIFIED with bridge_offline, never guessed", () => {
