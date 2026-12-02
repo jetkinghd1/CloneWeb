@@ -7,13 +7,13 @@
     "metric": "parity_gallery VERIFIED_FAIL: source 5 slides via dots vs clone 14 merged slides; eye pass: source gallery = selected color's set (Orange = 7 images + 7 thumbnails + arrows), clone renders all 14 media merged",
     "source": "Report 132 (draft 134, build 39) + owner eye pass 2026-12-02"
    },
-   "ciCrossStoreCheck": null,
+   "ciCrossStoreCheck": "tests/reset-4b-mechanisms.test.ts + tests/reset-4b-semantics.test.ts (Handoff 4B round, Build 41 candidate): each mechanism proven on the sample shape AND a counterfactual mutation — WS1 thumb-partition tests (default set visible / counterfactual no sets → all visible) + gallery_variant_scope FAIL mutation (foreign image in clone gallery)",
    "class": "buy-box-media",
    "id": "STEP-V1",
-   "invariantId": "gallery_variant_scope (Stage 3B, lands in Amended 4B)",
+   "invariantId": "gallery_variant_scope (Stage 3B, landed in Amended 4B): parity semantic scan compares the clone buy-box's media set against the source's SELECTED-variant set; capture records the thumbnail strip (gallery.thumbs) and applyManifestDefaults stamps galleryThumbs so the renderer emits the strip; first paint partitions thumbs by the default color set (non-default thumbs hidden, active = first visible slide) and applySet re-scopes on color change",
    "liveFreshDraftProof": null,
    "page": "stepprs",
-   "status": "OPEN",
+   "status": "CODE_COMMITTED",
    "title": "Gallery not scoped to the selected variant; no thumbnail strip"
   },
   {
@@ -21,10 +21,10 @@
     "metric": "Clone's 7 accordions = buy-box <details> set; source's separate FAQ section (7 sizing/care questions) absent from the clone. Count-only parity_accordion passed 7==7 (identity never checked)",
     "source": "Owner eye pass 2026-12-02 (clone verify run verify-mx5wli23-djjr vs live source)"
    },
-   "ciCrossStoreCheck": null,
+   "ciCrossStoreCheck": "tests/reset-4b-mechanisms.test.ts + tests/reset-4b-semantics.test.ts (Handoff 4B round, Build 41 candidate): each mechanism proven on the sample shape AND a counterfactual mutation — D2 tests (inference-refill shape emptied + module dropped; counterfactual genuine FAQ survives) + zone_placement_match FAIL mutation (FAQ duplicated into a second zone)",
    "class": "extraction-boundary",
    "id": "STEP-V2",
-   "invariantId": "region_content_identity — extraction wall landed in Amended 4A (buyBoxRangeOf wall: buy-box <details> extract only into buyBoxDisclosures rendered inside the buy box; body FAQ excludes the buy-box range). Stage 3B assertion lands in Amended 4B.",
+   "invariantId": "region_content_identity + zone_placement_match (Stage 3B assertions landed in Amended 4B) over the Amended 4A extraction wall (buyBoxRangeOf: buy-box <details> extract only into buyBoxDisclosures rendered inside the buy box; body FAQ excludes the buy-box range). Amended 4B remainder closed: enforceRegionIdentity runs after mergeInferenceFillEmpty — the payload path's empty deterministic faqs were refilled by inference with the disclosure set (draft 141: faqs ≡ buyBoxDisclosures, FAQ rendered twice); any faq whose normalized question matches a disclosure question is dropped, and an emptied set removes the faq module",
    "liveFreshDraftProof": null,
    "page": "stepprs",
    "status": "CODE_COMMITTED",
@@ -35,13 +35,13 @@
     "metric": "Clone displays 'Total $16.74' while the 5-pair tier is selected ($16.74 is the per-pair price; 5 x $16.74 = $83.70). Source buy box at rest shows no Total line",
     "source": "Owner eye pass 2026-12-02"
    },
-   "ciCrossStoreCheck": null,
+   "ciCrossStoreCheck": "tests/reset-4b-mechanisms.test.ts + tests/reset-4b-semantics.test.ts (Handoff 4B round, Build 41 candidate): each mechanism proven on the sample shape AND a counterfactual mutation — bundle label/authority tests (measured label renders; counterfactual native → no notice, default label) + bundle_total_coherence FAIL mutation (clone renders a Total the source never shows)",
    "class": "bundle-semantics",
    "id": "STEP-V3",
-   "invariantId": "bundle_total_coherence (Stage 3B, lands in Amended 4B)",
+   "invariantId": "bundle_total_coherence (Stage 3B, landed in Amended 4B): capture detects a standalone Total ONLY when visibly present at rest (innermost total+price element, real rect, computed visible) and records its literal label; the draft stamps pricingAuthority (app_discount_priced when the source total is app-owned) + bundleTotalLabel; the exporter renders the literal label and prepends a pricing-authority notice for app_discount_priced bundles",
    "liveFreshDraftProof": null,
    "page": "stepprs",
-   "status": "OPEN",
+   "status": "CODE_COMMITTED",
    "title": "Standalone bundle Total shows the per-unit price; source renders no standalone Total at rest"
   },
   {
@@ -63,13 +63,13 @@
     "metric": "Section image_slider_fAEw6n: clone cards landscape/wide/cropped, labels below the image; source 7 portrait cards, ~4-5 visible with peek, labels inside the image bottom strip",
     "source": "Owner eye pass 2026-12-02; build-37 local geometry passed 4/5 roles on the archetype renderer while the visual topology was wrong"
    },
-   "ciCrossStoreCheck": null,
+   "ciCrossStoreCheck": "tests/reset-4b-mechanisms.test.ts + tests/reset-4b-semantics.test.ts (Handoff 4B round, Build 41 candidate): each mechanism proven on the sample shape AND a counterfactual mutation — WS2 router test (image_slider section preserved + linked use_cases; static label+image rail keeps its archetype per the archetype-w3 claim pin) + controller tests (generic snap vs splide library vs static) + card_visual_topology FAIL mutation (rail stacks 1-wide)",
    "class": "card-topology",
    "id": "STEP-V5",
-   "invariantId": "card_visual_topology (Stage 3B, lands in Amended 4B); Tier B route for fAEw6n lands in Amended 4B",
+   "invariantId": "card_visual_topology (Stage 3B, landed in Amended 4B) + Tier B route: an image-slider construct claimed as use_cases flips to preservation (library rail signal, or the section wrapper/slice naming an image slider) with moduleId=use_cases; preserved non-library sliders get the generic scroll-snap micro-controller (track adoption + edge prev/next wiring; control placement per the standing CSS-chrome rule)",
    "liveFreshDraftProof": null,
    "page": "stepprs",
-   "status": "OPEN",
+   "status": "CODE_COMMITTED",
    "title": "Use-case cards render landscape/stacked with labels below; source is portrait cards with labels inside a black strip at the image bottom"
   },
   {
@@ -169,6 +169,34 @@
    "page": "cloudsole",
    "status": "CODE_COMMITTED",
    "title": "Testimonials render at the very top of the page (before the buy box); the FAQ section is missing entirely"
+  },
+  {
+   "id": "STEP-4B-DISTILL",
+   "page": "stepprs",
+   "class": "tier-b-distillation",
+   "title": "Tier B geometry collapse: distilled CSS loses layout/icon sizing (selector-list poisoning), repeater short texts never bind (all cards signed with item 0's name), entity triple-escaping in preserved values",
+   "status": "CODE_COMMITTED",
+   "beforeFixtureProof": {
+    "metric": "Report 136 (draft 141, build 40) parity_geometry: e21ff573 H/W drift 2366% (0.14→3.47), 854b8c46 drift 547% items 4→1, B4Hbec drift 41% + frameAR 3.17→12.57; eye pass: expert photo full-width/viewport-tall, decorative quote SVGs as screen-sized black blocks (1502×1502 measured locally vs 35×35 correct), occupation cards' photos full-screen cropped and all 5 signed 'Gino'",
+    "source": "Report 136 + Main eye pass on draft 141 (2026-12-02) + local proof58 render bisect"
+   },
+   "invariantId": "Distiller selector integrity (landed in Amended 4B): splitSelectorList is paren/bracket/quote-aware and selectorBalanced gates emission — an unbalanced selector is never emitted (Dawn's :not([disabled],[disabled=true],…) fragment previously poisoned ~180 following rules in Chromium error recovery, expert card max-width:72rem among them). Variance-bound short-text binding: short text leaves (2–11 chars) bind per item ONLY when their values vary across items, and per-item values are read from BOTH collectors. decodeHtmlEntities decodes exactly one pass at parse (attrs + text)",
+   "ciCrossStoreCheck": "tests/reset-4b-mechanisms.test.ts + tests/reset-4b-semantics.test.ts (Handoff 4B round, Build 41 candidate): each mechanism proven on the sample shape AND a counterfactual mutation — D3 tests (:not() rule no longer swallows following rules; every emitted selector balanced; crew fixture binds Gino/Maria/Kenji per card with no cross-contamination; shared label stays literal; &amp;amp; decodes to &amp; in one pass)",
+   "liveFreshDraftProof": null
+  },
+  {
+   "id": "STEP-4B-THUMB",
+   "page": "stepprs",
+   "class": "shell-preview",
+   "title": "Home-screen analysis cards show name-only: listAnalyses returns a relative ./blobs/… previewImage the blob:-origin shell document can never load",
+   "status": "CODE_COMMITTED",
+   "beforeFixtureProof": {
+    "metric": "Analyses 129–141 render name-only cards on the home screen; draft 141's previewImage was a remote https URL and loaded — the ./blobs/ token path is the broken one",
+    "source": "Owner report (queue Mục 2) + Handoff 4B D5, 2026-12-02"
+   },
+   "invariantId": "listAnalyses preview conversion (landed in Amended 4B): http(s) previewImage passes through untouched; a ./blobs/ token is read through the privileged blob store (384KB cap) and inlined as a data URL the shell can paint; oversize/missing resolves to empty (name-only) rather than a broken token",
+   "ciCrossStoreCheck": null,
+   "liveFreshDraftProof": null
   }
  ],
  "headlineScoreRule": "The 0-100 headline score is RETIRED as a quality claim. Pages report SHIP_STATUS (BLOCKED | IN_PROGRESS | CLONE_READY), locked sections X/N, P0 hard blockers, and open ledger defects (docs/qa/scoreboard.md).",

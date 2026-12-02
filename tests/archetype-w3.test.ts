@@ -79,6 +79,15 @@ describe("archetype w3 — coverage claims on real captures", () => {
     const r = buildDeterministicDraft(html, "https://stepprs.com/", {});
     const cov = JSON.parse(r.draft.coverageJson ?? "{}");
     expect(cov.score.total).toBe(59);
+    // Profile superseded a third time in Handoff 4B
+    // (STEP-V5): the image_slider section (fAEw6n) flips from
+    // its Tier 1 use_cases archetype claim to Tier 2
+    // preservation linked to use_cases, and its nested
+    // <splide-component> region moves from a duplicate Tier 1
+    // use_cases claim to Tier 2 containment accounting (the
+    // wrapper's preserved capture includes it — a separate
+    // claim would render it twice). tier1 40 → 38,
+    // nativePct 68 → 64; total unchanged.
     // Profile superseded twice in Handoff 3B (2026-12-02).
     // First by the router inversion (preservation containment
     // accounting). Then by the inventory depth-walk fix: the
@@ -94,7 +103,7 @@ describe("archetype w3 — coverage claims on real captures", () => {
     // UGC library rail account at Tier 2 preservation
     // (tier1 40, nativePct 68); Tier A containment (buy box,
     // intro, difference, use_cases, tickers) is unchanged.
-    expect(cov.score.tier1).toBe(40);
-    expect(cov.score.nativePct).toBe(68);
+    expect(cov.score.tier1).toBe(38);
+    expect(cov.score.nativePct).toBe(64);
   });
 });

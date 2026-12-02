@@ -22,8 +22,8 @@
   // the app can fail closed on a stale capture
   // (BLOCKED_STALE_COMPANION_CAPTURE). COMPANION_VERSION must
   // equal manifest.json's "version".
-  var COMPANION_VERSION = "1.14.0";
-  var PROBE_CONTRACT_VERSION = "1.0";
+  var COMPANION_VERSION = "1.15.0";
+  var PROBE_CONTRACT_VERSION = "2.0";
 
   function sleep(ms) {
     return new Promise(function (res) {
@@ -160,6 +160,7 @@
       slideCount: 0,
       clickChangesMedia: false,
       sticky: false,
+      thumbnails: false,
     };
     try {
       var DOT_SEL =
@@ -221,6 +222,45 @@
       var slides = root.querySelectorAll(SLIDE_SEL);
       result.slideCount = Math.max(dots.length, slides.length);
       result.present = result.slideCount > 1;
+      // WS1 (Handoff 4B): thumbnail strip detection — the
+      // source's DESKTOP gallery presentation on this page
+      // family is a row of small clickable thumbnails under
+      // the main stage. Nobody measured it before, so the
+      // clone never rendered one (form.galleryThumbs was
+      // never set server-side). Visible small images inside
+      // thumb-named containers, or a row of >=3 small
+      // clickable images under the main image, count.
+      try {
+        var thumbImgs = Array.prototype.slice
+          .call(root.querySelectorAll('[class*="thumb" i] img, [data-thumbnail] img'))
+          .filter(function (im) {
+            var r = im.getBoundingClientRect();
+            return r.width >= 24 && r.width <= 160 && r.height >= 24;
+          });
+        if (thumbImgs.length >= 2) {
+          result.thumbnails = true;
+        } else if (main) {
+          var mainR = main.getBoundingClientRect();
+          var rowYs = {};
+          var small = Array.prototype.slice
+            .call(root.querySelectorAll("img"))
+            .filter(function (im) {
+              var r = im.getBoundingClientRect();
+              return (
+                r.width >= 32 && r.width <= 140 && r.height >= 32 &&
+                r.top >= mainR.bottom - 4 &&
+                r.top <= mainR.bottom + 160
+              );
+            });
+          for (var ti = 0; ti < small.length; ti++) {
+            var yk = Math.round(small[ti].getBoundingClientRect().top / 8);
+            rowYs[yk] = (rowYs[yk] || 0) + 1;
+            if (rowYs[yk] >= 3) result.thumbnails = true;
+          }
+        }
+      } catch (e3) {
+        /* thumbnails unmeasured — leave false */
+      }
       if (result.present && main && dots.length > 1) {
         var before = main.currentSrc || main.getAttribute("src") || "";
         dots[1].click();
@@ -957,7 +997,7 @@
           }
         }
         if (clickables.length < 2) {
-          resolve({ measured: false, themeOwned: false, mainFollows: false, stickyFollows: false, showsTotal: false });
+          resolve({ measured: false, themeOwned: false, appOwned: false, mainFollows: false, stickyFollows: false, showsTotal: false, totalLabel: "" });
           return;
         }
         var appOwned = !!document.querySelector(
@@ -966,14 +1006,49 @@
         var mainEl = findMainPrice();
         var stickyEl = findStickyPrice();
         var before = { main: priceTextOf(mainEl), sticky: priceTextOf(stickyEl) };
+        // STEP-V3 (Handoff 4B): the Total must be VISIBLE AT
+        // REST — a hidden total template in the widget's DOM
+        // (display:none until a tier is picked) does not
+        // count. Find the innermost element in the bundle
+        // scope whose own text pairs a /total/i label with a
+        // price, then require a real box + visible computed
+        // style. Its label text (price stripped) is captured
+        // so the clone renders the source's literal string.
         var totalBefore = "";
+        var totalLabel = "";
         var scopeEl = clickables[0];
         for (var up = 0; up < 5 && scopeEl; up++) {
           scopeEl = scopeEl.parentElement;
           if (!scopeEl) break;
           var t = String(scopeEl.textContent || "");
           if (/total/i.test(t) && /[$€£¥₫]\s?\d|\d[\d.,]*\s?[$€£¥₫]/.test(t)) {
-            totalBefore = "yes";
+            var cands = scopeEl.querySelectorAll("*");
+            for (var ci = 0; ci < cands.length; ci++) {
+              var cel = cands[ci];
+              var ownKids = 0;
+              for (var cj = 0; cj < cel.children.length; cj++) {
+                if (/total/i.test(String(cel.children[cj].textContent || ""))) ownKids++;
+              }
+              var ct = String(cel.textContent || "").trim().replace(/\s+/g, " ");
+              if (
+                /total/i.test(ct) &&
+                /[$€£¥₫]\s?\d|\d[\d.,]*\s?[$€£¥₫]/.test(ct) &&
+                ct.length <= 60 &&
+                ownKids === 0
+              ) {
+                var cr = cel.getBoundingClientRect();
+                var ccs = window.getComputedStyle(cel);
+                if (cr.width > 0 && cr.height > 0 && ccs.display !== "none" && ccs.visibility !== "hidden") {
+                  totalBefore = "yes";
+                  totalLabel = ct
+                    .replace(/[$€£¥₫]\s?\d[\d.,]*|\d[\d.,]*\s?[$€£¥₫]/g, "")
+                    .replace(/[:\-\s]+$/g, "")
+                    .trim()
+                    .slice(0, 40);
+                  break;
+                }
+              }
+            }
             break;
           }
         }
@@ -984,20 +1059,22 @@
           resolve({
             measured: true,
             themeOwned: !appOwned,
+            appOwned: appOwned,
+            totalLabel: totalLabel,
             mainFollows: !!before.main && !!after.main && before.main !== after.main,
             stickyFollows: !!before.sticky && !!after.sticky && before.sticky !== after.sticky,
             showsTotal: totalBefore === "yes",
           });
         }, 600);
       } catch (e) {
-        resolve({ measured: false, themeOwned: false, mainFollows: false, stickyFollows: false, showsTotal: false });
+        resolve({ measured: false, themeOwned: false, appOwned: false, mainFollows: false, stickyFollows: false, showsTotal: false, totalLabel: "" });
       }
     });
   }
 
   // ----------------------------------------------------------------
   // Handoff 3A: shared parity probes — ES5 mirror of
-  // client/src/parity-probes.ts (PROBE_CONTRACT_VERSION "1.0").
+  // client/src/parity-probes.ts (PROBE_CONTRACT_VERSION "2.0").
   // Same counting definitions as the app side: scoped counts,
   // loop-clone dedupe, per-region accordions/videos.
   // ----------------------------------------------------------------
@@ -1429,6 +1506,203 @@
     };
   }
 
+  // Semantic scan (PROBE_CONTRACT_VERSION "2.0", Handoff 4B
+  // WS3): ES5 mirror of paritySemanticScan in
+  // client/src/parity-probes.ts, source mode. Same region
+  // keying, same heading/media/card definitions.
+  function mediaStemKey(u) {
+    var t = String(u || "").trim();
+    var cut = t.search(/[?#]/);
+    if (cut > 0) t = t.slice(0, cut);
+    var seg = t.split("/").pop() || "";
+    return seg.replace(/\.[a-z0-9]+$/i, "").toLowerCase();
+  }
+
+  function captureSemanticScan() {
+    var root = document;
+    function cls(el) {
+      try { return String((el && (typeof el.className === "string" ? el.className : el.getAttribute ? el.getAttribute("class") || "" : "")) || ""); } catch (e) { return ""; }
+    }
+    function attr(el, name) {
+      try { return String((el && el.getAttribute && el.getAttribute(name)) || ""); } catch (e) { return ""; }
+    }
+    function vis(el) {
+      if (!el || !el.getBoundingClientRect) return false;
+      var r = el.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2) return false;
+      try {
+        var cs = window.getComputedStyle(el);
+        return cs.display !== "none" && cs.visibility !== "hidden";
+      } catch (e) { return true; }
+    }
+    function walk(node, fn) {
+      var kids = (node && node.children) || [];
+      for (var i = 0; i < kids.length; i++) { fn(kids[i]); walk(kids[i], fn); }
+    }
+    function closestUp(el, pred) {
+      var n = el;
+      while (n) { if (pred(n)) return n; n = n.parentElement; }
+      return null;
+    }
+    function normUrl(u) {
+      var t = String(u || "").trim();
+      if (t.indexOf("//") === 0) t = "https:" + t;
+      var cut = t.search(/[?#]/);
+      if (cut > 0) t = t.slice(0, cut);
+      return t;
+    }
+    function bestMediaUrl(el) {
+      var tag = String(el.tagName || "");
+      if (tag === "IMG") {
+        var srcA = attr(el, "src");
+        if (!srcA || srcA.indexOf("data:") === 0) {
+          var lazy = attr(el, "data-src") || attr(el, "data-original") || attr(el, "data-lazy-src");
+          if (lazy) return normUrl(lazy);
+        }
+        return normUrl(srcA);
+      }
+      if (tag === "VIDEO") return normUrl(attr(el, "src") || el.currentSrc || attr(el, "poster"));
+      return "";
+    }
+    function textHash(t) {
+      var h = 0x811c9dc5;
+      for (var i = 0; i < t.length; i++) {
+        h ^= t.charCodeAt(i);
+        h = Math.imul(h, 0x01000193);
+      }
+      return (h >>> 0).toString(16).padStart(8, "0");
+    }
+    function isRootSelf(el) {
+      return attr(el, "id").indexOf("shopify-section-") === 0;
+    }
+    function keyOfRoot(el) {
+      return attr(el, "id").slice("shopify-section-".length);
+    }
+    var roots = [];
+    walk(root, function (el) {
+      if (!isRootSelf(el)) return;
+      var nested = false;
+      var n = el.parentElement;
+      while (n) {
+        if (isRootSelf(n)) { nested = true; break; }
+        n = n.parentElement;
+      }
+      if (!nested) roots.push(el);
+    });
+    var buyBoxEl = null;
+    var forms = [];
+    walk(root, function (el) {
+      if (String(el.tagName || "") === "FORM" && attr(el, "action").indexOf("/cart/add") >= 0) forms.push(el);
+    });
+    var bestScore = -1;
+    var seenSecs = [];
+    for (var fi = 0; fi < forms.length; fi++) {
+      var sec = closestUp(forms[fi], function (n) {
+        return String(n.tagName || "") === "SECTION" || attr(n, "id").indexOf("shopify-section-") === 0 || attr(n, "data-csp-module") !== "";
+      });
+      if (!sec || seenSecs.indexOf(sec) >= 0) continue;
+      seenSecs.push(sec);
+      var seen = {};
+      var score = 0;
+      walk(sec, function (d) {
+        var u = bestMediaUrl(d);
+        if (u && !seen[u]) { seen[u] = true; score++; }
+      });
+      if (score > bestScore) { bestScore = score; buyBoxEl = sec; }
+    }
+    if (!buyBoxEl) {
+      walk(root, function (el) {
+        if (buyBoxEl) return;
+        var tag = String(el.tagName || "");
+        if ((tag === "BUTTON" || tag === "A") && /add to cart|buy now/i.test(String(el.textContent || "")) && vis(el)) buyBoxEl = el;
+      });
+    }
+    var buyBoxRoot = buyBoxEl
+      ? closestUp(buyBoxEl, function (n) { return isRootSelf(n); })
+      : null;
+    var buyBoxKey = buyBoxRoot ? keyOfRoot(buyBoxRoot) : "";
+    var regions = [];
+    var order = [];
+    for (var ri = 0; ri < roots.length; ri++) {
+      var r = roots[ri];
+      var key = keyOfRoot(r);
+      if (order.indexOf(key) < 0) order.push(key);
+      var isBuyBox = buyBoxRoot === r;
+      var heading = "";
+      walk(r, function (d) {
+        if (heading) return;
+        var tag = String(d.tagName || "");
+        if (tag === "H1" || tag === "H2" || tag === "H3")
+          heading = String(d.textContent || "").replace(/\s+/g, " ").trim().slice(0, 80);
+      });
+      var keys = [];
+      walk(r, function (d) {
+        var tag = String(d.tagName || "");
+        if (tag !== "IMG" && tag !== "VIDEO") return;
+        if (isBuyBox && !vis(d)) return;
+        var u = bestMediaUrl(d);
+        if (!u) return;
+        var k = mediaStemKey(u);
+        if (k && keys.indexOf(k) < 0 && keys.length < 40) keys.push(k);
+      });
+      var groups = {};
+      walk(r, function (d) {
+        var c = cls(d);
+        if (!c) return;
+        var gk = String(d.tagName || "") + "|" + c;
+        (groups[gk] = groups[gk] || []).push(d);
+      });
+      var cards = 0;
+      var firstRow = 0;
+      var cardTexts = [];
+      for (var gk2 in groups) {
+        if (!Object.prototype.hasOwnProperty.call(groups, gk2)) continue;
+        var members = groups[gk2].filter(function (mEl) {
+          var n = mEl.parentElement;
+          while (n && n !== r) {
+            if (groups[gk2].indexOf(n) >= 0) return false;
+            n = n.parentElement;
+          }
+          return true;
+        });
+        members = members.filter(function (mEl) {
+          var hasMedia = String(mEl.tagName || "") === "IMG" || String(mEl.tagName || "") === "VIDEO";
+          if (!hasMedia) {
+            walk(mEl, function (d) {
+              var t = String(d.tagName || "");
+              if (t === "IMG" || t === "VIDEO") hasMedia = true;
+            });
+          }
+          return hasMedia || String(mEl.textContent || "").replace(/\s+/g, " ").trim().length >= 10;
+        });
+        if (members.length >= 2 && members.length > cards) {
+          cards = members.length;
+          cardTexts = members.slice(0, 24).map(function (mEl) {
+            return textHash(String(mEl.textContent || "").toLowerCase().replace(/\s+/g, " ").trim().slice(0, 120));
+          });
+          firstRow = 0;
+          try {
+            var top0 = members[0].getBoundingClientRect().top;
+            for (var mi = 0; mi < members.length; mi++) {
+              if (Math.abs(members[mi].getBoundingClientRect().top - top0) <= 8) firstRow++;
+            }
+          } catch (e) { firstRow = 0; }
+        }
+      }
+      regions.push({
+        key: key,
+        heading: heading,
+        media: keys.length,
+        mediaKeys: keys,
+        firstMediaKey: keys[0] || "",
+        cards: cards,
+        firstRow: firstRow,
+        cardTexts: cardTexts,
+      });
+    }
+    return { order: order, regions: regions, buyBoxKey: buyBoxKey };
+  }
+
   // Companion-Sufficient Ingestion (Handoff 4A, WS1;
   // Companion 1.14.0): everything the server needs to build a
   // full draft from THIS tab when its own fetch is bot-blocked —
@@ -1525,6 +1799,12 @@
             } catch (e) {
               scan = null;
             }
+            var semantics = null;
+            try {
+              semantics = captureSemanticScan();
+            } catch (e) {
+              semantics = null;
+            }
             var prices = capturePrices();
             // (WS1 ingestion fields are merged below, just
             // before the manifest object is returned.)
@@ -1535,6 +1815,7 @@
                 slideCount: scan.gallery.count,
                 clickChangesMedia: gallery.clickChangesMedia,
                 sticky: gallery.sticky,
+                thumbnails: gallery.thumbnails === true,
                 countVia: scan.gallery.via,
               };
             } else {
@@ -1557,6 +1838,7 @@
               sourceMass: captureSourceMass(),
               videos: captureVideos(),
               videosScoped: scan ? scan.videos : null,
+              semantics: semantics,
               countdown: countdown,
               gallery: gallery,
               accordions: {
@@ -1591,6 +1873,7 @@
           sourceMass: null,
           videos: [],
           videosScoped: null,
+          semantics: null,
           countdown: { present: false, textAt0: null, textAt1200: null, format: null, via: null, observedTick: false },
           gallery: {
             present: false,
@@ -1604,7 +1887,7 @@
           currencySymbol: "",
           priceFormat: null,
           selectedVariant: null,
-          bundleBehavior: { measured: false, themeOwned: false, mainFollows: false, stickyFollows: false, showsTotal: false },
+          bundleBehavior: { measured: false, themeOwned: false, appOwned: false, mainFollows: false, stickyFollows: false, showsTotal: false, totalLabel: "" },
           marqueePresent: false,
           marqueeStrips: [],
           layoutProbes: [],

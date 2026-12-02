@@ -1,15 +1,17 @@
 # Clone Studio Pro — Benchmark Scoreboard
 
-The ONLY quality summary for the 4 benchmark pages. The 0–100 headline score is retired (Carbon Ratchet, 2026-12-02): a page is reported by SHIP_STATUS, locked sections, P0 hard blockers and open ledger defects — never by a single number. Defect detail: `docs/qa/defect-ledger.json`. Lock contracts: `docs/qa/ratchet-locks.json` (created in Amended 4B).
+The ONLY quality summary for the 4 benchmark pages. The 0–100 headline score is retired (Carbon Ratchet, 2026-12-02): a page is reported by SHIP_STATUS, locked sections, P0 hard blockers and open ledger defects — never by a single number. Defect detail: `docs/qa/defect-ledger.json`. Lock contracts: `docs/qa/ratchet-locks.json` (locks snapshot at Stage 3 sign-off; empty until the first VERIFIED_LOCKED section).
 
-Last updated: 2026-12-02 (Step 0, pre–Build 40). Live build: **39 · a2eddb5**. Companion floor: 1.13.0 (1.14.0 lands in Amended 4A).
+Last updated: 2026-12-02 (Amended Handoff 4B round). Live build: **40 · 86b9a73**. Companion floor: 1.14.0 (1.15.0 ships with Build 41 — probe contract 2.0).
 
 | Page | Draft on file | Draft freshness | SHIP_STATUS | Locked sections | P0 hard blockers | Open ledger defects |
 |---|---|---|---|---|---|---|
-| Stepprs | 134 (build-37 pipeline) | STALE — predates the Tier B router flip | **BLOCKED** | — (ratchet starts at Build 40) | STALE_DRAFT · SEMANTIC_VISUAL_INVERSION (V2 FAQ identity, V4 zone, V6 order) | STEP-V1, STEP-V2, STEP-V3, STEP-V4, STEP-V5, STEP-V6, STEP-3B-GEOM (7) |
-| CloudSole | 138 (build-37 pipeline) | STALE | **BLOCKED** | — | RAW_TEMPLATE_LEAK · CLONED_REPEATER_CARDS · BROKEN_MEDIA_OR_TOFU_GLYPHS · HORIZONTAL_OVERFLOW_BLOWOUT · DEAD_INTERACTIVE | CS-1, CS-2, CS-3, CS-4, CS-5 (5) |
-| FeetyFirst | 136 (build-37 pipeline) | STALE | **BLOCKED** | — | STALE_DRAFT (eye pass pending — verification job 31) | pending first eye pass |
-| Steppillow | 140 (build-37 pipeline) | STALE | **BLOCKED** | — | STALE_DRAFT (eye pass pending — verification job 32) | pending first eye pass |
+| Stepprs | 141 (Companion 1.14.0 payload, score 96, partial=false) | FRESH on build 40 | **BLOCKED** | 0 (ratchet locks start at Build 41 Stage 3) | SEMANTIC_VISUAL_INVERSION (D1 gallery merged 14 vs 5 · D2 FAQ rendered twice) · geometry collapse class (D3, report 136: 6 modules PASS, worst drift 2366%) · D4 UGC slider renders empty · D5 home thumbnails name-only | STEP-V1…V6 CODE_COMMITTED (4B fixes landed, awaiting Build 41 Stage 3) · STEP-3B-GEOM OPEN · STEP-4B-DISTILL + STEP-4B-THUMB CODE_COMMITTED |
+| CloudSole | 138 (build-37 pipeline) | STALE | **BLOCKED** | 0 | RAW_TEMPLATE_LEAK · CLONED_REPEATER_CARDS · BROKEN_MEDIA_OR_TOFU_GLYPHS · HORIZONTAL_OVERFLOW_BLOWOUT · DEAD_INTERACTIVE | CS-1, CS-2, CS-3, CS-4, CS-5 (5, CODE_COMMITTED) |
+| FeetyFirst | 136 (build-37 pipeline) | STALE | **BLOCKED** | 0 | STALE_DRAFT (eye pass pending) | pending first eye pass |
+| Steppillow | 140 (build-37 pipeline) | STALE | **BLOCKED** | 0 | STALE_DRAFT (eye pass pending) | pending first eye pass |
+
+Ledger totals: 14 defects — 13 CODE_COMMITTED, 1 OPEN (STEP-3B-GEOM), 0 VERIFIED_LOCKED. No defect closes without all 4 Ratchet proofs; `liveFreshDraftProof` stays null until a fresh draft on the live build passes Stage 3 + visual sign-off.
 
 ## How a page reaches CLONE_READY
 

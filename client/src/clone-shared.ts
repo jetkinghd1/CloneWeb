@@ -715,6 +715,13 @@ export interface CloneForm {
   // measured: "main" | "sticky" surfaces that follow tier clicks.
   bundlePriceSyncTargets?: string[];
   bundleShowTotal?: boolean;
+  // STEP-V3 (Handoff 4B): pricing authority + literal Total
+  // label, carried from the draft (Companion-measured).
+  bundlePricingAuthority?: string;
+  bundleTotalLabel?: string;
+  // CLONEABILITY_VERDICT (Handoff 4B WS5), carried from the draft.
+  cloneabilityVerdict?: string;
+  cloneabilityTriggers?: string[];
   ctaHeadline: string;
   ctaSubtext: string;
   faqs: {
@@ -3737,6 +3744,14 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
     bundlePriceSyncTargets:
       draft.bundlePriceSyncTargets ?? base.bundlePriceSyncTargets,
     bundleShowTotal: draft.bundleShowTotal ?? base.bundleShowTotal,
+    bundlePricingAuthority:
+      draft.bundlePricingAuthority ?? base.bundlePricingAuthority,
+    bundleTotalLabel: draft.bundleTotalLabel ?? base.bundleTotalLabel,
+    cloneabilityVerdict:
+      draft.cloneabilityVerdict ?? base.cloneabilityVerdict,
+    cloneabilityTriggers:
+      draft.cloneabilityTriggers ?? base.cloneabilityTriggers,
+    galleryThumbs: draft.galleryThumbs ?? base.galleryThumbs ?? false,
     ebookMediaSide: draft.ebookMediaSide ?? base.ebookMediaSide,
     ugcPlayPx: draft.ugcPlayPx ?? base.ugcPlayPx,
     ctaHeadline: keep(draft.ctaHeadline, base.ctaHeadline, emptyStr),

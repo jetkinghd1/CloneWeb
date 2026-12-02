@@ -68,6 +68,26 @@ const VOID_TAGS = new Set([
   "meta", "param", "source", "track", "wbr",
 ]);
 
+/** Decode the five core HTML entities in ONE pass (no double
+ *  decoding). The mini-DOM holds RAW text/attribute values —
+ *  exactly like a browser DOM — and serializers escape once at
+ *  output. Before this, a value harvested from serialized HTML
+ *  carried "&amp;" literally, and every downstream escape round
+ *  compounded it ("&amp;amp;amp;" in production drafts, Handoff
+ *  4B D3), corrupting URLs the mirror then could not match. */
+export function decodeHtmlEntities(v: string): string {
+  if (!v.includes("&")) return v;
+  return v.replace(/&(?:amp|quot|#39|#x27|lt|gt|apos);/g, (m) => {
+    switch (m) {
+      case "&amp;": return "&";
+      case "&quot;": return '"';
+      case "&#39;": case "&#x27;": case "&apos;": return "'";
+      case "&lt;": return "<";
+      default: return ">";
+    }
+  });
+}
+
 export function parseHtml(html: string): El {
   const root: El = { tag: "#root", attrs: [], children: [] };
   const stack: El[] = [root];
@@ -97,14 +117,17 @@ export function parseHtml(html: string): El {
       const attrRe = /([\w-]+)(?:\s*=\s*("([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g;
       let am: RegExpExecArray | null;
       while ((am = attrRe.exec(attrSrc))) {
-        attrs.push([am[1]!.toLowerCase(), am[3] ?? am[4] ?? am[5] ?? ""]);
+        attrs.push([
+          am[1]!.toLowerCase(),
+          decodeHtmlEntities(am[3] ?? am[4] ?? am[5] ?? ""),
+        ]);
       }
       const el: El = { tag, attrs, children: [] };
       stack[stack.length - 1]!.children.push(el);
       if (!selfClose && !VOID_TAGS.has(tag)) stack.push(el);
       continue;
     }
-    stack[stack.length - 1]!.children.push(tok);
+    stack[stack.length - 1]!.children.push(decodeHtmlEntities(tok));
   }
   return root;
 }
@@ -460,6 +483,59 @@ export function rewriteCssUrls(body: string, baseUrl: string): string {
   );
 }
 
+/** Split a selector LIST on top-level commas only. A naive
+ *  split(",") shreds functional pseudo-classes whose argument
+ *  is itself a selector list — :not([disabled],[disabled=true],
+ *  .button--tertiary) in Dawn's base.css became ":not([disabled]"
+ *  + "[disabled=true]" + ".button--tertiary)", and the
+ *  unbalanced fragment poisoned the rest of the sheet at parse
+ *  time (Handoff 4B, D3). Commas inside ()/[] or quotes do not
+ *  split. */
+export function splitSelectorList(prelude: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let quote = "";
+  let cur = "";
+  for (const ch of prelude) {
+    if (quote) {
+      cur += ch;
+      if (ch === quote) quote = "";
+      continue;
+    }
+    if (ch === '"' || ch === "'") { quote = ch; cur += ch; continue; }
+    if (ch === "(" || ch === "[") depth++;
+    else if (ch === ")" || ch === "]") depth--;
+    if (ch === "," && depth === 0) {
+      if (cur.trim()) out.push(cur.trim());
+      cur = "";
+      continue;
+    }
+    cur += ch;
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+
+/** Parens/brackets balanced (depth never negative, ends at 0),
+ *  ignoring quoted stretches. */
+export function selectorBalanced(selector: string): boolean {
+  let depth = 0;
+  let quote = "";
+  for (const ch of selector) {
+    if (quote) {
+      if (ch === quote) quote = "";
+      continue;
+    }
+    if (ch === '"' || ch === "'") { quote = ch; continue; }
+    if (ch === "(" || ch === "[") depth++;
+    else if (ch === ")" || ch === "]") {
+      depth--;
+      if (depth < 0) return false;
+    }
+  }
+  return depth === 0 && !quote;
+}
+
 export function distillSectionCss(
   cssTexts: (string | { url: string; css: string })[],
   root: El,
@@ -504,12 +580,14 @@ export function distillSectionCss(
         continue;
       }
       if (prelude.startsWith("@")) continue; // @import/@charset: theme-owned
-      const selectors = prelude
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean);
-      const surviving = selectors.filter((s) =>
-        selectorTouchesSection(s, vocab),
+      const selectors = splitSelectorList(prelude);
+      // A selector whose parens/brackets are unbalanced must
+      // NEVER be emitted: in a browser it is not one dead rule —
+      // the parser's error recovery swallows every following
+      // rule in the sheet (the D3 geometry-collapse class:
+      // distilled CSS "complete" in text, half of it unparsed).
+      const surviving = selectors.filter(
+        (s) => selectorBalanced(s) && selectorTouchesSection(s, vocab),
       );
       if (surviving.length === 0) continue;
       let body = neutralizeDeclarations(
@@ -789,6 +867,50 @@ function collectBoundLeaves(root: El): BoundLeaf[] {
   return out;
 }
 
+// Short text leaves (2–11 chars in a text-block element) sit
+// BELOW the main collector's ≥12 threshold, so author names,
+// badges and labels inside repeater items were never bound —
+// they stayed literal in the template and every rendered card
+// inherited item 0's name (the production "all 5 cards signed
+// Gino" defect, Handoff 4B D3). These leaves bind ONLY when
+// their values VARY across the group's items (variance-bound
+// binding): a label identical on every card is shared chrome
+// and stays literal; a value that differs per card is data.
+function collectShortTextLeaves(root: El): BoundLeaf[] {
+  const out: BoundLeaf[] = [];
+  const visit = (el: El, steps: string[]): void => {
+    const key = steps.join("/");
+    if (
+      ["p", "li", "blockquote", "span", "div", "td", "strong", "em", "small"].includes(el.tag) &&
+      el.children.length > 0 &&
+      el.children.every((c) => typeof c === "string")
+    ) {
+      const text = textOf(el).trim();
+      if (text.length >= 2 && text.length < 12) {
+        out.push({
+          key,
+          type: "text",
+          label: "Short text",
+          read: () => text,
+          write: (ph) => {
+            el.children = [ph];
+          },
+        });
+        return;
+      }
+    }
+    const seen = new Map<string, number>();
+    for (const c of el.children) {
+      if (typeof c === "string") continue;
+      const idx = seen.get(c.tag) ?? 0;
+      seen.set(c.tag, idx + 1);
+      visit(c, [...steps, `${c.tag}[${idx}]`]);
+    }
+  };
+  visit(root, [`${root.tag}[0]`]);
+  return out;
+}
+
 /** Find a repeating uniform sibling group (≥3 siblings sharing
  *  tag + first class token) — the block-group candidate. */
 function findBlockGroup(
@@ -885,6 +1007,36 @@ export function buildPreservedSection(args: {
     const templateEl = templateIdx >= 0 ? parsed[templateIdx] : undefined;
     if (templateEl && templateLeaves.length > 0) {
       const capped = templateLeaves.slice(0, 12);
+      // Variance-bound short texts (author names, per-card
+      // labels): a short-text path whose values differ across
+      // items joins the binding, in the slots the main leaves
+      // leave under the cap. The template item must carry the
+      // leaf (its node receives the placeholder).
+      if (capped.length < 12 && parsed.length >= 3) {
+        const perItemShort = parsed.map((el) =>
+          el ? new Map(collectShortTextLeaves(el).map((l) => [l.key, l.read()])) : new Map<string, string>(),
+        );
+        const templateShort = new Map(
+          collectShortTextLeaves(templateEl).map((l) => [l.key, l]),
+        );
+        const mainKeys = new Set(capped.map((l) => l.key));
+        const candidates: { leaf: BoundLeaf; distinct: number }[] = [];
+        for (const [key, leaf] of templateShort) {
+          if (mainKeys.has(key)) continue;
+          const values = perItemShort
+            .map((m) => (m.get(key) ?? "").trim())
+            .filter(Boolean);
+          const distinct = new Set(values).size;
+          if (values.length >= 2 && distinct >= 2) {
+            candidates.push({ leaf, distinct });
+          }
+        }
+        candidates.sort((a, b) => b.distinct - a.distinct);
+        for (const c of candidates) {
+          if (capped.length >= 12) break;
+          capped.push(c.leaf);
+        }
+      }
       const itemSettings: PreservedBlockGroup["settings"] = capped.map(
         (leaf, i) => ({
           id: `item_${i + 1}`,
@@ -899,9 +1051,17 @@ export function buildPreservedSection(args: {
       const items: { values: Record<string, string> }[] = [];
       for (const el of parsed) {
         if (!el) continue;
+        // Read BOTH collectors: the variance-bound short leaves
+        // in `capped` are NOT part of collectBoundLeaves (they
+        // sit below its threshold) — reading only the main
+        // collector left every item's short-text value "" and
+        // the rendered cards lost their names entirely.
         const byKey = new Map(
           collectBoundLeaves(el).map((l) => [l.key, l.read()]),
         );
+        for (const l of collectShortTextLeaves(el)) {
+          if (!byKey.has(l.key)) byKey.set(l.key, l.read());
+        }
         const values: Record<string, string> = {};
         // EVERY template key is present in EVERY item — "" when
         // the item lacks that leaf — so expansion can never leave

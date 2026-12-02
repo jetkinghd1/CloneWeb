@@ -35,11 +35,11 @@
  *  the Companion capture. Bumped whenever the shared counting
  *  / picking semantics change; manifests stamp it so a stale
  *  capture is detectable (see BLOCKED_STALE_COMPANION_CAPTURE). */
-export const PROBE_CONTRACT_VERSION = "1.0";
+export const PROBE_CONTRACT_VERSION = "2.0";
 
 /** The Companion release that first stamps
  *  PROBE_CONTRACT_VERSION + capturedAt under these semantics. */
-export const CURRENT_COMPANION_VERSION = "1.14.0";
+export const CURRENT_COMPANION_VERSION = "1.15.0";
 
 // ---------------------------------------------------------------------
 // Timer text — pure string functions (identical on both sides;
@@ -766,4 +766,370 @@ export function parityProbeScan(root: any, win: any, mode: string): ParityScan {
     accordions: accordionRegions(),
     videos: videoRegions(),
   };
+}
+
+// ---------------------------------------------------------------------
+// Semantic scan (PROBE_CONTRACT_VERSION "2.0", Handoff 4B WS3) —
+// the Stage 3B visual-semantics measurement. The numeric parity
+// scan above counts constructs; this scan records the page's
+// SEMANTIC layout identically on both sides so verification can
+// assert meaning, not just counts: section order (by heading
+// anchors), per-region content identity (media + repeating-card
+// counts), card topology (cards per first row), and the buy-box
+// region's VISIBLE media identity set. Media identity is a
+// filename-stem key: source URLs key by their filename stem;
+// clone blob tokens ("./blobs/<base64url(key)>") decode to a
+// key that keeps the source filename (truncated, re-extensioned)
+// — the same identity semantics findImgTag already uses.
+// ---------------------------------------------------------------------
+
+export interface SemanticRegion {
+  key: string;
+  heading: string;
+  media: number;
+  mediaKeys: string[];
+  firstMediaKey: string;
+  cards: number;
+  firstRow: number;
+  /** FNV hashes of the winning card group's members' text
+   *  (title+body fingerprint) — the CLONED_REPEATER_CARDS P0
+   *  compares clone duplication against source distinctness
+   *  (AGENTS.md §12). */
+  cardTexts: string[];
+}
+export interface SemanticScan {
+  order: string[];
+  regions: SemanticRegion[];
+  buyBoxKey: string;
+}
+
+/** Filename-stem identity key for a media URL (exported for
+ *  the assertion layer + contract tests). */
+export function mediaStemKey(u: string): string {
+  let s = String(u || "").trim();
+  const cut = s.search(/[?#]/);
+  if (cut > 0) s = s.slice(0, cut);
+  const seg = s.split("/").pop() || "";
+  return seg.replace(/\.[a-z0-9]+$/i, "").toLowerCase();
+}
+
+/** Cross-side media identity: stems match exactly, or by
+ *  prefix when both are long enough (mirror truncation). */
+export function mediaKeysMatch(a: string, b: string): boolean {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (a.length >= 12 && b.length >= 12)
+    return a.indexOf(b) === 0 || b.indexOf(a) === 0;
+  return false;
+}
+
+export function paritySemanticScan(
+  root: any,
+  win: any,
+  mode: string,
+): SemanticScan {
+  function cls(el: any): string {
+    try {
+      return String(
+        (el && (typeof el.className === "string" ? el.className : el.getAttribute ? el.getAttribute("class") || "" : "")) || "",
+      );
+    } catch (e) {
+      return "";
+    }
+  }
+  function attr(el: any, name: string): string {
+    try {
+      return String((el && el.getAttribute && el.getAttribute(name)) || "");
+    } catch (e) {
+      return "";
+    }
+  }
+  function vis(el: any): boolean {
+    if (!el || !el.getBoundingClientRect) return false;
+    const r = el.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2) return false;
+    try {
+      const cs = win.getComputedStyle(el);
+      return cs.display !== "none" && cs.visibility !== "hidden";
+    } catch (e) {
+      return true;
+    }
+  }
+  function walk(node: any, fn: (el: any) => void): void {
+    const kids = (node && node.children) || [];
+    for (let i = 0; i < kids.length; i++) {
+      fn(kids[i]);
+      walk(kids[i], fn);
+    }
+  }
+  function closestUp(el: any, pred: (n: any) => boolean): any {
+    let n = el;
+    while (n) {
+      if (pred(n)) return n;
+      n = n.parentElement;
+    }
+    return null;
+  }
+  function normUrl(u: string): string {
+    let s = String(u || "").trim();
+    if (s.indexOf("//") === 0) s = "https:" + s;
+    const cut = s.search(/[?#]/);
+    if (cut > 0) s = s.slice(0, cut);
+    return s;
+  }
+  function decodeBlobToken(u: string): string {
+    const i = u.indexOf("blobs/");
+    if (i < 0) return "";
+    let tok = u.slice(i + 6);
+    const cut = tok.search(/[?#"\s)]/);
+    if (cut > 0) tok = tok.slice(0, cut);
+    if (!/^[A-Za-z0-9_-]+$/.test(tok)) return "";
+    try {
+      let b64 = tok.replace(/-/g, "+").replace(/_/g, "/");
+      while (b64.length % 4) b64 += "=";
+      const atobFn =
+        (win && win.atob) || (globalThis as any).atob;
+      if (typeof atobFn !== "function") return "";
+      const bin = atobFn(b64);
+      try {
+        return decodeURIComponent(
+          bin
+            .split("")
+            .map(
+              (c: string) =>
+                "%" + ("00" + c.charCodeAt(0)).slice(-2),
+            )
+            .join(""),
+        );
+      } catch (e2) {
+        return bin;
+      }
+    } catch (e) {
+      return "";
+    }
+  }
+  function mediaKeyOf(u: string): string {
+    // NOTE: the stem logic is inlined here (not the exported
+    // mediaStemKey) — this function is serialized into the
+    // verified page, so it may only use its own locals.
+    const decoded = decodeBlobToken(u);
+    let t = String(decoded || u).trim();
+    const cut = t.search(/[?#]/);
+    if (cut > 0) t = t.slice(0, cut);
+    const seg = t.split("/").pop() || "";
+    return seg.replace(/\.[a-z0-9]+$/i, "").toLowerCase();
+  }
+  function textHash(t: string): string {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < t.length; i++) {
+      h ^= t.charCodeAt(i);
+      h = Math.imul(h, 0x01000193);
+    }
+    return (h >>> 0).toString(16).padStart(8, "0");
+  }
+  function bestMediaUrl(el: any): string {
+    const tag = String(el.tagName || "");
+    if (tag === "IMG") {
+      const src = attr(el, "src");
+      if (!src || src.indexOf("data:") === 0) {
+        const lazy =
+          attr(el, "data-src") ||
+          attr(el, "data-original") ||
+          attr(el, "data-lazy-src");
+        if (lazy) return normUrl(lazy);
+      }
+      return normUrl(src);
+    }
+    if (tag === "VIDEO")
+      return normUrl(
+        attr(el, "src") || (el as any).currentSrc || attr(el, "poster"),
+      );
+    return "";
+  }
+  function isRootSelf(el: any): boolean {
+    if (mode === "clone") return attr(el, "data-csp-module") !== "";
+    return attr(el, "id").indexOf("shopify-section-") === 0;
+  }
+  function keyOfRoot(el: any): string {
+    if (mode === "clone") return attr(el, "data-csp-module");
+    return attr(el, "id").slice("shopify-section-".length);
+  }
+  function regionRootOf(el: any): any {
+    return closestUp(el, (n) => isRootSelf(n));
+  }
+  // Region roots in DOM order (outermost only).
+  const roots: any[] = [];
+  walk(root, (el) => {
+    if (!isRootSelf(el)) return;
+    let nested = false;
+    let n = el.parentElement;
+    while (n) {
+      if (isRootSelf(n)) {
+        nested = true;
+        break;
+      }
+      n = n.parentElement;
+    }
+    if (!nested) roots.push(el);
+  });
+  // Buy box: the /cart/add form's section holding the most
+  // distinct media (same rule as parityProbeScan), mapped to
+  // its region root; fallback: the conversion CTA's region.
+  let buyBoxEl: any = null;
+  {
+    const forms: any[] = [];
+    walk(root, (el) => {
+      if (
+        String(el.tagName || "") === "FORM" &&
+        attr(el, "action").indexOf("/cart/add") >= 0
+      )
+        forms.push(el);
+    });
+    let bestScore = -1;
+    const seenSecs: any[] = [];
+    for (const f of forms) {
+      const sec = closestUp(
+        f,
+        (n) =>
+          String(n.tagName || "") === "SECTION" ||
+          attr(n, "id").indexOf("shopify-section-") === 0 ||
+          attr(n, "data-csp-module") !== "",
+      );
+      if (!sec || seenSecs.indexOf(sec) >= 0) continue;
+      seenSecs.push(sec);
+      const seen: Record<string, boolean> = {};
+      let score = 0;
+      walk(sec, (d) => {
+        const u = bestMediaUrl(d);
+        if (u && !seen[u]) {
+          seen[u] = true;
+          score++;
+        }
+      });
+      if (score > bestScore) {
+        bestScore = score;
+        buyBoxEl = sec;
+      }
+    }
+    if (!buyBoxEl) {
+      walk(root, (el) => {
+        if (buyBoxEl) return;
+        const tag = String(el.tagName || "");
+        if (
+          (tag === "BUTTON" || tag === "A") &&
+          /add to cart|buy now/i.test(String(el.textContent || "")) &&
+          vis(el)
+        )
+          buyBoxEl = el;
+      });
+    }
+  }
+  const buyBoxRoot = buyBoxEl ? regionRootOf(buyBoxEl) : null;
+  const buyBoxKey = buyBoxRoot ? keyOfRoot(buyBoxRoot) : "";
+  const regions: SemanticRegion[] = [];
+  const order: string[] = [];
+  for (const r of roots) {
+    const key = keyOfRoot(r);
+    if (order.indexOf(key) < 0) order.push(key);
+    const isBuyBox = buyBoxRoot === r;
+    let heading = "";
+    walk(r, (d) => {
+      if (heading) return;
+      const tag = String(d.tagName || "");
+      if (tag === "H1" || tag === "H2" || tag === "H3")
+        heading = String(d.textContent || "")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 80);
+    });
+    // Media identity: distinct stem keys in DOM order. In the
+    // buy-box region only VISIBLE media count — the variant
+    // partition lives there (hidden slides are other variants'
+    // sets, on the source as much as on the clone).
+    const keys: string[] = [];
+    walk(r, (d) => {
+      const tag = String(d.tagName || "");
+      if (tag !== "IMG" && tag !== "VIDEO") return;
+      if (isBuyBox && !vis(d)) return;
+      const u = bestMediaUrl(d);
+      if (!u) return;
+      const k = mediaKeyOf(u);
+      if (k && keys.indexOf(k) < 0 && keys.length < 40) keys.push(k);
+    });
+    // Repeating-card topology: the largest group of same
+    // (tag, class) descendants whose members each carry media
+    // or real text; nested members of the same group collapse
+    // to their outermost member.
+    const groups: Record<string, any[]> = {};
+    walk(r, (d) => {
+      const c = cls(d);
+      if (!c) return;
+      const gk = String(d.tagName || "") + "|" + c;
+      (groups[gk] = groups[gk] || []).push(d);
+    });
+    let cards = 0;
+    let firstRow = 0;
+    let cardTexts: string[] = [];
+    for (const gk of Object.keys(groups)) {
+      let members = groups[gk]!;
+      members = members.filter((mEl) => {
+        let n = mEl.parentElement;
+        while (n && n !== r) {
+          if (members.indexOf(n) >= 0) return false;
+          n = n.parentElement;
+        }
+        return true;
+      });
+      members = members.filter((mEl) => {
+        let hasMedia = String(mEl.tagName || "") === "IMG" ||
+          String(mEl.tagName || "") === "VIDEO";
+        if (!hasMedia) {
+          walk(mEl, (d) => {
+            const t = String(d.tagName || "");
+            if (t === "IMG" || t === "VIDEO") hasMedia = true;
+          });
+        }
+        return (
+          hasMedia ||
+          String(mEl.textContent || "").replace(/\s+/g, " ").trim().length >=
+            10
+        );
+      });
+      if (members.length >= 2 && members.length > cards) {
+        cards = members.length;
+        cardTexts = members
+          .slice(0, 24)
+          .map((mEl) =>
+            textHash(
+              String(mEl.textContent || "")
+                .toLowerCase()
+                .replace(/\s+/g, " ")
+                .trim()
+                .slice(0, 120),
+            ),
+          );
+        firstRow = 0;
+        try {
+          const top0 = members[0].getBoundingClientRect().top;
+          for (const mEl of members) {
+            if (Math.abs(mEl.getBoundingClientRect().top - top0) <= 8)
+              firstRow++;
+          }
+        } catch (e) {
+          firstRow = 0;
+        }
+      }
+    }
+    regions.push({
+      key,
+      heading,
+      media: keys.length,
+      mediaKeys: keys,
+      firstMediaKey: keys[0] || "",
+      cards,
+      firstRow,
+      cardTexts,
+    });
+  }
+  return { order, regions, buyBoxKey };
 }

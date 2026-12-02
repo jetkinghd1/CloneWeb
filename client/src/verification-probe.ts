@@ -34,10 +34,10 @@
 
 import type { LocalPreviewFile } from "./shopify-export";
 import { measureRoleBoxes } from "./rolebox";
-import { parityProbeScan } from "./parity-probes";
+import { parityProbeScan, paritySemanticScan } from "./parity-probes";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any): void {
+function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any, paritySemanticScanFn?: any): void {
   const w = window as any;
   const cfg = w.__CSP_VERIFY_CONFIG__ || {};
   const collected = w.__cspVerifyCollected || { errors: [], failed: [] };
@@ -619,6 +619,19 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
           }
           const page = doc.querySelector(".csp-page");
           const eb = doc.querySelector(".cspebook");
+          // Handoff 4B D3(g): a Tier B–preserved ebook section
+          // carries no .cspebook markup — the probe reconciles
+          // to the preserved shape (module wrapper + its first
+          // image as the cover) so standaloneLayout.ebook stops
+          // reading null on preserved drafts (draft 141).
+          const ebPreserved = !eb
+            ? doc.querySelector('[data-csp-module="ebook"]')
+            : null;
+          const ebCoverImg = eb
+            ? eb.querySelector(".cspebook-cover img")
+            : ebPreserved
+              ? ebPreserved.querySelector("img")
+              : null;
           const baBox = doc.querySelector("[data-ba-slider]");
           telemetry.layout = {
             dpr: w.devicePixelRatio || 1,
@@ -634,10 +647,27 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
                   coverImg: R(eb.querySelector(".cspebook-cover img")),
                   head: R(eb.querySelector("h2, h3")),
                 }
-              : null,
+              : ebPreserved
+                ? {
+                    display: w.getComputedStyle(ebPreserved).display,
+                    block: R(ebPreserved),
+                    cover: R(ebCoverImg),
+                    coverImg: R(ebCoverImg),
+                    head: R(ebPreserved.querySelector("h2, h3")),
+                    preserved: true,
+                  }
+                : null,
             ba: baBox
               ? {
                   wrap: R(doc.querySelector(".cspba-wrap")),
+                  // D3(f): the section CONTAINER width alongside
+                  // the wrap — since the measured-split renderer
+                  // (3B) the wrap legitimately sits in the media
+                  // column; the container is the width that must
+                  // stay at page width.
+                  container: R(
+                    doc.querySelector('[data-csp-module="difference"]'),
+                  ),
                   box: R(baBox),
                   labels: R(doc.querySelector("[data-ba-labels]")),
                 }
@@ -732,9 +762,7 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
             }
             const baImgs = baBox ? baBox.querySelectorAll("img") : [];
             telemetry.paint = {
-              ebookCover: paintOf(
-                eb ? eb.querySelector(".cspebook-cover img") : null,
-              ),
+              ebookCover: paintOf(ebCoverImg),
               baAfter: paintOf(baImgs[0] || null),
               baBefore: paintOf(baImgs[1] || null),
               baPos: baBox
@@ -906,6 +934,119 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
         });
       })
       .then(function () {
+        // Stage 3B visual semantics (Handoff 4B WS3,
+        // PROBE_CONTRACT_VERSION "2.0"): the semantic scan —
+        // section order, per-region content identity, card
+        // topology, buy-box visible-media identity — measured
+        // with the identical function the Companion mirrors.
+        return step("semanticscan", function () {
+          if (typeof paritySemanticScanFn === "function") {
+            const sem = paritySemanticScanFn(doc, w, "clone");
+            (telemetry as any).semantics = sem;
+          }
+          // P0 measurements (Handoff 4B WS4): horizontal
+          // overflow blowout (document scrollWidth beyond the
+          // viewport, with the widest offender named) and raw
+          // template-token leaks in the rendered DOM (unexpanded
+          // [[csp-…]] tokens / leftover block placeholders).
+          try {
+            const de = doc.documentElement;
+            let widest = "";
+            let worst = 0;
+            const limit = de.clientWidth + 8;
+            const all = doc.body ? doc.body.querySelectorAll("*") : [];
+            for (let i = 0; i < all.length; i++) {
+              const r = all[i].getBoundingClientRect();
+              if (r.width > 0 && r.right > worst) {
+                worst = r.right;
+                if (r.right > limit) {
+                  widest =
+                    String(all[i].tagName || "") +
+                    "." +
+                    String(
+                      typeof all[i].className === "string"
+                        ? all[i].className
+                        : "",
+                    ).slice(0, 48);
+                }
+              }
+            }
+            (telemetry as any).overflowX = {
+              px: Math.max(0, de.scrollWidth - de.clientWidth),
+              widest,
+            };
+          } catch (e) {
+            (telemetry as any).overflowX = null;
+          }
+          try {
+            // RAW_TEMPLATE_LEAK per AGENTS.md §12: the rendered
+            // output must contain none of [[csp-, {{, {%, the
+            // literal words undefined / NaN / [object Object].
+            // Counted in VISIBLE TEXT (script/style text is
+            // code, not rendered output) plus markup-level
+            // leaks ([[csp- tokens, leftover data-csp-blocks
+            // placeholders) in the HTML itself.
+            const html = (doc.body && doc.body.innerHTML) || "";
+            let leaks =
+              (html.match(/\[\[csp-/g) || []).length +
+              (html.match(/data-csp-blocks/g) || []).length;
+            let tofu = 0;
+            if (doc.body) {
+              const walker = doc.createTreeWalker(
+                doc.body,
+                w.NodeFilter.SHOW_TEXT,
+              );
+              let node: any;
+              while ((node = walker.nextNode())) {
+                const parent = node.parentElement;
+                if (!parent) continue;
+                const ptag = String(parent.tagName || "");
+                if (ptag === "SCRIPT" || ptag === "STYLE") continue;
+                const text = String(node.nodeValue || "");
+                if (!text) continue;
+                leaks += (text.match(/\{\{|\{%/g) || []).length;
+                if (
+                  text === "undefined" ||
+                  text === "NaN" ||
+                  text === "[object Object]"
+                )
+                  leaks += 1;
+                // Tofu: PUA glyphs whose font failed to load
+                // (§12) — the glyph renders as a box. A PUA
+                // glyph under a font that DID load is a working
+                // icon font, not tofu.
+                if (/[\uE000-\uF8FF]/.test(text)) {
+                  try {
+                    const fam = String(
+                      w.getComputedStyle(parent).fontFamily || "",
+                    )
+                      .split(",")[0]!
+                      .trim()
+                      .replace(/^["']|["']$/g, "");
+                    if (
+                      fam &&
+                      doc.fonts &&
+                      !doc.fonts.check(`16px "${fam}"`)
+                    ) {
+                      tofu += (text.match(/[\uE000-\uF8FF]/g) || [])
+                        .length;
+                    }
+                  } catch (e2) {
+                    /* font unreadable — do not accuse */
+                  }
+                }
+              }
+            }
+            (telemetry as any).rawTokenLeaks = leaks;
+            (telemetry as any).tofuGlyphs = tofu;
+          } catch (e) {
+            (telemetry as any).rawTokenLeaks = null;
+            (telemetry as any).tofuGlyphs = null;
+          }
+          return null;
+        });
+      })
+      .then(function () {
         // parity_bundle_total (Handoff 3A): when the bundle
         // renders a Total row, it must be visible and carry
         // the SELECTED tier's price.
@@ -1065,7 +1206,7 @@ export function injectVerificationProbe(
   // request, on any bridge version. The gate itself is untouched
   // — a genuinely broken media file still records and fails.
   const headSnippet = `<link rel="icon" href="data:,"><script>window.__CSP_VERIFY_CONFIG__=${configJson};</script><script>${PROBE_HEAD_HOOK}</script>`;
-  const bodySnippet = `<script>(${verificationProbeMain.toString()})(${measureRoleBoxes.toString()}, ${parityProbeScan.toString()});</script>`;
+  const bodySnippet = `<script>(${verificationProbeMain.toString()})(${measureRoleBoxes.toString()}, ${parityProbeScan.toString()}, ${paritySemanticScan.toString()});</script>`;
   let out = html;
   const headMatch = /<head[^>]*>/i.exec(out);
   if (headMatch) {

@@ -218,6 +218,12 @@ export interface BundleData {
    *  shows a bundle total line — render one and keep it on the
    *  selected tier. */
   showTotal?: boolean;
+  /** STEP-V3 (Handoff 4B): the source widget's literal Total
+   *  label (price stripped), measured visible-at-rest. */
+  totalLabel?: string;
+  /** STEP-V3: "app_discount_priced" when an app owned the
+   *  source widget's pricing; exports carry a notice. */
+  pricingAuthority?: string;
 }
 
 export const DEFAULT_BUNDLE_TOKENS: BundleTokens = {
@@ -262,6 +268,8 @@ export interface BundleFormShape {
   }[];
   bundleHeader?: string;
   bundleShowTotal?: boolean;
+  bundleTotalLabel?: string;
+  bundlePricingAuthority?: string;
   bundleAccent?: string;
   bundleSelectedBg?: string;
   bundleBadgeBg?: string;
@@ -417,6 +425,8 @@ export function bundleDataFromForm(form: BundleFormShape): BundleData {
     currency: form.currency || "USD",
     priceFormat: form.priceFormat ?? null,
     showTotal: form.bundleShowTotal === true,
+    totalLabel: form.bundleTotalLabel ?? "",
+    pricingAuthority: form.bundlePricingAuthority ?? "",
   };
 }
 

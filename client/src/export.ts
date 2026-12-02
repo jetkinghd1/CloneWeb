@@ -546,11 +546,19 @@ function galleryCarouselHtml(form: CloneForm, opts: ExportOptions): string {
       : "";
   const chromeD = `<span class="cspg-chrome cspg-chrome-d">${dotsFor(pagination)}${counterFor(pagination)}</span>`;
   const chromeM = `<span class="cspg-chrome cspg-chrome-m">${dotsFor(mPagination)}${counterFor(mPagination)}</span>`;
+  // STEP-V1 (Handoff 4B): the thumbnail strip obeys the same
+  // variant partition as the slides at FIRST PAINT — thumbs
+  // outside the default color set start hidden (applySet
+  // re-scopes them on color change), and the active thumb is
+  // the first VISIBLE slide's, not blindly index 0.
+  const firstVisibleThumb = colorSets
+    ? Math.max(0, imgs.findIndex((_, k) => inDefaultSet(k)))
+    : 0;
   const thumbs = showThumbs
     ? `<div class="cspg-thumbs">${imgs
         .map(
           (im, i) =>
-            `<button type="button" class="cspg-thumb${i === 0 ? " on" : ""}" data-gallery-thumb="${i}" aria-label="View slide ${i + 1}"><img src="${esc(im.url)}" alt="" loading="lazy"></button>`,
+            `<button type="button" class="cspg-thumb${i === firstVisibleThumb ? " on" : ""}" data-gallery-thumb="${i}" aria-label="View slide ${i + 1}"${colorSets && !inDefaultSet(i) ? ` style="display:none"` : ""}><img src="${esc(im.url)}" alt="" loading="lazy"></button>`,
         )
         .join("")}</div>`
     : "";
@@ -1723,6 +1731,20 @@ function substitutePreservedSettings(
 const PRESERVED_SLIDER_CSS = (scopeId: string) =>
   `#${scopeId} .splide__track,#${scopeId} .swiper-wrapper,#${scopeId} .flickity-viewport{scrollbar-width:none}` +
   `#${scopeId} .splide__track::-webkit-scrollbar,#${scopeId} .swiper-wrapper::-webkit-scrollbar{display:none}`;
+const PRESERVED_GENERIC_SLIDER_CSS = (scopeId: string) =>
+  `#${scopeId} .csp-snap-track{scrollbar-width:none}` +
+  `#${scopeId} .csp-snap-track::-webkit-scrollbar{display:none}`;
+/** Generic preserved-slider wiring (STEP-V5, Handoff 4B): a
+ *  preserved image-slider section whose source construct is
+ *  NOT a JS library rail (no splide/swiper/flickity markup —
+ *  theme-native sliders) gets the same scroll-snap
+ *  micro-controller treatment. The script self-verifies at
+ *  runtime: it adopts the first track-like container that
+ *  actually overflows horizontally with >=2 children, turns
+ *  it into a snap scroller, and wires the section-level
+ *  prev/next buttons (never buttons inside the cards). When
+ *  nothing overflows it is a no-op. */
+const PRESERVED_GENERIC_SLIDER_SCRIPT = `<script>(function(){var s=document.currentScript;var root=s&&s.parentElement;if(!root)return;var cands=root.querySelectorAll('[class*="slider" i],[class*="carousel" i],[class*="rail" i],[class*="track" i]');var track=null;for(var ci=0;ci<cands.length;ci++){var c=cands[ci];if(c.children.length>=2&&c.scrollWidth>c.clientWidth+8){track=c;break;}}if(!track){var all=root.querySelectorAll("div,ul,section");for(var ai=0;ai<all.length;ai++){var a=all[ai];if(a.children.length>=2&&a.scrollWidth>a.clientWidth+8){track=a;break;}}}if(!track)return;track.classList.add("csp-snap-track");track.style.overflowX="auto";track.style.scrollSnapType="x mandatory";var kids=track.children;for(var i=0;i<kids.length;i++){kids[i].style.scrollSnapAlign="start";}function stride(){if(kids.length>1){var d=kids[1].offsetLeft-kids[0].offsetLeft;if(d>0)return d;}return kids.length?kids[0].offsetWidth:track.clientWidth;}function wire(dir,re){var bs=root.querySelectorAll("button,a");for(var j=0;j<bs.length;j++){var b=bs[j];if(track.contains(b))continue;var tag=(b.getAttribute("aria-label")||"")+" "+(b.className&&b.className.baseVal!==undefined?"":String(b.className||""));if(re.test(tag)){(function(btn){btn.addEventListener("click",function(ev){ev.preventDefault();track.scrollBy({left:dir*stride(),behavior:"smooth"});});})(b);}}}wire(-1,/prev|previous|arrow-left|chevron-left/i);wire(1,/next|arrow-right|chevron-right/i);})();</script>`;
 const PRESERVED_SLIDER_SCRIPT = `<script>(function(){var s=document.currentScript;var root=s&&s.parentElement;if(!root)return;var track=root.querySelector(".splide__track,.swiper-wrapper,.flickity-viewport");if(!track)return;var list=track.querySelector(".splide__list")||track;track.style.transform="";list.style.transform="";track.style.overflowX="auto";track.style.scrollSnapType="x mandatory";var kids=list.children;for(var i=0;i<kids.length;i++){kids[i].style.scrollSnapAlign="start";}function stride(){if(kids.length>1){var d=kids[1].offsetLeft-kids[0].offsetLeft;if(d>0)return d;}return kids.length?kids[0].offsetWidth:track.clientWidth;}function wire(sel,dir){var bs=root.querySelectorAll(sel);for(var j=0;j<bs.length;j++){(function(b){b.addEventListener("click",function(ev){ev.preventDefault();track.scrollBy({left:dir*stride(),behavior:"smooth"});});})(bs[j]);}}wire(".splide__arrow--prev,.swiper-button-prev",-1);wire(".splide__arrow--next,.swiper-button-next",1);})();</script>`;
 
 // Preserved media wiring (Handoff 3B): a preserved section's
@@ -1801,13 +1823,19 @@ export function preservedSectionHtml(
   // Stage 3 role-box pairing sees preserved sections as the
   // modules they replaced (moduleId) or as generic_block.
   const moduleAttr = p.moduleId ?? "generic_block";
-  const isSlider = /splide|swiper|flickity/i.test(html);
+  const isLibrarySlider = /splide|swiper|flickity/i.test(html);
+  // STEP-V5: theme-native slider constructs (an image-slider /
+  // carousel class on the section markup, no library rail)
+  // get the generic snap controller instead.
+  const isGenericSlider =
+    !isLibrarySlider &&
+    /class="[^"]*(?:image[-_]?slider|slider|carousel)/i.test(html);
   const hasPlayableMedia = /<video\b/i.test(html) && /<button\b/i.test(html);
   const needsFontFallback =
     css.includes("@font-face") && /[\uE000-\uF8FF]/.test(html);
   const isBar = p.zone === "announcement_bar";
   const scopeId = `csp-sec-${esc(p.id)}`;
-  return `<div class="csp-preserved-scope" id="${scopeId}" data-preserved-section="${esc(p.id)}" data-csp-module="${esc(moduleAttr)}">${css.trim() ? `<style>${css}</style>` : ""}<style>${preservedOverflowGuardCss(scopeId)}</style>${isSlider ? `<style>${PRESERVED_SLIDER_CSS(scopeId)}</style>` : ""}${html}${isSlider ? PRESERVED_SLIDER_SCRIPT : ""}${hasPlayableMedia ? PRESERVED_MEDIA_SCRIPT : ""}${needsFontFallback ? PRESERVED_FONT_FALLBACK_SCRIPT : ""}${isBar ? ANNOUNCEMENT_HYDRATION_SCRIPT : ""}</div>`;
+  return `<div class="csp-preserved-scope" id="${scopeId}" data-preserved-section="${esc(p.id)}" data-csp-module="${esc(moduleAttr)}">${css.trim() ? `<style>${css}</style>` : ""}<style>${preservedOverflowGuardCss(scopeId)}</style>${isLibrarySlider ? `<style>${PRESERVED_SLIDER_CSS(scopeId)}</style>` : ""}${isGenericSlider ? `<style>${PRESERVED_GENERIC_SLIDER_CSS(scopeId)}</style>` : ""}${html}${isLibrarySlider ? PRESERVED_SLIDER_SCRIPT : ""}${isGenericSlider ? PRESERVED_GENERIC_SLIDER_SCRIPT : ""}${hasPlayableMedia ? PRESERVED_MEDIA_SCRIPT : ""}${needsFontFallback ? PRESERVED_FONT_FALLBACK_SCRIPT : ""}${isBar ? ANNOUNCEMENT_HYDRATION_SCRIPT : ""}</div>`;
 }
 
 export function genericBlocksHtml(

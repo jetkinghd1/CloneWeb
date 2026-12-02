@@ -39,6 +39,8 @@ import { diffRoleBoxes } from "./rolebox";
 import {
   CURRENT_COMPANION_VERSION,
   type ParityScanRegion,
+  type SemanticScan,
+  mediaKeysMatch,
 } from "./parity-probes";
 
 // ---------------------------------------------------------------------
@@ -108,6 +110,16 @@ export interface CloneProbeTelemetry {
    *  videos in content regions, loop clones and app widgets
    *  excluded — the same definition the Companion records. */
   videosScoped?: { total: number; regions: ParityScanRegion[] } | null;
+  /** Stage 3B semantic scan of the clone (Handoff 4B WS3,
+   *  PROBE_CONTRACT_VERSION "2.0"). */
+  semantics?: SemanticScan | null;
+  /** P0 measurements (Handoff 4B WS4): horizontal overflow of
+   *  the rendered page + raw template-token leaks in the DOM. */
+  overflowX?: { px: number; widest: string } | null;
+  rawTokenLeaks?: number | null;
+  /** PUA glyphs rendered under a font that failed to load
+   *  (tofu boxes, AGENTS.md §12). */
+  tofuGlyphs?: number | null;
   /** Bundle Total row probe (Handoff 3A): present/visible +
    *  whether its price equals the selected tier's price. */
   bundleTotal?: {
@@ -469,10 +481,17 @@ export interface SourceBehaviorManifest {
   bundleBehavior?: {
     measured?: boolean;
     themeOwned?: boolean;
+    appOwned?: boolean;
     mainFollows?: boolean;
     stickyFollows?: boolean;
     showsTotal?: boolean;
+    totalLabel?: string;
   } | null;
+  /** Stage 3B semantic scan of the source (Handoff 4B WS3,
+   *  Companion 1.15.0+, PROBE_CONTRACT_VERSION "2.0"). Absent
+   *  on older captures — parity_visual_semantics is then
+   *  UNVERIFIED, never invented. */
+  semantics?: SemanticScan | null;
 }
 
 // ---------------------------------------------------------------------
@@ -665,6 +684,14 @@ export interface VerificationReport {
   clonedSpanY?: number | null;
   checks: VerificationCheck[];
   parityChecks: VerificationCheck[];
+  /** P0 hard blockers (Handoff 4B WS4 — the Ratchet gate set):
+   *  any one present forces shipStatus BLOCKED regardless of
+   *  check counts. */
+  p0Blockers?: P0Blocker[];
+  /** Ratchet SHIP_STATUS: replaces the retired 0–100 headline
+   *  in the control plane. CLONE_READY only when every check
+   *  passes AND no P0 blocker is present. */
+  shipStatus?: ShipStatus;
   patchesApplied: { type: string; description: string }[];
   patchesRejected: { type: string; description: string; reason: string }[];
   /** App-document diagnostics captured by the job runner in the
@@ -837,6 +864,159 @@ export function priceStringMatchesFormat(
 // and every test flows through here.
 // ---------------------------------------------------------------------
 
+// ---------------------------------------------------------------------
+// P0 hard blockers + SHIP_STATUS (Handoff 4B WS4 — Carbon's
+// Ratchet gate set). Seven measurable blocker classes; any one
+// present means the page may not ship, whatever the check
+// counts say. Evaluated from the report's own evidence — never
+// from a score.
+// ---------------------------------------------------------------------
+
+export type P0BlockerId =
+  | "STALE_DRAFT"
+  | "RAW_TEMPLATE_LEAK"
+  | "CLONED_REPEATER_CARDS"
+  | "BROKEN_MEDIA_OR_TOFU_GLYPHS"
+  | "HORIZONTAL_OVERFLOW_BLOWOUT"
+  | "DEAD_INTERACTIVE"
+  | "SEMANTIC_VISUAL_INVERSION";
+
+export interface P0Blocker {
+  id: P0BlockerId;
+  detail: string;
+}
+
+export type ShipStatus = "BLOCKED" | "IN_PROGRESS" | "CLONE_READY";
+
+export function evaluateP0Blockers(input: {
+  blocked: VersionLockBlock | null;
+  checks: VerificationCheck[];
+  parityChecks: VerificationCheck[];
+  telemetry: CloneProbeTelemetry | null;
+  manifest: SourceBehaviorManifest | null;
+}): P0Blocker[] {
+  const out: P0Blocker[] = [];
+  if (input.blocked) {
+    out.push({ id: "STALE_DRAFT", detail: input.blocked.detail });
+  }
+  const t = input.telemetry;
+  if (t && typeof t.rawTokenLeaks === "number" && t.rawTokenLeaks > 0) {
+    out.push({
+      id: "RAW_TEMPLATE_LEAK",
+      detail: `${t.rawTokenLeaks} dấu vết template thô trong bản render (tập §12: [[csp-, {{, {%, undefined, NaN, [object Object], placeholder chưa nở)`,
+    });
+  }
+  const srcSem = input.manifest?.semantics ?? null;
+  const cloneSem = t?.semantics ?? null;
+  if (srcSem && cloneSem) {
+    const normH = (h: string) => h.toLowerCase().replace(/\s+/g, " ").trim();
+    const srcByHead = new Map(
+      srcSem.regions.filter((r) => r.heading).map((r) => [normH(r.heading), r]),
+    );
+    for (const cr of cloneSem.regions) {
+      const sr = cr.heading ? srcByHead.get(normH(cr.heading)) : undefined;
+      if (!sr) continue;
+      // §12 definition: >=3 clone cards sharing one title+body
+      // fingerprint where the source's cards are distinct —
+      // the loop-clone / repeater mis-binding signature.
+      const cloneDup = (() => {
+        const seen = new Map<string, number>();
+        for (const fp of cr.cardTexts ?? []) {
+          const n = (seen.get(fp) ?? 0) + 1;
+          seen.set(fp, n);
+          if (n >= 3) return fp;
+        }
+        return null;
+      })();
+      const srcMaxDup = (() => {
+        const seen = new Map<string, number>();
+        let max = 0;
+        for (const fp of sr.cardTexts ?? []) {
+          const n = (seen.get(fp) ?? 0) + 1;
+          seen.set(fp, n);
+          if (n > max) max = n;
+        }
+        return max;
+      })();
+      if (cloneDup && srcMaxDup < 3) {
+        out.push({
+          id: "CLONED_REPEATER_CARDS",
+          detail: `vùng "${cr.heading.slice(0, 32)}": >=3 thẻ clone trùng hệt title+body (fingerprint ${cloneDup}) trong khi thẻ nguồn khác nhau — thẻ lặp bị dựng thật`,
+        });
+        break;
+      }
+      if (
+        cr.cards >= sr.cards + 3 ||
+        (sr.media >= 2 && cr.media > sr.media * 2)
+      ) {
+        out.push({
+          id: "CLONED_REPEATER_CARDS",
+          detail: `vùng "${cr.heading.slice(0, 32)}": clone phình nội dung so với nguồn (thẻ ${sr.cards}→${cr.cards}, media ${sr.media}→${cr.media}) — dấu hiệu thẻ lặp/loop clones bị tính thật`,
+        });
+        break;
+      }
+    }
+  }
+  const mediaCheck = input.checks.find(
+    (c) => c.id === "images" || c.id === "requests",
+  );
+  const brokenMedia = input.checks.some(
+    (c) =>
+      (c.id === "images" || c.id === "requests") &&
+      c.state === "VERIFIED_FAIL",
+  );
+  const tofu = t && typeof t.tofuGlyphs === "number" ? t.tofuGlyphs : 0;
+  if (brokenMedia || tofu > 0) {
+    out.push({
+      id: "BROKEN_MEDIA_OR_TOFU_GLYPHS",
+      detail: [
+        brokenMedia
+          ? `mục kiểm tra media thất bại: ${mediaCheck?.evidence ?? "ảnh/request hỏng trong bản render"}`
+          : null,
+        tofu > 0
+          ? `${tofu} glyph PUA hiển thị bằng font không nạp được (tofu)`
+          : null,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    });
+  }
+  if (t?.overflowX && t.overflowX.px > 8) {
+    out.push({
+      id: "HORIZONTAL_OVERFLOW_BLOWOUT",
+      detail: `trang tràn ngang ${t.overflowX.px}px${t.overflowX.widest ? ` — phần tử rộng nhất: ${t.overflowX.widest}` : ""}`,
+    });
+  }
+  if (t?.interactionSweep && t.interactionSweep.dead > 0) {
+    out.push({
+      id: "DEAD_INTERACTIVE",
+      detail: `${t.interactionSweep.dead}/${t.interactionSweep.total} nút/link bấm không có hiệu ứng (deadInteractiveCount > 0)`,
+    });
+  }
+  const semCheck = input.parityChecks.find(
+    (c) => c.id === "parity_visual_semantics",
+  );
+  if (semCheck?.state === "VERIFIED_FAIL") {
+    out.push({
+      id: "SEMANTIC_VISUAL_INVERSION",
+      detail: semCheck.evidence ?? "parity_visual_semantics VERIFIED_FAIL",
+    });
+  }
+  return out;
+}
+
+export function shipStatusOf(input: {
+  blockers: P0Blocker[];
+  checks: VerificationCheck[];
+  parityChecks: VerificationCheck[];
+}): ShipStatus {
+  if (input.blockers.length > 0) return "BLOCKED";
+  const all = [...input.checks, ...input.parityChecks];
+  if (all.length > 0 && all.every((c) => c.state === "VERIFIED_PASS"))
+    return "CLONE_READY";
+  return "IN_PROGRESS";
+}
+
 export function computeVerificationReport(input: {
   runId: string;
   analysisId: number | null;
@@ -895,6 +1075,18 @@ export function computeVerificationReport(input: {
     base.parityChecks = parityUnverified(
       input.manifest ? reason : "no_source_runtime_snapshot",
     );
+    base.p0Blockers = evaluateP0Blockers({
+      blocked: base.blocked ?? null,
+      checks: base.checks,
+      parityChecks: base.parityChecks,
+      telemetry: t,
+      manifest: input.manifest,
+    });
+    base.shipStatus = shipStatusOf({
+      blockers: base.p0Blockers,
+      checks: base.checks,
+      parityChecks: base.parityChecks,
+    });
     return base;
   }
   base.standaloneLayout = t.layout ?? null;
@@ -1190,6 +1382,18 @@ export function computeVerificationReport(input: {
 
   base.checks = checks;
   base.parityChecks = computeParityChecks(t, input.manifest, exp);
+  base.p0Blockers = evaluateP0Blockers({
+    blocked: base.blocked ?? null,
+    checks: base.checks,
+    parityChecks: base.parityChecks,
+    telemetry: t,
+    manifest: input.manifest,
+  });
+  base.shipStatus = shipStatusOf({
+    blockers: base.p0Blockers,
+    checks: base.checks,
+    parityChecks: base.parityChecks,
+  });
   return base;
 }
 
@@ -1650,6 +1854,319 @@ function computeParityChecks(
         label: "Parity · dòng Total của bundle",
         state: "VERIFIED_PASS",
         evidence: `Dòng Total hiển thị “${t.bundleTotal.text}” — giá ${t.bundleTotal.totalPrice} khớp tier đang chọn`,
+      });
+    }
+  }
+  // parity_visual_semantics (Stage 3B, Handoff 4B WS3):
+  // SEVEN semantic assertions over the shared semantic scan
+  // (PROBE_CONTRACT_VERSION "2.0") — the layer the numeric
+  // counts kept missing (draft 141 passed 9/9 clone checks
+  // while the eye pass found a merged gallery, a duplicated
+  // FAQ zone, and collapsed card regions). Each sub-assertion
+  // is PASS / FAIL / UNVERIFIED on its own evidence; the check
+  // FAILs when any sub FAILs, is UNVERIFIED when inputs are
+  // missing or any sub is UNVERIFIED, else PASSes.
+  {
+    const srcSem = manifest.semantics ?? null;
+    const cloneSem = t.semantics ?? null;
+    type SubState = "PASS" | "FAIL" | "UNVERIFIED";
+    interface Sub {
+      id: string;
+      state: SubState;
+      detail: string;
+    }
+    const subs: Sub[] = [];
+    const normH = (h: string) =>
+      h.toLowerCase().replace(/\s+/g, " ").trim();
+    if (!srcSem || !cloneSem) {
+      out.push({
+        id: "parity_visual_semantics",
+        label: "Parity · ngữ nghĩa thị giác (Stage 3B)",
+        state: "UNVERIFIED",
+        reason: "probe_target_not_present",
+        evidence: `Chưa có semantic scan 2.0 ở ${!srcSem ? "nguồn (Companion < 1.15.0 hoặc bản ghi cũ)" : "clone (đầu dò cũ)"} — không kết luận`,
+      });
+    } else {
+      const srcByHead = new Map<string, (typeof srcSem.regions)[number]>();
+      for (const r of srcSem.regions) {
+        const h = normH(r.heading);
+        if (h && !srcByHead.has(h)) srcByHead.set(h, r);
+      }
+      const cloneByHead = new Map<string, (typeof cloneSem.regions)[number]>();
+      for (const r of cloneSem.regions) {
+        const h = normH(r.heading);
+        if (h && !cloneByHead.has(h)) cloneByHead.set(h, r);
+      }
+      const matchedHeads = [...srcByHead.keys()].filter((h) =>
+        cloneByHead.has(h),
+      );
+      // 1 — section_order_equality: heading anchors shared by
+      // both sides must appear in the same relative order.
+      {
+        if (matchedHeads.length < 2) {
+          subs.push({
+            id: "section_order_equality",
+            state: "UNVERIFIED",
+            detail: `chỉ ${matchedHeads.length} tiêu đề chung — không đủ neo thứ tự`,
+          });
+        } else {
+          const srcSeq = srcSem.regions
+            .map((r) => normH(r.heading))
+            .filter((h) => h && cloneByHead.has(h));
+          const cloneSeq = cloneSem.regions
+            .map((r) => normH(r.heading))
+            .filter((h) => h && srcByHead.has(h));
+          const same =
+            srcSeq.length === cloneSeq.length &&
+            srcSeq.every((h, i) => h === cloneSeq[i]);
+          subs.push({
+            id: "section_order_equality",
+            state: same ? "PASS" : "FAIL",
+            detail: same
+              ? `${srcSeq.length} neo tiêu đề cùng thứ tự`
+              : `thứ tự neo lệch: nguồn [${srcSeq.slice(0, 6).join(" > ")}] · clone [${cloneSeq.slice(0, 6).join(" > ")}]`,
+          });
+        }
+      }
+      // 2 — no_foreign_top_media: the clone buy box's first
+      // media identities must come from the source buy box's
+      // VISIBLE media set.
+      const srcBB = srcSem.regions.find((r) => r.key === srcSem.buyBoxKey);
+      const cloneBB = cloneSem.regions.find(
+        (r) => r.key === cloneSem.buyBoxKey,
+      );
+      {
+        if (!srcBB || !cloneBB || srcBB.mediaKeys.length === 0 || cloneBB.mediaKeys.length === 0) {
+          subs.push({
+            id: "no_foreign_top_media",
+            state: "UNVERIFIED",
+            detail: "thiếu media identity ở buy box một phía",
+          });
+        } else {
+          const foreign = cloneBB.mediaKeys
+            .slice(0, 3)
+            .filter(
+              (k) => !srcBB.mediaKeys.some((sk) => mediaKeysMatch(k, sk)),
+            );
+          subs.push({
+            id: "no_foreign_top_media",
+            state: foreign.length === 0 ? "PASS" : "FAIL",
+            detail:
+              foreign.length === 0
+                ? "3 media đầu của buy box clone đều thuộc tập media nguồn"
+                : `media lạ ở đầu buy box clone: ${foreign.join(", ")}`,
+          });
+        }
+      }
+      // 3 — zone_placement_match: the (zone × kind) accordion
+      // distribution must match — disclosures only in the buy
+      // box, FAQ items only where the source puts them (the
+      // draft-141 duplication: FAQ rendered twice).
+      {
+        if (!srcAccRegions || !cloneAccRegions) {
+          subs.push({
+            id: "zone_placement_match",
+            state: "UNVERIFIED",
+            detail: "thiếu accordion regions một phía",
+          });
+        } else {
+          const zoneSrc = (key: string): string =>
+            key === srcSem.buyBoxKey
+              ? "buybox"
+              : /faq/i.test(key)
+                ? "faq"
+                : "other";
+          const zoneClone = (key: string): string =>
+            key === "faq"
+              ? "faq"
+              : key === cloneSem.buyBoxKey ||
+                  key === "gallery" ||
+                  key === "product_details"
+                ? "buybox"
+                : "other";
+          const dist = (
+            rs: ParityScanRegion[],
+            zone: (k: string) => string,
+          ): Record<string, number> => {
+            const d: Record<string, number> = {};
+            for (const r of rs) {
+              const k = zone(r.region) + "|" + r.kind;
+              d[k] = (d[k] ?? 0) + r.count;
+            }
+            return d;
+          };
+          const dS = dist(srcAccRegions, zoneSrc);
+          const dC = dist(cloneAccRegions, zoneClone);
+          const keys = new Set([...Object.keys(dS), ...Object.keys(dC)]);
+          const totalS = Object.values(dS).reduce((a, b) => a + b, 0);
+          const totalC = Object.values(dC).reduce((a, b) => a + b, 0);
+          if (totalS === 0 && totalC === 0) {
+            subs.push({
+              id: "zone_placement_match",
+              state: "UNVERIFIED",
+              detail: "cả hai phía đều không có accordion",
+            });
+          } else {
+            const bad = [...keys].filter((k) => (dS[k] ?? 0) !== (dC[k] ?? 0));
+            subs.push({
+              id: "zone_placement_match",
+              state: bad.length === 0 ? "PASS" : "FAIL",
+              detail:
+                bad.length === 0
+                  ? "phân bố accordion theo vùng khớp"
+                  : `lệch phân bố: ${bad.map((k) => `${k} nguồn ${dS[k] ?? 0} ≠ clone ${dC[k] ?? 0}`).join("; ")}`,
+            });
+          }
+        }
+      }
+      // 4 — gallery_variant_scope: scoped slide counts equal
+      // AND every visible clone buy-box media identity belongs
+      // to the source's visible set (no merged variants).
+      {
+        const countEq =
+          manifest.gallery.slideCount === t.gallery.slideCount;
+        if (!srcBB || !cloneBB || srcBB.mediaKeys.length === 0 || cloneBB.mediaKeys.length === 0) {
+          subs.push({
+            id: "gallery_variant_scope",
+            state: countEq ? "PASS" : "FAIL",
+            detail: countEq
+              ? `số slide khớp (${t.gallery.slideCount}) — chưa có media identity để soi tập biến thể`
+              : `số slide nguồn ${manifest.gallery.slideCount} ≠ clone ${t.gallery.slideCount}`,
+          });
+        } else {
+          const foreign = cloneBB.mediaKeys.filter(
+            (k) => !srcBB.mediaKeys.some((sk) => mediaKeysMatch(k, sk)),
+          );
+          subs.push({
+            id: "gallery_variant_scope",
+            state: countEq && foreign.length === 0 ? "PASS" : "FAIL",
+            detail: !countEq
+              ? `số slide nguồn ${manifest.gallery.slideCount} ≠ clone ${t.gallery.slideCount} (phạm vi biến thể lệch)`
+              : foreign.length > 0
+                ? `media ngoài tập biến thể đang chọn: ${foreign.slice(0, 4).join(", ")}`
+                : `gallery clone = đúng tập media đang hiển thị của nguồn (${cloneBB.mediaKeys.length} media)`,
+          });
+        }
+      }
+      // 5 — region_content_identity: heading-matched regions
+      // carry the same content mass (media ±1, same card count
+      // when the source region is a card rail).
+      {
+        if (matchedHeads.length === 0) {
+          subs.push({
+            id: "region_content_identity",
+            state: "UNVERIFIED",
+            detail: "không có vùng nào khớp tiêu đề",
+          });
+        } else {
+          const bad: string[] = [];
+          for (const h of matchedHeads) {
+            const a = srcByHead.get(h)!;
+            const b = cloneByHead.get(h)!;
+            if (Math.abs(a.media - b.media) > 1)
+              bad.push(`"${h.slice(0, 24)}" media ${a.media}≠${b.media}`);
+            else if (a.cards >= 2 && a.cards !== b.cards)
+              bad.push(`"${h.slice(0, 24)}" thẻ ${a.cards}≠${b.cards}`);
+          }
+          subs.push({
+            id: "region_content_identity",
+            state: bad.length === 0 ? "PASS" : "FAIL",
+            detail:
+              bad.length === 0
+                ? `${matchedHeads.length} vùng khớp tiêu đề đều khớp nội dung`
+                : bad.slice(0, 4).join("; "),
+          });
+        }
+      }
+      // 6 — bundle_total_coherence: a Total renders on the
+      // clone IFF the source measurement saw one visible at
+      // rest; when both have it, its price must equal the
+      // selected tier's (the probe's matchesTier).
+      {
+        const srcShows = manifest.bundleBehavior?.showsTotal;
+        if (srcShows === undefined || srcShows === null) {
+          subs.push({
+            id: "bundle_total_coherence",
+            state: "UNVERIFIED",
+            detail: "hành vi Total ở nguồn chưa đo (manifest cũ)",
+          });
+        } else if (srcShows === false) {
+          const cloneHas =
+            t.bundleTotal?.present === true && t.bundleTotal.visible;
+          subs.push({
+            id: "bundle_total_coherence",
+            state: cloneHas ? "FAIL" : "PASS",
+            detail: cloneHas
+              ? "nguồn không hiển thị Total ở trạng thái nghỉ nhưng clone tự render một dòng Total"
+              : "nguồn không có Total hiển thị · clone cũng không",
+          });
+        } else {
+          const ok =
+            t.bundleTotal?.present === true &&
+            t.bundleTotal.visible &&
+            t.bundleTotal.matchesTier;
+          subs.push({
+            id: "bundle_total_coherence",
+            state: ok ? "PASS" : "FAIL",
+            detail: ok
+              ? `Total clone "${t.bundleTotal!.text}" khớp tier đang chọn`
+              : "nguồn có Total hiển thị nhưng clone thiếu/không khớp tier",
+          });
+        }
+      }
+      // 7 — card_visual_topology: heading-matched card rails
+      // keep the same card count AND the same first-row count
+      // (the Tier-B collapse signature: cards stacking 1-wide).
+      {
+        const rails = matchedHeads.filter(
+          (h) => (srcByHead.get(h)?.cards ?? 0) >= 2,
+        );
+        if (rails.length === 0) {
+          subs.push({
+            id: "card_visual_topology",
+            state: "UNVERIFIED",
+            detail: "không có vùng thẻ nào khớp tiêu đề",
+          });
+        } else {
+          const bad = rails.filter((h) => {
+            const a = srcByHead.get(h)!;
+            const b = cloneByHead.get(h)!;
+            return a.cards !== b.cards || a.firstRow !== b.firstRow;
+          });
+          subs.push({
+            id: "card_visual_topology",
+            state: bad.length === 0 ? "PASS" : "FAIL",
+            detail:
+              bad.length === 0
+                ? `${rails.length} rail thẻ giữ nguyên topology (số thẻ + thẻ/hàng đầu)`
+                : bad
+                    .slice(0, 4)
+                    .map((h) => {
+                      const a = srcByHead.get(h)!;
+                      const b = cloneByHead.get(h)!;
+                      return `"${h.slice(0, 24)}" thẻ ${a.cards}→${b.cards}, hàng đầu ${a.firstRow}→${b.firstRow}`;
+                    })
+                    .join("; "),
+          });
+        }
+      }
+      const anyFail = subs.some((x) => x.state === "FAIL");
+      const anyUnv = subs.some((x) => x.state === "UNVERIFIED");
+      out.push({
+        id: "parity_visual_semantics",
+        label: "Parity · ngữ nghĩa thị giác (Stage 3B)",
+        state: anyFail
+          ? "VERIFIED_FAIL"
+          : anyUnv
+            ? "UNVERIFIED"
+            : "VERIFIED_PASS",
+        ...(anyFail ? { needsCodeFix: true } : {}),
+        ...(anyUnv && !anyFail
+          ? { reason: "count_scope_mismatch" as UnverifiedReason }
+          : {}),
+        evidence: subs
+          .map((x) => `${x.id}=${x.state} (${x.detail})`)
+          .join(" · "),
       });
     }
   }

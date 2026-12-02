@@ -349,12 +349,12 @@ describe("WS1 — benchmark bundles are sufficient Companion payloads", () => {
     expect(draft.productName.length).toBeGreaterThan(0);
   });
 
-  test("Companion 1.14.0 carries the ingestion payload on both manifest shapes", async () => {
+  test("Companion (1.14.0 lineage, now 1.15.0) carries the ingestion payload on both manifest shapes", async () => {
     const src = await Bun.file("tools/chrome-companion/capture.js").text();
     expect(src).toContain("function captureIngestion()");
     expect(src).toContain("sameOriginProductJs: ing.sameOriginProductJs");
     expect(src).toContain("renderedHtml: null");
-    expect(src).toContain('var COMPANION_VERSION = "1.14.0"');
+    expect(src).toContain('var COMPANION_VERSION = "1.15.0"');
   });
 });
 

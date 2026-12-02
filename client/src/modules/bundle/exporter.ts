@@ -151,10 +151,18 @@ export function bundleCustomLiquid(
       : "",
   }));
   const totalHtml = data.showTotal
-    ? `<div class="csp-bundle-total" data-bundle-total><span>Total</span><strong data-bundle-total-price>${esc(priceTable[sel]?.p ?? "")}</strong></div>`
+    ? `<div class="csp-bundle-total" data-bundle-total><span>${esc(data.totalLabel || "Total")}</span><strong data-bundle-total-price>${esc(priceTable[sel]?.p ?? "")}</strong></div>`
     : "";
+  // STEP-V3 export notice: when an app owned the source
+  // widget's pricing, the exported bundle carries a visible-
+  // in-source notice that its totals were app-computed on the
+  // source store and must be re-checked after import.
+  const authorityNotice =
+    data.pricingAuthority === "app_discount_priced"
+      ? `<!-- pricing-authority: app_discount_priced — on the source store an app computed this bundle's prices/totals; verify the totals in the bundle app after import. -->`
+      : "";
   const script = `<script>(function(){var r=document.currentScript.parentElement;if(!r)return;var prices=${JSON.stringify(priceTable)};var ts=r.querySelectorAll('[data-bundle-tier]');ts.forEach(function(b,bi){b.addEventListener('click',function(){ts.forEach(function(x){x.classList.remove('is-selected');x.setAttribute('aria-pressed','false');});b.classList.add('is-selected');b.setAttribute('aria-pressed','true');var pr=prices[bi];if(pr&&pr.p){document.dispatchEvent(new CustomEvent('csp:bundle-tier-change',{detail:{priceText:pr.p,compareText:pr.c}}));var tp=r.querySelector('[data-bundle-total-price]');if(tp)tp.textContent=pr.p;}});});document.addEventListener('csp:color-change',function(e){var d=e&&e.detail;if(!d||!d.name||!d.label)return;var needle=(String(d.label)+':').toLowerCase();r.querySelectorAll('.csp-bundle-variants span').forEach(function(s){var t=s.textContent;var i=t.toLowerCase().indexOf(needle);if(i<0)return;var v=i+needle.length;var end=t.indexOf('\\u00B7',v);if(end<0)end=t.length;var seg=t.slice(v,end);var trimmed=seg.trim();if(!trimmed)return;s.textContent=t.slice(0,v)+seg.replace(trimmed,String(d.name))+t.slice(end);});});})();</script>`;
-  return `<div id="${esc(scope)}" class="csp-bundle" data-csp-bundle><style>${css}</style>${headerHtml}<div class="csp-bundle-tiers${anyFloating ? " has-floating" : ""}">${tiersHtml}</div>${totalHtml}${script}</div>`;
+  return `${authorityNotice}<div id="${esc(scope)}" class="csp-bundle" data-csp-bundle><style>${css}</style>${headerHtml}<div class="csp-bundle-tiers${anyFloating ? " has-floating" : ""}">${tiersHtml}</div>${totalHtml}${script}</div>`;
 }
 
 /** The standalone HTML export's bundle fragment (fixed scope id). */

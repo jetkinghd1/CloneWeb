@@ -152,6 +152,11 @@ import {
   type VerificationExpectation,
   type VerificationReport,
 } from "./verification";
+import {
+  RATCHET_LOCKED_DEFECTS,
+  RATCHET_LOCKED_SECTIONS,
+  RATCHET_OPEN_DEFECTS,
+} from "./ratchet-info";
 import { buildVerificationFiles } from "./verification-probe";
 import { type AutoVerificationJobRef } from "./bridge-transport";
 import { api } from "./api";
@@ -7227,6 +7232,36 @@ export function EditorView({
           <OpenInBrowserIcon />
           {bridgeBusy ? "Đang mở Local Preview…" : "Local Preview"}
         </button>
+        {/* Side-by-Side Compare (Handoff 4B WS5 — Visual Audit
+            Pack): 1 click opens the SOURCE page in a new tab
+            and pushes the clone to the bridge (which opens its
+            own tab) — the eye pass compares the two tabs. The
+            CLONEABILITY_VERDICT rides along as a warning chip
+            when the pre-flight flagged this page. */}
+        <button
+          type="button"
+          onClick={() => {
+            const src = form.sourceUrl ?? "";
+            if (src) window.open(src, "_blank", "noopener");
+            void openLocalPreviewBridge();
+          }}
+          disabled={bridgeBusy || localBusy}
+          aria-label="Đối chiếu cạnh nhau — mở trang nguồn và bản clone ở hai tab"
+          title="Đối chiếu cạnh nhau (Visual Audit Pack): mở trang nguồn ở tab mới + đẩy bản clone sang cầu nối để mở tab clone — so bằng mắt hai tab cạnh nhau"
+          className="hidden h-8 shrink-0 items-center gap-1.5 rounded-md border border-[#d2d5d9] bg-white px-2.5 text-[13px] font-semibold text-[#202223] transition hover:bg-[#f1f2f3] disabled:opacity-50 lg:flex"
+        >
+          <OpenInBrowserIcon />
+          Đối chiếu
+          {form.cloneabilityVerdict === "SKIP_UNSUPPORTED" ? (
+            <span className="rounded bg-[#fdf0f0] px-1.5 py-0.5 text-[11px] font-bold text-[#b42318]">
+              SKIP_UNSUPPORTED
+            </span>
+          ) : form.cloneabilityVerdict === "PARTIAL" ? (
+            <span className="rounded bg-[#fff7e0] px-1.5 py-0.5 text-[11px] font-bold text-[#8a6d00]">
+              PARTIAL
+            </span>
+          ) : null}
+        </button>
         {/* Auto-Verification chip (2026-11-28): the last bridge
             verification verdict for this draft; click opens the
             panel with every check's state + evidence. */}
@@ -7241,10 +7276,14 @@ export function EditorView({
           {verifyBusy
             ? "Đang kiểm chứng…"
             : verifyReport?.blocked
-              ? "Kiểm chứng: ⛔ BỊ CHẶN"
-              : verifyReport
-                ? `Kiểm chứng: ✓ ${[...verifyReport.checks, ...verifyReport.parityChecks].filter((c) => c.state === "VERIFIED_PASS").length} · ✗ ${[...verifyReport.checks, ...verifyReport.parityChecks].filter((c) => c.state === "VERIFIED_FAIL").length} · ? ${[...verifyReport.checks, ...verifyReport.parityChecks].filter((c) => c.state === "UNVERIFIED").length}`
-                : "Kiểm chứng: chưa chạy"}
+              ? "Kiểm chứng: ⛔ BLOCKED"
+              : verifyReport?.shipStatus === "CLONE_READY"
+                ? "Kiểm chứng: 🚀 CLONE_READY"
+                : verifyReport?.shipStatus === "BLOCKED"
+                  ? `Kiểm chứng: ⛔ BLOCKED · ${(verifyReport.p0Blockers ?? [])[0]?.id ?? "P0"}`
+                  : verifyReport
+                    ? `Kiểm chứng: ⏳ IN_PROGRESS · ✓ ${[...verifyReport.checks, ...verifyReport.parityChecks].filter((c) => c.state === "VERIFIED_PASS").length} · ✗ ${[...verifyReport.checks, ...verifyReport.parityChecks].filter((c) => c.state === "VERIFIED_FAIL").length} · ? ${[...verifyReport.checks, ...verifyReport.parityChecks].filter((c) => c.state === "UNVERIFIED").length}`
+                    : "Kiểm chứng: chưa chạy"}
         </button>
         <button
           type="button"
@@ -7662,6 +7701,38 @@ export function EditorView({
           </div>
           {verifyReport && (
             <>
+              {/* Ratchet strip (Handoff 4B WS4): SHIP_STATUS +
+                  P0 hard blockers + lock/ledger counts replace
+                  the retired 0-100 headline in the control
+                  plane. Counts come from docs/qa via the build
+                  stamp (ratchet-info.ts). */}
+              <div className="mt-1 rounded-lg bg-[#f6f6f7] px-3 py-2 text-[12px] text-[#202223]">
+                <span className="font-bold">
+                  {verifyReport.shipStatus === "CLONE_READY"
+                    ? "🚀 CLONE_READY"
+                    : verifyReport.shipStatus === "BLOCKED"
+                      ? "⛔ BLOCKED"
+                      : "⏳ IN_PROGRESS"}
+                </span>
+                {(verifyReport.p0Blockers ?? []).length > 0 && (
+                  <span className="ml-2 font-semibold text-[#b42318]">
+                    P0:{" "}
+                    {(verifyReport.p0Blockers ?? [])
+                      .map((b) => b.id)
+                      .join(" · ")}
+                  </span>
+                )}
+                <span className="ml-2 text-[#6d7175]">
+                  Khoá ratchet: {RATCHET_LOCKED_SECTIONS} section ·{" "}
+                  {RATCHET_LOCKED_DEFECTS} lỗi đã khoá · {RATCHET_OPEN_DEFECTS}{" "}
+                  lỗi đang mở (sổ docs/qa)
+                </span>
+                {(verifyReport.p0Blockers ?? []).map((b) => (
+                  <p key={b.id} className="mt-1 text-[#b42318]">
+                    <span className="font-bold">{b.id}:</span> {b.detail}
+                  </p>
+                ))}
+              </div>
               <ul className="mt-1 divide-y divide-[#f1f2f3]">
                 {verifyReport.checks.map((c) => (
                   <VerifyCheckRow key={c.id} check={c} />

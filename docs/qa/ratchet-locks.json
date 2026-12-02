@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "createdAt": "2026-12-02",
+  "authority": "Carbon Monotonic 4-Benchmark Ratchet (user-approved 2026-12-02 17:37). A lock is added ONLY when a section reaches VERIFIED_LOCKED with all 4 proofs (beforeFixtureProof, invariantId, ciCrossStoreCheck, liveFreshDraftProof). No section qualifies yet: the first locks land after Build 41 Stage 3 on fresh drafts. The CI machinery (client/src/ratchet.ts + tests/ratchet-locks.test.ts) is live and drift-proven on synthetic contracts.",
+  "locks": []
+}

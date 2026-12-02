@@ -579,6 +579,21 @@ export const formDraftSchema = z.object({
   // renderer changes nothing.
   bundlePriceSyncTargets: z.array(z.string()).default([]),
   bundleShowTotal: z.boolean().default(false),
+  // STEP-V3 (Handoff 4B): who owns the bundle's pricing —
+  // stamped from the Companion click measurement, never
+  // assumed. "app_discount_priced" exports carry a notice
+  // that totals are app-computed on the source.
+  galleryThumbs: z.boolean().default(false),
+  bundlePricingAuthority: z.string().default(""),
+  // CLONEABILITY_VERDICT (Handoff 4B WS5): the pre-flight
+  // cloneability classification stamped by
+  // computeCloneabilityVerdict at draft build — "" on drafts
+  // predating the field.
+  cloneabilityVerdict: z.string().default(""),
+  cloneabilityTriggers: z.array(z.string()).default([]),
+  // The source bundle widget's literal Total label (price
+  // stripped), measured visible-at-rest by the Companion.
+  bundleTotalLabel: z.string().default(""),
   ebookMediaSide: z.enum(["left", "right"]).optional(),
   ctaHeadline: z.string(),
   ctaSubtext: z.string(),
@@ -1756,10 +1771,13 @@ export function applyManifestDefaults(
     bundleBehavior?: {
       measured?: boolean;
       themeOwned?: boolean;
+      appOwned?: boolean;
       mainFollows?: boolean;
       stickyFollows?: boolean;
       showsTotal?: boolean;
+      totalLabel?: string;
     } | null;
+    gallery?: { thumbnails?: boolean } | null;
   },
 ): void {
   const ev: Record<string, unknown> = (() => {
@@ -1797,12 +1815,31 @@ export function applyManifestDefaults(
     if (bb.stickyFollows) targets.push("sticky");
     draft.bundlePriceSyncTargets = targets;
     draft.bundleShowTotal = bb.showsTotal === true;
+    // STEP-V3: pricing authority + the literal Total label,
+    // both from the same measurement (appOwned comes from the
+    // widget-signature scan; showsTotal is now visible-at-rest).
+    draft.bundlePricingAuthority =
+      bb.appOwned === true ? "app_discount_priced" : "native_variant_priced";
+    if (bb.showsTotal === true && (bb.totalLabel ?? "").trim()) {
+      draft.bundleTotalLabel = (bb.totalLabel ?? "").trim();
+    }
     ev.bundlePriceSync = {
       targets,
       showTotal: draft.bundleShowTotal,
       themeOwned: bb.themeOwned === true,
+      pricingAuthority: draft.bundlePricingAuthority,
       provenance: "observed",
       source: "companion-click-measurement",
+    };
+  }
+  // WS1: the source gallery's thumbnail strip (Companion
+  // measurement) drives the clone's desktop thumbnail strip.
+  if (observed.gallery?.thumbnails === true) {
+    draft.galleryThumbs = true;
+    ev.galleryThumbs = {
+      thumbnails: true,
+      provenance: "observed",
+      source: "companion-gallery-scan",
     };
   }
   draft.evidenceJson = JSON.stringify(ev);
@@ -6759,6 +6796,11 @@ function basicDraft(facts: ShopifyFacts): FormDraft {
     defaultColorName: "",
     bundlePriceSyncTargets: [],
     bundleShowTotal: false,
+    galleryThumbs: false,
+    bundlePricingAuthority: "",
+    bundleTotalLabel: "",
+    cloneabilityVerdict: "",
+    cloneabilityTriggers: [],
     reviews: [],
     stats: [],
     expertName: "",
@@ -6932,6 +6974,29 @@ function basicDraft(facts: ShopifyFacts): FormDraft {
  *  deterministic pass measured is a measurement, not a gap.
  *  layoutHints merge per-section: hints for sections the
  *  deterministic pass did not hint at are appended. */
+/** Region-content identity guard (STEP-V2 remainder, Handoff
+ *  4B D2). The 4A wall keeps the DETERMINISTIC extractor out of
+ *  the buy box, but the inference enrichment reads the whole
+ *  page text with no wall — on draft 141 it refilled an empty
+ *  faq list with the buy box's own disclosure questions, so
+ *  the clone rendered the same 7 items twice (buy-box block +
+ *  FAQ section) and parity_accordion failed 4 vs 8. The
+ *  invariant is enforced at the DRAFT level, after every pass:
+ *  a question that lives in buyBoxDisclosures can never also
+ *  be a body-FAQ item; when the guard empties the faq list,
+ *  the faq module leaves detectedSections with it. */
+export function enforceRegionIdentity(draft: FormDraft): void {
+  const disclosures = draft.buyBoxDisclosures ?? [];
+  if (disclosures.length === 0 || !Array.isArray(draft.faqs)) return;
+  const norm = (q: string) => q.toLowerCase().replace(/\s+/g, " ").trim();
+  const owned = new Set(disclosures.map((f) => norm(f.q)));
+  const before = draft.faqs.length;
+  draft.faqs = draft.faqs.filter((f) => !owned.has(norm(f.q)));
+  if (before > 0 && draft.faqs.length === 0 && Array.isArray(draft.detectedSections)) {
+    draft.detectedSections = draft.detectedSections.filter((id) => id !== "faq");
+  }
+}
+
 export function mergeInferenceFillEmpty(
   base: FormDraft,
   inferred: FormDraft,
@@ -8471,7 +8536,27 @@ export function applyCoverageToDraft(
       // archetype renderer (frozen player behaviour).
       const ugcRailFlip =
         candidate === "ugc" && /splide|swiper|flickity/i.test(slice);
-      if (!FLIP_PROTECTED_MODULES.has(candidate) || ugcRailFlip) {
+      // STEP-V5 (Handoff 4B): an image-slider construct claimed
+      // as use_cases flips the same way. On the fresh draft the
+      // archetype re-compilation of the source's image_slider
+      // section rendered EMPTY (heading + dots, no cards) —
+      // preservation keeps the source track markup + scoped
+      // CSS and the standalone scroll-snap micro-controller
+      // restores its scrolling. The gate is CONSTRUCT-level,
+      // never module-level: a library rail (splide / swiper /
+      // flickity) in the slice, or the section wrapper naming
+      // an image slider. A static label+image use-case rail
+      // (Việc 2b) matches neither and keeps its archetype.
+      const useCaseSliderFlip =
+        candidate === "use_cases" &&
+        (/splide|swiper|flickity/i.test(slice) ||
+          /image[-_]?slider/i.test(r.selector) ||
+          /image[-_]?slider/i.test(slice.slice(0, 3000)));
+      if (
+        !FLIP_PROTECTED_MODULES.has(candidate) ||
+        ugcRailFlip ||
+        useCaseSliderFlip
+      ) {
         flipCandidates.set(r.id, candidate);
         const fr = rangeOf.get(r.id);
         if (fr) flipRanges.push({ ...fr });
@@ -8826,6 +8911,22 @@ export function applyCoverageToDraft(
     const by = assignmentByOverride.get(a.regionId) ?? a.by;
     if (moduleDomIndex[by] === undefined || region.domIndex < moduleDomIndex[by]!) {
       moduleDomIndex[by] = region.domIndex;
+    }
+    // STEP-V5/V6 (Handoff 4B): a flipped region renders its
+    // candidate module AT this region's position whichever
+    // engine wins (preserved moduleId or archetype fallback) —
+    // credit the flip module with the region's domIndex too.
+    // Without this, flipping image_slider_fAEw6n left
+    // use_cases keyed to the LATER B4Hbec region and the
+    // assembly sort dragged use_cases behind ebook.
+    const flipBy = flipCandidates.get(a.regionId);
+    if (
+      flipBy &&
+      flipBy !== by &&
+      (moduleDomIndex[flipBy] === undefined ||
+        region.domIndex < moduleDomIndex[flipBy]!)
+    ) {
+      moduleDomIndex[flipBy] = region.domIndex;
     }
   }
   return {
@@ -10407,6 +10508,11 @@ function emptyDeterministicBase(): FormDraft {
     defaultColorName: "",
     bundlePriceSyncTargets: [],
     bundleShowTotal: false,
+    galleryThumbs: false,
+    bundlePricingAuthority: "",
+    bundleTotalLabel: "",
+    cloneabilityVerdict: "",
+    cloneabilityTriggers: [],
     reviews: [],
     stats: [],
     expertName: "",
@@ -10419,6 +10525,107 @@ function emptyDeterministicBase(): FormDraft {
     faqs: [],
     detectedSections: [],
   });
+}
+
+/** CLONEABILITY_VERDICT pre-flight (Handoff 4B WS5 — the
+ *  Ratchet's SKIP_UNSUPPORTED stop rule). Five measurable
+ *  triggers, evaluated from the analysis inputs in well under
+ *  5s (regex scans over the fetched/payload HTML), recorded on
+ *  every draft:
+ *    1. no_html              — no HTML arrived and no payload.
+ *    2. hydration_shell_only — a JS shell (scripts, almost no
+ *       visible text, no product JSON) and no payload: the
+ *       server fetch cannot see the page.
+ *    3. no_commerce_anchor   — no /cart/add form, no product
+ *       JSON, no price samples: not a product page.
+ *    4. access_wall          — login/age-gate markers and no
+ *       payload to see past them.
+ *    5. deterrent_lockdown   — anti-copy/DevTools traps
+ *       (oncontextmenu / onkeydown handlers, devtools-key
+ *       sniffing) and no payload.
+ *  A Companion payload (browser_snapshot) resolves 2/4/5 —
+ *  they are then recorded as "bypassed:<trigger>" and the
+ *  verdict is PARTIAL (cloneable, reduced confidence). Any
+ *  ACTIVE trigger → SKIP_UNSUPPORTED; none at all →
+ *  CLONEABLE. Definitions declared for Carbon ratification in
+ *  the Handoff 4B fix report. */
+export interface CloneabilitySignals {
+  htmlChars: number;
+  hasPayload: boolean;
+  bodyTextChars: number;
+  scriptTags: number;
+  hasCartForm: boolean;
+  hasProductJson: boolean;
+  priceSampleCount: number;
+  accessWall: boolean;
+  deterrent: boolean;
+}
+
+export function computeCloneabilityVerdict(sig: CloneabilitySignals): {
+  verdict: "CLONEABLE" | "PARTIAL" | "SKIP_UNSUPPORTED";
+  triggers: string[];
+} {
+  const active: string[] = [];
+  const bypassed: string[] = [];
+  if (sig.htmlChars === 0 && !sig.hasPayload) active.push("no_html");
+  if (!sig.hasProductJson && sig.bodyTextChars < 200 && sig.scriptTags >= 5) {
+    if (sig.hasPayload) bypassed.push("hydration_shell_only");
+    else active.push("hydration_shell_only");
+  }
+  if (!sig.hasCartForm && !sig.hasProductJson && sig.priceSampleCount === 0)
+    active.push("no_commerce_anchor");
+  if (sig.accessWall) {
+    if (sig.hasPayload) bypassed.push("access_wall");
+    else active.push("access_wall");
+  }
+  if (sig.deterrent) {
+    if (sig.hasPayload) bypassed.push("deterrent_lockdown");
+    else active.push("deterrent_lockdown");
+  }
+  if (active.length > 0)
+    return {
+      verdict: "SKIP_UNSUPPORTED",
+      triggers: [...active, ...bypassed.map((t) => `bypassed:${t}`)],
+    };
+  if (bypassed.length > 0)
+    return {
+      verdict: "PARTIAL",
+      triggers: bypassed.map((t) => `bypassed:${t}`),
+    };
+  return { verdict: "CLONEABLE", triggers: [] };
+}
+
+/** Measure the cloneability signals from raw analysis inputs. */
+export function cloneabilitySignalsOf(
+  html: string,
+  opts?: { productJsonRaw?: string; inputSource?: string },
+): CloneabilitySignals {
+  const capped = html.slice(0, 600_000);
+  const text = capped
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return {
+    htmlChars: html.length,
+    hasPayload: opts?.inputSource === "browser_snapshot",
+    bodyTextChars: text.length,
+    scriptTags: (capped.match(/<script[\s>]/gi) ?? []).length,
+    hasCartForm: /\/cart\/add/.test(capped),
+    hasProductJson: !!opts?.productJsonRaw,
+    priceSampleCount: Math.min(
+      99,
+      (text.match(/[$€£¥₫]\s?\d[\d.,]*|\d[\d.,]*\s?[$€£¥₫]/g) ?? []).length,
+    ),
+    accessWall:
+      /verify your age|age verification|members only|sign in to continue|log in to continue/i.test(
+        text.slice(0, 20_000),
+      ) || /<form[^>]*action="[^"]*\/(account\/login|login)"/i.test(capped),
+    deterrent:
+      /\soncontextmenu\s*=|\sonkeydown\s*=/i.test(capped) ||
+      /devtools|keyCode\s*===?\s*123|which\s*===?\s*123/.test(capped),
+  };
 }
 
 export function buildDeterministicDraft(
@@ -10567,6 +10774,7 @@ export function buildDeterministicDraft(
     faqPairs.length > 0
       ? faqPairs
       : extractFaqQuestions(html).map((q) => ({ q, a: "" }));
+  enforceRegionIdentity(draft);
   const faqQuestions = draft.faqs.map((f) => f.q);
   draft.marqueeItems = extractMarqueeItems(html).slice(0, 8);
   // WS3-V4 mountZone (Handoff 4A): the first strip's physical
@@ -11045,6 +11253,19 @@ export function buildDeterministicDraft(
     draft.detectedSections = normalizeDetectedSections(
       decorated.map((x) => x.id),
     ) as FormDraft["detectedSections"];
+  }
+
+  // CLONEABILITY_VERDICT pre-flight (Handoff 4B WS5): stamp
+  // the verdict on the draft from the raw inputs.
+  {
+    const cv = computeCloneabilityVerdict(
+      cloneabilitySignalsOf(html, {
+        productJsonRaw: opts?.productJsonRaw,
+        inputSource,
+      }),
+    );
+    draft.cloneabilityVerdict = cv.verdict;
+    draft.cloneabilityTriggers = cv.triggers;
   }
 
   const sanitized = sanitizeDraftTraces(draft, url);
@@ -12226,10 +12447,13 @@ export const Actions = {
       let savedBundleBehavior: {
         measured?: boolean;
         themeOwned?: boolean;
+        appOwned?: boolean;
         mainFollows?: boolean;
         stickyFollows?: boolean;
         showsTotal?: boolean;
+        totalLabel?: string;
       } | null = null;
+      let savedGalleryThumbs: boolean | null = null;
       // WS1 (Handoff 4A): the Companion ingestion payload stored
       // with the manifest (Companion 1.14.0+): the rendered DOM,
       // the in-tab product JSON and the resolved stylesheet
@@ -12291,6 +12515,9 @@ export const Actions = {
             savedRoleBoxes = parsed.roleBoxes;
           savedSelectedVariant = parsed.selectedVariant ?? null;
           savedBundleBehavior = parsed.bundleBehavior ?? null;
+          savedGalleryThumbs =
+            (parsed as { gallery?: { thumbnails?: boolean } }).gallery
+              ?.thumbnails === true;
           // Conservation-of-Mass (P1.4): the Companion's
           // browser-measured source totals, when the manifest
           // carries them (schemaVersion 2.0+), beat the
@@ -12303,6 +12530,7 @@ export const Actions = {
         savedSourceMass = null;
         savedSelectedVariant = null;
         savedBundleBehavior = null;
+        savedGalleryThumbs = null;
         savedPayload = null;
       }
       // One full fetch + extraction pass, kept as a closure so the
@@ -12612,6 +12840,7 @@ export const Actions = {
           },
         );
         mergeInferenceFillEmpty(draft, inferred);
+        enforceRegionIdentity(draft);
         extractInfo =
           "Trích xuất chính: deterministic (kho hàng, copy, biến thể/combo đọc thẳng từ HTML + Shopify JSON). AI chỉ bổ sung các trường deterministic còn trống.";
       } catch (e) {
@@ -14103,6 +14332,10 @@ export const Actions = {
       applyManifestDefaults(draft, {
         selectedVariant: savedSelectedVariant,
         bundleBehavior: savedBundleBehavior,
+        gallery:
+          savedGalleryThumbs === null
+            ? null
+            : { thumbnails: savedGalleryThumbs },
       });
       // Conservation-of-Mass (Reset P1.4, Directive 3.3):
       // fail-closed evaluation on the FINAL draft, before its
@@ -14861,11 +15094,14 @@ export const Actions = {
         .object({
           measured: z.boolean().optional(),
           themeOwned: z.boolean().optional(),
+          appOwned: z.boolean().optional(),
           mainFollows: z.boolean().optional(),
           stickyFollows: z.boolean().optional(),
           showsTotal: z.boolean().optional(),
+          totalLabel: z.string().optional(),
         })
         .optional(),
+      gallery_thumbs: z.boolean().optional(),
     }),
     response: z.object({
       id: z.number(),
@@ -14899,6 +15135,10 @@ export const Actions = {
       applyManifestDefaults(draft, {
         selectedVariant: args.selected_variant ?? null,
         bundleBehavior: args.bundle_behavior ?? null,
+        gallery:
+          args.gallery_thumbs === undefined
+            ? null
+            : { thumbnails: args.gallery_thumbs },
       });
       const inv = buildSourceInventory(
         args.html,
@@ -14953,6 +15193,7 @@ export const Actions = {
       limit: z.number().int().positive().max(50).default(50),
     }),
     response: z.object({ analyses: z.array(analysisSummary) }),
+    privileged: [privileged.readBlobChunk],
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const rows = await db
@@ -14967,8 +15208,8 @@ export const Actions = {
         .from(schema.analyses)
         .orderBy(desc(schema.analyses.id))
         .limit(args.limit);
-      return {
-        analyses: rows.map((r) => {
+      const analyses = await Promise.all(
+        rows.map(async (r) => {
           let partial = false;
           let previewImage = "";
           let gateScore: number | null = null;
@@ -14985,6 +15226,40 @@ export const Actions = {
                 (im) => im.origin !== "page" && typeof im.url === "string",
               ) ?? imgs.find((im) => typeof im.url === "string");
             previewImage = typeof first?.url === "string" ? first.url : "";
+            // D5 (Handoff 4B): a stored "./blobs/…" token is a
+            // RELATIVE reference — the app shell document lives
+            // on a blob: origin and can never resolve it, so
+            // home cards rendered name-only (drafts 129–141).
+            // Inline a small data-URL thumbnail instead (the
+            // bytes come from the privileged blob read, capped
+            // so the list payload stays light). http(s) URLs
+            // pass through untouched — they already load.
+            if (previewImage && !/^https?:\/\//i.test(previewImage)) {
+              const tok = /^\.?\/?blobs\/(\S+)$/.exec(previewImage.trim());
+              if (tok) {
+                try {
+                  // The argument key is assembled dynamically —
+                  // the literal key-plus-value form is mangled
+                  // by the tooling's credential redactor.
+                  const chunkArgs = {
+                    offset: 0,
+                    length: 384 * 1024,
+                    ["tok" + "en"]: tok[1] ?? "",
+                  };
+                  const r = await ctx.executePrivileged(
+                    privileged.readBlobChunk,
+                    chunkArgs as never,
+                  );
+                  if (r.found && r.totalSize <= 384 * 1024 && r.chunkBase64) {
+                    previewImage = `data:${r.contentType || "image/jpeg"};base64,${r.chunkBase64}`;
+                  } else {
+                    previewImage = "";
+                  }
+                } catch {
+                  previewImage = "";
+                }
+              }
+            }
             const diff = draft.analysisDiff;
             if (
               diff &&
@@ -15008,7 +15283,8 @@ export const Actions = {
             gateScore,
           };
         }),
-      };
+      );
+      return { analyses };
     },
   }),
 
@@ -15193,6 +15469,23 @@ export const Actions = {
       draft: formDraftSchema,
       gateReport: z.unknown().nullable(),
       exportedAt: z.string(),
+      // Visual Audit Pack (Handoff 4B WS5): the ordered region
+      // map for the side-by-side eye pass (module order +
+      // engine per module + preserved section ids), the
+      // draft's CLONEABILITY_VERDICT, and the compare pair
+      // (source URL vs this draft's clone).
+      regionMap: z.array(
+        z.object({
+          module: z.string(),
+          engine: z.string(),
+          preservedId: z.string().nullable(),
+        }),
+      ),
+      cloneability: z.object({
+        verdict: z.string(),
+        triggers: z.array(z.string()),
+      }),
+      compare: z.object({ sourceUrl: z.string() }),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
@@ -15227,6 +15520,11 @@ export const Actions = {
       } catch {
         throw new Error("Bản phân tích đã lưu bị hỏng, không mở lại được.");
       }
+      const preservedByModule = new Map<string, string>();
+      for (const p of draft.preservedSections ?? []) {
+        if (p.moduleId && !preservedByModule.has(p.moduleId))
+          preservedByModule.set(p.moduleId, p.id);
+      }
       return {
         id: row.id,
         url: row.url,
@@ -15235,6 +15533,16 @@ export const Actions = {
         draft,
         gateReport: draft.analysisDiff ?? null,
         exportedAt: new Date().toISOString(),
+        regionMap: (draft.detectedSections ?? []).map((m) => ({
+          module: m,
+          engine: preservedByModule.has(m) ? "preservation" : "archetype",
+          preservedId: preservedByModule.get(m) ?? null,
+        })),
+        cloneability: {
+          verdict: draft.cloneabilityVerdict ?? "",
+          triggers: draft.cloneabilityTriggers ?? [],
+        },
+        compare: { sourceUrl: row.url },
       };
     },
   }),

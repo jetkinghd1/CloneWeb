@@ -455,9 +455,20 @@ describe("computeVerificationReport — parity", () => {
 
   test("matching manifest → parity passes", () => {
     const r = compute();
-    expect(r.parityChecks.every((c) => c.state === "VERIFIED_PASS")).toBe(
-      true,
+    // parity_visual_semantics (Stage 3B, Handoff 4B) is
+    // excluded from the sweep: this legacy fixture carries no
+    // contract-2.0 semantic scans, so the check is honestly
+    // UNVERIFIED here — its PASS/FAIL paths are covered in
+    // tests/reset-4b-semantics.test.ts with real scan data.
+    expect(
+      r.parityChecks
+        .filter((c) => c.id !== "parity_visual_semantics")
+        .every((c) => c.state === "VERIFIED_PASS"),
+    ).toBe(true);
+    const sem = r.parityChecks.find(
+      (c) => c.id === "parity_visual_semantics",
     );
+    expect(sem?.state).toBe("UNVERIFIED");
   });
 
   // Definition change (2026-11-28, Việc B3): the manifest counts
