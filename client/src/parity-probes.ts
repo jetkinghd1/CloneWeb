@@ -39,7 +39,7 @@ export const PROBE_CONTRACT_VERSION = "1.0";
 
 /** The Companion release that first stamps
  *  PROBE_CONTRACT_VERSION + capturedAt under these semantics. */
-export const CURRENT_COMPANION_VERSION = "1.12.0";
+export const CURRENT_COMPANION_VERSION = "1.13.0";
 
 // ---------------------------------------------------------------------
 // Timer text — pure string functions (identical on both sides;
@@ -342,7 +342,7 @@ export interface ParityScanRegion {
 }
 export interface ParityScan {
   buyBoxFound: boolean;
-  gallery: { count: number; via: "dots" | "slides" | "none" };
+  gallery: { count: number; via: "dots" | "slides" | "media" | "none" };
   accordions: { total: number; regions: ParityScanRegion[] };
   videos: { total: number; regions: ParityScanRegion[] };
 }
@@ -428,19 +428,93 @@ export function parityProbeScan(root: any, win: any, mode: string): ParityScan {
       return closestUp(el, (n) => attr(n, "data-csp-module") !== "");
     return closestUp(el, (n) => attr(n, "id").indexOf("shopify-section-") === 0);
   }
-  // --- buy box root: the /cart/add form's section, else the
-  // primary CTA's section, climbed to the first ancestor that
-  // also holds gallery material.
+  function bestMediaUrl(el: any): string {
+    const tag = String(el.tagName || "");
+    if (tag === "IMG") {
+      const src = attr(el, "src");
+      if (!src || src.indexOf("data:") === 0) {
+        const lazy =
+          attr(el, "data-src") ||
+          attr(el, "data-original") ||
+          attr(el, "data-lazy-src");
+        if (lazy) return normUrl(lazy);
+      }
+      return normUrl(src);
+    }
+    if (tag === "VIDEO")
+      return normUrl(
+        attr(el, "src") || (el as any).currentSrc || attr(el, "poster"),
+      );
+    return "";
+  }
+  function firstMediaUrl(el: any): string {
+    let url = bestMediaUrl(el);
+    if (url) return url;
+    walk(el, (d) => {
+      if (url) return;
+      const u = bestMediaUrl(d);
+      if (u) url = u;
+    });
+    return url;
+  }
+  function distinctMediaCount(scope: any): number {
+    const seen: Record<string, boolean> = {};
+    let n = 0;
+    walk(scope, (el) => {
+      const tag = String(el.tagName || "");
+      if (tag !== "IMG" && tag !== "VIDEO") return;
+      if (loopClone(el)) return;
+      const u = bestMediaUrl(el);
+      if (!u || seen[u]) return;
+      seen[u] = true;
+      n++;
+    });
+    return n;
+  }
+  function sectionAncestorOf(el: any): any {
+    return closestUp(
+      el,
+      (n) =>
+        String(n.tagName || "") === "SECTION" ||
+        attr(n, "id").indexOf("shopify-section-") === 0 ||
+        attr(n, "data-csp-module") !== "",
+    );
+  }
+  // --- buy box root (Handoff 3B, Việc 4a): the previous
+  // first-form + first-media-rich-ancestor climb was unstable
+  // on real theme DOMs — it overshot into page-wide containers
+  // on the fixture (69 "slides") and undershot to a single
+  // media on the live page (count 1, present:false). The buy
+  // box is a SECTION-level construct: among ALL /cart/add
+  // forms, take each form's section ancestor and pick the one
+  // holding the most DISTINCT media URLs — the buy-box section
+  // is the media-richest form-bearing section on a product
+  // page. Fallbacks keep the old behaviour when no form has a
+  // section ancestor (plain climb), then the CTA's section.
   function buyBoxRoot(): any {
-    let anchor: any = null;
+    const forms: any[] = [];
     walk(root, (el) => {
       if (
-        !anchor &&
         String(el.tagName || "") === "FORM" &&
         attr(el, "action").indexOf("/cart/add") >= 0
       )
-        anchor = el;
+        forms.push(el);
     });
+    let best: any = null;
+    let bestScore = -1;
+    const seenSections: any[] = [];
+    for (const f of forms) {
+      const sec = sectionAncestorOf(f);
+      if (!sec || seenSections.indexOf(sec) >= 0) continue;
+      seenSections.push(sec);
+      const score = distinctMediaCount(sec);
+      if (score > bestScore) {
+        bestScore = score;
+        best = sec;
+      }
+    }
+    if (best) return best;
+    let anchor: any = forms.length ? forms[0] : null;
     if (!anchor) {
       // conversion-named control as the anchor (clone pages
       // carry no /cart/add form in the standalone render)
@@ -456,17 +530,12 @@ export function parityProbeScan(root: any, win: any, mode: string): ParityScan {
       });
     }
     if (!anchor) return null;
+    const secOfAnchor = sectionAncestorOf(anchor);
+    if (secOfAnchor) return secOfAnchor;
     let node = anchor;
-    let section: any = null;
     for (let up = 0; up < 12 && node; up++) {
       node = node.parentElement;
       if (!node) break;
-      if (
-        String(node.tagName || "") === "SECTION" ||
-        attr(node, "id").indexOf("shopify-section-") === 0 ||
-        attr(node, "data-csp-module") !== ""
-      )
-        section = section || node;
       let media = 0;
       walk(node, (el) => {
         const tag = String(el.tagName || "");
@@ -474,9 +543,9 @@ export function parityProbeScan(root: any, win: any, mode: string): ParityScan {
       });
       if (media >= 4) return node;
     }
-    return section;
+    return null;
   }
-  function galleryCount(scope: any): { count: number; via: "dots" | "slides" | "none" } {
+  function galleryCount(scope: any): { count: number; via: "dots" | "slides" | "media" | "none" } {
     if (!scope) return { count: 0, via: "none" };
     let dots = 0;
     walk(scope, (el) => {
@@ -499,45 +568,129 @@ export function parityProbeScan(root: any, win: any, mode: string): ParityScan {
       }
     });
     if (dots >= 2) return { count: dots, via: "dots" };
-    const seen: Record<string, boolean> = {};
-    let slides = 0;
+    // Leaf-most slides (Handoff 3B, Việc 4a): /slide/i matches
+    // CONTAINERS too (product-media-slider, media-list…) — the
+    // old count deduped a container and its items into one key
+    // and overshot. A slide element with no slide-matching
+    // DESCENDANT is a real slide; dedupe those by media URL.
+    const slideEls: any[] = [];
     walk(scope, (el) => {
       if (loopClone(el)) return;
       const tag = String(el.tagName || "");
-      const isSlide =
-        /slide/i.test(cls(el)) || attr(el, "data-slide") !== "" || tag === "SWIPER-SLIDE";
-      if (!isSlide) return;
-      let url = "";
-      if (tag === "IMG" || tag === "VIDEO") url = normUrl(attr(el, "src"));
-      if (!url) {
-        walk(el, (d) => {
-          if (url) return;
-          const dt = String(d.tagName || "");
-          if (dt === "IMG" || dt === "VIDEO")
-            url = normUrl(attr(d, "src") || attr(d, "poster"));
-        });
-      }
-      const key = url || "el:" + slides;
-      if (seen[key]) return;
+      if (
+        /slide/i.test(cls(el)) ||
+        attr(el, "data-slide") !== "" ||
+        tag === "SWIPER-SLIDE"
+      )
+        slideEls.push(el);
+    });
+    const leafSlides = slideEls.filter((el) => {
+      let hasSlideDescendant = false;
+      walk(el, (d) => {
+        if (d !== el && slideEls.indexOf(d) >= 0) hasSlideDescendant = true;
+      });
+      return !hasSlideDescendant;
+    });
+    const seen: Record<string, boolean> = {};
+    let slides = 0;
+    for (const el of leafSlides) {
+      const key = firstMediaUrl(el) || "el:" + slides;
+      if (seen[key]) continue;
       seen[key] = true;
       slides++;
+    }
+    if (slides >= 2) return { count: slides, via: "slides" };
+    // Media-column fallback: themes whose gallery items carry
+    // no slide classes at all — anchor on the largest image in
+    // scope, climb to the direct child of scope on its chain
+    // (the media column), count distinct media URLs inside it.
+    let biggest: any = null;
+    let biggestArea = 0;
+    walk(scope, (el) => {
+      if (String(el.tagName || "") !== "IMG" || loopClone(el)) return;
+      try {
+        const r = el.getBoundingClientRect();
+        if (r.width >= 40 && r.height >= 40 && r.width * r.height > biggestArea) {
+          biggestArea = r.width * r.height;
+          biggest = el;
+        }
+      } catch (e) {
+        /* no layout in this environment */
+      }
     });
+    if (biggest) {
+      let col: any = biggest;
+      while (col.parentElement && col.parentElement !== scope)
+        col = col.parentElement;
+      // Flat structures (gallery items are direct children of
+      // the section): the "column" is the scope itself — a
+      // buy-box section's media are overwhelmingly its gallery.
+      if (String(col.tagName || "") === "IMG" || String(col.tagName || "") === "VIDEO")
+        col = scope;
+      const n = distinctMediaCount(col);
+      if (n >= 2) return { count: n, via: "media" };
+    }
     return { count: slides, via: slides > 0 ? "slides" : "none" };
   }
+  function inChrome(el: any): boolean {
+    // Theme chrome (header/footer/nav) is outside the product
+    // template's scope on BOTH sides (Handoff 3B, Việc 4c: the
+    // report-131 "4 extra source disclosures" were exactly the
+    // header's 2 + the footer's 2).
+    return !!closestUp(el, (n) => {
+      const t = String(n.tagName || "");
+      return t === "HEADER" || t === "FOOTER" || t === "NAV";
+    });
+  }
   function accordionRegions(): { total: number; regions: ParityScanRegion[] } {
+    // Per-(region, kind) counting (Handoff 3B, Việc 4c): the
+    // old per-region single-kind classification masked buy-box
+    // disclosures inside an FAQ-classified region (and vice
+    // versa). Each region now picks its dominant PATTERN
+    // (details when any exist, else aria items — the same
+    // either/or the legacy counter used, so a details+aria
+    // pair for one item never double-counts), then classifies
+    // EACH item: faq when the region's heading says FAQ or the
+    // item's own summary ends with "?", else disclosure.
     const byRegion: Record<
       string,
-      { details: number; aria: number; questions: number; items: number; el: any }
+      {
+        el: any;
+        headingFaq: boolean | null;
+        details: { faq: number; disclosure: number };
+        aria: { faq: number; disclosure: number };
+      }
     > = {};
-    const bump = (el: any, kind: "details" | "aria") => {
+    const recOf = (el: any) => {
       const key = regionKeyOf(el);
-      const rec =
-        byRegion[key] ||
-        (byRegion[key] = { details: 0, aria: 0, questions: 0, items: 0, el: regionElOf(el) });
-      rec[kind]++;
-      rec.items++;
+      let rec = byRegion[key];
+      if (!rec) {
+        rec = byRegion[key] = {
+          el: regionElOf(el),
+          headingFaq: null,
+          details: { faq: 0, disclosure: 0 },
+          aria: { faq: 0, disclosure: 0 },
+        };
+      }
+      if (rec.headingFaq === null) {
+        let headingText = "";
+        if (rec.el) {
+          walk(rec.el, (d) => {
+            if (headingText) return;
+            const tag = String(d.tagName || "");
+            if (tag === "H1" || tag === "H2" || tag === "H3")
+              headingText = String(d.textContent || "");
+          });
+        }
+        rec.headingFaq = /frequently asked questions|\bfaq\b/i.test(headingText);
+      }
+      return rec;
+    };
+    const bump = (el: any, pattern: "details" | "aria") => {
+      if (inChrome(el)) return;
+      const rec = recOf(el);
       let summaryText = "";
-      if (kind === "details") {
+      if (pattern === "details") {
         const kids = el.children || [];
         for (let i = 0; i < kids.length; i++)
           if (String(kids[i].tagName || "") === "SUMMARY")
@@ -545,7 +698,11 @@ export function parityProbeScan(root: any, win: any, mode: string): ParityScan {
       } else {
         summaryText = String(el.textContent || "");
       }
-      if (/\?\s*$/.test(summaryText.trim())) rec.questions++;
+      const kind =
+        rec.headingFaq || /\?\s*$/.test(summaryText.trim())
+          ? "faq"
+          : "disclosure";
+      rec[pattern][kind]++;
     };
     walk(root, (el) => {
       const tag = String(el.tagName || "");
@@ -556,26 +713,25 @@ export function parityProbeScan(root: any, win: any, mode: string): ParityScan {
     let total = 0;
     for (const key of Object.keys(byRegion)) {
       const rec = byRegion[key]!;
-      const count = Math.max(rec.details, rec.aria);
-      if (count === 0) continue;
-      let headingText = "";
-      if (rec.el) {
-        walk(rec.el, (d) => {
-          if (headingText) return;
-          const tag = String(d.tagName || "");
-          if (tag === "H1" || tag === "H2" || tag === "H3")
-            headingText = String(d.textContent || "");
-        });
+      const pattern = rec.details.faq + rec.details.disclosure > 0
+        ? rec.details
+        : rec.aria;
+      for (const kind of ["faq", "disclosure"] as const) {
+        const count = pattern[kind];
+        if (count === 0) continue;
+        regions.push({ region: key, kind, count });
+        total += count;
       }
-      const kind =
-        /frequently asked questions|\bfaq\b/i.test(headingText) ||
-        (rec.items > 0 && rec.questions * 2 >= rec.items)
-          ? "faq"
-          : "disclosure";
-      regions.push({ region: key, kind, count });
-      total += count;
     }
-    regions.sort((a, b) => (a.region < b.region ? -1 : 1));
+    regions.sort((a, b) =>
+      a.region === b.region
+        ? a.kind < b.kind
+          ? -1
+          : 1
+        : a.region < b.region
+          ? -1
+          : 1,
+    );
     return { total, regions };
   }
   function videoRegions(): { total: number; regions: ParityScanRegion[] } {
@@ -583,7 +739,7 @@ export function parityProbeScan(root: any, win: any, mode: string): ParityScan {
     const byRegion: Record<string, number> = {};
     walk(root, (el) => {
       if (String(el.tagName || "") !== "VIDEO") return;
-      if (loopClone(el) || appSlot(el)) return;
+      if (loopClone(el) || appSlot(el) || inChrome(el)) return;
       const url = normUrl(
         attr(el, "src") || (el as any).currentSrc || attr(el, "poster"),
       );

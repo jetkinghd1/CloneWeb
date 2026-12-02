@@ -538,6 +538,24 @@ export const formDraftSchema = z.object({
   introMediaPct: z.number().min(10).max(90).optional(),
   introMediaSide: z.string().default(""),
   introTextVAlign: z.string().default(""),
+  // The DIFFERENCE (before/after) section's measured split
+  // (Handoff 3B, Việc 3): same measurement stack as the intro's,
+  // anchored on the before/after pair's section + heading. The
+  // source construct is a content-and-comparison-slider grid —
+  // media column + text column — while the archetype renderer
+  // stacked heading over a centered slider (report 131: heading
+  // (0.52,0.41) → (0.16,0.03)). Unmeasured → legacy stacked
+  // render, byte-identical (frozen draft 91 carries no values).
+  differenceMediaPct: z.number().min(10).max(90).optional(),
+  differenceMediaSide: z.string().default(""),
+  differenceTextVAlign: z.string().default(""),
+  // The USE-CASES section's own vertical padding (Handoff 3B,
+  // Việc 2): measured from the source section's data-shopify
+  // padding rules (.section-<id>-padding, desktop values). The
+  // renderer stamps them as --sec-pt / --sec-pb on the module
+  // wrapper. 0 = unmeasured → archetype padding as before.
+  useCasePadTopPx: z.number().default(0),
+  useCasePadBottomPx: z.number().default(0),
   // Default Variant Fidelity (Reset 2B item 1): the source's
   // initially-selected color, verbatim from the payload's
   // selected variant or the Companion's observed checked swatch
@@ -836,6 +854,14 @@ export const formDraftSchema = z.object({
             }),
           )
           .default([]),
+        // Tier B router inversion (Handoff 3B): when preservation
+        // wins a region whose archetype fallback claim names a
+        // module, the preserved section REPLACES that module's
+        // rendering at the module's own slot (the module stays
+        // in detectedSections for the editor + gate; only its
+        // render is substituted). Absent = renders in the
+        // generic block flow as before (Phase 2 behaviour).
+        moduleId: z.string().optional(),
       }),
     )
     .default([]),
@@ -1273,6 +1299,11 @@ export function serializeDraft(draft: FormDraft): string {
 export interface EvidenceScanInputs {
   split: SplitResolution;
   introSplit?: SplitResolution;
+  /** Handoff 3B: the difference (before/after) section's own
+   *  split resolution + the use-case section's measured
+   *  vertical padding (data-shopify padding rules). */
+  differenceSplit?: SplitResolution;
+  useCasePad?: { topPx: number; bottomPx: number; provenance: string; source: string };
   marqueeScanned: boolean;
   colorJsonScanned: boolean;
   countdownScanned: boolean;
@@ -1365,6 +1396,69 @@ export function shopifySectionIdForImage(
   return last;
 }
 
+/** The first h1/h2 heading text inside a shopify section
+ *  (id without the "shopify-section-" prefix), or "" when the
+ *  section or a heading cannot be found. Used to anchor
+ *  role-box split resolution for sections whose draft module
+ *  carries no heading field of its own (difference, Handoff
+ *  3B). */
+export function sectionHeadingText(html: string, sectionId: string): string {
+  if (!sectionId) return "";
+  const at = html.indexOf(`id="shopify-section-${sectionId}"`);
+  if (at < 0) return "";
+  const seg = html.slice(at, at + 150_000);
+  const m = /<h[12][^>]*>([\s\S]*?)<\/h[12]>/i.exec(seg);
+  return m ? htmlToText(m[1] ?? "").replace(/\s+/g, " ").trim() : "";
+}
+
+/** A shopify section's own vertical padding (Handoff 3B,
+ *  Việc 2): Dawn-style sections carry a <style data-shopify>
+ *  block with `.section-<id>-padding` rules — base values for
+ *  mobile, a min-width media block for desktop. Returns the
+ *  DESKTOP values when a media block exists, else the base
+ *  values; null when the section declares no padding rule.
+ *  This is the section's own measured chrome, read from its
+ *  own markup — never a cross-section default. */
+export function extractSectionPaddingPx(
+  html: string,
+  sectionId: string,
+): { topPx: number; bottomPx: number } | null {
+  if (!sectionId) return null;
+  const at = html.indexOf(`id="shopify-section-${sectionId}"`);
+  if (at < 0) return null;
+  const seg = html.slice(at, at + 200_000);
+  const escId = sectionId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const ruleRe = new RegExp(
+    `\\.section-${escId}-padding\\s*\\{([^}]*)\\}`,
+    "g",
+  );
+  const read = (body: string): { topPx: number; bottomPx: number } | null => {
+    const t = /padding-top\s*:\s*([\d.]+)px/i.exec(body);
+    const b = /padding-bottom\s*:\s*([\d.]+)px/i.exec(body);
+    if (!t && !b) return null;
+    return {
+      topPx: t ? Number.parseFloat(t[1]!) : 0,
+      bottomPx: b ? Number.parseFloat(b[1]!) : 0,
+    };
+  };
+  let base: { topPx: number; bottomPx: number } | null = null;
+  let desktop: { topPx: number; bottomPx: number } | null = null;
+  let m: RegExpExecArray | null;
+  let lastIndex = 0;
+  while ((m = ruleRe.exec(seg)) !== null) {
+    const before = seg.slice(lastIndex, m.index);
+    const v = read(m[1]!);
+    if (!v) continue;
+    // A rule preceded (since the previous rule) by a min-width
+    // media opener is the desktop variant; the first bare rule
+    // is the base. Later desktop rules win (cascade order).
+    if (/@media[^{]*min-width/i.test(before)) desktop = v;
+    else if (!base) base = v;
+    lastIndex = m.index + m[0].length;
+  }
+  return desktop ?? base;
+}
+
 export function resolveSplitMedia(input: {
   probes?: LayoutProbeShape[];
   roleBoxes?: RoleBoxSection[];
@@ -1405,6 +1499,43 @@ export function resolveSplitMedia(input: {
         if (tb.h > 0.05) {
           const relY = (rb.heading.y - tb.y) / tb.h;
           out.textVAlign = relY > 0.22 ? "center" : "top";
+        }
+      }
+    } else if (media && rb.heading) {
+      // No column pair (Handoff 3B): the Companion's column
+      // detection needs the split grid as a direct child of
+      // the section element; sections whose grid sits deeper
+      // (Dawn content-and-comparison-slider) carry media +
+      // heading geometry only. When the two are horizontally
+      // DISJOINT, the column boundary sits between them and
+      // the content span is the media's inset mirrored
+      // (page-width sections inset symmetrically) — an
+      // observed split from the source's rendered geometry,
+      // with the assumptions stated here, never a default.
+      const mediaL = media.frameX ?? 0;
+      const mediaW = media.frameW ?? 0;
+      const mediaR = mediaL + mediaW;
+      const headL = rb.heading.x;
+      const headR = headL + (rb.heading.w ?? 0);
+      if (mediaW > 0.1 && mediaW < 0.85 && headR > headL) {
+        if (headL >= mediaR - 0.02) {
+          const boundary = (mediaR + headL) / 2;
+          const span = 1 - 2 * mediaL;
+          const share = span > 0.2 ? (boundary - mediaL) / span : 0;
+          if (share > 0.15 && share < 0.85) {
+            out.pct = round1(share * 100);
+            out.side = "left";
+            out.textVAlign = rb.heading.y > 0.22 ? "center" : "top";
+          }
+        } else if (headR <= mediaL + 0.02) {
+          const boundary = (mediaL + headR) / 2;
+          const span = 2 * mediaR - 1;
+          const share = span > 0.2 ? (mediaR - boundary) / span : 0;
+          if (share > 0.15 && share < 0.85) {
+            out.pct = round1(share * 100);
+            out.side = "right";
+            out.textVAlign = rb.heading.y > 0.22 ? "center" : "top";
+          }
         }
       }
     }
@@ -1493,6 +1624,35 @@ export function resolveSplitMedia(input: {
         frameAspect: Math.round((media.frameAR ?? 0) * 1000) / 1000,
         ...(bits.textVAlign ? { textVAlign: bits.textVAlign } : {}),
       };
+    }
+  }
+  // Role-box derivation tier (Handoff 3B): no column pair in
+  // the role box, but media + heading are horizontally
+  // disjoint → fromRoleBox derives the split from the rendered
+  // geometry (see its comment). Still OBSERVED provenance —
+  // the numbers are the source's own rendered positions.
+  {
+    const boxes = input.roleBoxes ?? [];
+    let rb = input.sectionId
+      ? boxes.find((b) => b.sectionId === input.sectionId)
+      : undefined;
+    if (!rb && input.headingText) {
+      const hash = headingHashOf(input.headingText);
+      rb = boxes.find((b) => b.headingHash === hash);
+    }
+    if (rb && rb.media && (rb.viewportWidth ?? 1440) >= 1024) {
+      const bits = fromRoleBox(rb);
+      if (bits.pct != null && bits.side) {
+        return {
+          pct: bits.pct,
+          side: bits.side,
+          provenance: "observed",
+          source: "companion-geometry",
+          frameMode: classifyFrameMode(rb.media),
+          frameAspect: Math.round((rb.media.frameAR ?? 0) * 1000) / 1000,
+          ...(bits.textVAlign ? { textVAlign: bits.textVAlign } : {}),
+        };
+      }
     }
   }
   if (input.inferredPct != null) {
@@ -1677,6 +1837,25 @@ export function stampEvidence(
       ...(scan.introSplit.textVAlign
         ? { textVAlign: scan.introSplit.textVAlign }
         : {}),
+    };
+  }
+  if (scan.differenceSplit) {
+    ev.differenceSplitMedia = {
+      pct: scan.differenceSplit.pct,
+      side: scan.differenceSplit.side,
+      provenance: scan.differenceSplit.provenance,
+      source: scan.differenceSplit.source,
+      ...(scan.differenceSplit.textVAlign
+        ? { textVAlign: scan.differenceSplit.textVAlign }
+        : {}),
+    };
+  }
+  if (scan.useCasePad) {
+    ev.useCaseSectionPad = {
+      topPx: scan.useCasePad.topPx,
+      bottomPx: scan.useCasePad.bottomPx,
+      provenance: scan.useCasePad.provenance,
+      source: scan.useCasePad.source,
     };
   }
   const strips = draft.marqueeStrips?.length ?? 0;
@@ -6556,6 +6735,10 @@ function basicDraft(facts: ShopifyFacts): FormDraft {
     useCaseHeadingAlign: "",
     introMediaSide: "",
     introTextVAlign: "",
+    differenceMediaSide: "",
+    differenceTextVAlign: "",
+    useCasePadTopPx: 0,
+    useCasePadBottomPx: 0,
     defaultColorName: "",
     bundlePriceSyncTargets: [],
     bundleShowTotal: false,
@@ -8003,6 +8186,14 @@ function claimModuleForSlice(slice: string, baseUrl: string): string {
   if (extractPromoBanner(slice, baseUrl)) return "promo_banner";
   if (extractUpsell(slice, baseUrl)) return "upsell";
   if (extractUgc(slice, baseUrl)) return "ugc";
+  // Use-case rail (Handoff 3B): a label+image slide rail is
+  // the use_cases module's construct signature. The claim
+  // keeps the section with its archetype module (Việc 2b:
+  // the measured carousel stays; only its section padding is
+  // stamped) instead of falling through to a Tier 2 capture
+  // that would render the same slides a second time. Runs
+  // after the UGC branch: video-card rails claim ugc first.
+  if (extractUseCaseSlides(slice, baseUrl).length >= 2) return "use_cases";
   if (extractComparisonTable(slice)) return "comparison";
   if (extractStats(slice).length >= 2) return "stats";
   if (extractBeforeAfterPair(slice, baseUrl)) return "difference";
@@ -8026,7 +8217,14 @@ function claimModuleForSlice(slice: string, baseUrl: string): string {
   return "";
 }
 
-const GENERIC_BLOCK_CAP = 10;
+// Assembly budget for Tier 2 captures (generic + preserved).
+// Raised 10 → 24 in Handoff 3B: the router inversion makes
+// preservation the primary body engine, and a benchmark page
+// legitimately carries a dozen-plus body sections; regions
+// past the budget still fall back to their archetype module
+// when they have one (never a silent drop — the reconciler
+// accounts every region either way).
+const GENERIC_BLOCK_CAP = 24;
 
 export function applyCoverageToDraft(
   draft: FormDraft,
@@ -8102,6 +8300,48 @@ export function applyCoverageToDraft(
     if (range && tier === 1) claimedRanges.push({ ...range, by });
   };
 
+  // Tier B router inversion (Handoff 3B, Carbon's Phase-2
+  // ruling): for BODY regions (placement main_section),
+  // preservation runs FIRST and the archetype classifier no
+  // longer blocks it. The archetype claim is still computed
+  // (slice evidence, then exact-heading evidence) and recorded
+  // as the region's fallback candidate: when preservation
+  // cannot run (no CSS pool) or distills to empty CSS, the
+  // region falls back to that module with a
+  // tier_b_fallback_reason in coverageJson. Modules whose
+  // behaviour is Tier A by ruling stay archetype-claimed as
+  // before: the buy box + intro (2A containment ruling), the
+  // UGC player (frozen behaviour), the before/after slider
+  // (Việc 3 fixes its archetype renderer instead), use_cases
+  // (Việc 2 keeps its measured carousel), and the buy-box
+  // widget family.
+  const FLIP_PROTECTED_MODULES = new Set([
+    "product_details",
+    "intro",
+    "ugc",
+    "difference",
+    "use_cases",
+    "countdown",
+    "bundle",
+    "trust_marquee",
+    "size_chart",
+    "promo_banner",
+    "upsell",
+    "sticky_bar",
+    "gallery",
+    "footer",
+  ]);
+  const flipCandidates = new Map<string, string>();
+  const flipRanges: { start: number; end: number }[] = [];
+  const moduleByExactHeading = (slice: string): string => {
+    const m = /<h[123][^>]*>([\s\S]*?)<\/h[123]>/i.exec(slice);
+    if (!m) return "";
+    const head = normCmp(htmlToText(m[1] ?? ""));
+    if (head.length < 8) return "";
+    const hit = draftHeadings.find(([, t]) => t === head);
+    return hit ? hit[0] : "";
+  };
+
   for (const r of scoped) {
     // Stage 0.5: a hydration-claimed buy-box anchor is claimed by
     // hydration before any plugin/assembler can overwrite it.
@@ -8119,6 +8359,17 @@ export function applyCoverageToDraft(
     );
     if (parent) {
       claims.push({ regionId: r.id, by: parent.by, tier: 1 });
+      continue;
+    }
+    // Containment under a DEFERRED (Tier B candidate) region:
+    // the wrapper's preserved capture includes this content;
+    // a separate claim would render it twice. Accounted at
+    // Tier 2 by the preservation engine, no snippet of its own.
+    if (
+      r.placement === "main_section" &&
+      flipRanges.some((c) => r.offset > c.start && r.offset < c.end)
+    ) {
+      claims.push({ regionId: r.id, by: "preservation", tier: 2 });
       continue;
     }
     // The buy-box anchor itself is the product core's home.
@@ -8165,6 +8416,29 @@ export function applyCoverageToDraft(
       continue;
     }
     const bySlice = claimModuleForSlice(slice, baseUrl);
+    if (r.placement === "main_section") {
+      // Router inversion: defer the archetype claim for body
+      // regions — preservation gets first attempt in the Tier 2
+      // pass, with this candidate as its recorded fallback.
+      const candidate = bySlice || moduleByExactHeading(slice);
+      // Việc 2 exception (Handoff 3B): a UGC-claimed body
+      // region whose source construct is a library rail
+      // (Splide/Swiper/Flickity track) still flips — the
+      // archetype re-compilation loses the track geometry
+      // (report 131: 6 items → 2 visible, fillW 0.24→0.62),
+      // while preservation keeps the scoped track CSS and
+      // the standalone micro-controller restores scrolling.
+      // A UGC section WITHOUT a library rail keeps its
+      // archetype renderer (frozen player behaviour).
+      const ugcRailFlip =
+        candidate === "ugc" && /splide|swiper|flickity/i.test(slice);
+      if (!FLIP_PROTECTED_MODULES.has(candidate) || ugcRailFlip) {
+        flipCandidates.set(r.id, candidate);
+        const fr = rangeOf.get(r.id);
+        if (fr) flipRanges.push({ ...fr });
+        continue;
+      }
+    }
     if (bySlice) {
       claim(r, bySlice, 1);
       continue;
@@ -8217,12 +8491,30 @@ export function applyCoverageToDraft(
   } catch {
     sourceOrigin = "";
   }
+  // Router-inversion bookkeeping (Handoff 3B): coverageJson
+  // overrides for regions the flip decided, the recorded
+  // fallback reasons, and the module links of preserved wins.
+  const assignmentByOverride = new Map<string, string>();
+  const assignmentTierOverride = new Map<string, number>();
+  const fallbackReasonByRegion = new Map<string, string>();
+  const takenModules = new Set<string>();
   let captureOrder = 0;
   for (const a of reconciled.assignments) {
     if (a.tier !== 2) continue;
     const snippet = (a.htmlSnippet ?? "").trim();
     if (!snippet) continue; // stub accounting in coverageJson only
+    const isFlipCandidate = flipCandidates.has(a.regionId);
+    const flipModule = flipCandidates.get(a.regionId) ?? "";
     if (genericBlocks.length + preservedSections.length >= GENERIC_BLOCK_CAP) {
+      if (isFlipCandidate && flipModule) {
+        // Budget reached: the region still has its archetype
+        // home — fall back instead of going unaccounted.
+        fallbackReasonByRegion.set(a.regionId, "missing_inputs");
+        assignmentByOverride.set(a.regionId, flipModule);
+        assignmentTierOverride.set(a.regionId, 1);
+        engineByRegion.set(a.regionId, "archetype");
+        continue;
+      }
       const region = scoped.find((r) => r.id === a.regionId);
       unaccounted.push({
         selector: a.selector,
@@ -8238,9 +8530,17 @@ export function applyCoverageToDraft(
         const sectionId = `sec-${a.regionId}`
           .toLowerCase()
           .replace(/[^a-z0-9-]/g, "-");
+        // Flip candidates preserve from the region's RAW
+        // element HTML (the inventory snippet is capped at
+        // 32KB — a whole shopify section legitimately exceeds
+        // it); legacy Tier 2 captures keep the snippet input.
+        const range = rangeOf.get(a.regionId);
+        const rawHtml = isFlipCandidate && range
+          ? html.slice(range.start, range.end).slice(0, 200_000)
+          : snippet.slice(0, 60_000);
         const data: PreservedSectionData = buildPreservedSection({
           sectionId,
-          rawHtml: snippet.slice(0, 60_000),
+          rawHtml,
           sourceOrigin,
           cssTexts: cssPool,
         });
@@ -8267,8 +8567,46 @@ export function applyCoverageToDraft(
       }
     }
     if (preserved) {
+      // A preserved win over a flippable module's region
+      // REPLACES that module's rendering (first win takes the
+      // module; a later region naming the same module renders
+      // in the generic flow instead of double-suppressing).
+      if (
+        isFlipCandidate &&
+        flipModule &&
+        !takenModules.has(flipModule) &&
+        draft.detectedSections.includes(
+          flipModule as FormDraft["detectedSections"][number],
+        )
+      ) {
+        preserved.moduleId = flipModule;
+        takenModules.add(flipModule);
+      }
       preservedSections.push(preserved);
       engineByRegion.set(a.regionId, "preservation");
+    } else if (isFlipCandidate) {
+      // Tier B could not run for this body region: record WHY
+      // and fall back — to the archetype module when the region
+      // has one, else to the generic capture as before.
+      fallbackReasonByRegion.set(
+        a.regionId,
+        cssPool.length === 0 ? "missing_inputs" : "empty_distilled_css",
+      );
+      if (flipModule) {
+        assignmentByOverride.set(a.regionId, flipModule);
+        assignmentTierOverride.set(a.regionId, 1);
+        engineByRegion.set(a.regionId, "archetype");
+      } else {
+        genericBlocks.push({
+          id: `generic-${a.regionId}`,
+          placement: a.placement,
+          label: a.selector.slice(0, 120),
+          html: snippet.slice(0, 30_000),
+          provenance: "source",
+          order: captureOrder,
+        });
+        engineByRegion.set(a.regionId, "generic_fallback");
+      }
     } else {
       genericBlocks.push({
         id: `generic-${a.regionId}`,
@@ -8288,6 +8626,41 @@ export function applyCoverageToDraft(
       textPreview: r.textPreview.slice(0, 140),
     });
   }
+  // Related-products shell (Handoff 3B, Việc 1 tail): a Tier 3
+  // app_slot region matching the product-recommendations
+  // construct gets a clean Shopify-style shell in the clone —
+  // the section's own heading when its markup carries one
+  // (never invented), an empty recommendations grid the future
+  // app fills. The shell's root carries
+  // data-csp-module="related_products" so Stage 3 role-box
+  // pairing can find the slot (the source side is already
+  // EXEMPT_DYNAMIC_SLOT from 3A).
+  for (const a of reconciled.assignments) {
+    if (a.tier !== 3) continue;
+    if (!/product-recommendations|related[-_ ]?products/i.test(a.selector))
+      continue;
+    const region = scoped.find((r) => r.id === a.regionId);
+    const headM = /<h[23][^>]*>([\s\S]*?)<\/h[23]>/i.exec(
+      region?.htmlSnippet ?? "",
+    );
+    const heading = headM
+      ? htmlToText(headM[1] ?? "").replace(/\s+/g, " ").trim().slice(0, 120)
+      : "";
+    captureOrder += 1;
+    genericBlocks.push({
+      id: `generic-${a.regionId}`,
+      placement: a.placement,
+      label: a.selector.slice(0, 120),
+      html:
+        `<section class="csp-related-shell" data-csp-module="related_products">` +
+        (heading
+          ? `<h2>${heading.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</h2>`
+          : "") +
+        `<div class="product-recommendations" data-recommendations-shell></div></section>`,
+      provenance: "source",
+      order: captureOrder,
+    });
+  }
   const candidates = unknownCandidates(scopedInv, reconciled.assignments, baseUrl, html);
   const coverageJson = JSON.stringify({
     score: reconciled.coverageScore,
@@ -8295,12 +8668,32 @@ export function applyCoverageToDraft(
       regionId: a.regionId,
       selector: a.selector,
       placement: a.placement,
-      by: a.by,
-      tier: a.tier,
+      by: assignmentByOverride.get(a.regionId) ?? a.by,
+      tier: assignmentTierOverride.get(a.regionId) ?? a.tier,
       engine:
         engineByRegion.get(a.regionId) ??
-        (a.tier === 3 ? "app_slot" : a.tier === 2 ? "stub" : "archetype"),
+        (a.by === "preservation"
+          ? "preservation"
+          : a.tier === 3
+            ? "app_slot"
+            : a.tier === 2
+              ? "stub"
+              : "archetype"),
       ...(a.reason ? { reason: a.reason } : {}),
+      ...(fallbackReasonByRegion.get(a.regionId)
+        ? {
+            tier_b_fallback_reason: fallbackReasonByRegion.get(a.regionId),
+          }
+        : {}),
+      ...(preservedSections.find(
+        (p) => p.regionId === a.regionId && p.moduleId,
+      )
+        ? {
+            module: preservedSections.find(
+              (p) => p.regionId === a.regionId && p.moduleId,
+            )!.moduleId,
+          }
+        : {}),
     })),
     ignored: {
       themeChrome: ignoredChrome,
@@ -9840,6 +10233,10 @@ function emptyDeterministicBase(): FormDraft {
     useCaseHeadingAlign: "",
     introMediaSide: "",
     introTextVAlign: "",
+    differenceMediaSide: "",
+    differenceTextVAlign: "",
+    useCasePadTopPx: 0,
+    useCasePadBottomPx: 0,
     defaultColorName: "",
     bundlePriceSyncTargets: [],
     bundleShowTotal: false,
@@ -10297,9 +10694,81 @@ export function buildDeterministicDraft(
   } else if (introSideDet != null) {
     draft.introMediaSide = introSideDet;
   }
+  // Difference split (Handoff 3B, Việc 3): the same measurement
+  // stack, anchored on the before/after pair's own section +
+  // heading. The source construct (Dawn
+  // content-and-comparison-slider) is a two-column grid; the
+  // archetype renderer stacked the heading over the slider.
+  const diffImg = draft.beforeImage || draft.afterImage;
+  let diffResDet: SplitResolution | undefined;
+  if (diffImg) {
+    const diffSectionId = shopifySectionIdForImage(html, diffImg);
+    // The inferred extractors read a window around the image —
+    // on the full page that window reaches the NEIGHBOURING
+    // image-with-text section and imports ITS split/side
+    // (measured on Stepprs: the intro's 50/right leaked into
+    // the difference resolution). Scope them to the section's
+    // own element range.
+    let diffSlice = html;
+    if (diffSectionId) {
+      const at = html.indexOf(`id="shopify-section-${diffSectionId}"`);
+      if (at >= 0) {
+        const nextAt = html.indexOf('id="shopify-section-', at + 10);
+        diffSlice = html.slice(
+          at,
+          nextAt > at ? nextAt : at + 400_000,
+        );
+      }
+    }
+    diffResDet = resolveSplitMedia({
+      probes: opts?.layoutProbes,
+      roleBoxes: opts?.roleBoxes,
+      sectionId: diffSectionId,
+      headingText: diffSectionId
+        ? sectionHeadingText(html, diffSectionId)
+        : "",
+      inferredPct: extractImageWithTextSplit(diffSlice, diffImg),
+      inferredSide: extractImageWithTextSide(diffSlice, diffImg),
+      fallbackPct: undefined,
+    });
+    if (diffResDet.provenance !== "unknown") {
+      draft.differenceMediaPct = Math.min(
+        90,
+        Math.max(10, diffResDet.pct),
+      );
+      draft.differenceMediaSide = diffResDet.side;
+      if (diffResDet.textVAlign)
+        draft.differenceTextVAlign = diffResDet.textVAlign;
+    }
+  }
+  // Use-case section padding (Handoff 3B, Việc 2): the source
+  // section's own data-shopify padding rules, measured from
+  // its markup; stamped as --sec-pt / --sec-pb by the renderer.
+  let useCasePadDet:
+    | { topPx: number; bottomPx: number; provenance: string; source: string }
+    | undefined;
+  const ucImg = (draft.useCaseImages ?? []).find((u) => u && u.trim());
+  if (ucImg) {
+    const ucSectionId = shopifySectionIdForImage(html, ucImg);
+    const pad = ucSectionId
+      ? extractSectionPaddingPx(html, ucSectionId)
+      : null;
+    if (pad && (pad.topPx > 0 || pad.bottomPx > 0)) {
+      draft.useCasePadTopPx = Math.round(pad.topPx);
+      draft.useCasePadBottomPx = Math.round(pad.bottomPx);
+      useCasePadDet = {
+        topPx: draft.useCasePadTopPx,
+        bottomPx: draft.useCasePadBottomPx,
+        provenance: "observed",
+        source: "data-shopify-padding",
+      };
+    }
+  }
   stampEvidence(draft, {
     split: splitResDet,
     introSplit: introResDet,
+    ...(diffResDet ? { differenceSplit: diffResDet } : {}),
+    ...(useCasePadDet ? { useCasePad: useCasePadDet } : {}),
     marqueeScanned: true,
     colorJsonScanned: facts != null,
     countdownScanned: true,

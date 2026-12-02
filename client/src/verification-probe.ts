@@ -945,7 +945,13 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
             if (
               (input && input.checked) ||
               (t.classList && (t.classList.contains("on") || t.classList.contains("selected"))) ||
-              t.getAttribute("aria-checked") === "true"
+              t.getAttribute("aria-checked") === "true" ||
+              // Handoff 3B, Việc 4d: the bundle renderer's own
+              // selection markers are the WAI-ARIA toggle state
+              // (aria-pressed="true") and its is-selected class —
+              // the probe missed both and fell back to tier 0.
+              t.getAttribute("aria-pressed") === "true" ||
+              (t.classList && t.classList.contains("is-selected"))
             ) {
               selected = t;
               break;
@@ -954,7 +960,28 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
           if (!selected && tiers.length > 0) selected = tiers[0];
           const rect = totalEl ? totalEl.getBoundingClientRect() : null;
           const totalPrice = totalEl ? priceOf(totalEl.textContent || "") : "";
-          const tierPrice = selected ? priceOf(selected.textContent || "") : "";
+          // The tier's PRICE lives in its price part — reading
+          // the tier's whole text takes the first $ token,
+          // which is the subtitle's savings figure ("Save $15")
+          // on this renderer (report 131's "$15" misread).
+          const tierPrice = (function () {
+            if (!selected) return "";
+            const part = selected.querySelector
+              ? selected.querySelector("[data-bundle-part='price'] strong, [data-bundle-part='price']")
+              : null;
+            if (part) {
+              const p = priceOf(part.textContent || "");
+              if (p) return p;
+            }
+            const priceish = selected.querySelector
+              ? selected.querySelector("[class*='price' i]")
+              : null;
+            if (priceish) {
+              const p2 = priceOf(priceish.textContent || "");
+              if (p2) return p2;
+            }
+            return priceOf(selected.textContent || "");
+          })();
           telemetry.bundleTotal = {
             present: !!totalEl,
             visible: !!(rect && rect.width > 0 && rect.height > 0),

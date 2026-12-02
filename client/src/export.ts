@@ -249,9 +249,19 @@ function videoEmbedHtml(form: CloneForm): string | null {
 // the background colour and top/bottom padding go on a full-width
 // outer band, the text alignment on it too, and the content keeps the
 // app's centered 1100px column inside.
-function sectionWrap(form: CloneForm, id: string, inner: string, opts?: { container?: boolean }): string {
+function sectionWrap(form: CloneForm, id: string, inner: string, opts?: { container?: boolean; padVars?: { topPx: number; bottomPx: number } }): string {
   const st = moduleStyleFor(form, id);
   const bg = st.bg.trim() ? `background:${esc(st.bg.trim())};` : "";
+  // Measured section padding (Handoff 3B, Việc 2): when the IR
+  // carries the source section's own padding, it is stamped as
+  // --sec-pt / --sec-pb on the wrapper and the inner padding
+  // reads the vars — the section's chrome follows its own
+  // measurement instead of the module-style default.
+  const padVars = opts?.padVars
+    ? `--sec-pt:${opts.padVars.topPx}px;--sec-pb:${opts.padVars.bottomPx}px;`
+    : "";
+  const padTop = opts?.padVars ? "var(--sec-pt)" : `${st.padTop}px`;
+  const padBottom = opts?.padVars ? "var(--sec-pb)" : `${st.padBottom}px`;
   // data-csp-module stamps the section so layout verification
   // (verify:layout) can name the module a defect belongs to
   // instead of describing page regions in prose.
@@ -284,7 +294,7 @@ function sectionWrap(form: CloneForm, id: string, inner: string, opts?: { contai
   // section needs a container exemption anymore (the opts
   // parameter stays for call-site compatibility).
   void opts;
-  return `<div data-csp-module="${esc(id)}" style="${bg}text-align:${st.align}"><div style="max-width:1100px;margin:0 auto;padding:${st.padTop}px 16px ${st.padBottom}px;font-family:system-ui,sans-serif;color:#1c1c1e;font-size:16px;line-height:1.55">${inner}</div></div>`;
+  return `<div data-csp-module="${esc(id)}" style="${bg}${padVars}text-align:${st.align}"><div style="max-width:1100px;margin:0 auto;padding:${padTop} 16px ${padBottom};font-family:system-ui,sans-serif;color:#1c1c1e;font-size:16px;line-height:1.55">${inner}</div></div>`;
 }
 // Section heading at the module's configured desktop title size,
 // weight and line-height (defaults reproduce the measured sample
@@ -1690,6 +1700,30 @@ function substitutePreservedSettings(
   return out;
 }
 
+/** Carousel micro-controller for preserved slider sections
+ *  (Handoff 3B, Việc 2): source sliders (Splide/Swiper/Flickity)
+ *  arrive with JS-frozen state — inline transforms that pin the
+ *  track, slides beyond the first unreachable. The controller
+ *  unfreezes the track into a native scroll-snap rail and wires
+ *  the source's own prev/next buttons to scroll exactly one
+ *  card stride. Plain page APIs only (never setAttribute),
+ *  anchored on document.currentScript per the §10 rule. */
+const PRESERVED_SLIDER_CSS = (scopeId: string) =>
+  `#${scopeId} .splide__track,#${scopeId} .swiper-wrapper,#${scopeId} .flickity-viewport{scrollbar-width:none}` +
+  `#${scopeId} .splide__track::-webkit-scrollbar,#${scopeId} .swiper-wrapper::-webkit-scrollbar{display:none}`;
+const PRESERVED_SLIDER_SCRIPT = `<script>(function(){var s=document.currentScript;var root=s&&s.parentElement;if(!root)return;var track=root.querySelector(".splide__track,.swiper-wrapper,.flickity-viewport");if(!track)return;var list=track.querySelector(".splide__list")||track;track.style.transform="";list.style.transform="";track.style.overflowX="auto";track.style.scrollSnapType="x mandatory";var kids=list.children;for(var i=0;i<kids.length;i++){kids[i].style.scrollSnapAlign="start";}function stride(){if(kids.length>1){var d=kids[1].offsetLeft-kids[0].offsetLeft;if(d>0)return d;}return kids.length?kids[0].offsetWidth:track.clientWidth;}function wire(sel,dir){var bs=root.querySelectorAll(sel);for(var j=0;j<bs.length;j++){(function(b){b.addEventListener("click",function(ev){ev.preventDefault();track.scrollBy({left:dir*stride(),behavior:"smooth"});});})(bs[j]);}}wire(".splide__arrow--prev,.swiper-button-prev",-1);wire(".splide__arrow--next,.swiper-button-next",1);})();</script>`;
+
+// Preserved media wiring (Handoff 3B): a preserved section's
+// own <video> elements keep their source markup, but the
+// source component's JS (which toggled play/pause from its
+// overlay button) is stripped by the sanitizer — an unwired
+// overlay button would be a dead control in the Stage 3
+// interaction sweep. This generic wiring pairs every button
+// with the <video> held by its smallest enclosing card and
+// toggles playback. Nav/arrow buttons are excluded (the
+// slider controller owns those).
+const PRESERVED_MEDIA_SCRIPT = `<script>(function(){var s=document.currentScript;var root=s&&s.parentElement;if(!root)return;var btns=root.querySelectorAll("button");for(var i=0;i<btns.length;i++){(function(b){if(/arrow|prev|next|swiper-button/i.test(b.className||""))return;var card=b.parentElement,vid=null;while(card&&root.contains(card)){var v=card.querySelector("video");if(v){vid=v;break;}card=card.parentElement;}if(!vid)return;b.addEventListener("click",function(ev){ev.preventDefault();if(vid.paused){var pr=vid.play();if(pr&&pr.catch)pr.catch(function(){});}else{vid.pause();}});})(btns[i]);}})();</script>`;
+
 export function preservedSectionHtml(
   p: PreservedSectionForm,
 ): string {
@@ -1709,7 +1743,14 @@ export function preservedSectionHtml(
       .join(items);
   }
   const css = substitutePreservedSettings(p.css, p.settings);
-  return `<div class="csp-preserved-scope" id="csp-sec-${esc(p.id)}" data-preserved-section="${esc(p.id)}">${css.trim() ? `<style>${css}</style>` : ""}${html}</div>`;
+  // Handoff 3B: the wrapper carries the module identity so
+  // Stage 3 role-box pairing sees preserved sections as the
+  // modules they replaced (moduleId) or as generic_block.
+  const moduleAttr = p.moduleId ?? "generic_block";
+  const isSlider = /splide|swiper|flickity/i.test(html);
+  const hasPlayableMedia = /<video\b/i.test(html) && /<button\b/i.test(html);
+  const scopeId = `csp-sec-${esc(p.id)}`;
+  return `<div class="csp-preserved-scope" id="${scopeId}" data-preserved-section="${esc(p.id)}" data-csp-module="${esc(moduleAttr)}">${css.trim() ? `<style>${css}</style>` : ""}${isSlider ? `<style>${PRESERVED_SLIDER_CSS(scopeId)}</style>` : ""}${html}${isSlider ? PRESERVED_SLIDER_SCRIPT : ""}${hasPlayableMedia ? PRESERVED_MEDIA_SCRIPT : ""}</div>`;
 }
 
 export function genericBlocksHtml(
@@ -1742,6 +1783,10 @@ export function genericBlocksHtml(
   const entries = [...genericRendered];
   if (opts?.includePreserved !== false) {
     for (const p of preservedSectionsFor(form)) {
+      // Module-linked preserved sections render at their
+      // module's slot via sectionHtml (Handoff 3B) — never
+      // twice.
+      if (p.moduleId) continue;
       entries.push({ order: p.order ?? entries.length + 1, html: preservedSectionHtml(p) });
     }
   }
@@ -1862,7 +1907,7 @@ interface SplitMediaLayout {
   mediaFirst: boolean;
 }
 
-const SPLIT_MEDIA_LAYOUTS: Record<"intro" | "expert", SplitMediaLayout> = {
+const SPLIT_MEDIA_LAYOUTS: Record<"intro" | "expert" | "difference", SplitMediaLayout> = {
   intro: {
     containerStyle: "",
     gapPx: 24,
@@ -1879,6 +1924,18 @@ const SPLIT_MEDIA_LAYOUTS: Record<"intro" | "expert", SplitMediaLayout> = {
     mediaMinPx: 240,
     textFlex: "1.2",
     textMinPx: 260,
+    mediaFirst: true,
+  },
+  // Handoff 3B: the source's comparison-slider construct is
+  // slider-first (media column first in DOM, content placed
+  // second on desktop) — the measured split decides the rest.
+  difference: {
+    containerStyle: "",
+    gapPx: 24,
+    mediaFlex: "1",
+    mediaMinPx: 260,
+    textFlex: "1",
+    textMinPx: 240,
     mediaFirst: true,
   },
 };
@@ -1958,6 +2015,16 @@ export function sectionHtml(
       return head ? sectionWrap(form, id, head) : "";
     }
   }
+  // Tier B substitution (Handoff 3B, router inversion): a
+  // preserved section linked to this module by the coverage
+  // router REPLACES the archetype rendering — the source's own
+  // scoped HTML/CSS is the higher-fidelity construct. (The
+  // code-override path above still wins: an explicit user
+  // override beats the router's choice.)
+  const linkedPreserved = preservedSectionsFor(form).find(
+    (p) => p.moduleId === id,
+  );
+  if (linkedPreserved) return preservedSectionHtml(linkedPreserved);
   switch (id) {
     case "gallery":
       if (blockHidden(form, "gallery:content")) {
@@ -2171,10 +2238,39 @@ export function sectionHtml(
       // invented block — the "After" lines came from the page's
       // separate benefits ticker and the "Before" list was made up —
       // removed entirely at the user's order, data fields included.)
+      const diffHeading = h2s(
+        form,
+        "difference",
+        `The ${form.brand || "Our"} Difference`,
+      );
+      // Measured split (Handoff 3B, Việc 3 — FROZEN_UNLOCK_ON_
+      // SOURCE_DEFECT): the source lays the slider and the
+      // heading in two columns; when the IR carries the measured
+      // split, render the split row (slider component itself —
+      // drag JS + handle — untouched). Unmeasured drafts keep
+      // the legacy stacked render byte-identically.
+      if (
+        typeof form.differenceMediaPct === "number" &&
+        form.differenceMediaPct >= 10 &&
+        form.differenceMediaPct <= 90
+      ) {
+        return sectionWrap(
+          form,
+          "difference",
+          splitMediaRowHtml(
+            SPLIT_MEDIA_LAYOUTS.difference,
+            beforeAfterHtml(form, opts),
+            diffHeading,
+            form.differenceMediaSide === "right" ? "right" : "left",
+            form.differenceMediaPct,
+            form.differenceTextVAlign,
+          ),
+        );
+      }
       return sectionWrap(
         form,
         "difference",
-        `${h2s(form, "difference", `The ${form.brand || "Our"} Difference`)}${beforeAfterHtml(form, opts)}`,
+        `${diffHeading}${beforeAfterHtml(form, opts)}`,
       );
     }
     case "features": {
@@ -2200,10 +2296,22 @@ export function sectionHtml(
     case "use_cases": {
       const cases = form.useCases.filter((u) => u.label.trim());
       if (cases.length === 0) return null;
+      // Measured section padding (Handoff 3B, Việc 2): the
+      // source section's own data-shopify padding, stamped as
+      // --sec-pt / --sec-pb; unmeasured drafts render the
+      // module-style padding exactly as before.
+      const ucPad =
+        (form.useCasePadTopPx ?? 0) > 0 || (form.useCasePadBottomPx ?? 0) > 0
+          ? {
+              topPx: form.useCasePadTopPx ?? 0,
+              bottomPx: form.useCasePadBottomPx ?? 0,
+            }
+          : undefined;
       return sectionWrap(
         form,
         "use_cases",
         `${form.useCaseHeadingAlign === "center" ? `<div style="display:flex;justify-content:center">${h2s(form, "use_cases", "Built for All Purposes")}</div>` : h2s(form, "use_cases", "Built for All Purposes")}${useCasesCarouselHtml(form, opts)}`,
+        ucPad ? { padVars: ucPad } : undefined,
       );
     }
     case "reviews": {

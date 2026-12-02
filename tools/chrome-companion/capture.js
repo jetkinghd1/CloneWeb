@@ -22,7 +22,7 @@
   // the app can fail closed on a stale capture
   // (BLOCKED_STALE_COMPANION_CAPTURE). COMPANION_VERSION must
   // equal manifest.json's "version".
-  var COMPANION_VERSION = "1.12.0";
+  var COMPANION_VERSION = "1.13.0";
   var PROBE_CONTRACT_VERSION = "1.0";
 
   function sleep(ms) {
@@ -1186,11 +1186,69 @@
     function regionElOf(el) {
       return closestUp(el, function (n) { return attr(n, "id").indexOf("shopify-section-") === 0; });
     }
-    function buyBoxRoot() {
-      var anchor = null;
-      walk(root, function (el) {
-        if (!anchor && String(el.tagName || "") === "FORM" && attr(el, "action").indexOf("/cart/add") >= 0) anchor = el;
+    function bestMediaUrl(el) {
+      var tag = String(el.tagName || "");
+      if (tag === "IMG") {
+        var srcA = attr(el, "src");
+        if (!srcA || srcA.indexOf("data:") === 0) {
+          var lazy = attr(el, "data-src") || attr(el, "data-original") || attr(el, "data-lazy-src");
+          if (lazy) return normUrl(lazy);
+        }
+        return normUrl(srcA);
+      }
+      if (tag === "VIDEO") return normUrl(attr(el, "src") || el.currentSrc || attr(el, "poster"));
+      return "";
+    }
+    function firstMediaUrl(el) {
+      var url = bestMediaUrl(el);
+      if (url) return url;
+      walk(el, function (d) {
+        if (url) return;
+        var u = bestMediaUrl(d);
+        if (u) url = u;
       });
+      return url;
+    }
+    function distinctMediaCount(scope) {
+      var seen = {};
+      var n = 0;
+      walk(scope, function (el) {
+        var tag = String(el.tagName || "");
+        if (tag !== "IMG" && tag !== "VIDEO") return;
+        if (loopClone(el)) return;
+        var u = bestMediaUrl(el);
+        if (!u || seen[u]) return;
+        seen[u] = true;
+        n++;
+      });
+      return n;
+    }
+    function sectionAncestorOf(el) {
+      return closestUp(el, function (n) {
+        return String(n.tagName || "") === "SECTION" || attr(n, "id").indexOf("shopify-section-") === 0 || attr(n, "data-csp-module") !== "";
+      });
+    }
+    function buyBoxRoot() {
+      // Handoff 3B (Việc 4a mirror of parity-probes.ts): among
+      // ALL /cart/add forms pick the section ancestor holding
+      // the most DISTINCT media URLs; fallbacks: first form's
+      // section, the CTA's section, the legacy media climb.
+      var forms = [];
+      walk(root, function (el) {
+        if (String(el.tagName || "") === "FORM" && attr(el, "action").indexOf("/cart/add") >= 0) forms.push(el);
+      });
+      var best = null;
+      var bestScore = -1;
+      var seenSections = [];
+      for (var fi = 0; fi < forms.length; fi++) {
+        var sec = sectionAncestorOf(forms[fi]);
+        if (!sec || seenSections.indexOf(sec) >= 0) continue;
+        seenSections.push(sec);
+        var score = distinctMediaCount(sec);
+        if (score > bestScore) { bestScore = score; best = sec; }
+      }
+      if (best) return best;
+      var anchor = forms.length ? forms[0] : null;
       if (!anchor) {
         walk(root, function (el) {
           if (anchor) return;
@@ -1199,12 +1257,12 @@
         });
       }
       if (!anchor) return null;
+      var secOfAnchor = sectionAncestorOf(anchor);
+      if (secOfAnchor) return secOfAnchor;
       var node = anchor;
-      var section = null;
       for (var up = 0; up < 12 && node; up++) {
         node = node.parentElement;
         if (!node) break;
-        if (String(node.tagName || "") === "SECTION" || attr(node, "id").indexOf("shopify-section-") === 0 || attr(node, "data-csp-module") !== "") section = section || node;
         var media = 0;
         walk(node, function (el) {
           var tag = String(el.tagName || "");
@@ -1212,7 +1270,7 @@
         });
         if (media >= 4) return node;
       }
-      return section;
+      return null;
     }
     function galleryCount(scope) {
       if (!scope) return { count: 0, via: "none" };
@@ -1227,44 +1285,92 @@
         }
       });
       if (dots >= 2) return { count: dots, via: "dots" };
-      var seen = {};
-      var slides = 0;
+      // Leaf-most slides (3B mirror): /slide/i matches
+      // containers too; a slide element with no slide-matching
+      // descendant is a real slide, deduped by media URL.
+      var slideEls = [];
       walk(scope, function (el) {
         if (loopClone(el)) return;
         var tag = String(el.tagName || "");
-        var isSlide = /slide/i.test(cls(el)) || attr(el, "data-slide") !== "" || tag === "SWIPER-SLIDE";
-        if (!isSlide) return;
-        var url = "";
-        if (tag === "IMG" || tag === "VIDEO") url = normUrl(attr(el, "src"));
-        if (!url) {
-          walk(el, function (d) {
-            if (url) return;
-            var dt = String(d.tagName || "");
-            if (dt === "IMG" || dt === "VIDEO") url = normUrl(attr(d, "src") || attr(d, "poster"));
-          });
-        }
-        var key = url || "el:" + slides;
-        if (seen[key]) return;
+        if (/slide/i.test(cls(el)) || attr(el, "data-slide") !== "" || tag === "SWIPER-SLIDE") slideEls.push(el);
+      });
+      var seen = {};
+      var slides = 0;
+      for (var si2 = 0; si2 < slideEls.length; si2++) {
+        var el2 = slideEls[si2];
+        var hasDesc = false;
+        walk(el2, function (d) { if (d !== el2 && slideEls.indexOf(d) >= 0) hasDesc = true; });
+        if (hasDesc) continue;
+        var key = firstMediaUrl(el2) || "el:" + slides;
+        if (seen[key]) continue;
         seen[key] = true;
         slides++;
+      }
+      if (slides >= 2) return { count: slides, via: "slides" };
+      // Media-column fallback: largest image in scope, climb
+      // to the direct child of scope, count distinct media.
+      var biggest = null;
+      var biggestArea = 0;
+      walk(scope, function (el) {
+        if (String(el.tagName || "") !== "IMG" || loopClone(el)) return;
+        try {
+          var r = el.getBoundingClientRect();
+          if (r.width >= 40 && r.height >= 40 && r.width * r.height > biggestArea) { biggestArea = r.width * r.height; biggest = el; }
+        } catch (e) { /* no layout */ }
       });
+      if (biggest) {
+        var col = biggest;
+        while (col.parentElement && col.parentElement !== scope) col = col.parentElement;
+        if (String(col.tagName || "") === "IMG" || String(col.tagName || "") === "VIDEO") col = scope;
+        var n = distinctMediaCount(col);
+        if (n >= 2) return { count: n, via: "media" };
+      }
       return { count: slides, via: slides > 0 ? "slides" : "none" };
     }
+    function inChrome(el) {
+      return !!closestUp(el, function (n) {
+        var t = String(n.tagName || "");
+        return t === "HEADER" || t === "FOOTER" || t === "NAV";
+      });
+    }
     function accordionRegions() {
+      // Per-(region, kind) counting (3B mirror): dominant
+      // pattern per region (details when any exist, else
+      // aria), each item classified faq (region heading says
+      // FAQ, or its own summary ends with "?") or disclosure;
+      // theme chrome (header/footer/nav) is out of scope.
       var byRegion = {};
-      function bump(el, kind) {
+      function recOf(el) {
         var key = regionKeyOf(el);
-        var rec = byRegion[key] || (byRegion[key] = { details: 0, aria: 0, questions: 0, items: 0, el: regionElOf(el) });
-        rec[kind]++;
-        rec.items++;
+        var rec = byRegion[key];
+        if (!rec) {
+          rec = byRegion[key] = { el: regionElOf(el), headingFaq: null, details: { faq: 0, disclosure: 0 }, aria: { faq: 0, disclosure: 0 } };
+        }
+        if (rec.headingFaq === null) {
+          var headingText = "";
+          if (rec.el) {
+            walk(rec.el, function (d) {
+              if (headingText) return;
+              var tag = String(d.tagName || "");
+              if (tag === "H1" || tag === "H2" || tag === "H3") headingText = String(d.textContent || "");
+            });
+          }
+          rec.headingFaq = /frequently asked questions|\bfaq\b/i.test(headingText);
+        }
+        return rec;
+      }
+      function bump(el, pattern) {
+        if (inChrome(el)) return;
+        var rec = recOf(el);
         var summaryText = "";
-        if (kind === "details") {
+        if (pattern === "details") {
           var kids = el.children || [];
           for (var i = 0; i < kids.length; i++) if (String(kids[i].tagName || "") === "SUMMARY") summaryText = String(kids[i].textContent || "");
         } else {
           summaryText = String(el.textContent || "");
         }
-        if (/\?\s*$/.test(summaryText.trim())) rec.questions++;
+        var kind = rec.headingFaq || /\?\s*$/.test(summaryText.trim()) ? "faq" : "disclosure";
+        rec[pattern][kind]++;
       }
       walk(root, function (el) {
         var tag = String(el.tagName || "");
@@ -1275,21 +1381,20 @@
       var total = 0;
       var keys = Object.keys(byRegion).sort();
       for (var ki = 0; ki < keys.length; ki++) {
-        var rec = byRegion[keys[ki]];
-        var count = Math.max(rec.details, rec.aria);
-        if (count === 0) continue;
-        var headingText = "";
-        if (rec.el) {
-          walk(rec.el, function (d) {
-            if (headingText) return;
-            var tag = String(d.tagName || "");
-            if (tag === "H1" || tag === "H2" || tag === "H3") headingText = String(d.textContent || "");
-          });
+        var rec2 = byRegion[keys[ki]];
+        var pattern = rec2.details.faq + rec2.details.disclosure > 0 ? rec2.details : rec2.aria;
+        var kinds = ["disclosure", "faq"];
+        for (var kj = 0; kj < kinds.length; kj++) {
+          var count = pattern[kinds[kj]];
+          if (count === 0) continue;
+          regions.push({ region: keys[ki], kind: kinds[kj], count: count });
+          total += count;
         }
-        var kind = /frequently asked questions|\bfaq\b/i.test(headingText) || (rec.items > 0 && rec.questions * 2 >= rec.items) ? "faq" : "disclosure";
-        regions.push({ region: keys[ki], kind: kind, count: count });
-        total += count;
       }
+      regions.sort(function (a, b) {
+        if (a.region === b.region) return a.kind < b.kind ? -1 : 1;
+        return a.region < b.region ? -1 : 1;
+      });
       return { total: total, regions: regions };
     }
     function videoRegions() {
@@ -1297,7 +1402,7 @@
       var byRegion = {};
       walk(root, function (el) {
         if (String(el.tagName || "") !== "VIDEO") return;
-        if (loopClone(el) || appSlot(el)) return;
+        if (loopClone(el) || appSlot(el) || inChrome(el)) return;
         var url = normUrl(attr(el, "src") || el.currentSrc || attr(el, "poster"));
         if (url) {
           if (seen[url]) return;
@@ -1328,18 +1433,22 @@
     var countdownPromise = captureCountdown();
     var galleryPromise = captureGallery();
     var probesPromise = captureLayoutProbes();
-    var scan = null;
-    try {
-      scan = captureParityScan();
-    } catch (e) {
-      scan = null;
-    }
     return sleep(1200)
       .then(function () {
         return galleryPromise.then(function (gallery) {
           return probesPromise.then(function (layoutProbes) {
             return captureBundleBehavior().then(function (bundleBehavior) {
             return countdownPromise.then(function (countdown) {
+            // Parity scan runs HERE, after the settle sleep
+            // (Handoff 3B, Việc 4b): at capture start the DOM
+            // is not settled — late-injected <video> elements
+            // were missed entirely (source 0 vs legacy 21).
+            var scan = null;
+            try {
+              scan = captureParityScan();
+            } catch (e) {
+              scan = null;
+            }
             var prices = capturePrices();
             var legacyAcc = captureAccordions();
             if (scan && scan.buyBoxFound) {

@@ -79,13 +79,19 @@ describe("companion manifest", () => {
     // completed (form submit first, swatch/quantity/size-chart
     // /express exclusions), and every manifest is stamped
     // companionVersion + probeContractVersion.
-    expect(manifest.version).toBe("1.12.0");
+    // 1.13.0 (2026-12-02, Handoff 3B): the parity scan's
+    // buy-box root becomes media-richest-section, gallery
+    // counting goes leaf-most slides + media-column fallback,
+    // accordions count per (region, kind) with theme chrome
+    // out of scope, and the scan runs after the settle sleep
+    // (late-injected videos were missed at capture start).
+    expect(manifest.version).toBe("1.13.0");
   });
 
-  test("CTA pick mirror (1.12.0): the capture.js role-box CTA uses the shared primary-conversion pick", () => {
+  test("CTA pick mirror (1.12.0, version pin superseded by 1.13.0 in Handoff 3B): the capture.js role-box CTA uses the shared primary-conversion pick", () => {
     expect(captureSrc).toContain("function rbCtaExcluded(el2)");
     expect(captureSrc).toContain('indexOf("/cart/add") >= 0');
-    expect(captureSrc).toContain("var COMPANION_VERSION = \"1.12.0\"");
+    expect(captureSrc).toContain("var COMPANION_VERSION = \"1.13.0\"");
     expect(captureSrc).toContain("companionVersion: COMPANION_VERSION,");
     expect(captureSrc).toContain("probeContractVersion: PROBE_CONTRACT_VERSION,");
     expect(captureSrc).toContain("function captureParityScan()");

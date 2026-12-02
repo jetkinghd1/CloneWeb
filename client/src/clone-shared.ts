@@ -98,6 +98,10 @@ export interface PreservedSectionForm {
   label: string;
   order: number;
   basis: string;
+  /** Tier B router inversion (Handoff 3B): the archetype
+   *  module this preserved section replaces at render time,
+   *  when the router linked them. Absent = generic flow. */
+  moduleId?: string;
   html: string;
   css: string;
   settings: PreservedSettingForm[];
@@ -675,6 +679,17 @@ export interface CloneForm {
   // Measured text-column vertical alignment of the split
   // sections (build-36 round, Mục A): "center" | "top" | "".
   introTextVAlign?: string;
+  // The DIFFERENCE section's measured split (Handoff 3B,
+  // Việc 3) — same contract as the intro pair, anchored on
+  // the before/after section. Unmeasured → legacy layout.
+  differenceMediaPct?: number;
+  differenceMediaSide?: string;
+  differenceTextVAlign?: string;
+  // The USE-CASES section's measured vertical padding
+  // (Handoff 3B, Việc 2), stamped as --sec-pt / --sec-pb on
+  // the module wrapper. 0 = unmeasured.
+  useCasePadTopPx?: number;
+  useCasePadBottomPx?: number;
   // Use-case carousel geometry (build-36 round, Mục A),
   // Companion role-box measured; 0/false/"" = unmeasured.
   useCaseSlidePct?: number;
@@ -1936,6 +1951,21 @@ export interface DraftEvidence {
   };
   countdown?: {
     present: boolean;
+    provenance: Provenance;
+    source: string;
+  };
+  /** Handoff 3B: the difference section's split + the
+   *  use-case section's padding, same envelope contract. */
+  differenceSplitMedia?: {
+    pct: number;
+    side: string;
+    provenance: Provenance;
+    source: string;
+    textVAlign?: string;
+  };
+  useCaseSectionPad?: {
+    topPx: number;
+    bottomPx: number;
     provenance: Provenance;
     source: string;
   };
@@ -3679,6 +3709,12 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
     introMediaPct: draft.introMediaPct ?? base.introMediaPct,
     introMediaSide: draft.introMediaSide ?? base.introMediaSide,
     introTextVAlign: draft.introTextVAlign ?? base.introTextVAlign,
+    differenceMediaPct: draft.differenceMediaPct ?? base.differenceMediaPct,
+    differenceMediaSide: draft.differenceMediaSide ?? base.differenceMediaSide,
+    differenceTextVAlign:
+      draft.differenceTextVAlign ?? base.differenceTextVAlign,
+    useCasePadTopPx: draft.useCasePadTopPx ?? base.useCasePadTopPx,
+    useCasePadBottomPx: draft.useCasePadBottomPx ?? base.useCasePadBottomPx,
     useCaseSlidePct: draft.useCaseSlidePct ?? base.useCaseSlidePct,
     useCaseMediaAspect: draft.useCaseMediaAspect ?? base.useCaseMediaAspect,
     useCaseNav: draft.useCaseNav ?? base.useCaseNav,

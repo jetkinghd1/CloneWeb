@@ -255,7 +255,7 @@ function manifest(
     capturedAt: new Date().toISOString(),
     source: "chrome-companion",
     schemaVersion: "2.0",
-    companionVersion: "1.12.0",
+    companionVersion: "1.13.0", // current capture (was 1.12.0 in 3A; Handoff 3B bumps the scan semantics)
     probeContractVersion: PROBE_CONTRACT_VERSION,
     videos: [],
     countdown: { present: true, textAt0: "14:59", textAt1200: "14:58", format: "MM:SS" },
@@ -528,7 +528,7 @@ describe("mirror equivalence — the contract holds across implementations", () 
     expect(captureSrc).toContain(
       `var PROBE_CONTRACT_VERSION = "${PROBE_CONTRACT_VERSION}"`,
     );
-    expect(CURRENT_COMPANION_VERSION).toBe("1.12.0");
+    expect(CURRENT_COMPANION_VERSION).toBe("1.13.0");
   });
 
   test("rolebox.ts carries the shared pick markers the mirror implements", () => {
@@ -537,5 +537,163 @@ describe("mirror equivalence — the contract holds across implementations", () 
     expect(captureSrc).toContain("function timerDecreasedPair(text0, text1)");
     expect(captureSrc).toContain("function captureParityScan()");
     expect(captureSrc).toContain("videosScoped: scan ? scan.videos : null");
+  });
+
+  test("3B scan semantics ride the mirror too (media-richest root, leaf slides, chrome scope, settle order)", () => {
+    expect(captureSrc).toContain("function bestMediaUrl(el)");
+    expect(captureSrc).toContain("function distinctMediaCount(scope)");
+    expect(captureSrc).toContain("function inChrome(el)");
+    // The scan must run AFTER the settle sleep (Việc 4b).
+    expect(captureSrc.indexOf("return sleep(1200)")).toBeGreaterThan(0);
+    expect(
+      captureSrc.indexOf("scan = captureParityScan();"),
+    ).toBeGreaterThan(captureSrc.indexOf("return sleep(1200)"));
+  });
+});
+
+describe("parity probes — Handoff 3B scan semantics (Việc 4a/4c)", () => {
+  test("slide-named CONTAINERS do not overshoot: only leaf-most slides count", () => {
+    // Dawn shape: ul.product__media-list.slider__slider wraps
+    // li.slider__slide items — the old counter deduped the
+    // container tree into garbage counts (69 on the fixture).
+    const item = (src: string) =>
+      el("li", { cls: "product__media-item slider__slide" }, [
+        el("img", { attrs: { src } }),
+      ]);
+    const buyBox = shopifySection("main", [
+      el("ul", { cls: "product__media-list slider__slider" }, [
+        item("https://cdn.example.com/1.jpg"),
+        item("https://cdn.example.com/2.jpg"),
+        item("https://cdn.example.com/3.jpg"),
+      ]),
+      el("form", { attrs: { action: "/cart/add" } }, [
+        el("button", { attrs: { type: "submit" }, text: "Add to cart" }),
+      ]),
+    ]);
+    const scan = parityProbeScan(el("div", {}, [buyBox]), WIN, "source");
+    expect(scan.gallery).toEqual({ count: 3, via: "slides" });
+  });
+
+  test("the media-richest form-bearing section wins the buy-box root", () => {
+    const smallFormSection = shopifySection("related", [
+      el("img", { attrs: { src: "https://cdn.example.com/r1.jpg" } }),
+      el("form", { attrs: { action: "/cart/add" } }, [
+        el("button", { attrs: { type: "submit" }, text: "Add" }),
+      ]),
+    ]);
+    const realBuyBox = shopifySection("main", [
+      el("img", { attrs: { src: "https://cdn.example.com/m1.jpg" } }),
+      el("img", { attrs: { src: "https://cdn.example.com/m2.jpg" } }),
+      el("img", { attrs: { src: "https://cdn.example.com/m3.jpg" } }),
+      el("img", { attrs: { src: "https://cdn.example.com/m4.jpg" } }),
+      el("form", { attrs: { action: "/cart/add" } }, [
+        el("button", { attrs: { type: "submit" }, text: "Add to cart" }),
+      ]),
+    ]);
+    const scan = parityProbeScan(
+      el("div", {}, [smallFormSection, realBuyBox]),
+      WIN,
+      "source",
+    );
+    expect(scan.buyBoxFound).toBe(true);
+    // The root is the main section: its 4 distinct media are
+    // counted (media-column fallback — no slide classes here).
+    expect(scan.gallery.count).toBe(4);
+    expect(scan.gallery.via).toBe("media");
+  });
+
+  test("no form and no CTA anywhere → no buy-box root (honest absence)", () => {
+    const plain = shopifySection("main", [
+      el("img", { attrs: { src: "https://cdn.example.com/a.jpg" } }),
+    ]);
+    const scan = parityProbeScan(el("div", {}, [plain]), WIN, "source");
+    expect(scan.buyBoxFound).toBe(false);
+    expect(scan.gallery).toEqual({ count: 0, via: "none" });
+  });
+
+  test("header/footer disclosures are theme chrome — out of scope on both sides", () => {
+    const details = (q: string) =>
+      el("details", {}, [el("summary", { text: q })]);
+    const header = shopifySection("sections--1__header", [
+      el("header", {}, [details("Menu"), details("Search")]),
+    ]);
+    const footer = shopifySection("sections--1__footer", [
+      el("footer", {}, [details("Links"), details("Legal")]),
+    ]);
+    const main = shopifySection("template--1__main", [
+      el("h2", { text: "Frequently Asked Questions" }),
+      details("Does it work?"),
+      details("How do I clean them?"),
+    ]);
+    const scan = parityProbeScan(
+      el("div", {}, [header, main, footer]),
+      WIN,
+      "source",
+    );
+    // Report 131's shape: source 11 = FAQ 7 + header 2 +
+    // footer 2; the chrome 4 must not inflate the total.
+    expect(scan.accordions.total).toBe(2);
+    expect(scan.accordions.regions).toEqual([
+      { region: "template--1__main", kind: "faq", count: 2 },
+    ]);
+  });
+
+  test("a region can carry BOTH kinds: buy-box questions vs disclosures split per item", () => {
+    const details = (q: string) =>
+      el("details", {}, [el("summary", { text: q })]);
+    const buyBox = shopifySection("template--1__main", [
+      el("h1", { text: "Massage Insoles" }),
+      details("Discount Different Sizes"),
+      details("Shipping & Delivery"),
+      details("What if they don't fit?"),
+    ]);
+    const scan = parityProbeScan(el("div", {}, [buyBox]), WIN, "source");
+    expect(scan.accordions.total).toBe(3);
+    expect(scan.accordions.regions).toEqual([
+      { region: "template--1__main", kind: "disclosure", count: 2 },
+      { region: "template--1__main", kind: "faq", count: 1 },
+    ]);
+  });
+
+  test("videos in theme chrome are out of scope; body videos count", () => {
+    const video = (src: string) => el("video", { attrs: { src } });
+    const header = el("header", {}, [video("https://cdn.example.com/h.mp4")]);
+    const main = shopifySection("template--1__main", [
+      video("https://cdn.example.com/a.mp4"),
+      video("https://cdn.example.com/b.mp4"),
+    ]);
+    const scan = parityProbeScan(el("div", {}, [header, main]), WIN, "source");
+    expect(scan.videos.total).toBe(2);
+  });
+
+  test("gallery verdict: legacy-fallback source absence is UNVERIFIED capture_suspect, never a FAIL", () => {
+    const report = compute({
+      manifest: manifest({
+        gallery: {
+          present: false,
+          slideCount: 1,
+          clickChangesMedia: false,
+          countVia: "legacy",
+        },
+      }),
+    });
+    const g = report.parityChecks.find((c) => c.id === "parity_gallery");
+    expect(g?.state).toBe("UNVERIFIED");
+    expect(g?.reason).toBe("capture_suspect");
+  });
+
+  test("gallery verdict counterfactual: a SCOPED source absence still FAILs against a clone gallery", () => {
+    const report = compute({
+      manifest: manifest({
+        gallery: {
+          present: false,
+          slideCount: 1,
+          clickChangesMedia: false,
+          countVia: "slides",
+        },
+      }),
+    });
+    const g = report.parityChecks.find((c) => c.id === "parity_gallery");
+    expect(g?.state).toBe("VERIFIED_FAIL");
   });
 });

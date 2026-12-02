@@ -41,14 +41,28 @@ describe("archetype w3 — coverage claims on real captures", () => {
     const html = await Bun.file("tests/fixtures/mudwtr-home.html").text();
     const r = buildDeterministicDraft(html, "https://mudwtr.com/", {});
     const cov = JSON.parse(r.draft.coverageJson ?? "{}");
-    expect(cov.score.tier1).toBeGreaterThanOrEqual(4);
-    expect(cov.score.nativePct).toBeGreaterThanOrEqual(31);
+    // SUPERSEDED PROFILE (Handoff 3B, 2026-12-02): the
+    // inventory now registers ALL 20 shopify-section wrappers
+    // (baseline saw 13 — seven sections were invisible), and
+    // the Tier B router inversion moves body FAQ sections from
+    // Tier 1 archetype claims to preservation (module-linked).
+    // The marquee Tier 1 claim — this test's original subject —
+    // is unchanged; nativePct's denominator is now honest, so
+    // the >= 31 pin (computed against the incomplete 13) no
+    // longer applies.
+    expect(cov.score.total).toBe(20);
+    expect(cov.score.tier1).toBeGreaterThanOrEqual(3);
     expect(r.draft.detectedSections).toContain("trust_marquee");
     const marqueeClaims = (cov.assignments ?? []).filter(
       (a: { by?: string; tier?: number }) =>
         a.by === "trust_marquee" && a.tier === 1,
     );
     expect(marqueeClaims.length).toBeGreaterThanOrEqual(1);
+    const faqFlipped = (cov.assignments ?? []).filter(
+      (a: { engine?: string; module?: string }) =>
+        a.engine === "preservation" && a.module === "faq",
+    );
+    expect(faqFlipped.length).toBeGreaterThanOrEqual(1);
   });
 
   test("Bloom: app-widget blocks stay unclaimed natively (nativePct 0)", async () => {
@@ -64,8 +78,23 @@ describe("archetype w3 — coverage claims on real captures", () => {
     const html = await Bun.file("tests/fixtures/stepprs-massage.html").text();
     const r = buildDeterministicDraft(html, "https://stepprs.com/", {});
     const cov = JSON.parse(r.draft.coverageJson ?? "{}");
-    expect(cov.score.total).toBe(41);
-    expect(cov.score.tier1).toBe(32);
-    expect(cov.score.nativePct).toBe(78);
+    expect(cov.score.total).toBe(59);
+    // Profile superseded twice in Handoff 3B (2026-12-02).
+    // First by the router inversion (preservation containment
+    // accounting). Then by the inventory depth-walk fix: the
+    // <main>-children walk used a naive depth counter that
+    // never returned to 0 after the first section containing
+    // an unclosed SVG <path>, so only the buy-box section
+    // ever registered — the walk now pops to the matching
+    // open element (browser-style recovery) and ALL 19
+    // template sections register (total 41 → 59). Tier
+    // movements under the flip: the named body sections
+    // (stats, comparison, ebook, testimonials→expert,
+    // pricing table, rich text, reviews, e21ff573) and the
+    // UGC library rail account at Tier 2 preservation
+    // (tier1 40, nativePct 68); Tier A containment (buy box,
+    // intro, difference, use_cases, tickers) is unchanged.
+    expect(cov.score.tier1).toBe(40);
+    expect(cov.score.nativePct).toBe(68);
   });
 });

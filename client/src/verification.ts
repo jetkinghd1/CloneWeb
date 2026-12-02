@@ -1355,7 +1355,26 @@ function computeParityChecks(
     });
   }
   // gallery
-  if (manifest.gallery.present !== t.gallery.present) {
+  if (
+    !manifest.gallery.present &&
+    t.gallery.present &&
+    (manifest.gallery.countVia === "legacy" ||
+      manifest.gallery.countVia === "none" ||
+      !manifest.gallery.countVia)
+  ) {
+    // Handoff 3B, Việc 4a: the source scan found NO buy-box
+    // root (the scoped count never ran — the manifest number
+    // is the legacy page-wide fallback). "Source has no
+    // gallery" is then a capture limitation, not a measured
+    // fact: UNVERIFIED capture_suspect, never a FAIL.
+    out.push({
+      id: "parity_gallery",
+      label: "Parity · gallery",
+      state: "UNVERIFIED",
+      reason: "capture_suspect",
+      evidence: `Quét nguồn không tìm thấy buy-box root (đếm scoped không chạy được, countVia=${manifest.gallery.countVia ?? "legacy"}) — không kết luận được nguồn thiếu gallery · clone có gallery`,
+    });
+  } else if (manifest.gallery.present !== t.gallery.present) {
     out.push({
       id: "parity_gallery",
       label: "Parity · gallery",
@@ -1392,6 +1411,7 @@ function computeParityChecks(
     // only binds when the source actually had dots.
     const clickOk =
       manifest.gallery.countVia === "slides" ||
+      manifest.gallery.countVia === "media" ||
       manifest.gallery.clickChangesMedia === t.gallery.clickChangesMedia;
     out.push({
       id: "parity_gallery",

@@ -40,6 +40,13 @@ const REGISTRY: RegistryEntry[] = [
   // use-case carousel geometry travel through the draft's IR
   // fields into the shared renderers.
   { field: "introSplitMedia.textVAlign", consumerToken: "form.introTextVAlign" },
+  // Handoff 3B: the difference section's measured split and
+  // the use-case section's measured padding, same contract.
+  { field: "differenceSplitMedia.pct", consumerToken: "form.differenceMediaPct" },
+  { field: "differenceSplitMedia.side", consumerToken: "form.differenceMediaSide" },
+  { field: "differenceSplitMedia.textVAlign", consumerToken: "form.differenceTextVAlign" },
+  { field: "useCaseSectionPad.topPx", consumerToken: "form.useCasePadTopPx" },
+  { field: "useCaseSectionPad.bottomPx", consumerToken: "form.useCasePadBottomPx" },
   { field: "useCaseCarousel.slidePct", consumerToken: "form.useCaseSlidePct" },
   { field: "useCaseCarousel.mediaAspect", consumerToken: "form.useCaseMediaAspect" },
   { field: "useCaseCarousel.nav", consumerToken: "form.useCaseNav" },

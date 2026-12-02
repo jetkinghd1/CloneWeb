@@ -1176,7 +1176,10 @@ export function buildShopifyProject(
     } else if (mod.id === "generic_block") {
       // Tier B (Phase 2): preserved sections export as their own
       // sections/csp-<id>.liquid with generated {% schema %}.
+      // Module-linked preserved sections (Handoff 3B) export at
+      // their module's position instead — skipped here.
       for (const p of preservedSectionsFor(form)) {
+        if (p.moduleId) continue;
         const built = preservedSectionLiquid(p);
         push({
           key: `preserved_${p.id}`,
@@ -1201,6 +1204,26 @@ export function buildShopifyProject(
         });
       }
     } else {
+      // Handoff 3B: a preserved section linked to this module
+      // exports as its own csp-<id>.liquid AT the module's
+      // position (the module's archetype section is replaced,
+      // exactly like the standalone substitution).
+      const linkedPreserved = preservedSectionsFor(form).find(
+        (p) => p.moduleId === mod.id,
+      );
+      if (linkedPreserved) {
+        const builtP = preservedSectionLiquid(linkedPreserved);
+        push({
+          key: `preserved_${linkedPreserved.id}`,
+          type: `csp-${linkedPreserved.id}`,
+          moduleId: mod.id,
+          liquid: builtP.liquid,
+          settings: {},
+          blocks: builtP.blocks,
+          blockOrder: builtP.blockOrder,
+        });
+        continue;
+      }
       const gen = genericSection(form, opts, mod.id);
       if (gen) push(gen);
       else {

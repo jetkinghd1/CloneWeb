@@ -349,14 +349,40 @@ export function inventoryRegions(html: string, baseUrl: string): RegionInventory
   if (mainOpen) {
     const innerStart = mainOpen.end;
     const innerEnd = mainRange.end;
-    let depth = 0;
-    for (const t of scanTags(html, innerStart, innerEnd)) {
+    // Browser-style open-element stack, NOT a naive depth
+    // counter (Handoff 3B diagnosis): browser-serialised HTML
+    // leaves SVG leaf elements (<path>, <use>, <circle>…)
+    // UNCLOSED, so a counter never returns to 0 after the
+    // first icon-bearing section and every later <main> child
+    // stayed invisible to the inventory (Stepprs: only the
+    // buy-box section ever registered). A closing tag pops up
+    // to and including its nearest matching open element —
+    // the parser's own error recovery — and raw-text elements
+    // (script/style) are skipped whole so their contents are
+    // never tokenised as tags.
+    const tags = scanTags(html, innerStart, innerEnd);
+    const stack: string[] = [];
+    for (let ti = 0; ti < tags.length; ti++) {
+      const t = tags[ti]!;
       if (t.closing) {
-        if (!VOID_TAGS.has(t.name)) depth = Math.max(0, depth - 1);
+        const idx = stack.lastIndexOf(t.name);
+        if (idx >= 0) stack.length = idx;
         continue;
       }
-      if (depth === 0) {
-        if (t.name === "section") {
+      if (stack.length === 0) {
+        if (
+          t.name === "section" ||
+          // Shopify section wrappers (Handoff 3B, 2026-12-02):
+          // most themes wrap every template section in a
+          // <div id="shopify-section-…" class="shopify-section">
+          // rather than a <section> tag. Without this, whole
+          // body sections (image_with_text, image_slider,
+          // pricing_table, rich_text…) never became regions —
+          // invisible to coverage AND to the Tier B router,
+          // existing only as archetype modules.
+          /(?:^|\s)shopify-section(?:\s|$)/.test(t.raw) ||
+          /id\s*=\s*["']shopify-section-/i.test(t.raw)
+        ) {
           addRegion(elementRange(html, t.start), "main_section", "anchor");
         } else if (
           t.name.includes("-") ||
@@ -366,7 +392,14 @@ export function inventoryRegions(html: string, baseUrl: string): RegionInventory
           addRegion(elementRange(html, t.start), "main_section", "significant");
         }
       }
-      if (!t.selfClosing) depth++;
+      if (!t.selfClosing) {
+        if (t.name === "script" || t.name === "style") {
+          const elEnd = t.start + extractElementAt(html, t.start).length;
+          while (ti + 1 < tags.length && tags[ti + 1]!.start < elEnd) ti++;
+        } else {
+          stack.push(t.name);
+        }
+      }
     }
   }
 

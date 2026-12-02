@@ -462,11 +462,19 @@ describe("feetyfirst — corrected ground truth", () => {
     ];
     expect(withWidget.length).toBe(1);
     const cov = JSON.parse(draft.coverageJson) as {
-      assignments: { reason?: string }[];
+      assignments: { reason?: string; by?: string; tier?: number }[];
     };
+    // The inner region's accounting: the reconciler's
+    // subsumption reason (pre-3B) OR a preservation containment
+    // claim (Handoff 3B: the review section is a deferred Tier
+    // B region, so regions inside it are claimed by the
+    // preservation engine at Tier 2 — the same doctrine, the
+    // router's own accounting surface).
     expect(
       cov.assignments.some(
-        (a) => a.reason === "subsumed_by_ancestor_capture",
+        (a) =>
+          a.reason === "subsumed_by_ancestor_capture" ||
+          (a.by === "preservation" && a.tier === 2),
       ),
     ).toBe(true);
   });
