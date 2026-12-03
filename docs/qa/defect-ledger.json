@@ -309,7 +309,7 @@
       "liveFreshDraftProof": null,
       "page": "stepprs",
       "status": "CODE_COMMITTED",
-      "title": "Vault/preservation section order still wrong after M3e: flip modules earned no domIndex on the preservation path and unflipped preserved sections rendered in one bucket at the generic_block slot"
+      "title": "Vault/preservation section order still wrong after M3e: flip modules earned no domIndex on the preservation path and unflipped preserved sections rendered in one bucket at the generic_block slot DELIBERATE BASELINE CHANGE (named for publish review): the wider flip credit re-keys moduleDomIndex, so the assembly's detectedSections order becomes the measured source DOM order on 3 benchmarks — tests/fixtures/standard-outlines.json re-pinned for stepprs/feetyfirst/cloudsole (sequence only; every frozen module content check — hashes, geometry, prices, xparity — still passes unchanged; bloom/mudwtr pins untouched). The new stepprs sequence equals the fixture's measured domIndex order (use_cases 24 < ugc 27 < stats 35 < comparison 37 < expert 38 < ebook 39)."
     },
     {
       "beforeFixtureProof": {
