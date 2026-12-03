@@ -177,12 +177,25 @@ async function openCanvasPage(width = 1280) {
   // goto). Retry an interrupted goto, then let one overlay
   // poll cycle pass so a self-reload settles before callers
   // read the page.
+  // The interrupted navigation surfaces under TWO Playwright
+  // spellings — "interrupted by another navigation" and
+  // "net::ERR_ABORTED". The retry originally matched only the
+  // first, so the second spelling failed the whole gate
+  // (second-occurrence fix, 2026-12-03: verify-4b-final3.log
+  // "flow completed without exception" + verify-n3n4.log
+  // "nested-block eye toggle flow", both ERR_ABORTED at this
+  // goto, same code green on standalone re-runs). The retry is
+  // unchanged in strength: 3 attempts, then the error throws,
+  // and every assertion still runs against the settled page.
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       await canvasPage.goto(`${PKG_BASE}/index.html`, { waitUntil: "load" });
       break;
     } catch (e) {
-      if (attempt === 2 || !String(e).includes("interrupted")) throw e;
+      const interruptedNav =
+        String(e).includes("interrupted") ||
+        String(e).includes("ERR_ABORTED");
+      if (attempt === 2 || !interruptedNav) throw e;
       await canvasPage.waitForTimeout(600);
     }
   }
