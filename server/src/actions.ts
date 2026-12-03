@@ -16257,7 +16257,17 @@ export const Actions = {
       "Stores (upserts by URL) one Source Behavior Manifest captured by the Chrome Companion on a source page.",
     request: z.object({
       url: z.string().trim().min(1).max(2000),
-      manifestJson: z.string().min(2).max(500_000),
+      // Envelope (audit N4, 2026-12-02): since Companion 1.14.0
+      // the manifest object carries the ingestion payload —
+      // renderedHtml (capture cap 6,000,000) + resolvedStylesheets
+      // (12 × 600,000) + sameOriginProductJs (2,000,000) — on top
+      // of the behavior fields. The old 500,000 cap, written when
+      // a manifest was ~15KB of behavior data, rejected EVERY
+      // 1.14.0+ save, so source_manifests stayed frozen at the
+      // last pre-payload capture (1.13.0) while verification ran
+      // on the in-memory bridge copy. The cap now matches the
+      // capture envelope's own sum (15.2M) + behavior headroom.
+      manifestJson: z.string().min(2).max(16_000_000),
     }),
     response: z.object({ id: z.number(), updatedAt: z.string() }),
     async handler(

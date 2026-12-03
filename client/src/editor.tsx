@@ -2712,12 +2712,23 @@ export function EditorView({
     if (fromBridge) {
       // Persist the relayed manifest server-side so later analyses
       // of this URL attach it even when the bridge is offline.
-      api
-        .saveSourceBehaviorManifest({
+      // AWAITED (audit N4): the old fire-and-forget call swallowed
+      // every failure in .catch(() => {}) — when the 1.14.0
+      // payload manifests outgrew the save action's size cap, the
+      // upsert failed silently on every run and source_manifests
+      // stayed frozen at 1.13.0. A failed persist is now awaited
+      // and logged, never silent.
+      try {
+        await api.saveSourceBehaviorManifest({
           url,
           manifestJson: JSON.stringify(fromBridge),
-        })
-        .catch(() => {});
+        });
+      } catch (err) {
+        console.warn(
+          `loadSourceManifest: could not persist the relayed manifest for ${url} — parity will use the in-memory copy for this run only.`,
+          err,
+        );
+      }
       return fromBridge;
     }
     try {

@@ -77,14 +77,41 @@ describe("build stamp", () => {
       ":!client/src/ratchet-info.ts",
     ]);
     expect(drift).toBe("");
-    const numberDrift = git([
-      "diff",
+    // The build NUMBER may legitimately move after BUILD_SHA —
+    // but only in the publish shape: the bump and the stamp
+    // refresh land in ONE commit (stamp:bump writes both files,
+    // the publish checkpoint commits both). The old assertion
+    // (build-number.txt byte-identical across the range) made
+    // every publish fail this test by construction (audit N3,
+    // 2026-12-02: publish 594b0e8 bumped 39→40 after the stamped
+    // sha 86b9a73). The invariant that actually protects the
+    // live build is accompaniment: any commit in the range that
+    // touches build-number.txt must also touch
+    // client/src/build-info.ts. A number bump WITHOUT its stamp
+    // refresh — the stale-live-number class — still fails, and
+    // the code-drift check above is untouched, so a genuine code
+    // commit after the stamp without a re-stamp still fails too.
+    const rangeLog = git([
+      "log",
+      "--format=COMMIT %H",
       "--name-only",
       `${sha}..HEAD`,
-      "--",
-      "build-number.txt",
     ]);
-    expect(numberDrift).toBe("");
+    const commits: string[][] = [];
+    let current: string[] | null = null;
+    for (const line of rangeLog.split("\n")) {
+      if (line.startsWith("COMMIT ")) {
+        current = [];
+        commits.push(current);
+      } else if (line.trim() && current) {
+        current.push(line.trim());
+      }
+    }
+    for (const files of commits) {
+      if (files.includes("build-number.txt")) {
+        expect(files).toContain("client/src/build-info.ts");
+      }
+    }
   });
 
   test("the rule itself is recorded, byte-identical in both rulebooks", () => {
