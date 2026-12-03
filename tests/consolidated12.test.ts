@@ -29,6 +29,7 @@ import {
   splitHeadingHighlight,
   toolbarPlacement,
   type Draft,
+  UNKNOWN_ACCENT_HEX,
 } from "../client/src/clone-shared";
 import {
   buildOfflineHtml,
@@ -87,10 +88,16 @@ describe("item 8 — heading highlight segments extract stably", () => {
     expect(headingHighlightFor(form, "ugc")).toBe("Loving Their Stepprs");
   });
   test("rendered headings wrap exactly the extracted segment in accent", () => {
+    // N5 (Build 43): this fixture form's accent is UNMEASURED —
+    // the highlight paints the form's accent, which is now the
+    // declared neutral UNKNOWN_ACCENT_HEX, not the retired
+    // built-in sample orange #E4571D these lines pinned.
     expect(preview).toContain(
-      '<span style="color:#E4571D">Loving Their Stepprs</span>',
+      `<span style="color:${UNKNOWN_ACCENT_HEX}">Loving Their Stepprs</span>`,
     );
-    expect(preview).toContain('<span style="color:#E4571D">Pain-Free</span>');
+    expect(preview).toContain(
+      `<span style="color:${UNKNOWN_ACCENT_HEX}">Pain-Free</span>`,
+    );
     expect(canvas(true)).toContain("Loving Their Stepprs");
   });
   test("splitHeadingHighlight: case-insensitive, refuses whole-heading", () => {

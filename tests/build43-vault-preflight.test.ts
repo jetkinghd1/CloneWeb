@@ -290,3 +290,156 @@ describe("Build 43 WS5 — N5 accent sentinel", () => {
     expect(checkoutCtaLiquid(measured)).toContain("#123ABC");
   });
 });
+
+describe("Build 43 WS1 — parity derivations from the raw geometry map", () => {
+  // A synthetic CAPTURE_SCHEMA_V2 map: one buy-box section
+  // (heading, hero image, CTA, a ticking countdown) and one
+  // card section (3 same-class cards with distinct texts).
+  const map = [
+    { nid: 1, parentNid: 0, tag: "SECTION", cls: "", sec: "s-buy", secSelf: true, text: "", rect: [0, 0, 1200, 600], styles: { display: "block" } },
+    { nid: 2, parentNid: 1, tag: "H1", cls: "", sec: "s-buy", text: "Widget Pro", rect: [40, 40, 500, 48] },
+    { nid: 3, parentNid: 1, tag: "IMG", cls: "", sec: "s-buy", src: "https://cdn.test/files/hero_main.jpg", natural: [1000, 1000], rect: [40, 120, 400, 400], hm: true },
+    { nid: 4, parentNid: 1, tag: "BUTTON", cls: "buy", sec: "s-buy", text: "ADD TO CART", rect: [500, 300, 320, 56] },
+    { nid: 5, parentNid: 1, tag: "SPAN", cls: "timer", sec: "s-buy", text: "04:59", rect: [500, 200, 120, 24] },
+    { nid: 6, parentNid: 0, tag: "SECTION", cls: "", sec: "s-cards", secSelf: true, text: "", rect: [0, 700, 1200, 400], styles: { display: "block" } },
+    { nid: 7, parentNid: 6, tag: "H2", cls: "", sec: "s-cards", text: "Loved by walkers", rect: [40, 720, 400, 36] },
+    { nid: 8, parentNid: 6, tag: "DIV", cls: "card", sec: "s-cards", text: "alpha review text here", rect: [40, 800, 300, 200], hm: true },
+    { nid: 9, parentNid: 6, tag: "DIV", cls: "card", sec: "s-cards", text: "bravo review text here", rect: [440, 800, 300, 200], hm: true },
+    { nid: 10, parentNid: 6, tag: "DIV", cls: "card", sec: "s-cards", text: "charlie review text ok", rect: [840, 800, 300, 200], hm: true },
+  ] as never;
+
+  test("semantic scan: regions, media stems, card group, buy box", async () => {
+    const { deriveSemanticScanFromGeometry } = await import(
+      "../client/src/parity-probes"
+    );
+    const scan = deriveSemanticScanFromGeometry(map);
+    expect(scan.order).toEqual(["s-buy", "s-cards"]);
+    expect(scan.buyBoxKey).toBe("s-buy");
+    const buy = scan.regions[0]!;
+    expect(buy.heading).toBe("Widget Pro");
+    expect(buy.mediaKeys).toEqual(["hero_main"]);
+    const cards = scan.regions[1]!;
+    expect(cards.cards).toBe(3);
+    expect(cards.firstRow).toBe(3);
+    // Distinct source texts → distinct fingerprints (the
+    // CLONED_REPEATER_CARDS comparison's source side).
+    expect(new Set(cards.cardTexts).size).toBe(3);
+  });
+
+  test("role boxes: module AR, media frame, heading, CTA roles", async () => {
+    const { deriveRoleBoxesFromGeometry } = await import(
+      "../client/src/parity-probes"
+    );
+    const boxes = deriveRoleBoxesFromGeometry(map, 1440);
+    expect(boxes.length).toBe(2);
+    const buy = boxes[0]!;
+    expect(buy.key).toBe("s-buy");
+    expect(buy.moduleAR).toBeCloseTo(0.5, 5);
+    expect(buy.media?.frameAR).toBeCloseTo(1, 5);
+    expect(buy.heading?.w).toBeCloseTo(500 / 1200, 3);
+    expect(buy.cta?.w).toBeCloseTo(320 / 1200, 3);
+    expect(buy.headingHash.length).toBeGreaterThan(0);
+    const cardsBox = boxes[1]!;
+    expect(cardsBox.items?.count).toBe(3);
+    expect(cardsBox.items?.axis).toBe("x");
+  });
+
+  test("countdown: a decreasing timer delta reads as a ticking countdown", async () => {
+    const { deriveCountdownFromTickDeltas } = await import(
+      "../client/src/parity-probes"
+    );
+    const cd = deriveCountdownFromTickDeltas([
+      { nid: 5, t0: "04:59", t1: "04:58" },
+      { nid: 9, t0: "bravo review text here", t1: "bravo review text here!" },
+    ]);
+    expect(cd.present).toBe(true);
+    expect(cd.format).toBe("MM:SS");
+    expect(cd.observedTick).toBe(true);
+    expect(cd.via).toBe("text-cluster");
+  });
+});
+
+describe("Build 43 WS4 — static Gate-3 half (server-side)", () => {
+  const baseDraft = {
+    preservedSections: [
+      {
+        id: "s1", regionId: "r-faq", label: "FAQ", order: 2, basis: "", zone: "",
+        html: "<section><h2>Questions</h2><p>x</p></section>", css: "",
+        settings: [], blocks: [],
+      },
+      {
+        id: "s2", regionId: "r-rev", label: "Reviews", order: 1, basis: "", zone: "",
+        html: "<section><h2>Reviews</h2><p>y</p></section>", css: "",
+        settings: [], blocks: [],
+      },
+    ],
+    faqs: [
+      { q: "A?", a: "one", icon: "" },
+      { q: "B?", a: "two", icon: "" },
+    ],
+  } as never;
+  const sourceScan = {
+    order: ["buy", "rev", "faq"],
+    buyBoxKey: "buy",
+    regions: [
+      { key: "buy", heading: "Widget Pro", media: 1, mediaKeys: ["hero"], firstMediaKey: "hero", cards: 0, firstRow: 0, cardTexts: [] },
+      { key: "rev", heading: "Reviews", media: 0, mediaKeys: [], firstMediaKey: "", cards: 3, firstRow: 3, cardTexts: ["h1", "h2", "h3"] },
+      { key: "faq", heading: "Questions", media: 0, mediaKeys: [], firstMediaKey: "", cards: 0, firstRow: 0, cardTexts: [] },
+    ],
+  } as never;
+
+  test("a clean draft in source order passes all four static assertions", async () => {
+    const { staticGate3 } = await import("../server/src/actions");
+    const gate = staticGate3(baseDraft, sourceScan);
+    expect(gate.blockers).toEqual([]);
+    expect(gate.checks.map((c) => c.state)).toEqual([
+      "PASS",
+      "PASS",
+      "PASS",
+      "PASS",
+    ]);
+  });
+
+  test("a raw token leak + out-of-order regions block READY", async () => {
+    const { staticGate3 } = await import("../server/src/actions");
+    const poisoned = {
+      ...(baseDraft as object),
+      preservedSections: [
+        {
+          id: "s1", regionId: "r-faq", label: "FAQ", order: 1, basis: "", zone: "",
+          html: "<section><h2>Questions</h2>[[csp-set:abc]]</section>", css: "",
+          settings: [], blocks: [],
+        },
+        {
+          id: "s2", regionId: "r-rev", label: "Reviews", order: 2, basis: "", zone: "",
+          html: "<section><h2>Reviews</h2></section>", css: "",
+          settings: [], blocks: [],
+        },
+      ],
+      faqs: [],
+    } as never;
+    const gate = staticGate3(poisoned, sourceScan);
+    expect(gate.blockers).toContain("RAW_TEMPLATE_LEAK");
+    expect(gate.blockers).toContain("section_order_equality");
+  });
+
+  test("a cloned repeater against distinct source cards blocks; without a source scan the halves stay UNVERIFIED", async () => {
+    const { staticGate3 } = await import("../server/src/actions");
+    const dup = {
+      ...(baseDraft as object),
+      faqs: [
+        { q: "Same?", a: "same", icon: "" },
+        { q: "Same?", a: "same", icon: "" },
+        { q: "Same?", a: "same", icon: "" },
+      ],
+    } as never;
+    expect(staticGate3(dup, sourceScan).blockers).toContain(
+      "CLONED_REPEATER_CARDS",
+    );
+    const noSource = staticGate3(baseDraft, null);
+    expect(noSource.blockers).toEqual([]);
+    expect(
+      noSource.checks.filter((c) => c.state === "UNVERIFIED").length,
+    ).toBe(3);
+  });
+});

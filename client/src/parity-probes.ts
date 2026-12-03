@@ -38,8 +38,12 @@
 export const PROBE_CONTRACT_VERSION = "2.0";
 
 /** The Companion release that first stamps
- *  PROBE_CONTRACT_VERSION + capturedAt under these semantics. */
-export const CURRENT_COMPANION_VERSION = "1.15.0";
+ *  PROBE_CONTRACT_VERSION + capturedAt under these semantics.
+ *  Build 43: Frozen Companion 2.0.0 — the Companion is a dumb
+ *  raw sensor (CAPTURE_SCHEMA_V2); the parity derivations that
+ *  used to live inside capture.js (semantic scan, role boxes,
+ *  countdown cluster) are computed HERE from its geometry map. */
+export const CURRENT_COMPANION_VERSION = "2.0.0";
 
 // ---------------------------------------------------------------------
 // Timer text — pure string functions (identical on both sides;
@@ -1132,4 +1136,414 @@ export function paritySemanticScan(
     });
   }
   return { order, regions, buyBoxKey };
+}
+
+// ---------------------------------------------------------------------
+// Build 43 (WS1) — CAPTURE_SCHEMA_V2 derivations.
+//
+// Frozen Companion 2.0 is a DUMB RAW SENSOR: it stamps every
+// visible element with a node id and records a flat geometry
+// map + text tick deltas. It contains NO classification or
+// parity heuristics (the 1.x churn: every build edited the
+// ES5 mirrors inside capture.js and forced a manual reinstall
+// on two machines). All parity semantics live here, in
+// TypeScript, derived from the raw map:
+//   elementGeometryMap ──► SemanticScan   (region identity)
+//   elementGeometryMap ──► RoleBoxSection[] (geometry diff)
+//   tickDeltas ──────────► countdown reading
+// The derivations mirror the semantics paritySemanticScan /
+// measureRoleBoxes apply on the clone side, over flat data
+// instead of a live DOM.
+// ---------------------------------------------------------------------
+
+export interface GeometryEntry {
+  nid: number;
+  /** nid of the stamped parent element, 0 when none. */
+  parentNid: number;
+  tag: string;
+  /** class attribute, trimmed (card-group identity). */
+  cls?: string;
+  /** Key of the owning section (ancestor-or-self section id). */
+  sec?: string;
+  /** True on the section element's own entry. */
+  secSelf?: boolean;
+  /** Normalized subtree text, capped at capture time. */
+  text?: string;
+  /** Media identity (IMG currentSrc / VIDEO poster or src). */
+  src?: string;
+  /** Natural media size [w, h] when the element is media. */
+  natural?: [number, number];
+  /** Subtree contains IMG/VIDEO (card-member media test). */
+  hm?: boolean;
+  /** [x, y, w, h] in document coordinates, rounded. */
+  rect: [number, number, number, number];
+  styles?: {
+    display?: string;
+    position?: string;
+    flexDirection?: string;
+    gridCols?: string;
+    objectFit?: string;
+  };
+}
+
+export interface TickDelta {
+  nid: number;
+  t0: string;
+  t1: string;
+}
+
+export interface RawCaptureV2 {
+  schema: string;
+  capturedCurrency?: string;
+  viewport?: { w: number; h: number };
+  elementGeometryMap: GeometryEntry[];
+  tickDeltas: TickDelta[];
+}
+
+function geomHeadingHash(text: string): string {
+  // djb2 over normalized heading text — MUST match
+  // roleboxHeadingHash (rolebox.ts) / headingHashOf.
+  let h = 5381;
+  const t = String(text || "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+  for (let i = 0; i < t.length; i++) {
+    h = ((h << 5) + h + t.charCodeAt(i)) | 0;
+  }
+  return (h >>> 0).toString(36);
+}
+
+function geomTextHash(t: string): string {
+  // Same FNV-1a the semantic scan stamps card texts with.
+  let h = 0x811c9dc5;
+  for (let i = 0; i < t.length; i++) {
+    h ^= t.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(36);
+}
+
+function sectionsOf(
+  map: GeometryEntry[],
+): { key: string; entries: GeometryEntry[]; self?: GeometryEntry }[] {
+  const order: string[] = [];
+  const byKey = new Map<string, GeometryEntry[]>();
+  for (const e of map) {
+    if (!e.sec) continue;
+    if (!byKey.has(e.sec)) {
+      byKey.set(e.sec, []);
+      order.push(e.sec);
+    }
+    byKey.get(e.sec)!.push(e);
+  }
+  return order.map((key) => {
+    const entries = byKey.get(key)!;
+    return { key, entries, self: entries.find((e) => e.secSelf) };
+  });
+}
+
+function sectionBox(
+  s: { entries: GeometryEntry[]; self?: GeometryEntry },
+): [number, number, number, number] {
+  if (s.self) return s.self.rect;
+  let x0 = Infinity,
+    y0 = Infinity,
+    x1 = -Infinity,
+    y1 = -Infinity;
+  for (const e of s.entries) {
+    x0 = Math.min(x0, e.rect[0]);
+    y0 = Math.min(y0, e.rect[1]);
+    x1 = Math.max(x1, e.rect[0] + e.rect[2]);
+    y1 = Math.max(y1, e.rect[1] + e.rect[3]);
+  }
+  return [x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0)];
+}
+
+const HEADING_TAGS = new Set(["H1", "H2", "H3"]);
+
+/** SemanticScan from the raw geometry map — the same region
+ *  identity contract paritySemanticScan produces on a live
+ *  DOM: regions in document order, media by filename stem,
+ *  the largest (tag|class) member group as cards with FNV
+ *  text fingerprints. */
+export function deriveSemanticScanFromGeometry(
+  map: GeometryEntry[],
+): SemanticScan {
+  const regions: SemanticRegion[] = [];
+  let buyBoxKey = "";
+  for (const s of sectionsOf(map)) {
+    const heading =
+      s.entries.find((e) => HEADING_TAGS.has(e.tag))?.text ?? "";
+    const keys: string[] = [];
+    const seen = new Set<string>();
+    for (const e of s.entries) {
+      if ((e.tag === "IMG" || e.tag === "VIDEO") && e.src) {
+        const k = mediaStemKey(e.src);
+        if (k && !seen.has(k)) {
+          seen.add(k);
+          keys.push(k);
+        }
+      }
+    }
+    // Card groups: (tag|class) clusters, outermost members
+    // only (a member whose stamped ancestor is also a member
+    // collapses into it), each carrying media or real text.
+    const byNid = new Map(s.entries.map((e) => [e.nid, e]));
+    const groups = new Map<string, GeometryEntry[]>();
+    for (const e of s.entries) {
+      if (!e.cls) continue;
+      const gk = `${e.tag}|${e.cls}`;
+      if (!groups.has(gk)) groups.set(gk, []);
+      groups.get(gk)!.push(e);
+    }
+    let cards = 0;
+    let firstRow = 0;
+    let cardTexts: string[] = [];
+    for (const members of groups.values()) {
+      const memberSet = new Set(members.map((m) => m.nid));
+      const outer = members.filter((m) => {
+        let p = m.parentNid;
+        while (p) {
+          if (memberSet.has(p)) return false;
+          p = byNid.get(p)?.parentNid ?? 0;
+        }
+        return true;
+      });
+      const real = outer.filter(
+        (m) => m.hm || (m.text ?? "").length >= 10,
+      );
+      if (real.length >= 2 && real.length > cards) {
+        cards = real.length;
+        cardTexts = real
+          .slice(0, 24)
+          .map((m) => geomTextHash((m.text ?? "").slice(0, 120)));
+        const top0 = real[0]!.rect[1];
+        firstRow = real.filter(
+          (m) => Math.abs(m.rect[1] - top0) <= 8,
+        ).length;
+      }
+    }
+    if (
+      !buyBoxKey &&
+      s.entries.some(
+        (e) =>
+          (e.tag === "BUTTON" || e.tag === "A") &&
+          /add|buy|cart/i.test(e.text ?? ""),
+      )
+    ) {
+      buyBoxKey = s.key;
+    }
+    regions.push({
+      key: s.key,
+      heading,
+      media: keys.length,
+      mediaKeys: keys,
+      firstMediaKey: keys[0] ?? "",
+      cards,
+      firstRow,
+      cardTexts,
+    });
+  }
+  if (!buyBoxKey && regions.length > 0) buyBoxKey = regions[0]!.key;
+  return { order: regions.map((r) => r.key), regions, buyBoxKey };
+}
+
+/** RoleBoxSection[] from the raw geometry map — the same six
+ *  roles measureRoleBoxes reads on a live DOM, computed from
+ *  stamped rects: module box, largest-media frame, multi-
+ *  column rows, prev/next nav centres, repeating items,
+ *  heading + primary CTA. */
+export function deriveRoleBoxesFromGeometry(
+  map: GeometryEntry[],
+  viewportWidth: number,
+): import("./rolebox").RoleBoxSection[] {
+  const out: import("./rolebox").RoleBoxSection[] = [];
+  for (const s of sectionsOf(map)) {
+    const box = sectionBox(s);
+    const [bx, by, bw, bh] = box;
+    if (bw <= 0 || bh <= 0) continue;
+    const sec: import("./rolebox").RoleBoxSection = {
+      key: s.key,
+      headingHash: "",
+      viewportWidth,
+      moduleAR: bh / bw,
+    };
+    const heading = s.entries.find((e) => HEADING_TAGS.has(e.tag));
+    if (heading) {
+      sec.headingHash = geomHeadingHash(heading.text ?? "");
+      sec.heading = {
+        x: (heading.rect[0] - bx) / bw,
+        y: (heading.rect[1] - by) / bh,
+        w: heading.rect[2] / bw,
+      };
+    }
+    // Media role: the largest media element; its frame is its
+    // stamped parent when the parent is a distinct box.
+    const byNid = new Map(s.entries.map((e) => [e.nid, e]));
+    let media: GeometryEntry | undefined;
+    let mediaArea = 0;
+    for (const e of s.entries) {
+      if (e.tag !== "IMG" && e.tag !== "VIDEO") continue;
+      const a = e.rect[2] * e.rect[3];
+      if (a > mediaArea) {
+        mediaArea = a;
+        media = e;
+      }
+    }
+    if (media) {
+      const parent = media.parentNid ? byNid.get(media.parentNid) : undefined;
+      const frame =
+        parent && parent.nid !== s.self?.nid ? parent.rect : media.rect;
+      const nat = media.natural;
+      const contentAR = nat && nat[1] > 0 ? nat[0] / nat[1] : media.rect[3] > 0 ? media.rect[2] / media.rect[3] : 0;
+      sec.media = {
+        fillH: frame[3] > 0 ? Math.min(1, media.rect[3] / frame[3]) : 0,
+        fillW: frame[2] > 0 ? Math.min(1, media.rect[2] / frame[2]) : 0,
+        frameAR: frame[3] > 0 ? frame[2] / frame[3] : 0,
+        contentAR,
+        naturalAR: contentAR,
+        yOff: frame[3] > 0 ? (media.rect[1] - frame[1]) / frame[3] : 0,
+        frameX: (frame[0] - bx) / bw,
+        frameW: frame[2] / bw,
+      };
+    }
+    // Columns: the widest flex-row / grid container's children.
+    let colBoxes: [number, number, number, number][] = [];
+    for (const e of s.entries) {
+      const st = e.styles;
+      if (!st) continue;
+      const isRow =
+        (st.display === "flex" && (st.flexDirection ?? "row") === "row") ||
+        st.display === "grid";
+      if (!isRow) continue;
+      const kids = s.entries.filter(
+        (k) => k.parentNid === e.nid && k.rect[2] > 0,
+      );
+      if (kids.length >= 2 && kids.length <= 6) {
+        const boxes = kids.map((k) => k.rect);
+        const spread =
+          Math.max(...boxes.map((b) => b[0])) -
+          Math.min(...boxes.map((b) => b[0]));
+        if (spread > bw * 0.2 && boxes.length > colBoxes.length) {
+          colBoxes = boxes as [number, number, number, number][];
+        }
+      }
+    }
+    if (colBoxes.length >= 2) {
+      sec.columns = {
+        boxes: colBoxes.map((b) => ({
+          x: (b[0] - bx) / bw,
+          y: (b[1] - by) / bh,
+          w: b[2] / bw,
+          h: b[3] / bh,
+        })),
+        mediaTextHRatio: null,
+      };
+    }
+    // Nav role: prev/next controls by text or class marker.
+    const prev = s.entries.find(
+      (e) =>
+        /prev|‹|←/.test(e.text ?? "") || /prev/i.test(e.cls ?? ""),
+    );
+    const next = s.entries.find(
+      (e) =>
+        /next|›|→/.test(e.text ?? "") || /next/i.test(e.cls ?? ""),
+    );
+    if (prev && next) {
+      sec.nav = {
+        prevCx: (prev.rect[0] + prev.rect[2] / 2 - bx) / bw,
+        nextCx: (next.rect[0] + next.rect[2] / 2 - bx) / bw,
+        span: (next.rect[0] + next.rect[2] / 2 - (prev.rect[0] + prev.rect[2] / 2)) / bw,
+        cy: (prev.rect[1] + prev.rect[3] / 2 - by) / bh,
+      };
+    }
+    // Items role: the largest sibling cluster (same parent +
+    // tag) of 3+.
+    const clusters = new Map<string, GeometryEntry[]>();
+    for (const e of s.entries) {
+      const ck = `${e.parentNid}|${e.tag}`;
+      if (!clusters.has(ck)) clusters.set(ck, []);
+      clusters.get(ck)!.push(e);
+    }
+    let items: GeometryEntry[] = [];
+    for (const c of clusters.values()) {
+      if (c.length >= 3 && c.length > items.length) items = c;
+    }
+    if (items.length >= 3) {
+      const xs = items.map((i) => i.rect[0]);
+      const ys = items.map((i) => i.rect[1]);
+      const axis =
+        Math.max(...xs) - Math.min(...xs) >= Math.max(...ys) - Math.min(...ys)
+          ? "x"
+          : "y";
+      sec.items = {
+        count: items.length,
+        axis,
+        w: items[0]!.rect[2] / bw,
+        h: items[0]!.rect[3] / bh,
+      };
+    }
+    // CTA role: the first sizeable button/link.
+    const cta = s.entries.find(
+      (e) =>
+        (e.tag === "BUTTON" || e.tag === "A") &&
+        e.rect[2] >= 120 &&
+        e.rect[3] >= 32,
+    );
+    if (cta) {
+      sec.cta = {
+        x: (cta.rect[0] - bx) / bw,
+        y: (cta.rect[1] - by) / bh,
+        w: cta.rect[2] / bw,
+      };
+    }
+    out.push(sec);
+  }
+  return out;
+}
+
+/** Countdown reading from raw tick deltas: a text node whose
+ *  value is a timer pattern at t0 AND t1, decreasing — the
+ *  same proof the 1.x text-cluster capture recorded, derived
+ *  here from the sensor's generic deltas. */
+export function deriveCountdownFromTickDeltas(deltas: TickDelta[]): {
+  present: boolean;
+  textAt0: string | null;
+  textAt1200: string | null;
+  format: string | null;
+  via: string | null;
+  observedTick: boolean;
+} {
+  const TIMER = /(\d{1,2}):(\d{2})(?::(\d{2}))?/;
+  const seconds = (t: string): number | null => {
+    const m = TIMER.exec(t);
+    if (!m) return null;
+    const a = parseInt(m[1]!, 10);
+    const b = parseInt(m[2]!, 10);
+    const c = m[3] !== undefined ? parseInt(m[3], 10) : null;
+    return c === null ? a * 60 + b : a * 3600 + b * 60 + c;
+  };
+  for (const d of deltas) {
+    const s0 = seconds(d.t0);
+    const s1 = seconds(d.t1);
+    if (s0 === null || s1 === null) continue;
+    const m = TIMER.exec(d.t0)!;
+    return {
+      present: true,
+      textAt0: d.t0,
+      textAt1200: d.t1,
+      format: m[3] !== undefined ? "HH:MM:SS" : "MM:SS",
+      via: "text-cluster",
+      observedTick: s1 < s0,
+    };
+  }
+  return {
+    present: false,
+    textAt0: null,
+    textAt1200: null,
+    format: null,
+    via: null,
+    observedTick: false,
+  };
 }

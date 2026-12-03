@@ -20,6 +20,13 @@
 //     The token appears as a detector entry, never as content
 //     the pipeline emits. (Declared here explicitly; flagged
 //     in the G-round FIX REPORT for main's ruling.)
+//  4. client/src/autopilot.tsx — BENCHMARK_URLS (Build 43):
+//     the app's declared benchmark registry — the 4 QA
+//     scoreboard pages the Sync button walks. It is a user-
+//     facing preset list (like entry 1), never extractor /
+//     renderer logic: no clone decision reads it. (Declared
+//     here explicitly; flagged in the Build 43 FIX REPORT
+//     for main's ruling.)
 //
 // Self-check: tests/oracle-gate.test.ts scans the real tree
 // (must be clean) and a temp tree with an injected fingerprint
@@ -48,6 +55,7 @@ const FINGERPRINTS = [
 // may contain, per the declared allowlist above.
 const ALLOWLIST = new Map([
   ["client/src/App.tsx", [/stepprs\.com/i, /\bstepprs\b/i]],
+  ["client/src/autopilot.tsx", [/stepprs\.com/i, /feetyfirst\.com/i, /shopcloudsole\.com/i, /\bstepprs\b/i, /\bfeetyfirst\b/i, /\bcloudsole\b/i]],
   // insoleAirSample() is the preset: its sourceUrl AND its
   // sample ebook title are the preset's declared contents.
   ["client/src/clone-shared.ts", [/stepprs\.com/i, /\bstepprs\b/i, /foot health mastery/i]],

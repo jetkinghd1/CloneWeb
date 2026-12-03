@@ -27,6 +27,7 @@ import {
   insoleAirSample,
   type CloneForm,
   type Draft,
+  UNKNOWN_ACCENT_HEX,
 } from "../client/src/clone-shared";
 import {
   buildOfflineHtml,
@@ -505,10 +506,13 @@ describe("item 11 — stats are circular progress rings", () => {
     expect(html).toContain("* Results according to clinical/consumer studies.");
     expect(html).toContain("Reduced Foot Pain:");
     expect(preview).toContain("data-stats-rings");
-    // The heading's measured highlight segment renders in accent.
+    // The heading's measured highlight segment renders in
+    // the form's accent — UNMEASURED on this fixture form, so
+    // since Build 43 (N5) that is the declared neutral
+    // UNKNOWN_ACCENT_HEX, not the retired sample orange.
     expect(preview).toContain("The Future Is");
     expect(preview).toContain(
-      '<span style="color:#E4571D">Foot Pain-Free</span>',
+      `<span style="color:${UNKNOWN_ACCENT_HEX}">Foot Pain-Free</span>`,
     );
   });
 });
@@ -566,7 +570,9 @@ describe("item 13 — the eBook card", () => {
     }
     expect(preview).toContain("data-ebook-card");
     // The section heading highlights "Free".
-    expect(preview).toContain('<span style="color:#E4571D">Free</span>');
+    expect(preview).toContain(
+      `<span style="color:${UNKNOWN_ACCENT_HEX}">Free</span>`,
+    );
   });
 });
 

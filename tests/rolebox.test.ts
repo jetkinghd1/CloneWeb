@@ -114,10 +114,17 @@ describe("classifyFrameMode — IR Promotion for split-media frames", () => {
 });
 
 describe("rolebox — shared-implementation contracts", () => {
-  test("the Companion capture.js carries the ES5 mirror of the measure", () => {
+  test("the Companion no longer carries the ES5 mirror (Build 43 — Frozen Companion 2.0)", () => {
+    // SUPERSEDES the mirror pin: the six roles are now DERIVED
+    // app-side from the raw geometry map
+    // (deriveRoleBoxesFromGeometry in parity-probes.ts, covered
+    // by tests/build43-vault-preflight.test.ts). capture.js
+    // keeps only the legacy roleBoxes field ([] in both
+    // manifest shapes) + the raw sensor.
     const src = readFileSync(new URL("../tools/chrome-companion/capture.js", import.meta.url), "utf8");
-    expect(src).toContain("captureRoleBoxes");
-    expect(src).toContain("roleBoxes");
+    expect(src).not.toContain("function captureRoleBoxes()");
+    expect(src).toContain("roleBoxes: []");
+    expect(src).toContain("elementGeometryMap");
   });
   test("the verification probe embeds the same measure via serialization", () => {
     const src = readFileSync(new URL("../client/src/verification-probe.ts", import.meta.url), "utf8");

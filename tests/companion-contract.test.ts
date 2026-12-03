@@ -85,18 +85,26 @@ describe("companion manifest", () => {
     // accordions count per (region, kind) with theme chrome
     // out of scope, and the scan runs after the settle sleep
     // (late-injected videos were missed at capture start).
-    expect(manifest.version).toBe("1.15.0");
+    // 2.0.0 (2026-12-03, Build 43 — Frozen Companion): the
+    // parity mirrors are GONE from capture.js; the Companion
+    // is a raw CAPTURE_SCHEMA_V2 sensor and the derivations
+    // live app-side. The version pin moves with the release.
+    expect(manifest.version).toBe("2.0.0");
   });
 
-  test("CTA pick mirror (1.12.0, version pin superseded by 1.13.0 in Handoff 3B, 1.14.0 in Handoff 4A, 1.15.0 in Handoff 4B): the capture.js role-box CTA uses the shared primary-conversion pick", () => {
-    expect(captureSrc).toContain("function rbCtaExcluded(el2)");
-    expect(captureSrc).toContain('indexOf("/cart/add") >= 0');
-    expect(captureSrc).toContain("var COMPANION_VERSION = \"1.15.0\"");
+  test("Frozen Companion 2.0 (Build 43, SUPERSEDES the 1.12.0–1.15.0 mirror pins): capture.js is a raw sensor — no parity mirrors, geometry + tick deltas instead", () => {
+    // The ES5 mirrors are deleted BY DESIGN (their churn was
+    // the reinstall treadmill): parity semantics now derive
+    // app-side from the raw geometry map.
+    expect(captureSrc).not.toContain("function captureParityScan()");
+    expect(captureSrc).not.toContain("function captureSemanticScan()");
+    expect(captureSrc).not.toContain("function captureRoleBoxes()");
+    expect(captureSrc).not.toContain("function captureCountdown()");
+    expect(captureSrc).toContain("function captureGeometry()");
+    expect(captureSrc).toContain("CAPTURE_SCHEMA_V2");
+    expect(captureSrc).toContain("var COMPANION_VERSION = \"2.0.0\"");
     expect(captureSrc).toContain("companionVersion: COMPANION_VERSION,");
     expect(captureSrc).toContain("probeContractVersion: PROBE_CONTRACT_VERSION,");
-    expect(captureSrc).toContain("function captureParityScan()");
-    expect(captureSrc).toContain("function captureCountdown()");
-    expect(captureSrc).toContain("function timerClustersOf(text)");
   });
 
   test("variant + bundle behavior capture (1.10.0): both functions exist and ride the manifest", () => {
@@ -122,17 +130,19 @@ describe("companion manifest", () => {
     }
   });
 
-  test("roleBoxes schema (1.8.0): capture records the six-role geometry into BOTH manifest shapes", () => {
-    // The manifest contract for parity_geometry: the success
-    // shape and the capture-error shape both carry roleBoxes
-    // (an absent field on old captures reads as a legacy
-    // record, never as an empty measurement).
-    expect(captureSrc).toContain("function captureRoleBoxes()");
-    expect(captureSrc).toContain("roleBoxes: captureRoleBoxes(),");
+  test("rawV2 geometry schema (2.0, SUPERSEDES the 1.8.0 roleBoxes pin): BOTH manifest shapes carry the raw payload; roleBoxes stays as the legacy empty field", () => {
+    // Success shape carries the full raw payload; the
+    // capture-error shape carries rawV2: null (an absent
+    // measurement, never an empty one). roleBoxes remains in
+    // both shapes as [] — the app derives the six roles from
+    // rawV2.elementGeometryMap (deriveRoleBoxesFromGeometry).
+    expect(captureSrc).toContain("rawV2: rawV2,");
+    expect(captureSrc).toContain("rawV2: null,");
     expect(captureSrc).toContain("roleBoxes: [],");
-    // The six roles' field names the diff consumes.
-    for (const field of ["moduleAR", "fillH", "fillW", "frameAR", "contentAR", "naturalAR", "mediaTextHRatio", "prevCx", "nextCx", "headingHash", "sectionId"]) {
-      expect(captureSrc, `roleBoxes must carry ${field}`).toContain(field);
+    // The geometry-entry fields the app-side derivations
+    // consume (parity-probes.ts GeometryEntry).
+    for (const field of ["elementGeometryMap", "tickDeltas", "parentNid", "secSelf", "natural", "data-csp-nid", "capturedCurrency"]) {
+      expect(captureSrc, `rawV2 must carry ${field}`).toContain(field);
     }
   });
 

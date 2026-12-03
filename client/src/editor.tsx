@@ -2711,6 +2711,19 @@ export function EditorView({
   ): Promise<SourceBehaviorManifest | null> {
     const fromBridge = await fetchBridgeManifest(url).catch(() => null);
     if (fromBridge) {
+      // Build 43 (WS3): the presence heartbeat reports the
+      // last Companion version this tab has actually seen.
+      try {
+        if (fromBridge.companionVersion) {
+          window.sessionStorage.setItem(
+            "csp-companion-version",
+            fromBridge.companionVersion,
+          );
+        }
+      } catch {
+        // Session storage unavailable — the heartbeat reports
+        // "" and the preflight names companion_outdated.
+      }
       // Persist the relayed manifest server-side so later analyses
       // of this URL attach it even when the bridge is offline.
       // AWAITED (audit N4): the old fire-and-forget call swallowed

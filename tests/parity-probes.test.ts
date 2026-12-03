@@ -255,7 +255,7 @@ function manifest(
     capturedAt: new Date().toISOString(),
     source: "chrome-companion",
     schemaVersion: "2.0",
-    companionVersion: "1.15.0", // current capture (was 1.14.0 in 4A; Handoff 4B bumps the semantic scan)
+    companionVersion: "2.0.0", // current capture (was 1.15.0 in 4B; Build 43 Frozen Companion 2.0 raises the floor)
     probeContractVersion: PROBE_CONTRACT_VERSION,
     videos: [],
     countdown: { present: true, textAt0: "14:59", textAt1200: "14:58", format: "MM:SS" },
@@ -517,36 +517,39 @@ describe("parity verdicts — Handoff 3A rules", () => {
   });
 });
 
-describe("mirror equivalence — the contract holds across implementations", () => {
+describe("single implementation — the contract after Frozen Companion 2.0 (Build 43)", () => {
+  // SUPERSEDES "mirror equivalence": the ES5 mirrors inside
+  // capture.js are deleted by design — there is now ONE
+  // implementation of the parity semantics (this TS module),
+  // fed by the Companion's raw geometry map. What remains to
+  // pin across the boundary is the shared stamp: the probe
+  // contract version + the sensor payload's presence.
   const captureSrc = readFileSync(
     "tools/chrome-companion/capture.js",
     "utf8",
   );
   const roleboxSrc = readFileSync("client/src/rolebox.ts", "utf8");
 
-  test("PROBE_CONTRACT_VERSION is identical in the TS module and the ES5 mirror", () => {
+  test("PROBE_CONTRACT_VERSION is identical in the TS module and the Companion stamp", () => {
     expect(captureSrc).toContain(
       `var PROBE_CONTRACT_VERSION = "${PROBE_CONTRACT_VERSION}"`,
     );
-    expect(CURRENT_COMPANION_VERSION).toBe("1.15.0");
+    expect(CURRENT_COMPANION_VERSION).toBe("2.0.0");
   });
 
-  test("rolebox.ts carries the shared pick markers the mirror implements", () => {
+  test("rolebox.ts keeps the shared pick markers; capture.js carries NO mirror implementations", () => {
     expect(roleboxSrc).toContain('indexOf("/cart/add") >= 0');
     expect(roleboxSrc).toContain("swiper-slide-duplicate");
-    expect(captureSrc).toContain("function timerDecreasedPair(text0, text1)");
-    expect(captureSrc).toContain("function captureParityScan()");
-    expect(captureSrc).toContain("videosScoped: scan ? scan.videos : null");
+    expect(captureSrc).not.toContain("function timerDecreasedPair(text0, text1)");
+    expect(captureSrc).not.toContain("function captureParityScan()");
+    expect(captureSrc).not.toContain("videosScoped: scan ? scan.videos : null");
   });
 
-  test("3B scan semantics ride the mirror too (media-richest root, leaf slides, chrome scope, settle order)", () => {
-    expect(captureSrc).toContain("function bestMediaUrl(el)");
-    expect(captureSrc).toContain("function distinctMediaCount(scope)");
-    expect(captureSrc).toContain("function inChrome(el)");
-    // The scan must run AFTER the settle sleep (Việc 4b).
+  test("the sensor stamps geometry AFTER the settle sleep (late-injected media included)", () => {
+    expect(captureSrc).toContain("function captureGeometry()");
     expect(captureSrc.indexOf("return sleep(1200)")).toBeGreaterThan(0);
     expect(
-      captureSrc.indexOf("scan = captureParityScan();"),
+      captureSrc.indexOf("captureGeometry().then"),
     ).toBeGreaterThan(captureSrc.indexOf("return sleep(1200)"));
   });
 });

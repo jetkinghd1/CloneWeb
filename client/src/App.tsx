@@ -11,6 +11,7 @@ import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
 import { api } from "./api";
+import { AutopilotBar } from "./autopilot";
 import {
 MODULES,
 addItem,
@@ -1865,6 +1866,7 @@ export function App() {
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
       <SafeAreaTopScrim backgroundColor="var(--bg)" />
       <main className="mx-auto max-w-[1440px] px-4 pb-16 pt-6 sm:px-6">
+        <AutopilotBar analysisId={currentAnalysisId} editorOpen={showEditor} />
         {/* Headline + analyzer */}
         <div className="max-w-3xl">
           <h1 className="font-display text-3xl font-black leading-tight tracking-tight sm:text-4xl">

@@ -26,6 +26,11 @@ import type { BundleModel } from "../../client/src/modules/bundle/schema";
 import type { PriceFormat } from "../../client/src/price-format";
 import { classifyFrameMode, type RoleBoxSection } from "../../client/src/rolebox";
 import {
+  deriveSemanticScanFromGeometry,
+  type GeometryEntry,
+  type SemanticScan,
+} from "../../client/src/parity-probes";
+import {
   buildPreservedSection,
   type PreservedSectionData,
 } from "./preservation";
@@ -12441,6 +12446,135 @@ export function draftFromVaultPayload(
   return { draft, pageTitle: built.pageTitle };
 }
 
+/** The static half of Gate 3 (§12 P0s), computed from a draft
+ *  + the source's semantic scan (derived from the vault
+ *  geometry map). Pure and testable: the autopilot's
+ *  READY_FOR_STAGE_3 declaration and the readiness action
+ *  both consume exactly this. */
+export function staticGate3(
+  draft: FormDraft,
+  source: SemanticScan | null,
+): {
+  blockers: string[];
+  checks: { id: string; state: string; detail: string }[];
+} {
+  const blockers: string[] = [];
+  const checks: { id: string; state: string; detail: string }[] = [];
+  // RAW_TEMPLATE_LEAK — rendered surfaces of the draft (Tier B
+  // preserved HTML/CSS + setting values) must carry no raw
+  // template tokens (§12's token set).
+  const TOKENS = ["[[csp-", "{{", "{%", "[object Object]", ">undefined<", ">NaN<"];
+  let leaks = 0;
+  const haystacks: string[] = [];
+  for (const s of draft.preservedSections ?? []) {
+    haystacks.push(s.html ?? "", s.css ?? "");
+    for (const st of s.settings ?? []) haystacks.push(st.value ?? "");
+  }
+  for (const h of haystacks) {
+    for (const t of TOKENS) {
+      if (h.includes(t)) leaks++;
+    }
+  }
+  checks.push({
+    id: "RAW_TEMPLATE_LEAK",
+    state: leaks > 0 ? "FAIL" : "PASS",
+    detail: leaks > 0 ? `${leaks} raw template token(s) in preserved surfaces` : "no raw tokens in preserved surfaces",
+  });
+  if (leaks > 0) blockers.push("RAW_TEMPLATE_LEAK");
+
+  // Draft regions from preserved sections, in render order.
+  const headingOf = (html: string): string => {
+    const m = /<h[123][^>]*>([\s\S]*?)<\/h[123]>/i.exec(html ?? "");
+    return m
+      ? (m[1] ?? "").replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim().toLowerCase()
+      : "";
+  };
+  const draftRegions = [...(draft.preservedSections ?? [])]
+    .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+    .map((s) => ({ key: s.regionId || s.id, heading: headingOf(s.html ?? "") || (s.label ?? "").toLowerCase() }));
+
+  if (!source) {
+    checks.push(
+      { id: "section_order_equality", state: "UNVERIFIED", detail: "no vault source scan" },
+      { id: "region_content_identity", state: "UNVERIFIED", detail: "no vault source scan" },
+      { id: "CLONED_REPEATER_CARDS", state: "UNVERIFIED", detail: "no vault source scan" },
+    );
+    return { blockers, checks };
+  }
+
+  // section_order_equality — matched source headings must
+  // appear in the draft in the same relative order.
+  const draftHeadings = draftRegions.map((r) => r.heading).filter(Boolean);
+  let lastIdx = -1;
+  let orderOk = true;
+  for (const region of source.regions) {
+    const h = (region.heading ?? "").toLowerCase();
+    if (!h) continue;
+    const idx = draftHeadings.indexOf(h);
+    if (idx === -1) continue;
+    if (idx < lastIdx) orderOk = false;
+    lastIdx = Math.max(lastIdx, idx);
+  }
+  checks.push({
+    id: "section_order_equality",
+    state: orderOk ? "PASS" : "FAIL",
+    detail: orderOk ? "matched region headings keep source order" : "a matched region renders out of source order",
+  });
+  if (!orderOk) blockers.push("section_order_equality");
+
+  // region_content_identity — every source region (buy box
+  // exempt: archetype-rendered) has a draft region with the
+  // same heading.
+  const missing: string[] = [];
+  for (const region of source.regions) {
+    if (region.key === source.buyBoxKey) continue;
+    const h = (region.heading ?? "").toLowerCase();
+    if (!h) continue;
+    if (!draftHeadings.includes(h)) missing.push(h);
+  }
+  checks.push({
+    id: "region_content_identity",
+    state: missing.length === 0 ? "PASS" : "FAIL",
+    detail:
+      missing.length === 0
+        ? "every source region has a draft counterpart"
+        : `missing regions: ${missing.slice(0, 5).join(" · ")}`,
+  });
+  if (missing.length > 0) blockers.push("region_content_identity");
+
+  // CLONED_REPEATER_CARDS — a draft repeater list with ≥3
+  // identical title+body fingerprints while the source's
+  // cards are distinct (§12's exact P0 shape).
+  const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
+  const fingerprint = (a: string, b: string) => `${norm(a)}|${norm(b)}`;
+  const lists: { name: string; prints: string[] }[] = [];
+  const faqPrints = (draft.faqs ?? []).map((f) => fingerprint(f.q ?? "", f.a ?? ""));
+  if (faqPrints.length > 0) lists.push({ name: "faqs", prints: faqPrints });
+  let repeater = "";
+  for (const list of lists) {
+    const counts = new Map<string, number>();
+    for (const fp of list.prints) counts.set(fp, (counts.get(fp) ?? 0) + 1);
+    for (const [, n] of counts) {
+      if (n >= 3) repeater = list.name;
+    }
+  }
+  const sourceDistinct = Math.max(
+    0,
+    ...source.regions.map((r) => new Set(r.cardTexts ?? []).size),
+  );
+  const repeaterBlocked = repeater !== "" && sourceDistinct >= 3;
+  checks.push({
+    id: "CLONED_REPEATER_CARDS",
+    state: repeaterBlocked ? "FAIL" : "PASS",
+    detail: repeaterBlocked
+      ? `draft ${repeater} repeats one card ≥3× while the source carries ${sourceDistinct} distinct cards`
+      : "no cloned repeater against a distinct source",
+  });
+  if (repeaterBlocked) blockers.push("CLONED_REPEATER_CARDS");
+
+  return { blockers, checks };
+}
+
 function semverBelow(a: string, b: string): boolean {
   const pa = a.split(".").map((x) => parseInt(x, 10) || 0);
   const pb = b.split(".").map((x) => parseInt(x, 10) || 0);
@@ -16869,6 +17003,72 @@ export const Actions = {
       if (id == null) throw new Error("Không lưu được bản phân tích từ Vault.");
       ctx.invalidateQueries();
       return { id, url: args.url, pageTitle, source: "html" as const, draft };
+    },
+  }),
+
+  // -------------------------------------------------------------
+  // Build 43 WS4 — Stage 3 static Gate-3 half, server-side.
+  // The four static P0 assertions run from vault + draft
+  // BEFORE READY_FOR_STAGE_3 may be declared; the visual half
+  // stays in real Chrome via the Companion runner.
+  // -------------------------------------------------------------
+  getStage3Readiness: defineAction({
+    description:
+      "Runs the static half of Gate 3 (RAW_TEMPLATE_LEAK, CLONED_REPEATER_CARDS, section_order_equality, region_content_identity) server-side from the draft + its vault snapshot and reports whether the build may be declared READY_FOR_STAGE_3.",
+    request: z.object({ analysisId: z.number().int().positive() }),
+    response: z.object({
+      ready: z.boolean(),
+      reason: z.string(),
+      blockers: z.array(z.string()),
+      checks: z.array(
+        z.object({ id: z.string(), state: z.string(), detail: z.string() }),
+      ),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.analyses)
+        .where(eq(schema.analyses.id, args.analysisId))
+        .limit(1);
+      const row = rows[0];
+      if (!row) throw new Error("Không tìm thấy bản phân tích.");
+      let draft: FormDraft;
+      try {
+        draft = formDraftSchema.parse(JSON.parse(row.formJson));
+      } catch {
+        throw new Error("Bản phân tích không đọc được.");
+      }
+      // Source side: the vault snapshot this draft pairs
+      // against (a vault-built draft names its capture; any
+      // other draft pairs against the fresh entry for its URL).
+      let source: SemanticScan | null = null;
+      const vrows = await db
+        .select()
+        .from(schema.captureVault)
+        .where(eq(schema.captureVault.url, row.url))
+        .limit(1);
+      const vrow = vrows[0];
+      if (vrow && vrow.expiresAt.getTime() > Date.now()) {
+        const payload = parseVaultPayload(vrow.payloadJson);
+        if (payload && payload.elementGeometryMap.length > 0) {
+          source = deriveSemanticScanFromGeometry(
+            payload.elementGeometryMap as GeometryEntry[],
+          );
+        }
+      }
+      const gate = staticGate3(draft, source);
+      return {
+        ready: gate.blockers.length === 0 && source !== null,
+        reason:
+          source === null
+            ? "no_vault_source"
+            : gate.blockers.length === 0
+              ? ""
+              : "static_gate3_blockers",
+        blockers: gate.blockers,
+        checks: gate.checks,
+      };
     },
   }),
 

@@ -51,6 +51,10 @@
     "bridge:canvas_state_post": true,
     "bridge:canvas_state_get": true,
     "bridge:canvas_events_get": true,
+    // Build 43 (WS1/WS4): the generic clone runner — the SW
+    // opens the bridge-served draft tab itself, so this
+    // command has no bridge HTTP route behind it.
+    "bridge:stage3_run": true,
   };
 
   // --- Sổ đăng ký instance + bắt tay teardown -----------------

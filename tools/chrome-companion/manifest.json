@@ -1,7 +1,7 @@
 {
   "action": {
     "default_popup": "popup.html",
-    "default_title": "Clone Studio Companion \u2014 ghi h\u00e0nh vi trang ngu\u1ed3n"
+    "default_title": "Clone Studio Companion — ghi hành vi trang nguồn"
   },
   "background": {
     "service_worker": "sw.js"
@@ -30,7 +30,7 @@
       "run_at": "document_start"
     }
   ],
-  "description": "Ghi l\u1ea1i h\u00e0nh vi th\u1eadt c\u1ee7a trang s\u1ea3n ph\u1ea9m ngu\u1ed3n (video, countdown, gallery, accordion, \u0111\u1ecbnh d\u1ea1ng gi\u00e1) cho Clone Studio Pro \u0111\u1ed1i chi\u1ebfu b\u1ea3n clone; \u0111\u1ed3ng th\u1eddi l\u00e0m k\u00eanh v\u1eadn chuy\u1ec3n gi\u1eefa app Clone Studio Pro (b\u1ecb CSP c\u1ee7a v\u1ecf muse.ai ch\u1eb7n fetch xu\u1ed1ng m\u00e1y) v\u00e0 c\u1ea7u n\u1ed1i Local Preview tr\u00ean ch\u00ednh m\u00e1y n\u00e0y.",
+  "description": "Ghi lại hành vi thật của trang sản phẩm nguồn (video, countdown, gallery, accordion, định dạng giá) cho Clone Studio Pro đối chiếu bản clone; đồng thời làm kênh vận chuyển giữa app Clone Studio Pro (bị CSP của vỏ muse.ai chặn fetch xuống máy) và cầu nối Local Preview trên chính máy này.",
   "host_permissions": [
     "http://127.0.0.1:4173/*",
     "https://muse.ai/*",
@@ -42,5 +42,5 @@
     "activeTab",
     "scripting"
   ],
-  "version": "1.15.0"
+  "version": "2.0.0"
 }

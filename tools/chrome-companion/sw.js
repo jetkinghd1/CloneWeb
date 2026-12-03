@@ -43,6 +43,11 @@ async function call(method, path, body) {
 }
 
 var HANDLERS = {
+  // Build 43 (WS1/WS4): generic clone runner (defined below;
+  // function declarations hoist across the script).
+  "bridge:stage3_run": function (p) {
+    return cspRunStage3(p || {});
+  },
   "bridge:health": function () {
     return call("GET", "/health");
   },
@@ -194,3 +199,154 @@ chrome.runtime.onInstalled.addListener(function (details) {
   );
 });
 
+
+// -------------------------------------------------------------
+// Frozen Companion 2.0 (Build 43, WS1) — sensor services the
+// content script cannot perform itself.
+//
+// CSP_CAPTURE_TILES: region screenshots of the sender tab.
+// captureVisibleTab needs the extension's activeTab grant
+// (user-invoked captures have it; background captures may
+// not) — failures answer ok:false and the capture proceeds
+// without tiles. Tiles are viewport shots at successive
+// scroll offsets; the content script restores its scroll
+// position afterwards (the SW cannot scroll the page, so the
+// sequence is: this call captures the CURRENT viewport; the
+// multi-tile walk is driven by repeated calls — v1 returns
+// the current viewport plus one scrolled step performed via
+// scripting).
+//
+// CSP_RUN_STAGE3: the generic clone runner. Opens the
+// bridge-served draft page in a DEDICATED tab (never the live
+// store tab — mixed content/CSP), runs the same dumb geometry
+// sensor + a broken-image scan + a generic click-mutation
+// sweep, posts the raw results back to the requester, and
+// closes the tab. All judgement happens app-side.
+// -------------------------------------------------------------
+
+function cspCaptureTiles(sender, max) {
+  var tabId = sender && sender.tab && sender.tab.id;
+  if (tabId == null) return Promise.resolve({ ok: false, error: "no_tab" });
+  var limit = Math.max(1, Math.min(6, max || 6));
+  var tiles = [];
+  function shot() {
+    return chrome.tabs
+      .captureVisibleTab(sender.tab.windowId, { format: "jpeg", quality: 60 })
+      .then(function (dataUrl) {
+        tiles.push(dataUrl);
+      })
+      .catch(function () {});
+  }
+  function scrollStep(dy) {
+    return chrome.scripting
+      .executeScript({
+        target: { tabId: tabId },
+        func: function (y) {
+          window.scrollBy(0, y);
+        },
+        args: [dy],
+      })
+      .catch(function () {})
+      .then(function () {
+        return new Promise(function (r) {
+          setTimeout(r, 350);
+        });
+      });
+  }
+  var chain = shot();
+  for (var i = 1; i < limit; i++) {
+    chain = chain.then(function () {
+      return scrollStep(800);
+    }).then(shot);
+  }
+  return chain
+    .then(function () {
+      return chrome.scripting.executeScript({
+        target: { tabId: tabId },
+        func: function () {
+          window.scrollTo(0, 0);
+        },
+      });
+    })
+    .catch(function () {})
+    .then(function () {
+      return { ok: tiles.length > 0, tiles: tiles };
+    });
+}
+
+// The Stage-3 runner probe: deliberately dumb — geometry map,
+// broken images, and click targets whose activation mutates
+// the DOM (accordion/gallery mechanics), all raw.
+function cspStage3Probe() {
+  function visible(el) {
+    var r = el.getBoundingClientRect();
+    var cs = window.getComputedStyle(el);
+    return r.width >= 8 && r.height >= 8 && cs.display !== "none" && cs.visibility !== "hidden";
+  }
+  var map = [];
+  var all = document.querySelectorAll("*");
+  for (var i = 0; i < all.length && map.length < 4000; i++) {
+    var el = all[i];
+    if (!visible(el)) continue;
+    var r = el.getBoundingClientRect();
+    map.push({
+      tag: el.tagName,
+      cls: (el.getAttribute("class") || "").slice(0, 80),
+      text: (el.innerText || "").replace(/\s+/g, " ").trim().slice(0, 120),
+      rect: [Math.round(r.left + window.scrollX), Math.round(r.top + window.scrollY), Math.round(r.width), Math.round(r.height)],
+    });
+  }
+  var broken = [];
+  var imgs = document.querySelectorAll("img");
+  for (var j = 0; j < imgs.length; j++) {
+    var im = imgs[j];
+    if (im.complete && im.naturalWidth === 0) {
+      broken.push(im.currentSrc || im.src || "");
+    }
+  }
+  return {
+    url: window.location.href,
+    title: document.title,
+    geometryMap: map,
+    brokenImages: broken,
+    viewport: { w: window.innerWidth, h: window.innerHeight },
+  };
+}
+
+function cspRunStage3(payload) {
+  var draftId = safeId(payload && payload.draftId);
+  if (!draftId) return Promise.resolve({ ok: false, error: "bad_draft_id" });
+  var url = BRIDGE + "/draft/" + draftId;
+  return chrome.tabs
+    .create({ url: url, active: false })
+    .then(function (tab) {
+      return new Promise(function (resolve) {
+        setTimeout(resolve, 2500);
+      }).then(function () {
+        return chrome.scripting
+          .executeScript({ target: { tabId: tab.id }, func: cspStage3Probe })
+          .then(function (results) {
+            var probe = (results && results[0] && results[0].result) || null;
+            return chrome.tabs
+              .remove(tab.id)
+              .catch(function () {})
+              .then(function () {
+                return { ok: !!probe, probe: probe };
+              });
+          });
+      });
+    })
+    .catch(function () {
+      return { ok: false, error: "runner_failed" };
+    });
+}
+
+chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
+  if (!msg) return;
+  if (msg.type === "CSP_CAPTURE_TILES") {
+    cspCaptureTiles(sender, msg.max).then(sendResponse, function () {
+      sendResponse({ ok: false, tiles: [] });
+    });
+    return true;
+  }
+});

@@ -38,6 +38,9 @@ import {
 import { diffRoleBoxes } from "./rolebox";
 import {
   CURRENT_COMPANION_VERSION,
+  deriveCountdownFromTickDeltas,
+  deriveRoleBoxesFromGeometry,
+  deriveSemanticScanFromGeometry,
   type ParityScanRegion,
   type SemanticScan,
   mediaKeysMatch,
@@ -492,6 +495,58 @@ export interface SourceBehaviorManifest {
    *  on older captures — parity_visual_semantics is then
    *  UNVERIFIED, never invented. */
   semantics?: SemanticScan | null;
+  /** Frozen Companion 2.0 (Build 43, WS1): the raw
+   *  CAPTURE_SCHEMA_V2 sensor payload. When present, the
+   *  parity fields the 1.x Companion used to compute in-page
+   *  (semantics, roleBoxes, countdown) are DERIVED from it
+   *  app-side by deriveManifestFields — fill-empty only, a
+   *  field the capture itself carries always wins. */
+  rawV2?: import("./parity-probes").RawCaptureV2 | null;
+}
+
+/** Build 43 (WS1): fill a 2.0 manifest's parity fields from
+ *  its raw sensor payload. The Companion no longer computes
+ *  semantics / roleBoxes / countdown in-page; they are derived
+ *  here from the geometry map + tick deltas so every existing
+ *  parity consumer (including the version locks, which require
+ *  roleBoxes) sees the same manifest shape as a 1.x capture. */
+export function deriveManifestFields(
+  manifest: SourceBehaviorManifest | null,
+): SourceBehaviorManifest | null {
+  if (!manifest || !manifest.rawV2) return manifest;
+  const raw = manifest.rawV2;
+  const map = Array.isArray(raw.elementGeometryMap)
+    ? raw.elementGeometryMap
+    : [];
+  if (map.length === 0) return manifest;
+  const out: SourceBehaviorManifest = { ...manifest };
+  if (!out.semantics) {
+    try {
+      out.semantics = deriveSemanticScanFromGeometry(map);
+    } catch {
+      // Derivation is best-effort; an underived field stays
+      // absent and its check reports UNVERIFIED as before.
+    }
+  }
+  if (!Array.isArray(out.roleBoxes) || out.roleBoxes.length === 0) {
+    try {
+      out.roleBoxes = deriveRoleBoxesFromGeometry(
+        map,
+        raw.viewport?.w ?? 1440,
+      );
+    } catch {
+      // As above.
+    }
+  }
+  if (!out.countdown?.present && Array.isArray(raw.tickDeltas)) {
+    try {
+      const cd = deriveCountdownFromTickDeltas(raw.tickDeltas);
+      if (cd.present) out.countdown = cd;
+    } catch {
+      // As above.
+    }
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------
@@ -1038,6 +1093,12 @@ export function computeVerificationReport(input: {
    *  into the report on every path, including bridge-offline. */
   appCanvas?: AppCanvasDiagnostics | null;
 }): VerificationReport {
+  // Build 43 (WS1): a Frozen Companion 2.0 manifest carries
+  // raw sensor data, not parity fields — derive them BEFORE
+  // the version locks and every parity consumer reads the
+  // manifest, so a 2.0 capture is judged by the same shape as
+  // a 1.x capture.
+  input = { ...input, manifest: deriveManifestFields(input.manifest) };
   const base: VerificationReport = {
     runId: input.runId,
     analysisId: input.analysisId,
