@@ -521,11 +521,17 @@ export function deriveManifestFields(
 ): SourceBehaviorManifest | null {
   if (!manifest || !manifest.rawV2) return manifest;
   const raw = manifest.rawV2;
+  const out: SourceBehaviorManifest = { ...manifest };
+  // Build 47 (M4b): the sensor's countdown observation is
+  // not a geometry derivation — it applies even when the
+  // map is empty, and before the tick-delta derivation.
+  if (!out.countdown?.present && raw.countdown?.present) {
+    out.countdown = raw.countdown;
+  }
   const map = Array.isArray(raw.elementGeometryMap)
     ? raw.elementGeometryMap
     : [];
-  if (map.length === 0) return manifest;
-  const out: SourceBehaviorManifest = { ...manifest };
+  if (map.length === 0) return out;
   if (!out.semantics) {
     try {
       out.semantics = deriveSemanticScanFromGeometry(map);
@@ -1544,14 +1550,34 @@ function computeParityChecks(
       evidence: "Cả nguồn lẫn clone đều không có video — bỏ qua, không tính đạt",
     });
   } else {
+    // Build 47 (M4c): equal PAGE-WIDE counts with no scoped
+    // observation on one side (contract 2.1: the vault
+    // manifest's videosScoped is null — the raw sensor does
+    // not compute it) is NOT comparable evidence: the two
+    // counts enumerate different sets (page-wide vs
+    // in-module), so a playing-state mismatch here is a
+    // scope artifact, not a behavior defect. Report 137's
+    // "nguồn không có video đang chạy · clone có" FAIL was
+    // exactly this. UNVERIFIED, never FAIL; the comparable
+    // verdict lives in the scoped branch above.
     const srcPlaying = manifest.videos.some((v) => v.playing);
     const clonePlaying = t.videos.some((v) => v.isPlaying);
-    out.push({
-      id: "parity_videos",
-      label: "Parity · video",
-      state: srcPlaying === clonePlaying ? "VERIFIED_PASS" : "VERIFIED_FAIL",
-      evidence: `Nguồn ${srcPlaying ? "có" : "không có"} video đang chạy · clone ${clonePlaying ? "có" : "không có"}`,
-    });
+    if (srcPlaying === clonePlaying) {
+      out.push({
+        id: "parity_videos",
+        label: "Parity · video",
+        state: "VERIFIED_PASS",
+        evidence: `Nguồn ${srcPlaying ? "có" : "không có"} video đang chạy · clone ${clonePlaying ? "có" : "không có"}`,
+      });
+    } else {
+      out.push({
+        id: "parity_videos",
+        label: "Parity · video",
+        state: "UNVERIFIED",
+        reason: "count_scope_mismatch",
+        evidence: `Chưa có đếm có phạm vi ở ${!srcScopedV ? "nguồn" : "clone"} (videosScoped=null theo contract 2.1) — không kết luận được hành vi video; video đang chạy theo đếm toàn trang: nguồn ${srcPlaying ? "có" : "không"}, clone ${clonePlaying ? "có" : "không"}`,
+      });
+    }
   }
   // countdown — two-source rule (Handoff 3A): the Companion
   // and the static extraction are independent witnesses. When

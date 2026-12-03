@@ -22,7 +22,7 @@
   // the app can fail closed on a stale capture
   // (BLOCKED_STALE_COMPANION_CAPTURE). COMPANION_VERSION must
   // equal manifest.json's "version".
-  var COMPANION_VERSION = "2.0.2";
+  var COMPANION_VERSION = "2.0.3";
   var PROBE_CONTRACT_VERSION = "2.1";
 
   function sleep(ms) {
@@ -809,11 +809,21 @@
     body.set("form_type", "localization");
     body.set("country_code", "US");
     body.set("currency_code", "USD");
+    var ctl = null;
+    try {
+      ctl = new AbortController();
+      setTimeout(function () {
+        try {
+          ctl.abort();
+        } catch (e2) {}
+      }, 5000);
+    } catch (e) {}
     return fetch("/localization", {
       method: "POST",
       credentials: "include",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: body.toString(),
+      signal: ctl ? ctl.signal : undefined,
     })
       .catch(function () {})
       .then(function () {
@@ -1013,6 +1023,145 @@
     });
   }
 
+  // Build 47 (M4b): the dedicated countdown observation.
+  // The 2.0 tick-delta derivation is blind to the classic
+  // announcement-bar timer: the bar's container text is
+  // sliced at 120 chars in the geometry map (the digits sit
+  // past the slice), and the digit leaf nodes are bare
+  // numbers with no colon for the TIMER pattern. The 1.12
+  // sensor read the cluster directly; this restores that
+  // observation as RAW data (samples, not a verdict): full
+  // innerText of candidate elements at t0 and t0+1200ms,
+  // plus bare-digit clusters joined from their parent.
+  function observeCountdown() {
+    var TIMER = /(\d{1,2}):(\d{2})(?::(\d{2}))?/;
+    function secondsOf(text) {
+      var m = TIMER.exec(text || "");
+      if (!m) return null;
+      var a = parseInt(m[1], 10);
+      var b = parseInt(m[2], 10);
+      var c = m[3] !== undefined ? parseInt(m[3], 10) : null;
+      return c === null ? a * 60 + b : a * 3600 + b * 60 + c;
+    }
+    function formatOf(text) {
+      var m = TIMER.exec(text || "");
+      if (!m) return null;
+      return m[3] !== undefined ? "HH:MM:SS" : "MM:SS";
+    }
+    function readText(el) {
+      try {
+        return (el.innerText || el.textContent || "")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 300);
+      } catch (e) {
+        return "";
+      }
+    }
+    // Candidate elements: short own text carrying a timer
+    // pattern, or a parent whose bare-digit children form
+    // one (HH MM SS as separate nodes — the SBF bar shape).
+    function candidates() {
+      var out = [];
+      var all;
+      try {
+        all = document.querySelectorAll("body *");
+      } catch (e) {
+        return out;
+      }
+      for (var i = 0; i < all.length && out.length < 6; i++) {
+        var el = all[i];
+        var t = readText(el);
+        if (!t || t.length > 300) continue;
+        if (TIMER.test(t)) {
+          // Leaf-most wins: skip ancestors whose text merely
+          // CONTAINS a descendant candidate's timer.
+          var hasChildTimer = false;
+          try {
+            var kids = el.querySelectorAll("*");
+            for (var k = 0; k < kids.length; k++) {
+              var kt = readText(kids[k]);
+              if (kt && TIMER.test(kt)) {
+                hasChildTimer = true;
+                break;
+              }
+            }
+          } catch (e2) {}
+          if (!hasChildTimer) out.push({ el: el, cluster: false });
+          continue;
+        }
+        // Bare-digit cluster: 2-3 element children whose texts
+        // are all 1-3 digit numbers.
+        try {
+          var ch = el.children || [];
+          if (ch.length >= 2 && ch.length <= 4) {
+            var parts = [];
+            var ok = true;
+            for (var j = 0; j < ch.length; j++) {
+              var ct = readText(ch[j]);
+              if (!/^\d{1,3}$/.test(ct)) {
+                ok = false;
+                break;
+              }
+              parts.push(ct);
+            }
+            if (ok && parts.length >= 2) {
+              out.push({ el: el, cluster: true });
+            }
+          }
+        } catch (e3) {}
+      }
+      return out;
+    }
+    function sampleOf(c) {
+      if (!c.cluster) return readText(c.el);
+      var parts = [];
+      var ch = c.el.children || [];
+      for (var j = 0; j < ch.length; j++) parts.push(readText(ch[j]));
+      return parts.join(":");
+    }
+    var cands = candidates();
+    if (cands.length === 0) {
+      return Promise.resolve({
+        present: false,
+        textAt0: null,
+        textAt1200: null,
+        format: null,
+        via: null,
+        observedTick: false,
+      });
+    }
+    var t0s = cands.map(sampleOf);
+    return sleep(1200).then(function () {
+      for (var i = 0; i < cands.length; i++) {
+        var t1 = sampleOf(cands[i]);
+        var s0 = secondsOf(t0s[i]);
+        var s1 = secondsOf(t1);
+        if (s0 !== null && s1 !== null) {
+          return {
+            present: true,
+            textAt0: t0s[i],
+            textAt1200: t1,
+            format: formatOf(t0s[i]),
+            via: "text-cluster",
+            observedTick: s1 < s0,
+          };
+        }
+      }
+      // Presence proven by the timer-pattern text itself;
+      // the tick was not observable in the window (the 1.12
+      // marker path — judged on presence + format only).
+      return {
+        present: true,
+        textAt0: t0s[0],
+        textAt1200: sampleOf(cands[0]),
+        format: formatOf(t0s[0]),
+        via: "text-cluster",
+        observedTick: false,
+      };
+    });
+  }
+
   function captureNow() {
     return normalizeCurrency().then(function (capturedCurrency) {
       return captureWithCurrency(capturedCurrency);
@@ -1020,6 +1169,7 @@
   }
 
   function captureWithCurrency(capturedCurrency) {
+    var countdownPromise = observeCountdown();
     var ingestionPromise = captureIngestion();
     var galleryPromise = captureGallery();
     var probesPromise = captureLayoutProbes();
@@ -1029,6 +1179,7 @@
           return probesPromise.then(function (layoutProbes) {
             return captureBundleBehavior().then(function (bundleBehavior) {
             return captureGeometry().then(function (geo) {
+            return countdownPromise.then(function (countdownObs) {
             return ingestionPromise.then(function (ing) {
               return requestRegionTiles().then(function (tiles) {
             var prices = capturePrices();
@@ -1040,6 +1191,7 @@
               geometryTruncated: geo.geometryTruncated,
               tickDeltas: geo.tickDeltas,
               regionTiles: tiles,
+              countdown: countdownObs,
               renderedHtml: ing.renderedHtml,
               htmlOversize: ing.htmlOversize === true,
               cssBundle: ing.resolvedStylesheets,
@@ -1063,14 +1215,7 @@
               videos: captureVideos(),
               videosScoped: null,
               semantics: null,
-              countdown: {
-                present: false,
-                textAt0: null,
-                textAt1200: null,
-                format: null,
-                via: null,
-                observedTick: false,
-              },
+              countdown: countdownObs,
               gallery: gallery,
               accordions: {
                 itemCount: captureAccordions().itemCount,
@@ -1090,6 +1235,7 @@
               bundleBehavior: bundleBehavior,
             };
               });
+            });
             });
             });
             });
@@ -1227,17 +1373,38 @@
   }
 
   function capture() {
-    var fontsReady = document.fonts ? document.fonts.ready : Promise.resolve();
-    return scrollPass()
-      .then(function () {
-        return fontsReady;
-      })
-      .then(function () {
-        return captureNow();
-      })
-      .catch(function () {
-        return captureNow();
-      });
+    var fontsReady = document.fonts
+      ? Promise.race([
+          document.fonts.ready,
+          sleep(2500),
+        ])
+      : Promise.resolve();
+    var work = (function () {
+      return scrollPass()
+        .then(function () {
+          return fontsReady;
+        })
+        .then(function () {
+          return captureNow();
+        })
+        .catch(function () {
+          return captureNow();
+        });
+    })();
+    var timeout = sleep(45000).then(function () {
+      return {
+        url: window.location.href,
+        capturedAt: new Date().toISOString(),
+        source: "chrome-companion",
+        schemaVersion: "2.0",
+        companionVersion: COMPANION_VERSION,
+        probeContractVersion: PROBE_CONTRACT_VERSION,
+        transportVersion: "2.0",
+        captureError: "capture_timeout: capture exceeded 45s",
+        rawV2: null,
+      };
+    });
+    return Promise.race([work, timeout]);
   }
 
   chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {

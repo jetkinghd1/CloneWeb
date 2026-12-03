@@ -51,7 +51,7 @@ export const PROBE_CONTRACT_VERSION = "2.1";
  *  raw sensor (CAPTURE_SCHEMA_V2); the parity derivations that
  *  used to live inside capture.js (semantic scan, role boxes,
  *  countdown cluster) are computed HERE from its geometry map. */
-export const CURRENT_COMPANION_VERSION = "2.0.2";
+export const CURRENT_COMPANION_VERSION = "2.0.3";
 
 // ---------------------------------------------------------------------
 // Timer text — pure string functions (identical on both sides;
@@ -406,10 +406,20 @@ export function parityProbeScan(root: any, win: any, mode: string): ParityScan {
     return null;
   }
   function loopClone(el: any): boolean {
-    return !!closestUp(
-      el,
-      (n) => hasC(n, "swiper-slide-duplicate") || hasC(n, "slick-cloned") || attr(n, "data-clone") !== "",
-    );
+    return !!closestUp(el, (n) => {
+      if (attr(n, "data-clone") !== "") return true;
+      const tokens = cls(n).split(/\s+/);
+      for (const t of tokens) {
+        if (
+          t === "swiper-slide-duplicate" ||
+          t === "slick-cloned" ||
+          t === "cloned" ||
+          t.endsWith("--clone")
+        )
+          return true;
+      }
+      return false;
+    });
   }
   function appSlot(el: any): boolean {
     return !!closestUp(el, (n) => {
@@ -544,17 +554,14 @@ export function parityProbeScan(root: any, win: any, mode: string): ParityScan {
     if (!anchor) return null;
     const secOfAnchor = sectionAncestorOf(anchor);
     if (secOfAnchor) return secOfAnchor;
-    let node = anchor;
-    for (let up = 0; up < 12 && node; up++) {
-      node = node.parentElement;
-      if (!node) break;
-      let media = 0;
-      walk(node, (el) => {
-        const tag = String(el.tagName || "");
-        if (tag === "IMG" || tag === "VIDEO") media++;
-      });
-      if (media >= 4) return node;
-    }
+    // Build 47 (M4a): NO page-wide fallback. The old climb
+    // ("first ancestor holding >= 4 media") overshot into
+    // page containers on real themes — on the vault path
+    // it counted every carousel on the page as the buy-box
+    // gallery (294 "slides"). A buy box that cannot be
+    // anchored to a section is UNMEASURED, and the parity
+    // layer says so (capture_suspect), instead of inventing
+    // a count.
     return null;
   }
   function galleryCount(scope: any): { count: number; via: "dots" | "slides" | "media" | "none" } {
@@ -1214,6 +1221,20 @@ export interface RawCaptureV2 {
   viewport?: { w: number; h: number };
   elementGeometryMap: GeometryEntry[];
   tickDeltas: TickDelta[];
+  /** Build 47 (M4b): the Companion's dedicated countdown
+   *  observation (full-text cluster samples at t0/+1200ms).
+   *  The tick-delta derivation cannot see announcement-bar
+   *  timers (container text sliced at 120 chars; digit
+   *  leaves carry no colon), so the sensor records this one
+   *  directly again — as raw samples, not a verdict. */
+  countdown?: {
+    present: boolean;
+    textAt0: string | null;
+    textAt1200: string | null;
+    format: string | null;
+    via: string | null;
+    observedTick: boolean;
+  } | null;
 }
 
 // Build 43 amendment (Q3, Carbon): the derivations that turn

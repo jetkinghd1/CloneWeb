@@ -1973,6 +1973,58 @@ export function announcementBarHtml(form: CloneForm): string {
   return bar ? preservedSectionHtml(bar) : "";
 }
 
+/** Build 47 (M3a + M3b): the last pass over a preserved
+ *  section's assembled HTML, shared by the preview and the
+ *  Shopify export.
+ *  (M3b) A block-group placeholder whose group is absent
+ *  from p.blocks (a legacy draft, a group dropped at
+ *  distill) survives substitution as an empty marker div —
+ *  and the §12 sweep counts the literal attribute as a
+ *  RAW_TEMPLATE_LEAK (report 137: exactly 1). Leftover
+ *  placeholders render as nothing, always.
+ *  (M3a) A CTA-shaped <button> with NO wiring (no onclick,
+ *  no controller class hook, not a submit) is a dead
+ *  trigger — the source's own behavior for a section CTA
+ *  is "go to the buy box" (the archetype stats renderer
+ *  wires CLAIM OFFER exactly that way). Tier A law: wire
+ *  the real behavior or drop the trigger; here the button
+ *  becomes an anchor to the buy box, keeping its classes
+ *  and inline style. Controller-owned buttons (slider /
+ *  accordion / media classes) are never touched. */
+export function finalizePreservedHtml(html: string): string {
+  let out = html.replace(
+    /<div data-csp-blocks="[\w-]+"><\/div>/g,
+    "",
+  );
+  out = out.replace(
+    /<button\b([^>]*)>([\s\S]*?)<\/button>/gi,
+    (m, attrs: string, inner: string) => {
+      if (/\bonclick\s*=|\btype\s*=\s*["']submit/i.test(attrs)) return m;
+      if (
+        /splide|swiper|slick|accordion|faq|toggle|arrow|prev|next|play|thumb|tab-/i.test(
+          attrs,
+        )
+      )
+        return m;
+      const label = inner
+        .replace(/<[^>]+>/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (
+        label.length < 3 ||
+        label.length > 48 ||
+        !/^(claim|buy|get|order|shop|grab|try|add|unlock|activate)\b/i.test(
+          label,
+        )
+      )
+        return m;
+      const kept = attrs.replace(/\s*type\s*=\s*["'][^"']*["']/i, "");
+      return `<a href="#${BUY_BOX_ANCHOR_ID}"${kept}>${inner}</a>`;
+    },
+  );
+  return out;
+}
+
 export function preservedSectionHtml(
   p: PreservedSectionForm,
 ): string {
@@ -1991,7 +2043,9 @@ export function preservedSectionHtml(
       .split(`<div data-csp-blocks="${g.id}"></div>`)
       .join(items);
   }
-  html = repairSplicedDeclarations(sweepCspTokens(html));
+  html = finalizePreservedHtml(
+    repairSplicedDeclarations(sweepCspTokens(html)),
+  );
   const css = dropUnbalancedCssRules(
     repairSplicedDeclarations(
       sweepCspTokens(substitutePreservedSettings(p.css, p.settings)),
@@ -3621,7 +3675,7 @@ export function buildPreviewBodyHtml(
   const bar = announcementBarHtml(form);
   return hoistFixedLayers(
     applyMediaLoadingPolicy(
-      `${CSP_PAGE_OPEN}${bar}${parts.join("\n")}</div>`,
+      sweepCspTokens(`${CSP_PAGE_OPEN}${bar}${parts.join("\n")}</div>`),
       form,
     ),
   );

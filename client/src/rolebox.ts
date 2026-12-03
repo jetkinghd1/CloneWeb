@@ -530,17 +530,42 @@ export function diffRoleBoxes(source: RoleBoxSection[], clone: RoleBoxSection[])
   const entries: RoleDiffEntry[] = [];
   const usedClone = new Set<number>();
   const pairs: { s: RoleBoxSection; c: RoleBoxSection; pairing: "hash" | "positional" }[] = [];
-  for (const s of source) {
-    let found = -1;
-    if (s.headingHash) {
-      for (let i = 0; i < clone.length; i++) {
-        const cand = clone[i]!;
-        if (!usedClone.has(i) && cand.headingHash === s.headingHash && widthClass(cand.viewportWidth) === widthClass(s.viewportWidth)) {
-          found = i;
-          break;
-        }
+  // Build 47 (M4d): hash pairing is MONOTONE first. The
+  // vault path pairs 11 source sections against 22 clone
+  // modules, and duplicate headings are common (the product
+  // name heads both the buy box and a body section): the
+  // old first-match scan let an early source section claim
+  // a LATE clone module and a later source section claim
+  // the early one — crossed pairs whose geometry diffs
+  // unrelated boxes (report 137: parity_geometry 0 PASS
+  // with pairing visibly wrong). Pass 1 takes only matches
+  // AFTER the previously matched clone index (document
+  // order is evidence); pass 2 keeps recall for genuinely
+  // reordered clones by allowing any remaining match.
+  let lastMatched = -1;
+  const matchOne = (s: RoleBoxSection, afterIdx: number): number => {
+    if (!s.headingHash) return -1;
+    for (let i = afterIdx + 1; i < clone.length; i++) {
+      const cand = clone[i]!;
+      if (!usedClone.has(i) && cand.headingHash === s.headingHash && widthClass(cand.viewportWidth) === widthClass(s.viewportWidth)) {
+        return i;
       }
     }
+    return -1;
+  };
+  const deferred: RoleBoxSection[] = [];
+  for (const s of source) {
+    const found = matchOne(s, lastMatched);
+    if (found >= 0) {
+      usedClone.add(found);
+      lastMatched = found;
+      pairs.push({ s, c: clone[found]!, pairing: "hash" });
+    } else {
+      deferred.push(s);
+    }
+  }
+  for (const s of deferred) {
+    const found = matchOne(s, -1);
     if (found >= 0) {
       usedClone.add(found);
       pairs.push({ s, c: clone[found]!, pairing: "hash" });

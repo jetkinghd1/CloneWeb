@@ -32,6 +32,7 @@ import {
 } from "./bridge-transport";
 import { fetchBridgeManifest } from "./verification";
 import { vaultArgsFromManifest } from "./vault-contract";
+import { CURRENT_COMPANION_VERSION } from "./parity-probes";
 
 export const BENCHMARK_URLS: { name: string; url: string }[] = [
   { name: "Stepprs", url: "https://stepprs.com/products/massage" },
@@ -45,7 +46,7 @@ const BRIDGE_BASE = "http://127.0.0.1:4173";
 const REASON_TEXT: Record<string, string> = {
   no_presence: "Chưa có tab app nào đang mở báo danh — mở app trên máy của bạn.",
   presence_stale: "Tab app không còn báo danh (quá 30s) — quay lại tab app.",
-  companion_outdated: "Companion chưa đạt 2.0.0 — cài bản Companion 2.0.0.",
+  companion_outdated: `Companion chưa đạt ${CURRENT_COMPANION_VERSION} — cài bản Companion ${CURRENT_COMPANION_VERSION}.`,
   bridge_unreachable: "Bridge Local Preview (127.0.0.1:4173) chưa chạy.",
   no_vault_source: "Chưa có capture Vault cho trang này — Sync benchmark trước.",
   static_gate3_blockers: "Cổng tĩnh Gate 3 còn blocker (xem chi tiết bên dưới).",
@@ -430,11 +431,17 @@ export function AutopilotBar(props: { analysisId: number | null }) {
           name: b.name,
           url: b.url,
           state: secondPass
-            ? `⏳ Chưa có capture — ${
-                syncOutcomesRef.current[b.url] ??
-                staleReasonsRef.current[b.url] ??
-                "Companion không báo lý do (kiểm tra cửa sổ capture + bridge)."
-              }`
+            ? (() => {
+                const outcome = syncOutcomesRef.current[b.url];
+                if (outcome) {
+                  return outcome.startsWith("capture_")
+                    ? `✗ NEEDS_COMPANION_SYNC — ${outcome}`
+                    : `⏳ Chưa có capture — ${outcome}`;
+                }
+                const stale = staleReasonsRef.current[b.url];
+                if (stale) return `⏳ Chưa có capture — ${stale}`;
+                return "⏳ Chưa có capture — Companion không báo lý do (kiểm tra cửa sổ capture + bridge).";
+              })()
             : "⏳ Chưa có capture — đang mở cửa sổ capture 1440×900…",
         });
       } catch (e) {
@@ -474,9 +481,27 @@ export function AutopilotBar(props: { analysisId: number | null }) {
           await syncBenchmarks(true);
           return;
         }
-      } catch {
-        // Companion unreachable — the rows already say what
-        // is missing; the manual popup path still works.
+        // Build 47 (M1): the channel answered but not ok —
+        // every still-missing URL gets THAT reason and the
+        // second pass renders it, instead of silence.
+        for (const m of missing) {
+          syncOutcomesRef.current[m.url] ??=
+            `sync_channel_error: ${String(reply.error ?? "kênh Companion không trả lời").slice(0, 140)}`;
+        }
+        setSyncing(false);
+        await syncBenchmarks(true);
+        return;
+      } catch (e) {
+        // Build 47 (M1): the channel itself threw (timeout /
+        // no answer) — name it on every missing row rather
+        // than leaving the first-pass placeholder text.
+        for (const m of missing) {
+          syncOutcomesRef.current[m.url] ??=
+            `sync_channel_error: ${String(e instanceof Error ? e.message : e).slice(0, 140)}`;
+        }
+        setSyncing(false);
+        await syncBenchmarks(true);
+        return;
       }
     }
     setSyncing(false);

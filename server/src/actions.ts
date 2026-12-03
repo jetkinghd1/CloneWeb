@@ -2415,7 +2415,14 @@ export function extractMediaFromHtml(
   const seenFiles = new Set<string>();
   const deduped: { im: DraftImage; at: number }[] = [];
   found.forEach((im, i) => {
-    const key = fileKeyOf(im.url);
+    // Build 47 (M5): dedupe on the SAME identity the
+    // paired binding resolves by (mediaFileKey — the last
+    // two path segments). Filename-only dedupe collapsed
+    // DISTINCT images that share a file name in different
+    // CDN folders; when the loser was a use-case photo its
+    // slide lost its image while the file sat in the pool
+    // under a different folder's key.
+    const key = mediaFileKey(im.url);
     if (seenFiles.has(key)) return;
     seenFiles.add(key);
     deduped.push({ im, at: foundAt[i] ?? 0 });
@@ -3103,9 +3110,7 @@ export interface BuyBoxBenefitLine {
 // future construct extractor reuses the same glyph→icon rule.)
 const BENEFIT_GLYPHS = "✔✓";
 
-export function extractBuyBoxBenefitLines(
-  html: string,
-): BuyBoxBenefitLine[] {
+function glyphBenefitLines(html: string): BuyBoxBenefitLine[] {
   const out: BuyBoxBenefitLine[] = [];
   const seen = new Set<string>();
   const re = new RegExp(
@@ -3125,6 +3130,31 @@ export function extractBuyBoxBenefitLines(
     out.push({ glyph: m[1] ?? "", text });
     if (out.length >= 6) break;
   }
+  return out;
+}
+
+export function extractBuyBoxBenefitLines(
+  html: string,
+): BuyBoxBenefitLine[] {
+  // Build 47 (M6): the glyph scan used to run PAGE-WIDE and
+  // return the first glyph lines anywhere — on CloudSole
+  // it harvested the review widget's star-distribution
+  // lines ("5 stars: 3598 (84%)"…), which the draft-level
+  // rating filter then removed, leaving the buy box EMPTY
+  // while the page's real 5-bullet list sat unread (its
+  // plain-list path also rejected the list over one
+  // hyphenated item — see extractBuyBoxPlainListLines).
+  // Scope order now: buy-box range first (glyph, then
+  // plain list), page-wide only as the legacy fallback.
+  const range = buyBoxRangeOf(html);
+  const scoped = range ? html.slice(range[0], range[1]) : null;
+  if (scoped) {
+    const g = glyphBenefitLines(scoped);
+    if (g.length >= 2) return g;
+    const pl = extractBuyBoxPlainListLines(scoped);
+    if (pl.length >= 2) return pl;
+  }
+  const out = glyphBenefitLines(html);
   if (out.length >= 2) return out;
   // Plain-list construct (2026-11-28): many themes print the
   // buy-box bullets as a bare <ul> of short <li> lines with NO
@@ -3157,7 +3187,13 @@ export function extractBuyBoxPlainListLines(
       .filter(Boolean);
     if (items.length < 2 || items.length > 8) continue;
     if (items.some((t) => t.length < 10 || t.length > 90)) continue;
-    if (items.some((t) => !/[a-zà-ỹ]/i.test(t) || !t.includes(" "))) {
+    if (
+      items.some(
+        (t) =>
+          !/[a-zà-ỹ]/i.test(t) ||
+          !(t.includes(" ") || /^[A-Za-z][A-Za-z-]{9,}$/.test(t)),
+      )
+    ) {
       continue;
     }
     const seen = new Set<string>();
@@ -8652,7 +8688,28 @@ export function applyCoverageToDraft(
   const fallbackReasonByRegion = new Map<string, string>();
   const takenModules = new Set<string>();
   let captureOrder = 0;
-  for (const a of reconciled.assignments) {
+  // Build 47 (M3e): the capture loop runs in SOURCE DOM
+  // order (each region's domIndex), not claim-tier order.
+  // captureOrder becomes the preserved/generic sections'
+  // render order everywhere downstream (preview sort,
+  // staticGate3) — claim order scrambled it against the
+  // source (report 137: section_order_equality FAIL on the
+  // vault path, whose regions are claimed in tier order).
+  // Stable: regions without a domIndex keep their relative
+  // claim order after all indexed ones.
+  const domOrderedAssignments = reconciled.assignments
+    .map((a, i) => ({
+      a,
+      i,
+      d: scoped.find((r) => r.id === a.regionId)?.domIndex,
+    }))
+    .sort(
+      (x, y) =>
+        (x.d ?? Number.MAX_SAFE_INTEGER) - (y.d ?? Number.MAX_SAFE_INTEGER) ||
+        x.i - y.i,
+    )
+    .map((x) => x.a);
+  for (const a of domOrderedAssignments) {
     if (a.tier !== 2) continue;
     const snippet = (a.htmlSnippet ?? "").trim();
     if (!snippet) continue; // stub accounting in coverageJson only
@@ -9170,6 +9227,34 @@ function resolveUseCaseImage(
   const primary = bestUseCaseMatch(pageImgs, words);
   if (primary.score > 0) return primary.im;
   return bestUseCaseMatch(draft.images, words).im;
+}
+
+/** Build 47 (M5): a use-case slide's PAIRED image is
+ *  extraction-proven frame media — the draft's image pool
+ *  must contain it, or the slide renders an empty frame
+ *  (Steppillow draft 143: Adventure / Lifestyle / On Site
+ *  lost theirs to pool capping/ranking). Called wherever
+ *  useCases/useCaseImages are (re)assigned from the slide
+ *  construct. Appends carry origin "page" and the source
+ *  URL, exactly like a pool-harvested entry. */
+export function ensureUseCaseImagesInPool(draft: FormDraft): void {
+  const have = new Set(
+    draft.images.map((im) => mediaFileKey(im.sourceUrl || im.url)),
+  );
+  for (const paired of draft.useCaseImages ?? []) {
+    if (!paired) continue;
+    const key = mediaFileKey(paired);
+    if (!key || have.has(key)) continue;
+    draft.images.push({
+      url: paired,
+      alt: "",
+      origin: "page",
+      sourceUrl: paired,
+      mirrored: false,
+      mirrorFailed: false,
+    });
+    have.add(key);
+  }
 }
 
 export function draftUseCasesMissingImages(draft: FormDraft): string[] {
@@ -10757,17 +10842,55 @@ export function evaluateVaultCloneability(payload: {
     (mainHeight > 0 && iframeMainHeight / mainHeight >= 0.3)
   )
     triggers.push("cross_origin_iframe_core");
-  // 5. canvas_or_webgl_core.
-  const canvasArea = map
-    .filter((e) => e.tag === "CANVAS")
-    .reduce((s, e) => s + area(e), 0);
-  const mediaArea = map
-    .filter((e) => e.tag === "IMG" || e.tag === "VIDEO" || e.tag === "CANVAS")
-    .reduce((s, e) => s + area(e), 0);
+  // 5. canvas_or_webgl_core — measured on the CORE only
+  // (Build 47, M2: CloudSole was SKIPped by this trigger
+  // while cloning normally at 92). The canonical-5 text
+  // scopes the trigger to "the buy-box or <main>'s media
+  // area", but the first implementation summed canvas and
+  // media PAGE-WIDE: a full-viewport decorative canvas
+  // (confetti / snow / a WebGL hero backdrop) or a canvas
+  // widget anywhere on the page tripped it, and lazy images
+  // outside the stamped map shrank the denominator. Now:
+  // the numerator counts only canvases INSIDE the region
+  // being judged (buy section / main subtree), and the
+  // main denominator counts only media inside <main>.
+  const inSubtree = (rootNid: number) => {
+    const set = new Set<number>([rootNid]);
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const e of map) {
+        if (e.parentNid && set.has(e.parentNid) && !set.has(e.nid)) {
+          set.add(e.nid);
+          grew = true;
+        }
+      }
+    }
+    return set;
+  };
+  const mainSet = mainEntry ? inSubtree(mainEntry.nid) : null;
+  const canvasInBuy = buyKey
+    ? map
+        .filter((e) => e.tag === "CANVAS" && e.sec === buyKey)
+        .reduce((s, e) => s + area(e), 0)
+    : 0;
+  const canvasInMain = mainSet
+    ? map
+        .filter((e) => e.tag === "CANVAS" && mainSet.has(e.nid))
+        .reduce((s, e) => s + area(e), 0)
+    : 0;
+  const mediaInMain = mainSet
+    ? map
+        .filter(
+          (e) =>
+            (e.tag === "IMG" || e.tag === "VIDEO" || e.tag === "CANVAS") &&
+            mainSet.has(e.nid),
+        )
+        .reduce((s, e) => s + area(e), 0)
+    : 0;
   if (
-    canvasArea > 0 &&
-    ((buyArea > 0 && canvasArea / buyArea >= 0.25) ||
-      (mediaArea > 0 && canvasArea / mediaArea >= 0.25))
+    (buyArea > 0 && canvasInBuy / buyArea >= 0.25) ||
+    (mediaInMain > 0 && canvasInMain / mediaInMain >= 0.25)
   )
     triggers.push("canvas_or_webgl_core");
   return {
@@ -11038,6 +11161,7 @@ export function buildDeterministicDraft(
   const ucSlides = extractUseCaseSlides(html, url);
   draft.useCases = ucSlides.map((s) => s.label);
   draft.useCaseImages = ucSlides.map((s) => s.image);
+  ensureUseCaseImagesInPool(draft);
   // Default Variant Fidelity: the payload's selected variant
   // color is the draft's default until a Companion observation
   // overrides it (applyManifestDefaults).
@@ -12503,7 +12627,7 @@ export const VAULT_TTL_MS = 14 * 24 * 3600 * 1000;
 /** A presence heartbeat older than this is not presence. */
 export const PRESENCE_STALE_MS = 30_000;
 /** The Companion floor the preflight enforces (Frozen Companion 2.0). */
-export const PREFLIGHT_COMPANION_FLOOR = "2.0.2";
+export const PREFLIGHT_COMPANION_FLOOR = "2.0.3";
 
 export interface VaultPayload {
   schema: string;
@@ -12515,6 +12639,15 @@ export interface VaultPayload {
   shopifyProductJson: string;
   elementGeometryMap: unknown[];
   tickDeltas: unknown[];
+  /** Build 47 (M4b): the sensor's countdown observation. */
+  countdown?: {
+    present: boolean;
+    textAt0: string | null;
+    textAt1200: string | null;
+    format: string | null;
+    via: string | null;
+    observedTick: boolean;
+  } | null;
   /** The capture window's ACHIEVED inner viewport (Build 43
    *  amendment, Carbon Q2 — no mathematical rescaling: Gate 4
    *  measures the clone in a harness iframe at exactly this
@@ -12544,6 +12677,10 @@ export function parseVaultPayload(json: string): VaultPayload | null {
         ? p.elementGeometryMap
         : [],
       tickDeltas: Array.isArray(p.tickDeltas) ? p.tickDeltas : [],
+      countdown:
+        p.countdown && typeof p.countdown === "object"
+          ? (p.countdown as VaultPayload["countdown"])
+          : null,
       capturedViewport:
         p.capturedViewport &&
         typeof p.capturedViewport.innerWidth === "number"
@@ -12574,6 +12711,13 @@ export function draftFromVaultPayload(
     inputSource: "browser_snapshot",
   });
   const draft = built.draft;
+  if (
+    payload.countdown?.present &&
+    draft.countdownGateStatus === "flag_ambiguous"
+  ) {
+    draft.countdownGateStatus = "";
+    draft.countdownDetectionSource = `${draft.countdownDetectionSource || "dom_scoring"}+companion_observed`;
+  }
   const inv = buildSourceInventory(
     payload.renderedHtml,
     url,
@@ -13690,6 +13834,7 @@ export const Actions = {
         ucSlides = extractUseCaseSlides(pageHtml, url);
         draft.useCases = ucSlides.map((s) => s.label);
         draft.useCaseImages = ucSlides.map((s) => s.image);
+        ensureUseCaseImagesInPool(draft);
         // The profession-reviews carousel under the UGC section,
         // read verbatim from its testimonial-card markup (photo,
         // stars, role, text, name) — wins over the inference pass's
@@ -16962,6 +17107,18 @@ export const Actions = {
         .array(z.record(z.string(), z.unknown()))
         .default([]),
       tickDeltas: z.array(z.record(z.string(), z.unknown())).default([]),
+      // Build 47 (M4b): the sensor's countdown observation.
+      countdown: z
+        .object({
+          present: z.boolean(),
+          textAt0: z.string().nullable(),
+          textAt1200: z.string().nullable(),
+          format: z.string().nullable(),
+          via: z.string().nullable(),
+          observedTick: z.boolean(),
+        })
+        .nullable()
+        .optional(),
     }),
     response: z.object({
       ok: z.boolean(),
@@ -17101,6 +17258,7 @@ export const Actions = {
         shopifyProductJson: args.shopifyProductJson,
         elementGeometryMap: args.elementGeometryMap,
         tickDeltas: args.tickDeltas,
+        countdown: args.countdown ?? null,
         capturedViewport: args.capturedViewport,
         mirror: { mirrored, failed: mirrorFailed, at: now.toISOString() },
       };

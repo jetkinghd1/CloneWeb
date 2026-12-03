@@ -98,7 +98,7 @@ describe("Build 46 — saveVaultCapture at Stepprs scale", () => {
   const base = {
     url: URL_UNDER_TEST,
     capturedCurrency: "USD",
-    companionVersion: "2.0.2",
+    companionVersion: "2.0.3",
     capturedAtIso: "2026-12-03T04:00:00.000Z",
     cssBundle: [] as string[],
     shopifyProductJson: "{}",
@@ -247,7 +247,7 @@ describe("Build 46 — vaultArgsFromManifest: stale manifests become fresh-captu
   test("a valid 2.0 manifest converts and passes the shared validator", () => {
     const r = vaultArgsFromManifest(
       {
-        companionVersion: "2.0.2",
+        companionVersion: "2.0.3",
         capturedAt: "2026-12-03T04:00:00.000Z",
         rawV2: {
           capturedCurrency: "USD",

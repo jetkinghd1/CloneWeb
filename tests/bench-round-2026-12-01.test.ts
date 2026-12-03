@@ -341,7 +341,18 @@ describe("Mục 6 — FeetyFirst: bundle accent measured from the widget's own t
     }
   });
 
-  test("CloudSole benefits: the only list-shaped candidates are the rating histogram — [] is the honest result", () => {
+  // Build 47 (M6) CORRECTION: this test originally asserted
+  // benefits === [] on the premise that the fixture's only
+  // list-shaped candidates were the rating histogram. The
+  // owner's eye pass over the live page (2026-12-02) found
+  // the real 5-bullet buy-box list, and the fixture does
+  // contain it — the extractor missed it twice over (the
+  // page-wide glyph scan harvested the histogram first; the
+  // plain-list path rejected the list over the hyphenated
+  // "Shock-absorbing"). The histogram lines must STILL
+  // never surface (the rating-distribution assertions below
+  // stand); the honest result is now the real bullets.
+  test("CloudSole benefits: the real 5-bullet list wins; the rating histogram never surfaces", () => {
     const histogram = [
       "5 stars: 3598 (84%)",
       "4 stars: 643 (15%)",
@@ -357,6 +368,12 @@ describe("Mục 6 — FeetyFirst: bundle accent measured from the widget's own t
       "https://shopcloudsole.com/products/cloudsole-insoles",
       {},
     );
-    expect(r.draft.benefits).toEqual([]);
+    expect(r.draft.benefits).toEqual([
+      "Instant Relief",
+      "All-day Comfort",
+      "Shock-absorbing",
+      "Podiatrist Recommended",
+      "Clinically Tested",
+    ]);
   });
 });

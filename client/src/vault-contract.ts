@@ -135,6 +135,17 @@ export interface VaultArgs {
   capturedViewport?: { innerWidth: number; innerHeight: number };
   elementGeometryMap: Record<string, unknown>[];
   tickDeltas: Record<string, unknown>[];
+  /** Build 47 (M4b): the sensor's countdown observation,
+   *  carried so the vault path's draft + parity layers see
+   *  the same measured presence the bridge path sees. */
+  countdown?: {
+    present: boolean;
+    textAt0: string | null;
+    textAt1200: string | null;
+    format: string | null;
+    via: string | null;
+    observedTick: boolean;
+  } | null;
 }
 
 /** Convert a Companion manifest (2.0 rawV2 shape, or the 1.x
@@ -198,6 +209,10 @@ export function vaultArgsFromManifest(
     elementGeometryMap:
       (raw?.elementGeometryMap as Record<string, unknown>[]) ?? [],
     tickDeltas: (raw?.tickDeltas as Record<string, unknown>[]) ?? [],
+    countdown:
+      (raw?.countdown as VaultArgs["countdown"]) ??
+      (manifest.countdown as VaultArgs["countdown"]) ??
+      null,
   };
   const v = vaultPayloadViolation(args);
   if (v) {

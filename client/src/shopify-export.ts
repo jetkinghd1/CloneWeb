@@ -67,6 +67,7 @@ import {
   preservedSectionsFor,
   sectionHtml,
   type ExportOptions,
+  finalizePreservedHtml,
 } from "./export";
 import { slotIconHtml } from "./icons";
 import { bundleCustomLiquid } from "./modules/bundle/exporter";
@@ -892,6 +893,7 @@ function preservedSectionLiquid(
       blockOrder.push(key);
     });
   }
+  html = finalizePreservedHtml(html);
   const css = p.css.replace(/\[\[csp-set:([\w-]+)\]\]/g, (_m, id: string) =>
     byId.get(id)?.type === "color" ? `{{ section.settings.${id} }}` : "",
   );

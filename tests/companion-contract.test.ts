@@ -92,7 +92,7 @@ describe("companion manifest", () => {
     // parity mirrors are GONE from capture.js; the Companion
     // is a raw CAPTURE_SCHEMA_V2 sensor and the derivations
     // live app-side. The version pin moves with the release.
-    expect(manifest.version).toBe("2.0.2");
+    expect(manifest.version).toBe("2.0.3");
   });
 
   test("Frozen Companion 2.0 (Build 43, SUPERSEDES the 1.12.0–1.15.0 mirror pins): capture.js is a raw sensor — no parity mirrors, geometry + tick deltas instead", () => {
@@ -105,7 +105,7 @@ describe("companion manifest", () => {
     expect(captureSrc).not.toContain("function captureCountdown()");
     expect(captureSrc).toContain("function captureGeometry()");
     expect(captureSrc).toContain("CAPTURE_SCHEMA_V2");
-    expect(captureSrc).toContain("var COMPANION_VERSION = \"2.0.2\"");
+    expect(captureSrc).toContain("var COMPANION_VERSION = \"2.0.3\"");
     expect(captureSrc).toContain("companionVersion: COMPANION_VERSION,");
     expect(captureSrc).toContain("probeContractVersion: PROBE_CONTRACT_VERSION,");
   });
@@ -278,7 +278,7 @@ describe("Build 44/45 — version lockstep + relay↔SW command parity guard", (
     );
     expect(manifest.version).toBe(CURRENT_COMPANION_VERSION);
     expect(PREFLIGHT_COMPANION_FLOOR).toBe(CURRENT_COMPANION_VERSION);
-    expect(manifest.version).toBe("2.0.2");
+    expect(manifest.version).toBe("2.0.3");
   });
 
   test("relay COMMANDS set === SW HANDLERS set (no one-sided commands)", () => {

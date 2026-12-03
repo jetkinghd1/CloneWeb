@@ -175,6 +175,42 @@ function walk(el: El, fn: (el: El, parent: El) => void, parent: El): void {
 const REVEAL_CLASS_RE =
   /(^|\s)(aos-init|aos-animate|wow|reveal|reveal-init|invisible|opacity-0)(\s|$)/;
 
+/** Build 47 (M3d): carousel loop duplicates (Splide's
+ *  splide__slide--clone, Swiper's swiper-slide-duplicate,
+ *  Slick's slick-cloned, any "--clone" class token or a
+ *  data-clone marker) are JS-generated copies of real
+ *  slides. Preserved verbatim they render as REAL extra
+ *  slides — the Splide clone sat outside the track's
+ *  transform and blew the page 32px wide on draft 144
+ *  (HORIZONTAL_OVERFLOW_BLOWOUT), and clones extracted as
+ *  repeater items duplicate cards. The clone's own
+ *  micro-controller rebuilds looping from the real slides;
+ *  the duplicates are pruned at distill, structurally,
+ *  for every carousel library. */
+export function isLoopCloneElement(el: El): boolean {
+  if (el.attrs.some(([k]) => k === "data-clone")) return true;
+  const cls = attrOf(el, "class");
+  if (!cls) return false;
+  return cls
+    .split(/\s+/)
+    .some(
+      (t) =>
+        t === "cloned" ||
+        t === "swiper-slide-duplicate" ||
+        t === "slick-cloned" ||
+        t.endsWith("--clone"),
+    );
+}
+
+function pruneLoopClones(node: El): void {
+  node.children = node.children.filter(
+    (c) => typeof c === "string" || !isLoopCloneElement(c),
+  );
+  for (const c of node.children) {
+    if (typeof c !== "string") pruneLoopClones(c);
+  }
+}
+
 export function sanitizeForPreservation(
   html: string,
   sourceOrigin: string,
@@ -189,6 +225,7 @@ export function sanitizeForPreservation(
     .replace(/<\/form>/gi, "");
   out = sanitizeSnippet(out, sourceOrigin);
   const root = parseHtml(out);
+  pruneLoopClones(root);
   walk(
     root,
     (el) => {

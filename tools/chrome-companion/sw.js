@@ -424,6 +424,30 @@ function cspSyncCapture(payload) {
     });
   }
   function captureOne(url, first) {
+    // Build 47 (M1): a per-URL ceiling. FeetyFirst's Sync
+    // produced NO outcome at all — one wedged step (a tab
+    // that never settles, a message channel that never
+    // answers) stalled the whole chain past the app's own
+    // timeout, so the reply never existed. 90s per URL: the
+    // outcome lands as capture_timeout instead of silence.
+    var settled = false;
+    var work = captureOneInner(url, first, function () {
+      return settled;
+    }, function () {
+      settled = true;
+    });
+    var ceiling = new Promise(function (res) {
+      setTimeout(function () {
+        if (!settled) {
+          settled = true;
+          failWith(url, "capture_timeout: no result in 90s");
+        }
+        res(null);
+      }, 90000);
+    });
+    return Promise.race([work, ceiling]);
+  }
+  function captureOneInner(url, first, isSettled, markSettled) {
     var open = first
       ? chrome.windows
           .create({ url: url, width: 1470, height: 950, focused: true })
@@ -446,7 +470,10 @@ function cspSyncCapture(payload) {
       })
       .then(function (resp) {
         if (!resp || !resp.ok || !resp.manifest) {
-          failWith(url, "capture_no_response");
+          if (!isSettled()) {
+            markSettled();
+            failWith(url, "capture_no_response");
+          }
           return null;
         }
         var manifest = resp.manifest;
@@ -456,17 +483,22 @@ function cspSyncCapture(payload) {
         // would sit in the store and short-circuit the next
         // Sync with an empty renderedHtml.
         if (manifest.captureError || !manifest.rawV2) {
-          failWith(
-            url,
-            "capture_error: " +
-              String(manifest.captureError || "rawV2 missing").slice(0, 160),
-          );
+          if (!isSettled()) {
+            markSettled();
+            failWith(
+              url,
+              "capture_error: " +
+                String(manifest.captureError || "rawV2 missing").slice(0, 160),
+            );
+          }
           return null;
         }
         return call("POST", "/manifest", {
           url: manifest.url,
           manifest: manifest,
         }).then(function (reply) {
+          if (isSettled()) return;
+          markSettled();
           if (reply && reply.ok && reply.body && reply.body.ok) {
             captured++;
             outcomes.push({ url: url, status: "captured", reason: "" });
@@ -482,6 +514,8 @@ function cspSyncCapture(payload) {
         });
       })
       .catch(function (err) {
+        if (isSettled()) return;
+        markSettled();
         failWith(
           url,
           "capture_exception: " +

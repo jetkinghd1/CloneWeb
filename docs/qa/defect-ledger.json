@@ -171,33 +171,131 @@
       "title": "Testimonials render at the very top of the page (before the buy box); the FAQ section is missing entirely"
     },
     {
-      "id": "STEP-4B-DISTILL",
-      "page": "stepprs",
-      "class": "tier-b-distillation",
-      "title": "Tier B geometry collapse: distilled CSS loses layout/icon sizing (selector-list poisoning), repeater short texts never bind (all cards signed with item 0's name), entity triple-escaping in preserved values",
-      "status": "CODE_COMMITTED",
       "beforeFixtureProof": {
         "metric": "Report 136 (draft 141, build 40) parity_geometry: e21ff573 H/W drift 2366% (0.14→3.47), 854b8c46 drift 547% items 4→1, B4Hbec drift 41% + frameAR 3.17→12.57; eye pass: expert photo full-width/viewport-tall, decorative quote SVGs as screen-sized black blocks (1502×1502 measured locally vs 35×35 correct), occupation cards' photos full-screen cropped and all 5 signed 'Gino'",
         "source": "Report 136 + Main eye pass on draft 141 (2026-12-02) + local proof58 render bisect"
       },
-      "invariantId": "Distiller selector integrity (landed in Amended 4B): splitSelectorList is paren/bracket/quote-aware and selectorBalanced gates emission — an unbalanced selector is never emitted (Dawn's :not([disabled],[disabled=true],…) fragment previously poisoned ~180 following rules in Chromium error recovery, expert card max-width:72rem among them). Variance-bound short-text binding: short text leaves (2–11 chars) bind per item ONLY when their values vary across items, and per-item values are read from BOTH collectors. decodeHtmlEntities decodes exactly one pass at parse (attrs + text)",
       "ciCrossStoreCheck": "tests/reset-4b-mechanisms.test.ts (selector split/balance, anchored neutralization, splice repair, unbalanced-rule containment incl. @media recursion + counterfactuals) + scripts/verify-canvasbridge.mjs §7d preserved-UGC play/pause/resume checks on production draft 141",
+      "class": "tier-b-distillation",
+      "fix": " Round-2 addition (same class, found by the canvasbridge §7d preserved-UGC checks on stored draft 141): (3) declaration-boundary anchoring in neutralizeDeclarations + the inline-style neutralizer — the unanchored visibility/opacity replaces ate the tail of \"backface-visibility:hidden\" and spliced the NEXT declaration into bogus properties (\"backface-display:-ms-flexbox\", \"backface-box-sizing:border-box\"; 8 splices across regions 43/47/53/58 of draft 141). (4) Render-side legacy containment in preservedSectionHtml: repairSplicedDeclarations restores spliced declarations (no real property starts with backface- except backface-visibility), and dropUnbalancedCssRules drops rules whose prelude/value parens are unbalanced — one shredded \":not([disabled]\" prelude had swallowed ~265 of 380 rules in region-47's stored sheet, including .internal-video__play; after the sweep the sheet parses 425 rules and the play overlay/button wiring verify live in the canvasbridge gate (34/34).",
+      "id": "STEP-4B-DISTILL",
+      "invariantId": "Distiller selector integrity (landed in Amended 4B): splitSelectorList is paren/bracket/quote-aware and selectorBalanced gates emission — an unbalanced selector is never emitted (Dawn's :not([disabled],[disabled=true],…) fragment previously poisoned ~180 following rules in Chromium error recovery, expert card max-width:72rem among them). Variance-bound short-text binding: short text leaves (2–11 chars) bind per item ONLY when their values vary across items, and per-item values are read from BOTH collectors. decodeHtmlEntities decodes exactly one pass at parse (attrs + text)",
       "liveFreshDraftProof": null,
-      "fix": " Round-2 addition (same class, found by the canvasbridge §7d preserved-UGC checks on stored draft 141): (3) declaration-boundary anchoring in neutralizeDeclarations + the inline-style neutralizer — the unanchored visibility/opacity replaces ate the tail of \"backface-visibility:hidden\" and spliced the NEXT declaration into bogus properties (\"backface-display:-ms-flexbox\", \"backface-box-sizing:border-box\"; 8 splices across regions 43/47/53/58 of draft 141). (4) Render-side legacy containment in preservedSectionHtml: repairSplicedDeclarations restores spliced declarations (no real property starts with backface- except backface-visibility), and dropUnbalancedCssRules drops rules whose prelude/value parens are unbalanced — one shredded \":not([disabled]\" prelude had swallowed ~265 of 380 rules in region-47's stored sheet, including .internal-video__play; after the sweep the sheet parses 425 rules and the play overlay/button wiring verify live in the canvasbridge gate (34/34)."
+      "page": "stepprs",
+      "status": "CODE_COMMITTED",
+      "title": "Tier B geometry collapse: distilled CSS loses layout/icon sizing (selector-list poisoning), repeater short texts never bind (all cards signed with item 0's name), entity triple-escaping in preserved values"
     },
     {
-      "id": "STEP-4B-THUMB",
-      "page": "stepprs",
-      "class": "shell-preview",
-      "title": "Home-screen analysis cards show name-only: listAnalyses returns a relative ./blobs/… previewImage the blob:-origin shell document can never load",
-      "status": "CODE_COMMITTED",
       "beforeFixtureProof": {
         "metric": "Analyses 129–141 render name-only cards on the home screen; draft 141's previewImage was a remote https URL and loaded — the ./blobs/ token path is the broken one",
         "source": "Owner report (queue Mục 2) + Handoff 4B D5, 2026-12-02"
       },
-      "invariantId": "listAnalyses preview conversion (landed in Amended 4B): http(s) previewImage passes through untouched; a ./blobs/ token is read through the privileged blob store (384KB cap) and inlined as a data URL the shell can paint; oversize/missing resolves to empty (name-only) rather than a broken token",
       "ciCrossStoreCheck": null,
-      "liveFreshDraftProof": null
+      "class": "shell-preview",
+      "id": "STEP-4B-THUMB",
+      "invariantId": "listAnalyses preview conversion (landed in Amended 4B): http(s) previewImage passes through untouched; a ./blobs/ token is read through the privileged blob store (384KB cap) and inlined as a data URL the shell can paint; oversize/missing resolves to empty (name-only) rather than a broken token",
+      "liveFreshDraftProof": null,
+      "page": "stepprs",
+      "status": "CODE_COMMITTED",
+      "title": "Home-screen analysis cards show name-only: listAnalyses returns a relative ./blobs/… previewImage the blob:-origin shell document can never load"
+    },
+    {
+      "beforeFixtureProof": {
+        "metric": "Production Sync after Build 46: 3/4 vault saves; feetyfirst.com row showed 'Companion không báo lý do' — no outcome at all across 3 sync rounds",
+        "source": "Main handoff 2026-12-03 12:26 (Build 47 scope M1)"
+      },
+      "ciCrossStoreCheck": "tests/build47-vault-round1.test.ts (M1 source pins: 45s race, fonts/fetch timeouts, SW ceiling, channel-error surfacing) + tests/companion-contract.test.ts lockstep suite",
+      "class": "capture-reliability",
+      "id": "B47-M1",
+      "invariantId": "every sync_capture URL ends in exactly one named outcome (captured | capture_error:<msg> | capture_timeout | capture_no_response | manifest_post_failed | sync_channel_error); capture() itself is bounded by a 45s race that yields an error manifest, and the SW applies a 90s per-URL ceiling",
+      "liveFreshDraftProof": null,
+      "page": "feetyfirst",
+      "status": "CODE_COMMITTED",
+      "title": "Sync capture could stall or fail silently — a URL ended with NO outcome and NO reason (FeetyFirst)"
+    },
+    {
+      "beforeFixtureProof": {
+        "metric": "Draft 145 (vault path) verdict SKIP_UNSUPPORTED trigger canvas_or_webgl_core while the page cloned at score 92; draft 138 (pre-vault) was fine",
+        "source": "Main handoff 2026-12-03 12:26 (Build 47 scope M2)"
+      },
+      "ciCrossStoreCheck": "tests/build47-vault-round1.test.ts M2: CloudSole shape (viewport canvas outside main + section chart) → CLONEABLE; counterfactuals (canvas >=25% of buy box; >=25% of main media) → trigger fires",
+      "class": "verdict-measurement",
+      "id": "B47-M2",
+      "invariantId": "canvas_or_webgl_core fires only on CORE density: canvas area inside the buy section >= 25% of buy-box area, or canvas area inside <main> >= 25% of media-inside-main area (Carbon Q5 scoping, canonical-5 text)",
+      "liveFreshDraftProof": null,
+      "page": "cloudsole",
+      "status": "CODE_COMMITTED",
+      "title": "cloneability canvas_or_webgl_core measured page-wide canvas area — CloudSole SKIP_UNSUPPORTED on a decorative canvas outside the core"
+    },
+    {
+      "beforeFixtureProof": {
+        "metric": "Stage-3 report 137 (draft 144, run verify-mx72noft-25yz): DEAD_INTERACTIVE 1/48 (CLAIM OFFER), RAW_TEMPLATE_LEAK 1, CLONED_REPEATER_CARDS fp 811c9dc5, HORIZONTAL_OVERFLOW_BLOWOUT 32px (LI.splide__slide--clone), section_order_equality FAIL",
+        "source": "Stage-3 report 137 via Main handoff 2026-12-03 12:26 (Build 47 scope M3)"
+      },
+      "ciCrossStoreCheck": "tests/build47-vault-round1.test.ts M3 (placeholder strip via preservedSectionHtml, CTA wiring + controller/submit counterfactuals, loop-clone prune) + full verify chain (preservation/freeze gates, baselines Stepprs 96 / Bloom 100 / MUD\\WTR 100)",
+      "class": "preservation-render",
+      "id": "B47-M3",
+      "invariantId": "finalizePreservedHtml (shared preview+export): leftover data-csp-blocks placeholders stripped fail-closed; unwired CTA-shaped buttons become buy-box anchors, controller/submit buttons untouched; sanitizeForPreservation prunes loop-clone subtrees (splide__slide--clone / swiper-slide-duplicate / slick-cloned / --clone token / data-clone); tier-2 capture iterates regions in source domIndex order so preserved order == source order (V6)",
+      "liveFreshDraftProof": null,
+      "page": "stepprs",
+      "status": "CODE_COMMITTED",
+      "title": "Report 137 P0 cluster on the vault path: dead preserved CTA, leftover block placeholder counted as template leak, Splide loop clones rendered as real slides/cards (32px overflow), preserved section order = claim order not DOM order"
+    },
+    {
+      "beforeFixtureProof": {
+        "metric": "Report 137 parity rows: parity_gallery source 294 slides; parity_countdown UNVERIFIED capture_suspect while the source bar shows CYBER WEEK ticking; parity_videos FAIL 'nguồn không có video đang chạy · clone có' with videosScoped null; parity_geometry 0 PASS with 11 source vs 22 clone sections",
+        "source": "Stage-3 report 137 via Main handoff 2026-12-03 12:26 (Build 47 scope M4)"
+      },
+      "ciCrossStoreCheck": "tests/build47-vault-round1.test.ts M4 (countdown derivation preference, monotone pairing, M4c pin) + tests/verification.test.ts parity suite + tests/rolebox.test.ts",
+      "class": "parity-measurement",
+      "id": "B47-M4",
+      "invariantId": "source gallery = buy-box-section scope only, loop clones excluded by token rule, no page-wide fallback climb (no scope → capture_suspect UNVERIFIED); countdown comes from the sensor's dedicated observation (text-cluster + digit-cluster, two samples) before any tick derivation; unscoped video playing-mismatch = UNVERIFIED count_scope_mismatch (match still passes); role-box hash pairing is monotone in source order",
+      "liveFreshDraftProof": null,
+      "page": "cross",
+      "status": "CODE_COMMITTED",
+      "title": "Parity measured the SOURCE wrong: gallery counted 294 (page-wide + loop clones), countdown sensor blind at the announcement bar, unscoped video mismatch judged FAIL, geometry pairing crossed on duplicate headings"
+    },
+    {
+      "beforeFixtureProof": {
+        "metric": "Draft 143 analysis flags: usecase_image_missing CRITICAL x3 (Adventure / Lifestyle / On Site) although extractUseCaseSlides paired images for those labels",
+        "source": "Main handoff 2026-12-03 12:26 (Build 47 scope M5)"
+      },
+      "ciCrossStoreCheck": "tests/build47-vault-round1.test.ts M5 (pool guarantee + idempotence + missing-check passes); the exact production slip is not observable from the sandbox (draft 143 data is production-only) — mechanism hardening, honestly labelled",
+      "class": "extraction-media",
+      "id": "B47-M5",
+      "invariantId": "image-pool dedupe identity == pairing identity (mediaFileKey, last two path segments); ensureUseCaseImagesInPool runs at every useCases/useCaseImages assignment — a paired slide image is extraction-proven frame media and is appended to the pool when missing",
+      "liveFreshDraftProof": null,
+      "page": "steppillow",
+      "status": "CODE_COMMITTED",
+      "title": "Steppillow use-case slides lost their images (Adventure / Lifestyle / On Site) — pool dedupe keyed on filename only while pairing resolves by two-segment key; paired images not guaranteed pool membership"
+    },
+    {
+      "beforeFixtureProof": {
+        "metric": "Draft 145 benefits [] while the live page shows 5 bullets (owner eye pass 2026-12-02); fixture run returned the 5 histogram lines from extractBuyBoxBenefits",
+        "source": "Main handoff 2026-12-03 12:26 (Build 47 scope M6) + owner eye pass 2026-12-02"
+      },
+      "ciCrossStoreCheck": "tests/build47-vault-round1.test.ts M6 (real fixture → exactly the 5 bullets) + tests/bench-round-2026-12-01.test.ts corrected CloudSole test (histogram assertions kept, [] premise refuted by the fixture itself)",
+      "class": "extraction-boundary",
+      "id": "B47-M6",
+      "invariantId": "benefit extraction scope order: buy-box range (glyph, then plain list) before any page-wide scan; a hyphenated compound word is a valid bullet shape; rating-distribution lines never surface as benefits",
+      "liveFreshDraftProof": null,
+      "page": "cloudsole",
+      "status": "CODE_COMMITTED",
+      "title": "CloudSole buy-box benefits EMPTY: page-wide glyph scan harvested the review star-distribution lines (later filtered out) and the plain-list path rejected the real list over one hyphenated item"
+    },
+    {
+      "beforeFixtureProof": {
+        "metric": "Owner screenshot 2026-12-03 11:42: badge reason still read 'cài bản Companion 2.0.0' with floor 2.0.2 live",
+        "source": "Main handoff 2026-12-03 12:26 (Build 47 scope M7)"
+      },
+      "ciCrossStoreCheck": "tests/build47-vault-round1.test.ts (autopilot source pin) + companion-contract lockstep suite (2.0.3 across manifest.json, capture.js, parity-probes CURRENT_COMPANION_VERSION, server PREFLIGHT_COMPANION_FLOOR)",
+      "class": "version-consistency",
+      "id": "B47-M7",
+      "invariantId": "REASON_TEXT companion_outdated renders the CURRENT_COMPANION_VERSION constant — no hand-typed version string in user-facing reason text",
+      "liveFreshDraftProof": null,
+      "page": "cross",
+      "status": "CODE_COMMITTED",
+      "title": "Autopilot readiness badge reason text hard-coded 'Companion 2.0.0' while the floor had moved to 2.0.2"
     }
   ],
   "headlineScoreRule": "The 0-100 headline score is RETIRED as a quality claim. Pages report SHIP_STATUS (BLOCKED | IN_PROGRESS | CLONE_READY), locked sections X/N, P0 hard blockers, and open ledger defects (docs/qa/scoreboard.md).",
