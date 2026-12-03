@@ -1038,7 +1038,14 @@ function faqInnerHtml(form: CloneForm): string | null {
   return `${heading}${faqs
     .filter(({ i }) => !blockHidden(form, `faq:row-${i}`))
     .map(({ f, i }, pos) =>
-      faqRowHtml(form, f, form.faqOpenFirst === true && pos === 0, i),
+      faqRowHtml(
+        form,
+        f,
+        form.faqInitialOpen
+          ? form.faqInitialOpen[pos] === true
+          : form.faqOpenFirst === true && pos === 0,
+        i,
+      ),
     )
     .join("")}`;
 }
@@ -1371,7 +1378,7 @@ export function detailsBlockHtml(
       const sizes = form.sizes.map((x) => x.trim()).filter(Boolean);
       if (sizes.length === 0) return "";
       const initSize = selectedTierSize(form);
-      return `<p style="margin:10px 0 4px;font-weight:700">${esc(labels.size)}</p><div data-variant-picker style="display:grid;grid-template-columns:1fr 1fr;gap:6px">${sizes.map((sz) => `<span data-size-option="${esc(sz)}" style="border:2px solid ${sz === initSize ? accent : "#c9d1d9"};border-radius:8px;padding:7px 10px;font-size:13px;text-align:center;cursor:pointer${sz === initSize ? ";font-weight:700;background:#fff1e8" : ""}">${esc(sz)}</span>`).join("")}</div><script>(function(){var w=document.currentScript.parentElement;if(!w)return;var opts=w.querySelectorAll('[data-size-option]');function paint(sel){opts.forEach(function(o){var on=o===sel;o.style.borderColor=on?'${accent}':'#c9d1d9';o.style.fontWeight=on?'700':'';o.style.background=on?'#fff1e8':'';});}opts.forEach(function(o){o.addEventListener('click',function(){paint(o);});});})();</script>`;
+      return `<p style="margin:10px 0 4px;font-weight:700">${esc(labels.size)}</p><div data-variant-picker style="display:grid;grid-template-columns:1fr 1fr;gap:6px">${sizes.map((sz) => `<span data-size-option="${esc(sz)}"${sz === initSize ? ' data-csp-size-selected="true"' : ""} style="border:2px solid ${sz === initSize ? accent : "#c9d1d9"};border-radius:8px;padding:7px 10px;font-size:13px;text-align:center;cursor:pointer${sz === initSize ? ";font-weight:700;background:#fff1e8" : ""}">${esc(sz)}</span>`).join("")}</div><script>(function(){var w=document.currentScript.parentElement;if(!w)return;var opts=w.querySelectorAll('[data-size-option]');function paint(sel){opts.forEach(function(o){var on=o===sel;o.style.borderColor=on?'${accent}':'#c9d1d9';o.style.fontWeight=on?'700':'';o.style.background=on?'#fff1e8':'';if(on){o.setAttribute('data-csp-size-selected','true');}else{o.removeAttribute('data-csp-size-selected');}});}opts.forEach(function(o){o.addEventListener('click',function(){paint(o);});});})();</script>`;
     }
     case "sizechart": {
       // The size-chart popup construct: an underlined trigger
@@ -2140,7 +2147,32 @@ export function finalizePreservedHtml(html: string): string {
 
 export function preservedSectionHtml(
   p: PreservedSectionForm,
+  opts?: { comparisonRows?: CloneForm["comparisonRows"] },
 ): string {
+  // Build 50 (B50-B5): an app-widget shell renders as its
+  // SLOT (the app-owned-parts rule: slot + config + a
+  // placeholder good enough to judge layout) — never as the
+  // empty shell, which paints a dead white zone and fails
+  // the paint gate for content that can only exist at the
+  // app's runtime.
+  if (p.appWidget) {
+    const moduleAttr = p.moduleId ?? "generic_block";
+    const srcSecAttr = p.sourceSectionId
+      ? ` data-source-section-id="${esc(p.sourceSectionId)}"`
+      : "";
+    const summaryText = p.html
+      .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+      .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/\s+/g, " ");
+    const rating = /(\d+(?:[.,]\d+)?)\s*out of\s*5/i.exec(summaryText)?.[1];
+    const count = /based on\s*(\d[\d.,]*)\s*reviews?/i.exec(summaryText)?.[1];
+    const summary =
+      rating || count
+        ? ` — ${rating ? `${rating}/5` : ""}${rating && count ? " · " : ""}${count ? `${count} reviews` : ""}`
+        : "";
+    return `<div class="csp-preserved-scope" id="csp-sec-${esc(p.id)}" data-preserved-section="${esc(p.id)}" data-csp-module="${esc(moduleAttr)}"${srcSecAttr}><div style="border:1.5px dashed #b6bec7;border-radius:12px;padding:22px 16px;text-align:center;color:#5b6672;font-size:14px;background:#fafbfc">KHUNG APP — ${esc(p.appWidget)}${esc(summary)}: vùng này do app ${esc(p.appWidget)} tự hiển thị trên trang thật (đánh giá / review), bản clone giữ đúng vị trí của nó.</div></div>`;
+  }
   let html = substitutePreservedSettings(p.html, p.settings);
   for (const g of p.blocks ?? []) {
     const items = (g.items ?? [])
@@ -2173,15 +2205,59 @@ export function preservedSectionHtml(
       .split(`<div data-csp-blocks="${g.id}"></div>`)
       .join(items);
   }
+  // Build 50 (B50-B6): a preserved comparison table's icon
+  // cells keep the SOURCE's icon semantics (a check image
+  // means "the attribute applies" — for a negative row like
+  // "Expensive" the source paints a check under its own
+  // brand), while the parsed row data carries the clone's
+  // benefit semantics (ours=false). Rebind the mark cells
+  // to the data, per row, when the counts align exactly.
+  if (p.moduleId === "comparison" && opts?.comparisonRows && opts.comparisonRows.length > 0) {
+    const rows = opts.comparisonRows.filter((r) => r.label.trim());
+    const tbodyMatch = /<tbody\b[^>]*>([\s\S]*?)<\/tbody>/i.exec(html);
+    if (tbodyMatch && rows.length > 0) {
+      const bodyRows = tbodyMatch[1]!.match(/<tr\b[^>]*>[\s\S]*?<\/tr>/gi) ?? [];
+      if (bodyRows.length === rows.length) {
+        const mark = (yes: boolean) =>
+          yes
+            ? `<svg data-csp-icon="check" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#2f9e44" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block;vertical-align:middle"><path d="M20 6L9 17l-5-5"/></svg>`
+            : `<svg data-csp-icon="cross" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#e03131" stroke-width="3" stroke-linecap="round" style="display:inline-block;vertical-align:middle"><path d="M18 6L6 18M6 6l12 12"/></svg>`;
+        const rebound = bodyRows.map((tr, ri) => {
+          const cells = tr.match(/<td\b[^>]*>[\s\S]*?<\/td>/gi) ?? [];
+          if (cells.length < 3) return tr;
+          let out = tr;
+          const setCell = (cellHtml: string, yes: boolean) =>
+            cellHtml.replace(/(<td\b[^>]*>)[\s\S]*?(<\/td>)/i, `$1${mark(yes)}$2`);
+          const ours = setCell(cells[1]!, rows[ri]!.ours);
+          const theirs = setCell(cells[2]!, rows[ri]!.theirs);
+          out = out.replace(cells[1]!, ours).replace(cells[2]!, theirs);
+          return out;
+        });
+        html = html.replace(tbodyMatch[1]!, rebound.join(""));
+      }
+    }
+  }
   html = finalizePreservedHtml(
     repairSplicedDeclarations(sweepCspTokens(html)),
   );
-  // Build 49 (B49-11): accordion initial state — a preserved
-  // section with several <details> and none open renders its
-  // FIRST row open (the source's collapsible-content
-  // behaviour); rows the source opened keep their state.
-  if ((html.match(/<details\b/g) ?? []).length >= 2 && !/<details[^>]*\sopen(\s|=|>)/.test(html)) {
-    html = html.replace(/<details\b/, "<details open");
+  // Build 50 (B50-B3): accordion initial state comes from
+  // the CAPTURED per-item state recorded at build
+  // (detailsOpenFlags) — strip every open attribute the
+  // pipeline may have invented or lost, then re-apply the
+  // source's flags in document order. (Build 49's
+  // first-open-when-none-open rule is retired: it invented
+  // state — FeetyFirst's source FAQ is all-closed, yet the
+  // clone painted rows open.) Without flags the captured
+  // HTML stands as-is.
+  if (p.detailsOpenFlags && p.detailsOpenFlags.length > 0) {
+    const flags = p.detailsOpenFlags;
+    let di = 0;
+    html = html.replace(/<details\b[^>]*>/g, (tag) => {
+      const bare = tag.replace(/\sopen(=("[^"]*"|'[^']*'))?/g, "");
+      const open = flags[di] === true;
+      di += 1;
+      return open ? bare.replace(/<details\b/, "<details open") : bare;
+    });
   }
   const css = dropUnbalancedCssRules(
     repairSplicedDeclarations(
@@ -2202,8 +2278,18 @@ export function preservedSectionHtml(
   const hasPlayableMedia = /<video\b/i.test(html) && /<button\b/i.test(html);
   const needsFontFallback =
     css.includes("@font-face") && /[\uE000-\uF8FF]/.test(html);
+  // Build 50 (B50-B4): Dawn's multicolumn list layout rule
+  // is global theme CSS (display:flex on .multicolumn-list)
+  // and never distills into the section — without it the
+  // cards stack full-width, screens apart (FeetyFirst's
+  // posture carousel). Recreate the row when the section
+  // carries the markup but no such rule.
   const isBar = p.zone === "announcement_bar";
   const scopeId = `csp-sec-${esc(p.id)}`;
+  const multicolumnBelt =
+    /multicolumn-list/.test(html) && !/\.multicolumn-list\s*\{[^}]*display\s*:/.test(css)
+      ? `<style>#${scopeId} .multicolumn-list{display:flex;flex-wrap:wrap;gap:24px;list-style:none;margin:0;padding:0}#${scopeId} .multicolumn-list__item{flex:1 1 0;min-width:160px}</style>`
+      : "";
   const srcSecAttr = p.sourceSectionId
     ? ` data-source-section-id="${esc(p.sourceSectionId)}"`
     : "";
@@ -2222,7 +2308,7 @@ export function preservedSectionHtml(
     hasButtonAnchors && !cssHasButtonFace
       ? `<style>#${scopeId} .button{display:inline-flex;align-items:center;justify-content:center;background:${beltColor};color:#fff;padding:13px 30px;border-radius:8px;font-weight:600;letter-spacing:.02em;text-decoration:none;border:1px solid transparent;cursor:pointer}#${scopeId} .button--full-width{width:100%}</style>`
       : "";
-  return `<div class="csp-preserved-scope" id="${scopeId}" data-preserved-section="${esc(p.id)}" data-csp-module="${esc(moduleAttr)}"${srcSecAttr}>${css.trim() ? `<style>${css}</style>` : ""}${buttonBelt}<style>${preservedOverflowGuardCss(scopeId)}</style>${isLibrarySlider ? `<style>${PRESERVED_SLIDER_CSS(scopeId)}</style>` : ""}${isGenericSlider ? `<style>${PRESERVED_GENERIC_SLIDER_CSS(scopeId)}</style>` : ""}${html}${isLibrarySlider ? PRESERVED_SLIDER_SCRIPT : ""}${isGenericSlider ? PRESERVED_GENERIC_SLIDER_SCRIPT : ""}${hasPlayableMedia ? PRESERVED_MEDIA_SCRIPT : ""}${needsFontFallback ? PRESERVED_FONT_FALLBACK_SCRIPT : ""}${isBar ? ANNOUNCEMENT_HYDRATION_SCRIPT : ""}</div>`;
+  return `<div class="csp-preserved-scope" id="${scopeId}" data-preserved-section="${esc(p.id)}" data-csp-module="${esc(moduleAttr)}"${srcSecAttr}>${css.trim() ? `<style>${css}</style>` : ""}${buttonBelt}${multicolumnBelt}<style>${preservedOverflowGuardCss(scopeId)}</style>${isLibrarySlider ? `<style>${PRESERVED_SLIDER_CSS(scopeId)}</style>` : ""}${isGenericSlider ? `<style>${PRESERVED_GENERIC_SLIDER_CSS(scopeId)}</style>` : ""}${html}${isLibrarySlider ? PRESERVED_SLIDER_SCRIPT : ""}${isGenericSlider ? PRESERVED_GENERIC_SLIDER_SCRIPT : ""}${hasPlayableMedia ? PRESERVED_MEDIA_SCRIPT : ""}${needsFontFallback ? PRESERVED_FONT_FALLBACK_SCRIPT : ""}${isBar ? ANNOUNCEMENT_HYDRATION_SCRIPT : ""}</div>`;
 }
 
 /** Build 48 (B1): the captured flow as ENTRIES — generic
@@ -2582,7 +2668,11 @@ export function sectionHtml(
   const linkedPreserved = preservedSectionsFor(form).find(
     (p) => p.moduleId === id,
   );
-  if (linkedPreserved) return preservedSectionHtml(linkedPreserved);
+  if (linkedPreserved)
+    return preservedSectionHtml(
+      linkedPreserved,
+      id === "comparison" ? { comparisonRows: form.comparisonRows } : undefined,
+    );
   switch (id) {
     case "gallery":
       if (blockHidden(form, "gallery:content")) {
@@ -2709,7 +2799,15 @@ export function sectionHtml(
       const labels = pageLabels(form);
       const btnLabel = labels.addToCart;
       const href = (form.checkoutUrl ?? "").trim() || "#csp-buy-box";
-      const compare = (form.compareAtPrice ?? "").trim();
+      // Build 50 (B50-B2): the sticky compare-at follows the
+      // selected tier too (B49-10 wired the sale price only;
+      // draft 155's sticky showed tier 1's compare against
+      // tier 2's price).
+      const compare = (
+        selectedTierTotal(form)?.compareAtPrice ||
+        form.compareAtPrice ||
+        ""
+      ).trim();
       const badge = (form.priceBadge ?? "").trim();
       return sectionWrap(
         form,
@@ -3385,7 +3483,16 @@ export function generatedCodeForNode(
   if (nodeId.startsWith("faq:row-")) {
     const i = Number(nodeId.slice("faq:row-".length));
     const f = form.faqs[i];
-    return f ? faqRowHtml(form, f, form.faqOpenFirst === true && i === 0, i) : "";
+    return f
+      ? faqRowHtml(
+          form,
+          f,
+          form.faqInitialOpen
+            ? form.faqInitialOpen[i] === true
+            : form.faqOpenFirst === true && i === 0,
+          i,
+        )
+      : "";
   }
   return sectionHtml(nodeId, form, opts, true) ?? "";
 }

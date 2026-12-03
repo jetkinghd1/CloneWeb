@@ -22,7 +22,7 @@
   // the app can fail closed on a stale capture
   // (BLOCKED_STALE_COMPANION_CAPTURE). COMPANION_VERSION must
   // equal manifest.json's "version".
-  var COMPANION_VERSION = "2.0.5";
+  var COMPANION_VERSION = "2.0.6";
   var PROBE_CONTRACT_VERSION = "2.1";
 
   function sleep(ms) {
@@ -1413,10 +1413,20 @@
             return ingestionPromise.then(function (ing) {
               return requestRegionTiles().then(function (tiles) {
             var prices = capturePrices();
+            // Build 50 (B50-A1): the viewport is ALSO
+            // stamped at the envelope's top level and a
+            // zero read at geometry time (a prerendered or
+            // not-yet-visible tab reads innerWidth 0) falls
+            // back to a live read — the field must never
+            // silently travel as 0/missing to the Vault gate.
+            var vp = geo.viewport;
+            if (!vp || !vp.w) {
+              vp = { w: window.innerWidth, h: window.innerHeight };
+            }
             var rawV2 = {
               schema: "CAPTURE_SCHEMA_V2",
               capturedCurrency: capturedCurrency,
-              viewport: geo.viewport,
+              viewport: vp,
               elementGeometryMap: geo.elementGeometryMap,
               geometryTruncated: geo.geometryTruncated,
               tickDeltas: geo.tickDeltas,
@@ -1438,6 +1448,7 @@
               // CAPTURE_SCHEMA_V2 raw payload (Companion 2.0):
               // the parity fields are derived from it app-side.
               rawV2: rawV2,
+              viewport: vp,
               renderedHtml: ing.renderedHtml,
               sameOriginProductJs: ing.sameOriginProductJs,
               resolvedStylesheets: ing.resolvedStylesheets,

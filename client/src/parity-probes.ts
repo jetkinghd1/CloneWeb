@@ -51,7 +51,7 @@ export const PROBE_CONTRACT_VERSION = "2.1";
  *  raw sensor (CAPTURE_SCHEMA_V2); the parity derivations that
  *  used to live inside capture.js (semantic scan, role boxes,
  *  countdown cluster) are computed HERE from its geometry map. */
-export const CURRENT_COMPANION_VERSION = "2.0.5";
+export const CURRENT_COMPANION_VERSION = "2.0.6";
 
 // ---------------------------------------------------------------------
 // Timer text — pure string functions (identical on both sides;
@@ -580,6 +580,18 @@ export function parityProbeScan(root: any, win: any, mode: string): ParityScan {
         try {
           const cs = win.getComputedStyle(el);
           if (cs.display === "none") return;
+          // Build 50 (B50-B7): a dot inside a display:none
+          // ANCESTOR (the gallery's mobile pagination set at
+          // desktop width, and vice versa) still computes its
+          // OWN display as non-none — the old check counted
+          // both sets (FeetyFirst clone: 16 counted vs 8
+          // painted). No layout boxes = not painted = not
+          // counted, on either side of the parity scan.
+          if (
+            typeof el.getClientRects === "function" &&
+            el.getClientRects().length === 0
+          )
+            return;
         } catch (e) {
           /* unreadable style — count it */
         }

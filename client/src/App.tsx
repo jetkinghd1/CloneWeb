@@ -1546,7 +1546,6 @@ export function App() {
     claimedAtMs: number;
     started: boolean;
   } | null>(null);
-  const orphanAdoptionCheckedRef = useRef(false);
   useEffect(() => {
     let stopped = false;
     const handleJob = (job: AutoVerificationJobRef) => {
@@ -1565,7 +1564,18 @@ export function App() {
       // mid-run. The server-side claim stays atomic regardless.
       nextClaimAfterRef.current = Date.now() + 180_000;
       setAutoVerifyJob(job);
-      reopenAnalysis(job.analysisId);
+      // Build 50 (A3): a throw while opening the draft must
+      // not wedge the claim loop — unmark the job so orphan
+      // adoption can retry it on a later tick instead of the
+      // queue starving behind a job no surface is running.
+      try {
+        reopenAnalysis(job.analysisId);
+      } catch {
+        autoJobHandledRef.current = null;
+        autoJobWatchRef.current = null;
+        nextClaimAfterRef.current = 0;
+        setAutoVerifyJob((cur) => (cur?.id === job.id ? null : cur));
+      }
     };
     const poll = async () => {
       if (stopped || Date.now() < nextClaimAfterRef.current) return;
@@ -1576,15 +1586,18 @@ export function App() {
           handleJob(r.job);
           return;
         }
-        // Orphan adoption, once per mount: a job claimed by a
-        // previous page instance (reload after claiming, a
-        // second tab) is invisible to this instance's claim
-        // poll — the server never re-offers a claimed job.
-        // Adopt a fresh orphan so its editor run can start;
-        // an old orphan is only watched, so the supervisor
-        // fails it honestly instead of expiring silently.
-        if (!orphanAdoptionCheckedRef.current) {
-          orphanAdoptionCheckedRef.current = true;
+        // Orphan adoption: a job claimed by a previous page
+        // instance (reload after claiming, a second tab) is
+        // invisible to this instance's claim poll — the
+        // server never re-offers a claimed job. Adopt a fresh
+        // orphan so its editor run can start; an old orphan
+        // is only watched, so the supervisor fails it
+        // honestly instead of expiring silently. Build 50
+        // (A3): this used to run ONCE per mount — after job
+        // 44's wedged settle the loop never looked again and
+        // jobs 45/46 starved. It now runs on every idle tick
+        // (no job currently handled by this page).
+        if (!autoJobHandledRef.current) {
           try {
             const l = await api.listVerificationJobs({ limit: 5 });
             const orphan = l.jobs.find((j) => j.state === "claimed");
@@ -1644,6 +1657,11 @@ export function App() {
         );
         if (decision === "done") {
           autoJobWatchRef.current = null;
+          // Build 50 (A3): the run is over — the next queued
+          // job may be claimed on the next tick instead of
+          // waiting out the 3-minute anti-yank cooldown,
+          // which only exists to protect a run in flight.
+          nextClaimAfterRef.current = 0;
           setAutoVerifyJob((cur) => (cur?.id === watch.jobId ? null : cur));
           return;
         }
@@ -1658,6 +1676,7 @@ export function App() {
             })
             .catch(() => {});
           autoJobWatchRef.current = null;
+          nextClaimAfterRef.current = 0;
           setAutoVerifyJob((cur) => (cur?.id === watch.jobId ? null : cur));
         }
       } catch {

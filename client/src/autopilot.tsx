@@ -33,6 +33,7 @@ import {
 import { fetchBridgeManifest } from "./verification";
 import { vaultArgsFromManifest } from "./vault-contract";
 import { CURRENT_COMPANION_VERSION } from "./parity-probes";
+import { queueWatchdog } from "./clone-shared";
 
 export const BENCHMARK_URLS: { name: string; url: string }[] = [
   { name: "Stepprs", url: "https://stepprs.com/products/massage" },
@@ -488,6 +489,7 @@ export function AutopilotBar(props: { analysisId: number | null }) {
       }
     }
     setSyncRows(rows);
+    syncRowsRef.current = rows;
     // Carbon Q2/Q6: the missing captures are taken by ONE
     // dedicated capture window (owner-initiated — this click),
     // sequentially in a single tab; then the pass re-runs for
@@ -543,7 +545,98 @@ export function AutopilotBar(props: { analysisId: number | null }) {
       }
     }
     setSyncing(false);
+    return syncRowsRef.current;
   };
+
+  // Build 50 (A4): the one-button unattended pipeline —
+  // Sync → build drafts from the Vault → queue Stage 3 for
+  // every fresh draft. Each stage reports by name per
+  // benchmark; a failure names its stage and never stops
+  // the other benchmarks. Claimed jobs then run through the
+  // App claim loop with no further clicks.
+  const syncRowsRef = useRef<SyncRow[]>([]);
+  const [pipelineRows, setPipelineRows] = useState<
+    { name: string; state: string }[] | null
+  >(null);
+  const [pipelineRunning, setPipelineRunning] = useState(false);
+  const runFullPipeline = async () => {
+    setPipelineRunning(true);
+    setPipelineRows(null);
+    const lines: { name: string; state: string }[] = [];
+    const rows = (await syncBenchmarks().catch(() => null)) ?? syncRowsRef.current;
+    for (const b of BENCHMARK_URLS) {
+      const row = rows.find((r) => r.url === b.url);
+      if (!row || !row.state.startsWith("✓")) {
+        lines.push({
+          name: b.name,
+          state: `✗ Chặng Sync: ${row?.state ?? "không có hàng Sync"}`,
+        });
+        continue;
+      }
+      let draftId: number | null = null;
+      try {
+        const built = await api.buildDraftFromVault({ url: b.url });
+        draftId = built.id;
+      } catch (e) {
+        lines.push({
+          name: b.name,
+          state: `✓ Sync · ✗ Chặng Dựng nháp: ${String(e instanceof Error ? e.message : e).slice(0, 140)}`,
+        });
+        continue;
+      }
+      try {
+        const q = await api.queueVerificationJob({ analysisId: draftId });
+        lines.push({
+          name: b.name,
+          state: `✓ Sync · ✓ Dựng nháp #${draftId} · ✓ Stage 3 đã xếp (job #${q.job.id}) — báo cáo tự chạy qua vòng claim của app, không cần bấm thêm`,
+        });
+      } catch (e) {
+        lines.push({
+          name: b.name,
+          state: `✓ Sync · ✓ Dựng nháp #${draftId} · ✗ Chặng Xếp Stage 3: ${String(e instanceof Error ? e.message : e).slice(0, 140)}`,
+        });
+      }
+    }
+    setPipelineRows(lines);
+    setPipelineRunning(false);
+  };
+
+  // Build 50 (A3): the queue watchdog — a job queued >2 min
+  // while presence is ready means the claim loop wedged;
+  // the panel names it instead of a silent expiry.
+  const [watchdogNote, setWatchdogNote] = useState("");
+  useEffect(() => {
+    let stopped = false;
+    const tick = async () => {
+      try {
+        const l = await api.listVerificationJobs({ limit: 10 });
+        if (stopped) return;
+        const w = queueWatchdog({
+          jobs: l.jobs.map((j) => ({
+            id: j.id,
+            state: j.state,
+            createdAtMs: Date.parse(j.createdAt),
+          })),
+          presenceReady: readiness?.ready === true,
+          claimBlockedReason: "",
+          nowMs: Date.now(),
+        });
+        setWatchdogNote(
+          w
+            ? `⚠ Watchdog: job #${w.jobId} đã chờ ${Math.round(w.waitedMs / 60000)} phút chưa được claim dù presence sẵn sàng — ${w.reason}. Kiểm tra tab app đang mở (vòng claim chạy trong tab app).`
+            : "",
+        );
+      } catch {
+        if (!stopped) setWatchdogNote("");
+      }
+    };
+    void tick();
+    const t = window.setInterval(() => void tick(), 30_000);
+    return () => {
+      stopped = true;
+      window.clearInterval(t);
+    };
+  }, [readiness?.ready]);
 
   const ready = readiness?.ready === true;
   return (
@@ -603,6 +696,14 @@ export function AutopilotBar(props: { analysisId: number | null }) {
         </button>
         <button
           type="button"
+          disabled={pipelineRunning || syncing}
+          onClick={() => void runFullPipeline()}
+          style={{ padding: "6px 12px", borderRadius: 8, fontWeight: 600 }}
+        >
+          {pipelineRunning ? "Đang chạy pipeline…" : "▶▶ Chạy toàn trình (Sync → Dựng nháp → Stage 3)"}
+        </button>
+        <button
+          type="button"
           disabled={props.analysisId == null}
           onClick={() => {
             if (props.analysisId == null) return;
@@ -649,6 +750,18 @@ export function AutopilotBar(props: { analysisId: number | null }) {
             </li>
           ))}
         </ul>
+      ) : null}
+      {pipelineRows ? (
+        <ul style={{ marginTop: 8, fontSize: 13, paddingLeft: 18 }}>
+          {pipelineRows.map((r) => (
+            <li key={r.name}>
+              <strong>{r.name}</strong>: {r.state}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {watchdogNote ? (
+        <div style={{ marginTop: 8, fontSize: 13, color: "#b02a2a" }}>{watchdogNote}</div>
       ) : null}
     </div>
   );

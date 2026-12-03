@@ -209,10 +209,34 @@ export function vaultArgsFromManifest(
       (manifest.sameOriginProductJs as string) ??
       "",
     capturedViewport: (() => {
-      const vp = raw?.viewport as { w?: number; h?: number } | undefined;
-      return vp && typeof vp.w === "number" && typeof vp.h === "number"
-        ? { innerWidth: vp.w, innerHeight: vp.h }
-        : undefined;
+      // Build 50 (B50-A1): the viewport travels in three
+      // shapes depending on the writer — rawV2.viewport
+      // {w,h} (capture.js), a top-level viewport {w,h}
+      // (envelope stamp / older writers), or an already-
+      // converted capturedViewport {innerWidth,innerHeight}.
+      // Read them all, first valid wins (the B49-1 hoist
+      // pattern) — a shape mismatch must never masquerade
+      // as a 0px window at the Vault gate.
+      const rawVp = raw?.viewport as { w?: number; h?: number } | undefined;
+      const topVp = manifest.viewport as { w?: number; h?: number } | undefined;
+      const usable = (v: { w?: number; h?: number } | undefined) =>
+        v && typeof v.w === "number" && typeof v.h === "number" && v.w > 0
+          ? v
+          : undefined;
+      const cand = usable(rawVp) ?? usable(topVp);
+      if (cand) {
+        return { innerWidth: cand.w!, innerHeight: cand.h! };
+      }
+      const conv = manifest.capturedViewport as
+        | { innerWidth?: number; innerHeight?: number }
+        | undefined;
+      if (conv && typeof conv.innerWidth === "number" && conv.innerWidth > 0) {
+        return {
+          innerWidth: conv.innerWidth,
+          innerHeight: typeof conv.innerHeight === "number" ? conv.innerHeight : 0,
+        };
+      }
+      return undefined;
     })(),
     elementGeometryMap:
       (raw?.elementGeometryMap as Record<string, unknown>[]) ?? [],

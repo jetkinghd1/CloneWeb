@@ -68,6 +68,7 @@ type MediaImage,
 type ModuleState,
 type ModuleStyle,
   UNKNOWN_ACCENT_HEX,
+  REPORT_SAVE_RETRY_DELAYS_MS,
 } from "./clone-shared";
 import {
   ICON_TOTAL,
@@ -2803,28 +2804,120 @@ export function EditorView({
     }
     return null;
   }
+  // Build 50 (A2): the report outbox. The finished report is
+  // stashed in localStorage BEFORE the first save attempt and
+  // cleared only when the server returns a saved id; the save
+  // retries on the shared ladder. A refused save leaves the
+  // entry for the recovery sweep (mount effect below), so a
+  // completed run's report is never lost with the panel.
+  const outboxKey = (aid: number) => `csp-report-outbox:${aid}`;
+  const stashPendingReport = (aid: number, runId: string, reportJson: string) => {
+    try {
+      window.localStorage.setItem(
+        outboxKey(aid),
+        JSON.stringify({ runId, reportJson, stashedAt: Date.now() }),
+      );
+    } catch {
+      // Storage full/blocked — the in-memory retry still runs.
+    }
+  };
+  const clearPendingReport = (aid: number, runId: string) => {
+    try {
+      const raw = window.localStorage.getItem(outboxKey(aid));
+      if (raw && (JSON.parse(raw) as { runId?: string }).runId === runId) {
+        window.localStorage.removeItem(outboxKey(aid));
+      }
+    } catch {
+      // Best effort.
+    }
+  };
+  const saveReportDurable = async (
+    aid: number,
+    runId: string,
+    reportJson: string,
+  ): Promise<number | null> => {
+    stashPendingReport(aid, runId, reportJson);
+    for (const delay of REPORT_SAVE_RETRY_DELAYS_MS) {
+      if (delay > 0) await new Promise((r) => setTimeout(r, delay));
+      try {
+        const saved = await api.saveVerificationReport({
+          analysisId: aid,
+          runId,
+          reportJson,
+        });
+        clearPendingReport(aid, runId);
+        return saved.id;
+      } catch {
+        // Next rung of the ladder; the outbox entry stays.
+      }
+    }
+    return null;
+  };
   async function finishVerificationReport(
     report: VerificationReport,
   ): Promise<number | null> {
     setVerifyReport(report);
     if (!analysisId) return null;
-    try {
-      // Awaited (Stage-3 fix, 2026-11-29): the auto-job settle
-      // used to race this fire-and-forget save — job 5 read the
-      // report back before the save landed and settled
-      // "failed report_missing" although report 95 was stored
-      // 237ms before the settle write. The saved id now travels
-      // to the settle directly.
-      const saved = await api.saveVerificationReport({
-        analysisId,
-        runId: report.runId,
-        reportJson: JSON.stringify(report),
-      });
-      return saved.id;
-    } catch {
-      return null;
-    }
+    // Awaited (Stage-3 fix, 2026-11-29): the auto-job settle
+    // used to race this fire-and-forget save — job 5 read the
+    // report back before the save landed and settled
+    // "failed report_missing" although report 95 was stored
+    // 237ms before the settle write. The saved id now travels
+    // to the settle directly. Build 50 (A2): the save itself is
+    // durable now (outbox + retry ladder above).
+    return saveReportDurable(
+      analysisId,
+      report.runId,
+      JSON.stringify(report),
+    );
   }
+  // Build 50 (A2): recovery sweep — a report whose save never
+  // landed is re-saved when the editor next opens its draft,
+  // and its job (claimed, or expired while the report was
+  // unsaved) is completed with the recovered id.
+  useEffect(() => {
+    if (!analysisId) return;
+    let cancelled = false;
+    void (async () => {
+      let entry: { runId?: string; reportJson?: string } | null = null;
+      try {
+        const raw = window.localStorage.getItem(outboxKey(analysisId));
+        entry = raw ? (JSON.parse(raw) as { runId?: string; reportJson?: string }) : null;
+      } catch {
+        entry = null;
+      }
+      if (!entry?.runId || !entry.reportJson || cancelled) return;
+      const savedId = await saveReportDurable(analysisId, entry.runId, entry.reportJson);
+      if (cancelled) return;
+      if (savedId == null) {
+        setAutoJobNote(
+          `report_unsaved_local_only: báo cáo lượt ${entry.runId} vẫn chưa lưu được về server — bản sao còn giữ ở máy này (outbox), mở lại bản nháp này để thử lưu lại.`,
+        );
+        return;
+      }
+      try {
+        const l = await api.listVerificationJobs({ limit: 10 });
+        const job = l.jobs.find(
+          (j) =>
+            j.analysisId === analysisId &&
+            j.reportId == null &&
+            (j.state === "claimed" || j.state === "expired"),
+        );
+        if (job) {
+          await api.completeVerificationJob({ jobId: job.id, reportId: savedId });
+        }
+      } catch {
+        // The report is saved; job linking is best-effort here.
+      }
+      setAutoJobNote(
+        `Đã khôi phục báo cáo lượt ${entry.runId} từ outbox ở máy này và lưu về server (report #${savedId}).`,
+      );
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [analysisId]);
   async function runVerification(
     auto = false,
     onSettled?: (outcome: {
@@ -3093,9 +3186,20 @@ export function EditorView({
                 });
                 return r.ok === true;
               }
+              // Build 50 (A2): distinguish "the run produced
+              // no report" from "the report exists but its
+              // save never landed" — the latter keeps its
+              // outbox copy on this machine and the job state
+              // must say so by name.
+              let unsaved = false;
+              try {
+                unsaved = !!window.localStorage.getItem(outboxKey(analysisId));
+              } catch {
+                unsaved = false;
+              }
               const r = await api.failVerificationJob({
                 jobId,
-                reason: "report_missing",
+                reason: unsaved ? "report_unsaved_local_only" : "report_missing",
               });
               return r.ok === true;
             }
@@ -3121,7 +3225,7 @@ export function EditorView({
           );
         } else {
           setAutoJobNote(
-            "Việc kiểm chứng tự động đã chạy xong nhưng KHÔNG chốt được kết quả về app (server từ chối hoặc lỗi mạng sau 2 lần thử). Việc sẽ được chốt thất bại trung thực bởi cơ chế giám sát — hãy chạy kiểm chứng tay nếu cần báo cáo ngay.",
+            "Việc kiểm chứng tự động đã chạy xong nhưng KHÔNG chốt được kết quả về app (server từ chối hoặc lỗi mạng sau các lần thử lại). Nếu báo cáo đã đo xong, bản sao của nó còn giữ trong outbox ở máy này và sẽ tự lưu lại khi mở lại bản nháp — việc sẽ được chốt thất bại trung thực bởi cơ chế giám sát.",
           );
         }
       })();

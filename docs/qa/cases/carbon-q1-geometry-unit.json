@@ -1,0 +1,10 @@
+{
+  "id": "carbon-q1-geometry-unit",
+  "kind": "ruling",
+  "source": "Carbon ruling Q1, 2026-12-03 (Build 48)",
+  "incident": "parity_geometry compared mismatched units: source role boxes segment by inner section (22 on Stepprs) while the clone renders top-level-section fragments + modules (11) — the comparison paired unlike units and its verdicts were meaningless.",
+  "ruling": "The comparison unit is the TOP-LEVEL source section ([id^=shopify-section-] wrapper or top-level <main> flow container); sub-regions are stamped data-source-section-id and the PROBE aggregates boxes sharing it (union/moduleAR-sum + merged roles) BEFORE Role-Box pairing; regions are never merged at build; section_order_equality runs on the deduped stamped sequences.",
+  "mechanism": "Probe-side aggregation by data-source-section-id in the shared Role-Box algorithm; build never merges regions.",
+  "guard": "docs/qa/defect-ledger.json entry B48-Q1 + tests pinning the aggregation and the deduped section-order sequences.",
+  "status": "applied"
+}

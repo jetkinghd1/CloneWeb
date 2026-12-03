@@ -51,6 +51,14 @@ async function runCapture(manual) {
     }
     lastManifest = response.manifest;
     const m = lastManifest;
+    // Build 50 (B50-A1): never report a clean success for a
+    // capture the Vault gate will reject — name the missing
+    // viewport in the popup itself.
+    const vpW = m.rawV2?.viewport?.w ?? m.viewport?.w ?? 0;
+    const vpWarning =
+      vpW >= 1024
+        ? ""
+        : `\n⚠ Capture này KHÔNG mang viewport hợp lệ (đọc được ${vpW}px) — Vault sẽ từ chối (VAULT_VIEWPORT). Hãy để tab ở cửa sổ đang hiện rõ rồi ghi lại.`;
     // Build 48 (B11): the Vault button stamps the capture's
     // provenance — the app stores it in the Vault payload so
     // a manual capture is distinguishable from a Sync one.
@@ -63,8 +71,8 @@ async function runCapture(manual) {
       await postToBridge(m);
       setStatus(
         manual
-          ? `${summary}\n✓ Đã gửi vào Vault qua cầu nối — mở Clone Studio Pro và chạy Sync: bản chụp thủ công này sẽ vào Vault (captureMethod: manual_popup) và dựng được bản nháp như một bản Sync.`
-          : `${summary}\n✓ Đã gửi về cầu nối — mở Clone Studio Pro, bản clone của trang này sẽ đối chiếu được hành vi nguồn.`,
+          ? `${summary}${vpWarning}\n✓ Đã gửi vào Vault qua cầu nối — mở Clone Studio Pro và chạy Sync: bản chụp thủ công này sẽ vào Vault (captureMethod: manual_popup) và dựng được bản nháp như một bản Sync.`
+          : `${summary}${vpWarning}\n✓ Đã gửi về cầu nối — mở Clone Studio Pro, bản clone của trang này sẽ đối chiếu được hành vi nguồn.`,
       );
     } catch (err) {
       setStatus(

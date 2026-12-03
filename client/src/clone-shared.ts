@@ -125,6 +125,12 @@ export interface PreservedSectionForm {
     items: { values: Record<string, string> }[];
   }[];
   animations: { name: string; trigger: string; action: string }[];
+  /** Build 50 (B50-B3): per-item <details> open state from
+   *  the source section, enforced at render. */
+  detailsOpenFlags?: boolean[];
+  /** Build 50 (B50-B5): app-widget shell — render the slot,
+   *  not the empty shell. */
+  appWidget?: string;
 }
 
 export interface MediaProvenanceEntry {
@@ -820,6 +826,9 @@ export interface CloneForm {
   // FAQ disclosure settings (Shopify's Disclosures block shape):
   // open the first row by default, and the summary icon style.
   faqOpenFirst?: boolean;
+  /** Build 50 (B50-B3): per-item initial open state measured
+   *  from the source FAQ section; wins over faqOpenFirst. */
+  faqInitialOpen?: boolean[];
   faqIconStyle?: "caret" | "plus";
   // Gallery frame corner radius (px), from the Gallery section's
   // Media group. Unset = the long-standing 12px.
@@ -4663,6 +4672,44 @@ export type VerificationJobSupervisionDecision =
   | "wait"
   | "fail_editor_not_open"
   | "fail_settle_timeout";
+
+/** Build 50 (A2): the report-save retry ladder. A completed
+ *  run's report is stashed in a local outbox BEFORE the first
+ *  save attempt and only cleared on the server's saved id —
+ *  a refused save or a dead network can no longer lose the
+ *  run (job 44, 2026-12-03: the run finished, the save was
+ *  refused twice, the job expired with reportId=null and the
+ *  report existed only in the panel's memory). */
+export const REPORT_SAVE_RETRY_DELAYS_MS = [0, 3_000, 10_000] as const;
+
+/** Build 50 (A3): the queue watchdog's brain (pure). A job
+ *  sitting queued while presence is READY means the claim
+ *  loop — not the server — is wedged; after 2 minutes the
+ *  panel must name it instead of letting the job expire in
+ *  silence (jobs 45/46, 2026-12-03: queued 22:54, never
+ *  claimed, expired 23:24 with no reason anywhere). */
+export const QUEUE_WATCHDOG_MIN_MS = 120_000;
+
+export function queueWatchdog(input: {
+  jobs: readonly { id: number; state: string; createdAtMs: number }[];
+  presenceReady: boolean;
+  claimBlockedReason: string;
+  nowMs: number;
+}): { jobId: number; waitedMs: number; reason: string } | null {
+  if (!input.presenceReady) return null;
+  const queued = input.jobs
+    .filter((j) => j.state === "queued")
+    .sort((a, b) => a.createdAtMs - b.createdAtMs);
+  const oldest = queued[0];
+  if (!oldest) return null;
+  const waitedMs = input.nowMs - oldest.createdAtMs;
+  if (waitedMs < QUEUE_WATCHDOG_MIN_MS) return null;
+  return {
+    jobId: oldest.id,
+    waitedMs,
+    reason: `queue_unclaimed:${input.claimBlockedReason || "claim_loop_silent"}`,
+  };
+}
 
 export function verificationJobSupervision(
   input: { state: string; claimedAtMs: number; started: boolean },

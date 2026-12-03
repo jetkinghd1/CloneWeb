@@ -1,0 +1,10 @@
+{
+  "id": "carbon-q3-manual-capture",
+  "kind": "ruling",
+  "source": "Carbon ruling Q3, 2026-12-03 (Build 48)",
+  "incident": "FeetyFirst-class pages could only enter the Vault through the automated Sync, which their anti-clone defences defeat; the owner reported Sync produces no outcome and no reason on FeetyFirst.",
+  "ruling": "Stop automated-Sync debugging on FeetyFirst in favour of the manual path: a Manual Capture path in the SAME build — the Companion popup's 'Save Current Tab to Vault' stamps captureMethod manual_popup and rides the identical bridge -> vaultArgsFromManifest -> saveVaultCapture upsert 2.0 + media mirror + verdict pipeline as Sync; Sync captures stamp automated_sync.",
+  "mechanism": "Companion popup manual capture sharing the Sync ingestion pipeline end to end; captureMethod stamped on every envelope.",
+  "guard": "docs/qa/defect-ledger.json entry B48-Q3 + Companion contract tests.",
+  "status": "applied"
+}

@@ -1,0 +1,10 @@
+{
+  "id": "carbon-q5-opaque-dom",
+  "kind": "ruling",
+  "source": "Carbon ruling Q5, 2026-12-03 (Build 48)",
+  "incident": "The opaque_dom_deficit verdict formula (AND vs OR) had been flagged since the Build 43 FIX REPORT; two hygiene defects rode along: a #MainContent-div page had no MAIN entry (mainHeight fell back to the document-wide max bottom) and readableWords counted hidden subtrees.",
+  "ruling": "The AND formula (readableWords < 80 && (mainHeight >= 1500 || isAppShell)) is ratified as-is. Hygiene: main resolution must be document.querySelector('main, [role=\"main\"], #MainContent'); readableWords counts only visible Light DOM + open shadowRoot text (aria-hidden / script / style / noscript subtrees excluded). The canvas_or_webgl_core invariant fires only on CORE density (>= 25% of buy-box area, or >= 25% of media-inside-main area).",
+  "mechanism": "Verdict code in the cloneability evaluation + capture sensor main resolution and word counting.",
+  "guard": "docs/qa/defect-ledger.json entries B48-Q5 (+ the canonical-5 invariant text) + verdict tests.",
+  "status": "applied"
+}

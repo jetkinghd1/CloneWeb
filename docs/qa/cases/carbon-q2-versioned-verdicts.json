@@ -1,0 +1,10 @@
+{
+  "id": "carbon-q2-versioned-verdicts",
+  "kind": "ruling",
+  "source": "Carbon ruling Q2, 2026-12-03 (Build 48)",
+  "incident": "(a) Sync called a vault capture fresh without comparing its Companion version to the current one, so verdicts ran on pre-fix sensor data until a manual capture; (b) buildDraftFromVault inherited bản 147's stored SKIP_UNSUPPORTED verdict because evaluateVaultCloneability semantics changed in Build 47 (M2) without a contract bump.",
+  "ruling": "Versioned Verdicts + per-field capability checks — the whole-capture stale block on companionVersion is ABOLISHED (stale only when schema <2.0 or a P0 ingestion field is missing); a missing optional sensor field reports UNVERIFIED_MISSING_FIELD(<field>) on its own gate only.",
+  "mechanism": "evaluateVaultCloneability verdict contract v2 with re-evaluation of stored verdicts; per-field capability checks at ingestion; the BLOCKED_STALE_COMPANION_CAPTURE producer was removed (the type member remains for stored old reports).",
+  "guard": "docs/qa/defect-ledger.json entry B48-Q2 + tests/build48-vault-round2.test.ts (v1 SKIP re-evaluation) + tests/parity-probes.test.ts (freshness contract).",
+  "status": "applied"
+}

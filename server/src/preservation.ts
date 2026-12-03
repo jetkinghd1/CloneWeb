@@ -46,6 +46,57 @@ export interface PreservedSectionData {
   settings: PreservedSetting[];
   blocks: PreservedBlockGroup[];
   animations: AnimationRecord[];
+  /** Build 50 (B50-B3): the source section's per-item
+   *  <details> open state, in document order, read from the
+   *  RAW source HTML before any processing — the render belt
+   *  enforces exactly this state (the B49 first-open rule
+   *  invented state the source never had). */
+  detailsOpenFlags?: boolean[];
+  /** Build 50 (B50-B5): an app-widget shell (Judge.me &
+   *  family) whose content the app's JS renders at runtime —
+   *  the static clone can only hold its slot. */
+  appWidget?: string;
+}
+
+/** App-widget signatures whose sections are runtime-rendered
+ *  by a third-party app: when the section's visible text is
+ *  nearly empty, the section is a SHELL — cloning the shell
+ *  paints a dead zone (FeetyFirst region-39: a full screen of
+ *  white under the Before/After slider). */
+const APP_WIDGET_SIGNATURES: [RegExp, string][] = [
+  // ROOT markers only — a star badge inside a product card
+  // (jdgm-preview-badge) must never collapse a buy box.
+  [/jdgm-review-widget|judgeme_product_reviews|jdgm-all-reviews/i, "Judge.me"],
+  [/loox-reviews|id="looxReviews"/i, "Loox"],
+  [/data-oke-reviews|okeReviews/i, "Okendo"],
+  [/stamped-main-widget/i, "Stamped"],
+  [/ryviu-reviews/i, "Ryviu"],
+];
+
+export function visibleTextOf(html: string): string {
+  return html
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function appWidgetOf(html: string): string | null {
+  const hit = APP_WIDGET_SIGNATURES.find(([re]) => re.test(html));
+  return hit ? hit[1] : null;
+}
+
+/** @deprecated name kept for the B50 test contract — the
+ *  shell test is now root-marker based (see appWidgetOf). */
+export function appWidgetShellOf(rawHtml: string): string | null {
+  return appWidgetOf(rawHtml);
+}
+
+/** Per-item open state of a section's <details> elements. */
+export function detailsOpenFlagsOf(html: string): boolean[] {
+  const tags = html.match(/<details\b[^>]*>/gi) ?? [];
+  return tags.map((t) => /\sopen(\s|=|>)/.test(t) || /\sopen\s*\/>/.test(t));
 }
 
 export const SETTING_PLACEHOLDER = (id: string) => `[[csp-set:${id}]]`;
@@ -975,7 +1026,21 @@ function collectBoundLeaves(root: El): BoundLeaf[] {
     const key = steps.join("/");
     if (/^h[1-6]$/.test(el.tag)) {
       const text = textOf(el).trim();
-      if (text.length >= 2 && el.children.every((c) => typeof c === "string")) {
+      // Build 50 (B50-B4): a heading whose text sits inside
+      // inline wrappers (<h3><strong>Title</strong></h3> —
+      // Dawn's multicolumn card title) must bind too: the
+      // string-only condition skipped it and the short-text
+      // collector's <12-char cap excluded it, so the template
+      // item's title painted on EVERY card (FeetyFirst's
+      // posture carousel: 4 cards all titled "Improve Your
+      // Posture"). Inline-only content binds as one leaf;
+      // the wrapper's emphasis is chrome the CSS restates.
+      const inlineOnly = el.children.every(
+        (c) =>
+          typeof c === "string" ||
+          ["strong", "em", "b", "i", "span", "a", "small", "u"].includes(c.tag),
+      );
+      if (text.length >= 2 && inlineOnly) {
         out.push({
           key,
           type: "text",
@@ -1501,11 +1566,21 @@ export function buildPreservedSection(args: {
     css = css.split(dominant[0]).join(SETTING_PLACEHOLDER(id));
   }
 
+  const finalHtml = serializeHtml(root);
   return {
-    html: serializeHtml(root),
+    html: finalHtml,
     css,
     settings,
     blocks,
     animations,
+    detailsOpenFlags: detailsOpenFlagsOf(args.rawHtml),
+    // Build 50 (B50-B5, final form): an app review widget's
+    // root in the sanitized fragment marks the section as
+    // app-owned — its body is runtime-managed (the static
+    // render collapses to height 0: every child is hidden or
+    // reserved by the app's CSS until its JS runs; measured
+    // on FeetyFirst region-39). The clone keeps the SLOT;
+    // the rating summary survives as slot text at render.
+    appWidget: appWidgetOf(finalHtml) ?? undefined,
   };
 }

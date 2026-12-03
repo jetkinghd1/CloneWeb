@@ -1278,6 +1278,72 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
         });
       })
       .then(function () {
+        // Build 50 (B50-B2): bundle coherence — ONE selected
+        // tier must agree across every surface: the pressed
+        // tier button, the widget root's data-selected stamp,
+        // the total price, the sticky bar's price + compare,
+        // and the painted size (the tier's own nested-variant
+        // size). Draft 155 shipped pressed 3 / selected 2 /
+        // sticky-compare 1 / size 4XL-vs-XS.
+        return step("bundlecoherence", function () {
+          try {
+            const root = doc.querySelector("[data-csp-bundle]");
+            const tiers = Array.prototype.slice.call(
+              doc.querySelectorAll("[data-bundle-tier]"),
+            );
+            if (!root || tiers.length === 0) {
+              (telemetry as any).bundleCoherence = { present: false, coherent: false, detail: "" };
+              return null;
+            }
+            const norm = (t: string): string => (t || "").replace(/\s+/g, " ").trim();
+            const pressedIdx = tiers.findIndex(
+              (b: any) => b.getAttribute("aria-pressed") === "true" || b.classList.contains("is-selected"),
+            );
+            const pressedCount = tiers.filter(
+              (b: any) => b.getAttribute("aria-pressed") === "true",
+            ).length;
+            const rootSel = Number(root.getAttribute("data-csp-selected-tier"));
+            const problems: string[] = [];
+            if (pressedCount !== 1) problems.push("pressed_count_" + pressedCount);
+            if (pressedIdx < 0 || pressedIdx !== rootSel) {
+              problems.push("pressed_" + pressedIdx + "_vs_root_" + rootSel);
+            }
+            const tier = pressedIdx >= 0 ? tiers[pressedIdx] : null;
+            const tierPrice = tier?.querySelector('[data-bundle-part="price"] strong')?.textContent ?? "";
+            const tierCompare = tier?.querySelector('[data-bundle-part="price"] s')?.textContent ?? "";
+            const totalPrice = doc.querySelector("[data-bundle-total-price]")?.textContent ?? "";
+            if (tierPrice && totalPrice && norm(totalPrice) !== norm(tierPrice)) {
+              problems.push("total_" + norm(totalPrice) + "_vs_tier_" + norm(tierPrice));
+            }
+            const stickyPrice = doc.querySelector("[data-sticky-price]")?.textContent ?? "";
+            if (tierPrice && stickyPrice && norm(stickyPrice) !== norm(tierPrice)) {
+              problems.push("sticky_price_" + norm(stickyPrice) + "_vs_tier_" + norm(tierPrice));
+            }
+            const stickyCompare = doc.querySelector("[data-sticky-compare]")?.textContent ?? "";
+            if (tierCompare && stickyCompare && norm(stickyCompare) !== norm(tierCompare)) {
+              problems.push("sticky_compare_" + norm(stickyCompare) + "_vs_tier_" + norm(tierCompare));
+            }
+            const tierText = tier ? norm(tier.textContent || "") : "";
+            const sizeMatch = /Size:\s*([A-Za-z0-9]+)/i.exec(tierText);
+            if (sizeMatch) {
+              const painted = doc.querySelector("[data-csp-size-selected]");
+              const paintedText = painted ? norm(painted.textContent || "") : "";
+              if (paintedText !== sizeMatch[1]) {
+                problems.push("size_painted_" + (paintedText || "none") + "_vs_tier_" + sizeMatch[1]);
+              }
+            }
+            (telemetry as any).bundleCoherence = {
+              present: true,
+              coherent: problems.length === 0,
+              detail: problems.join("; ").slice(0, 200),
+            };
+          } catch (e) {
+            (telemetry as any).bundleCoherence = null;
+          }
+          return null;
+        });
+      })
+      .then(function () {
         // parity_bundle_total (Handoff 3A): when the bundle
         // renders a Total row, it must be visible and carry
         // the SELECTED tier's price.

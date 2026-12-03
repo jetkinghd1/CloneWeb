@@ -865,6 +865,10 @@ export const formDraftSchema = z.object({
         // WS3-V4 (Handoff 4A): "announcement_bar" marks the ONE
         // preserved top bar; absent/"" = body flow.
         zone: z.string().optional(),
+        // Build 50 (B50-B3): per-item <details> open state
+        // captured from the source section.
+        detailsOpenFlags: z.array(z.boolean()).optional(),
+        appWidget: z.string().optional(),
         html: z.string(),
         css: z.string(),
         settings: z
@@ -7948,6 +7952,28 @@ export function applyBundleModelToDraft(
       inferredPrice: t.inferredPrice === true,
       priceConfirmed: t.priceConfirmed === true,
     }));
+    // Build 50 (B50-B2): exactly ONE tier may carry the
+    // selected flag. The widget extraction copies the source
+    // widget's static DOM state, which can flag zero or
+    // several tiers (its JS reconciles at runtime; the clone
+    // has no such JS) — draft 155 rendered pressed tier 3
+    // against data-selected tier 2 against sticky compare
+    // tier 1. Resolve with the renderer's own priority
+    // (flagged → most-popular badge → qty 2 → first) and
+    // rewrite the flags so every consumer reads one truth.
+    {
+      const tiers = draft.bundleTiers;
+      const flagged = tiers.filter((t) => t.selected).length;
+      if (tiers.length > 0 && flagged !== 1) {
+        let idx = tiers.findIndex((t) => t.selected);
+        if (idx < 0) idx = tiers.findIndex((t) => /most popular/i.test(t.highlightBadge ?? ""));
+        if (idx < 0) idx = tiers.findIndex((t) => t.qty === 2);
+        if (idx < 0) idx = 0;
+        tiers.forEach((t, i) => {
+          t.selected = i === idx;
+        });
+      }
+    }
     draft.bundleFallbackHtml = "";
   } else if (model.renderTier === 2 && model.fallbackHtml) {
     // A widget whose tiers only exist in a Tier 2 fragment renders
@@ -8869,6 +8895,8 @@ export function applyCoverageToDraft(
             css: data.css,
             settings: data.settings,
             blocks: data.blocks,
+            detailsOpenFlags: data.detailsOpenFlags,
+            appWidget: data.appWidget,
             animations: data.animations.map((an) => ({
               name: an.name,
               trigger: an.trigger,
@@ -9045,6 +9073,8 @@ export function applyCoverageToDraft(
             css: data.css,
             settings: data.settings,
             blocks: data.blocks,
+            detailsOpenFlags: data.detailsOpenFlags,
+            appWidget: data.appWidget,
             animations: data.animations.map((an) => ({
               name: an.name,
               trigger: an.trigger,
@@ -9221,10 +9251,55 @@ export function applyCoverageToDraft(
   // whose text carries the add-to-cart control). Only empty
   // slots are filled; a claimed key always wins.
   {
+    // Build 50 (B50-B1): the floor's section must come from
+    // the product FORM ELEMENT itself, not region heuristics
+    // — on FeetyFirst's 2.0.5 capture no region selector
+    // names the form and no scoped text preview reaches the
+    // add-to-cart control, so the B49 floor bailed and the
+    // buy box rendered LAST. Dawn forms carry their section
+    // in the form id (product-form-<section key>); other
+    // themes wrap the /cart/add form in a shopify-section
+    // element — scan back from the form tag for it. The
+    // region heuristics remain as the last fallback.
+    // Candidates in priority order; a candidate only counts
+    // when the scoped inventory actually carries regions in
+    // it — a wrong early candidate (an installment form's
+    // section, a form element in an unsectioned wrapper)
+    // must fall through, never block the floor (Build 50
+    // regression watch: the first B50-B1 chain broke
+    // Steppillow's floor exactly that way).
+    const candidates: (string | undefined)[] = [];
+    const pfEl = /<product-form[^>]*\bdata-section-id="([^"]+)"/i.exec(html);
+    if (pfEl) candidates.push(pfEl[1]);
+    const formIdMatch = /<form[^>]*\bid="product-form-([^"]+)"/i.exec(html);
+    if (formIdMatch && !/^installment/i.test(formIdMatch[1]!)) {
+      candidates.push(formIdMatch[1]);
+    }
+    {
+      const formAt = html.search(/<form[^>]*action="[^"]*\/cart\/add/i);
+      const altAt = html.search(/<product-form[\s>]/i);
+      const at = formAt >= 0 ? formAt : altAt;
+      if (at > 0) {
+        const before = html.slice(0, at);
+        const secMatch = [...before.matchAll(/id="shopify-section-([^"]+)"/gi)].pop();
+        if (secMatch) candidates.push(secMatch[1]);
+      }
+    }
     const formRegion =
       scoped.find((r) => /productform/i.test(r.selector)) ??
       scoped.find((r) => /add to cart/i.test(r.textPreview));
-    const mainSec = formRegion?.sourceSectionId;
+    candidates.push(formRegion?.sourceSectionId);
+    let mainSec: string | undefined;
+    for (const cand of candidates) {
+      if (!cand) continue;
+      const has = scoped.some(
+        (r) => r.sourceSectionId === cand && r.domIndex !== undefined,
+      );
+      if (has) {
+        mainSec = cand;
+        break;
+      }
+    }
     if (mainSec) {
       const secDoms = scoped
         .filter((r) => r.sourceSectionId === mainSec && r.domIndex !== undefined)
@@ -9232,10 +9307,35 @@ export function applyCoverageToDraft(
       if (secDoms.length > 0) {
         const floor = Math.min(...secDoms);
         for (const m of ["gallery", "product_details"] as const) {
-          if (moduleDomIndex[m] === undefined) moduleDomIndex[m] = floor;
+          const cur = moduleDomIndex[m];
+          // Fill an empty slot; also CORRECT a key that sits
+          // after the form section's floor when the module
+          // carries no foreign section stamp — a claim-made
+          // late key is how draft 150's buy box landed last.
+          if (
+            cur === undefined ||
+            (cur > floor &&
+              (!moduleSourceSections[m] || moduleSourceSections[m] === mainSec))
+          ) {
+            moduleDomIndex[m] = floor;
+          }
           if (!moduleSourceSections[m]) moduleSourceSections[m] = mainSec;
         }
       }
+    }
+  }
+  // Build 50 (B50-B3): the FAQ module's per-item initial
+  // open state comes from the preserved FAQ section's
+  // captured flags (the archetype render and the Liquid
+  // export read the same stamp).
+  {
+    const faqSec = preservedSections.find(
+      (p) => p.moduleId === "faq" && (p.detailsOpenFlags?.length ?? 0) > 0,
+    );
+    if (faqSec?.detailsOpenFlags) {
+      (draft as { faqInitialOpen?: boolean[] }).faqInitialOpen = [
+        ...faqSec.detailsOpenFlags,
+      ];
     }
   }
   // Build 49 (B49-8): a body region that stayed preserved
@@ -12928,7 +13028,7 @@ export const VAULT_TTL_MS = 14 * 24 * 3600 * 1000;
 /** A presence heartbeat older than this is not presence. */
 export const PRESENCE_STALE_MS = 30_000;
 /** The Companion floor the preflight enforces (Frozen Companion 2.0). */
-export const PREFLIGHT_COMPANION_FLOOR = "2.0.5";
+export const PREFLIGHT_COMPANION_FLOOR = "2.0.6";
 
 export interface VaultPayload {
   schema: string;
@@ -17130,11 +17230,14 @@ export const Actions = {
         .where(eq(schema.verificationJobs.id, args.jobId))
         .limit(1);
       const job = jobs[0];
-      if (!job || job.state !== "claimed") return { ok: false };
+      if (!job || (job.state !== "claimed" && job.state !== "expired")) {
+        return { ok: false };
+      }
       const reports = await db
         .select({
           id: schema.verificationReports.id,
           analysisId: schema.verificationReports.analysisId,
+          createdAt: schema.verificationReports.createdAt,
         })
         .from(schema.verificationReports)
         .where(eq(schema.verificationReports.id, args.reportId))
@@ -17142,17 +17245,29 @@ export const Actions = {
       if (!reports[0] || reports[0].analysisId !== job.analysisId) {
         return { ok: false };
       }
+      // Build 50 (A2): a job must never stay expired while its
+      // completed report exists unsaved-at-settle-time — an
+      // EXPIRED job revives to "reported" when the linked
+      // report was created at/after the claim (proof it is
+      // this job's run, recovered from the client outbox).
+      if (
+        job.state === "expired" &&
+        (!job.claimedAt || reports[0].createdAt.getTime() < job.claimedAt.getTime())
+      ) {
+        return { ok: false };
+      }
       const updated = await db
         .update(schema.verificationJobs)
         .set({
           state: "reported",
           reportId: args.reportId,
+          failReason: job.state === "expired" ? "recovered_after_expiry" : job.failReason,
           updatedAt: now,
         })
         .where(
           and(
             eq(schema.verificationJobs.id, args.jobId),
-            eq(schema.verificationJobs.state, "claimed"),
+            eq(schema.verificationJobs.state, job.state),
           ),
         )
         .returning({ id: schema.verificationJobs.id });
@@ -17534,12 +17649,25 @@ export const Actions = {
       // viewport and it must be desktop-class — a narrow
       // capture window silently changes every breakpoint the
       // parity pair will compare.
-      if (!args.capturedViewport || args.capturedViewport.innerWidth < 1024) {
+      if (!args.capturedViewport) {
+        // Build 50 (B50-A1): an ABSENT field is a lost field,
+        // not a 0px window — the old message claimed "0px"
+        // and sent the owner recapturing in a maximized
+        // window while the field was being dropped in
+        // transit. Name the loss and the capture's identity.
         return fail(
           "capturedViewport",
           1024,
-          args.capturedViewport?.innerWidth ?? 0,
-          `VAULT_VIEWPORT_TOO_NARROW: capture thiếu viewport hoặc hẹp hơn 1024px (đạt ${args.capturedViewport?.innerWidth ?? 0}px) — hãy Sync lại bằng cửa sổ capture 1440×900.`,
+          0,
+          `VAULT_VIEWPORT_MISSING: capture không mang theo capturedViewport (Companion ${args.companionVersion || "?"}, method ${args.captureMethod ?? "automated_sync"}) — field bị mất trên đường capture → Vault, không phải cửa sổ hẹp. Cập nhật Companion rồi Sync lại.`,
+        );
+      }
+      if (args.capturedViewport.innerWidth < 1024) {
+        return fail(
+          "capturedViewport",
+          1024,
+          args.capturedViewport.innerWidth,
+          `VAULT_VIEWPORT_TOO_NARROW: viewport của capture hẹp hơn 1024px (đạt ${args.capturedViewport.innerWidth}px) — hãy Sync lại bằng cửa sổ capture 1440×900.`,
         );
       }
       const now = new Date();

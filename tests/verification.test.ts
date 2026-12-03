@@ -127,6 +127,7 @@ function goodTelemetry(): CloneProbeTelemetry {
     rawTokenLeaks: 0,
     markupLeaks: 0,
     sectionPaint: [{ id: "s1", painted: true }],
+    bundleCoherence: { present: true, coherent: true, detail: "" },
     consoleErrors: [],
     failedRequests: [],
     priceSamples: ["526.000₫", "967.840₫"],
@@ -203,8 +204,9 @@ describe("computeVerificationReport — clone-side checks", () => {
     const r = compute();
     // 9 since Reset 2B item 5 added the interaction_sweep
     // check; 11 since Build 49 (B49-3 markup_hygiene +
-    // B49-5 section_paint).
-    expect(r.checks).toHaveLength(11);
+    // B49-5 section_paint); 12 since Build 50 (B50-B2
+    // bundle_coherence).
+    expect(r.checks).toHaveLength(12);
     expect(r.checks.every((c) => c.state === "VERIFIED_PASS")).toBe(true);
   });
 

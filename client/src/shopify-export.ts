@@ -717,10 +717,23 @@ function faqSection(form: CloneForm, opts: ExportOptions): BuiltSection | null {
       headingHtml = injectHeadingClass(headingHtml) + plan.styleTag;
     }
   }
-  const openFirst = form.faqOpenFirst === true;
+  // Build 50 (B50-B3): per-item initial state from the
+  // captured flags when present (a literal index condition),
+  // else the legacy first-open boolean.
+  const openIdx = (form.faqInitialOpen ?? [])
+    .map((f, i) => (f ? i : -1))
+    .filter((i) => i >= 0);
+  const openCond =
+    form.faqInitialOpen != null
+      ? openIdx.length > 0
+        ? `{% if ${openIdx.map((i) => `forloop.index0 == ${i}`).join(" or ")} %} open{% endif %}`
+        : ""
+      : form.faqOpenFirst === true
+        ? "{% if forloop.first %} open{% endif %}"
+        : "";
   const rows = [
     `{% for block in section.blocks %}`,
-    `<details${openFirst ? "{% if forloop.first %} open{% endif %}" : ""} style="border-bottom:1px solid #e3e3e3;padding:10px 0" {{ block.shopify_attributes }}>`,
+    `<details${openCond} style="border-bottom:1px solid #e3e3e3;padding:10px 0" {{ block.shopify_attributes }}>`,
     `<summary style="font-weight:700;cursor:pointer">{{ block.settings.icon_html }} {{ block.settings.question }}</summary>`,
     `<p style="color:#444;margin:8px 0 0">{{ block.settings.answer }}</p>`,
     `</details>`,

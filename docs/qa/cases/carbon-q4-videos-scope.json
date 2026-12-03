@@ -1,0 +1,10 @@
+{
+  "id": "carbon-q4-videos-scope",
+  "kind": "ruling",
+  "source": "Carbon ruling Q4, 2026-12-03 (Build 48)",
+  "incident": "parity_videos compared mismatched scopes (whole-page 21 source videos vs in-module clone counts) and the 2.0 vault manifest's videosScoped was never derived (null).",
+  "ruling": "The count runs on eligibleMainSourceSections (visible <main> sections, header/footer + app_slot/EXEMPT_DYNAMIC_SLOT subtrees + loop clones excluded, deduped by normalized video URL), compared against the clone sections paired with those eligible sections; deriveManifestFields fills videosScoped for every 2.0 capture so the scoped branch always has comparable numbers.",
+  "mechanism": "deriveVideosScopedFromGeometry derives the source scoped count from the capture geometry map with the in-page scan's own eligible-set definition.",
+  "guard": "docs/qa/defect-ledger.json entry B48-Q4 + parity video tests.",
+  "status": "applied"
+}

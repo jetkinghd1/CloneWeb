@@ -282,7 +282,7 @@ try {
     exit 1
 }
 
-Write-Host "Cau noi Local Preview v2.5 dang chay o http://127.0.0.1:4173 — de nguyen cua so nay khi dung. Dong cua so de tat."
+Write-Host "Cau noi Local Preview v2.6 dang chay o http://127.0.0.1:4173 — de nguyen cua so nay khi dung. Dong cua so de tat."
 Write-Host "Thu muc luu ban xem: $Root"
 Write-Host "Thu muc luu ban kiem chung: $VerifyRoot"
 Write-Host "Thu muc luu canvas: $CanvasRoot"
@@ -307,7 +307,7 @@ while ($listener.IsListening) {
         }
 
         if ($method -eq 'GET' -and $path -eq '/health') {
-            Send-Json $res $req 200 '{"ok":true,"app":"clone-studio-preview-bridge","version":2,"release":"2.5","capabilities":["preview","verify","telemetry","manifest","canvas"]}'
+            Send-Json $res $req 200 '{"ok":true,"app":"clone-studio-preview-bridge","version":2,"release":"2.6","capabilities":["preview","verify","telemetry","manifest","canvas"]}'
             continue
         }
 
@@ -533,6 +533,27 @@ while ($listener.IsListening) {
                     $existing = [IO.File]::ReadAllText($ManifestFile, [Text.Encoding]::UTF8) | ConvertFrom-Json
                     $prop = $existing.PSObject.Properties[$mUrl]
                     if ($prop) { $found = $prop.Value }
+                    if ($null -eq $found) {
+                        # Build 50 (B50-A1): a capture posted
+                        # under the tab's final URL (locale
+                        # prefix, tracking params, trailing
+                        # slash) must still answer a lookup by
+                        # the canonical URL — compare with
+                        # scheme/host lowercased and query,
+                        # hash and trailing slash stripped;
+                        # serve only an UNAMBIGUOUS match.
+                        $norm = {
+                            param($u)
+                            $t = ([string]$u).Split('#')[0].Split('?')[0].TrimEnd('/')
+                            return $t.ToLowerInvariant()
+                        }
+                        $want = & $norm $mUrl
+                        $hits = @()
+                        foreach ($kp in $existing.PSObject.Properties) {
+                            if ((& $norm $kp.Name) -eq $want) { $hits += $kp.Value }
+                        }
+                        if ($hits.Count -eq 1) { $found = $hits[0] }
+                    }
                 } catch { }
             }
             if ($null -ne $found) {

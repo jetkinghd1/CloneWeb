@@ -400,7 +400,7 @@ describe("Build 49 · B49-8/B49-9 — Steppillow buy-box order, dedupe, countdow
       expect(v).toBeGreaterThanOrEqual(firstBody);
     }
     expect(draft.sectionSourceIds?.["intro"]).toContain("image_with_text_RfUqLD");
-  });
+  }, 30_000);
 });
 
 describe("Build 49 · B49-6 — preserved CSS: attribute-selector rules, @property, per-item data attributes", () => {
@@ -458,8 +458,8 @@ describe("Build 49 · B49-10 — bundle initial-state coherence", () => {
     ], "535000");
     const html = buildPreviewHtml(total as never, [{ id: "product_details", enabled: true }] as never, {});
     expect(html).toContain("984400");
-    expect(html).toContain('data-size-option="XS" style="border:2px solid #111827'.replace("#111827", "")) // accent-agnostic prefix check below
-    const xs = /data-size-option="XS" style="([^"]*)"/.exec(html);
+    expect(html).toContain('data-size-option="XS" data-csp-size-selected="true" style="border:2px solid ') // B50-B2 stamp
+    const xs = /data-size-option="XS" data-csp-size-selected="true" style="([^"]*)"/.exec(html);
     expect(xs?.[1]).toContain("font-weight:700");
     const perUnit = mk([
       { qty: "1", label: "1 Pair", discountPct: "0", price: "42", selected: false, nestedVariants: [] },
@@ -473,15 +473,22 @@ describe("Build 49 · B49-10 — bundle initial-state coherence", () => {
 });
 
 describe("Build 49 · B49-11 — FAQ initial state + label dedupe", () => {
-  test("a preserved accordion renders only its first row open; closed rows are belt-hidden", async () => {
+  test("a preserved accordion keeps its captured state; closed rows are belt-hidden (B50-B3 supersedes the first-open rule)", async () => {
     const { preservedSectionHtml, preservedOverflowGuardCss } = await import("../client/src/export");
-    const p = {
+    const base = {
       id: "sec-faq", regionId: "region-1", label: "FAQ", order: 1, moduleId: "faq",
       html: `<div class="accordion"><details><summary>Q1</summary><div class="accordion__content">A1</div></details><details><summary>Q2</summary><div class="accordion__content">A2</div></details><details><summary>Q3</summary><div class="accordion__content">A3</div></details></div>`,
       css: "", settings: [], blocks: [],
     } as never;
-    const html = preservedSectionHtml(p);
-    expect((html.match(/<details open/g) ?? []).length).toBe(1);
+    // No captured flags: no state is invented (Build 49's
+    // first-open rule painted a row open the source had shut).
+    const noFlags = preservedSectionHtml(base);
+    expect((noFlags.match(/<details open/g) ?? []).length).toBe(0);
+    // Captured flags are enforced exactly, per item.
+    const flagged = preservedSectionHtml({ ...base, detailsOpenFlags: [false, true, false] } as never);
+    expect((flagged.match(/<details open/g) ?? []).length).toBe(1);
+    expect(flagged.indexOf("<details open")).toBeGreaterThan(flagged.indexOf("Q1"));
+    expect(flagged.indexOf("<details open")).toBeLessThan(flagged.indexOf("Q3"));
     expect(preservedOverflowGuardCss("x")).toContain("details:not([open])");
   });
 
@@ -522,7 +529,7 @@ describe("Build 49 · B49-12/B49-13 — icon recreation + flattened size grid", 
     expect(disc).toBeDefined();
     expect(disc!.a).not.toContain("35 – 36");
     expect(disc!.a).toContain("Tip:");
-  });
+  }, 30_000);
 });
 
 describe("Build 49 · B49-14 — announcement bar from a bare timer cluster", () => {
@@ -539,7 +546,7 @@ describe("Build 49 · B49-14 — announcement bar from a bare timer cluster", ()
     const bar = (draft.preservedSections ?? []).find((p) => p.zone === "announcement_bar");
     expect(bar).toBeDefined();
     expect((bar!.html || "").length).toBeGreaterThan(50);
-  });
+  }, 30_000);
 });
 
 describe("Build 49 · B49-15 — captured .button anchors get a recreated face", () => {

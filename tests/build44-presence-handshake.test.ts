@@ -32,12 +32,12 @@ describe("Build 44 Defect 1 — companion version is measured, not remembered", 
     const seen: string[] = [];
     const v = await probeCompanionVersion(
       fakeChannel(
-        { ok: true, status: 200, body: { companionVersion: "2.0.5" } },
+        { ok: true, status: 200, body: { companionVersion: "2.0.6" } },
         seen,
       ),
     );
     expect(seen).toEqual(["bridge:companion_info"]);
-    expect(v).toBe("2.0.5");
+    expect(v).toBe("2.0.6");
   });
 
   test("probe returns '' on failure / malformed replies — never invents a version", async () => {
@@ -62,7 +62,7 @@ describe("Build 44 Defect 1 — companion version is measured, not remembered", 
       {
         machineLabel: "Win32-test",
         appBuildId: "44 · deadbee",
-        companionVersion: "2.0.5", // exactly what the probe returns
+        companionVersion: "2.0.6", // exactly what the probe returns
         bridgeReachable: 1,
         bridgeBuildId: "2.4",
         updatedAt: new Date(now.getTime() - 5_000),

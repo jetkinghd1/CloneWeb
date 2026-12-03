@@ -136,6 +136,7 @@ export interface CloneProbeTelemetry {
    *  a stamped section in the DOM with no effectively
    *  visible content descendant is a non-painting section. */
   sectionPaint?: { id: string; painted: boolean }[] | null;
+  bundleCoherence?: { present: boolean; coherent: boolean; detail: string } | null;
   /** PUA glyphs rendered under a font that failed to load
    *  (tofu boxes, AGENTS.md §12). */
   tofuGlyphs?: number | null;
@@ -660,6 +661,9 @@ export type UnverifiedReason =
   | "no_source_runtime_snapshot"
   | "js_hydration_required"
   | "probe_target_not_present"
+  // Build 50 (B50-B2): the page renders no bundle widget —
+  // the coherence invariant has nothing to bind to.
+  | "no_bundle_on_page"
   | "csp_blocked_no_companion"
   | "bridge_not_running"
   | "bridge_upload_failed"
@@ -860,6 +864,17 @@ export interface VerificationReport {
   /** App-document diagnostics captured by the job runner in the
    *  app tab (đợt 2 vòng 3) — see AppCanvasDiagnostics. */
   appCanvas?: AppCanvasDiagnostics | null;
+  /** Build 50 (learning layer): expected-vs-ran reconciliation.
+   *  `missing` non-empty = a check the SOURCE evidence required
+   *  did not run — a verification-system failure: the report
+   *  may not read CLONE_READY ("green because nothing ran" is
+   *  not a PASS). Registry: docs/qa/checks.json. */
+  checkReconciliation?: {
+    expected: string[];
+    ran: string[];
+    missing: string[];
+    systemFailure: boolean;
+  };
   /** Standalone layout geometry from the probe's layout step. */
   standaloneLayout?: ProbeLayoutSection | null;
   /** Standalone paint sampling from the probe's layout step. */
@@ -883,7 +898,7 @@ export interface VerificationExpectation {
   bundleShowTotal?: boolean;
 }
 
-const CLONE_CHECK_DEFS: { id: string; label: string }[] = [
+export const CLONE_CHECK_DEFS: { id: string; label: string }[] = [
   { id: "images", label: "Ảnh nạp được (mọi <img> complete, naturalWidth > 0)" },
   { id: "videos", label: "Video ambient chạy (muted + playsInline, currentTime tiến)" },
   { id: "countdown", label: "Countdown đếm thật (text đổi sau ~1,2s)" },
@@ -895,6 +910,7 @@ const CLONE_CHECK_DEFS: { id: string; label: string }[] = [
   { id: "prices", label: "Giá đã render đúng ký hiệu + định dạng nguồn" },
   { id: "markup_hygiene", label: "Vết template trong markup/attribute (ẩn, không hiển thị — báo riêng, không chặn)" },
   { id: "section_paint", label: "Mọi section đều sơn nội dung (không section trắng/mờ)" },
+  { id: "bundle_coherence", label: "Bundle nhất quán: tier nhấn = tier dữ liệu = giá/tổng/sticky/size" },
 ];
 
 function unverifiedAll(reason: UnverifiedReason): VerificationCheck[] {
@@ -1179,6 +1195,51 @@ export function evaluateP0Blockers(input: {
     });
   }
   return out;
+}
+
+/** Build 50 (learning layer): the checks a run is EXPECTED to
+ *  contain, derived from SOURCE evidence only (the captured
+ *  manifest) — never from what the clone generated. Mirrors
+ *  docs/qa/checks.json; tests/build50-learning-layer.test.ts
+ *  pins the two together. */
+export function expectedChecksFor(
+  manifest: SourceBehaviorManifest | null,
+): string[] {
+  const out = [
+    "images",
+    "interaction_sweep",
+    "console",
+    "requests",
+    "markup_hygiene",
+    "section_paint",
+  ];
+  if (!manifest) return out;
+  const videos =
+    (manifest.videosScoped?.total ?? 0) > 0 ||
+    (manifest.videos?.length ?? 0) > 0;
+  if (videos) out.push("videos");
+  if (manifest.countdown?.present) out.push("countdown");
+  if ((manifest.gallery?.slideCount ?? 0) > 0) out.push("gallery");
+  if ((manifest.accordions?.itemCount ?? 0) > 0) out.push("accordion");
+  if ((manifest.priceSamples?.length ?? 0) > 0) out.push("prices");
+  if (manifest.bundleBehavior != null) out.push("bundle_coherence");
+  out.push("parity");
+  return out;
+}
+
+/** Expected-vs-ran reconciliation for one report. */
+export function reconcileChecks(input: {
+  manifest: SourceBehaviorManifest | null;
+  checks: VerificationCheck[];
+  parityChecks: VerificationCheck[];
+}): { expected: string[]; ran: string[]; missing: string[]; systemFailure: boolean } {
+  const expected = expectedChecksFor(input.manifest);
+  const ran = [
+    ...input.checks.map((c) => c.id),
+    ...input.parityChecks.map((c) => c.id),
+  ];
+  const missing = expected.filter((id) => !ran.includes(id));
+  return { expected, ran, missing, systemFailure: missing.length > 0 };
 }
 
 export function shipStatusOf(input: {
@@ -1605,6 +1666,29 @@ export function computeVerificationReport(input: {
     push({ ...def("section_paint"), state: "UNVERIFIED", reason: "probe_error" });
   }
 
+  // --- bundle coherence (Build 50, B50-B2) ----------------
+  if (t.bundleCoherence && typeof t.bundleCoherence === "object") {
+    const bc = t.bundleCoherence;
+    if (!bc.present) {
+      push({ ...def("bundle_coherence"), state: "UNVERIFIED", reason: "no_bundle_on_page" });
+    } else if (bc.coherent) {
+      push({
+        ...def("bundle_coherence"),
+        state: "VERIFIED_PASS",
+        evidence: "tier nhấn, data-selected, giá tổng, sticky và size sơn cùng một tier",
+      });
+    } else {
+      push({
+        ...def("bundle_coherence"),
+        state: "VERIFIED_FAIL",
+        evidence: `bundle không nhất quán: ${bc.detail}`,
+        needsCodeFix: true,
+      });
+    }
+  } else {
+    push({ ...def("bundle_coherence"), state: "UNVERIFIED", reason: "probe_error" });
+  }
+
   base.checks = checks;
   base.parityChecks = computeParityChecks(t, input.manifest, exp);
   base.p0Blockers = evaluateP0Blockers({
@@ -1619,6 +1703,16 @@ export function computeVerificationReport(input: {
     checks: base.checks,
     parityChecks: base.parityChecks,
   });
+  // Build 50 (learning layer): reconcile expected-vs-ran. A
+  // missing expected check is a verification-system failure —
+  // the run may not read CLONE_READY.
+  base.checkReconciliation = reconcileChecks({
+    manifest: input.manifest,
+    checks: base.checks,
+    parityChecks: base.parityChecks,
+  });
+  if (base.checkReconciliation.systemFailure && base.shipStatus === "CLONE_READY")
+    base.shipStatus = "IN_PROGRESS";
   return base;
 }
 

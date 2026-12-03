@@ -127,6 +127,30 @@ describe("parity probes — gallery counting (buy-box scope + dedupe)", () => {
     const scan = parityProbeScan(el("div", {}, [buyBox]), WIN, "source");
     expect(scan.gallery).toEqual({ count: 4, via: "dots" });
   });
+
+  test("B50-B7: dots inside a hidden ancestor set (no layout boxes) are not counted", () => {
+    // The clone gallery renders a desktop AND a mobile
+    // pagination set; at desktop width the mobile set's dots
+    // sit under display:none ancestors — their own computed
+    // display is fine but they paint nothing (FeetyFirst:
+    // probe counted 16, the eye counted 8).
+    const dot = (painted: boolean) => {
+      const b = el("button", { attrs: { "data-gallery-dot": "" } });
+      b.getClientRects = () => (painted ? [{ width: 10 }] : []);
+      return b;
+    };
+    const buyBox = shopifySection("main", [
+      el("div", { cls: "gallery" }, [
+        el("div", { cls: "pagination" }, [dot(true), dot(true), dot(true), dot(true)]),
+        el("div", { cls: "pagination" }, [dot(false), dot(false), dot(false), dot(false)]),
+      ]),
+      el("form", { attrs: { action: "/cart/add" } }, [
+        el("button", { attrs: { type: "submit" }, text: "Add to cart" }),
+      ]),
+    ]);
+    const scan = parityProbeScan(el("div", {}, [buyBox]), WIN, "clone");
+    expect(scan.gallery).toEqual({ count: 4, via: "dots" });
+  });
 });
 
 describe("parity probes — accordions by region", () => {
@@ -255,7 +279,7 @@ function manifest(
     capturedAt: new Date().toISOString(),
     source: "chrome-companion",
     schemaVersion: "2.0",
-    companionVersion: "2.0.5", // current capture (was 1.15.0 in 4B; Build 43 Frozen Companion 2.0 raises the floor; 2.0.1 in Build 44/45; 2.0.2 in Build 46)
+    companionVersion: "2.0.6", // current capture (was 1.15.0 in 4B; Build 43 Frozen Companion 2.0 raises the floor; 2.0.1 in Build 44/45; 2.0.2 in Build 46)
     probeContractVersion: PROBE_CONTRACT_VERSION,
     videos: [],
     countdown: { present: true, textAt0: "14:59", textAt1200: "14:58", format: "MM:SS" },
@@ -545,7 +569,7 @@ describe("single implementation — the contract after Frozen Companion 2.0 (Bui
     expect(captureSrc).toContain(
       `var PROBE_CONTRACT_VERSION = "${PROBE_CONTRACT_VERSION}"`,
     );
-    expect(CURRENT_COMPANION_VERSION).toBe("2.0.5");
+    expect(CURRENT_COMPANION_VERSION).toBe("2.0.6");
   });
 
   test("rolebox.ts keeps the shared pick markers; capture.js carries NO mirror implementations", () => {
