@@ -69,6 +69,90 @@ function lastCompanionVersion(): string {
   }
 }
 
+// Build 43 amendment (Carbon Q6) — the auto-reload
+// dictation guard: the app tab NEVER reloads while a text
+// field is focused or received input within the last 10s,
+// and any unsent text is persisted to sessionStorage before
+// a reload and restored after it. The owner dictates by
+// voice into these fields; a reload mid-dictation loses the
+// sentence and steals the moment.
+const UNSENT_KEY = "csp-unsent-text";
+let lastInputAt = 0;
+
+function isTextField(el: Element | null): boolean {
+  if (!el) return false;
+  const tag = el.tagName;
+  if (tag === "TEXTAREA") return true;
+  if (tag === "INPUT") {
+    const t = (el as HTMLInputElement).type;
+    return t === "text" || t === "search" || t === "url" || t === "";
+  }
+  return (el as HTMLElement).isContentEditable === true;
+}
+
+function fieldKey(el: Element, index: number): string {
+  return (
+    el.id ||
+    el.getAttribute("name") ||
+    el.getAttribute("placeholder") ||
+    `field-${index}`
+  );
+}
+
+function persistUnsentText(): void {
+  try {
+    const fields = Array.from(
+      document.querySelectorAll("input, textarea, [contenteditable]"),
+    ).filter((el) => isTextField(el));
+    const saved: { key: string; value: string }[] = [];
+    fields.forEach((el, i) => {
+      const value = (el as HTMLElement).isContentEditable
+        ? (el as HTMLElement).innerText
+        : (el as HTMLInputElement).value;
+      if (value) saved.push({ key: fieldKey(el, i), value });
+    });
+    if (saved.length > 0) {
+      window.sessionStorage.setItem(UNSENT_KEY, JSON.stringify(saved));
+    }
+  } catch {
+    // Storage unavailable — the guard still prevents the
+    // reload while the user is typing.
+  }
+}
+
+function restoreUnsentText(): void {
+  try {
+    const raw = window.sessionStorage.getItem(UNSENT_KEY);
+    if (!raw) return;
+    window.sessionStorage.removeItem(UNSENT_KEY);
+    const saved = JSON.parse(raw) as { key: string; value: string }[];
+    const fields = Array.from(
+      document.querySelectorAll("input, textarea, [contenteditable]"),
+    ).filter((el) => isTextField(el));
+    fields.forEach((el, i) => {
+      const hit = saved.find((s) => s.key === fieldKey(el, i));
+      if (!hit) return;
+      if ((el as HTMLElement).isContentEditable) {
+        (el as HTMLElement).innerText = hit.value;
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        return;
+      }
+      const input = el as HTMLInputElement;
+      const proto =
+        input.tagName === "TEXTAREA"
+          ? HTMLTextAreaElement.prototype
+          : HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+      if (setter) setter.call(input, hit.value);
+      else input.value = hit.value;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  } catch {
+    // A failed restore loses nothing the reload didn't
+    // already cost; never block the bar over it.
+  }
+}
+
 type Readiness = {
   ready: boolean;
   reason: string;
@@ -77,12 +161,7 @@ type Readiness = {
 
 type SyncRow = { name: string; url: string; state: string };
 
-export function AutopilotBar(props: {
-  analysisId: number | null;
-  /** The visual editor is open: the user may be mid-edit, so
-   *  the auto-reload stands down (the badge still reports). */
-  editorOpen: boolean;
-}) {
+export function AutopilotBar(props: { analysisId: number | null }) {
   const [readiness, setReadiness] = useState<Readiness>(null);
   const [syncRows, setSyncRows] = useState<SyncRow[] | null>(null);
   const [syncing, setSyncing] = useState(false);
@@ -136,21 +215,30 @@ export function AutopilotBar(props: {
         if (stopped) return;
         setReadiness(r);
         // Auto-reload: the server runs a newer build → reload
-        // onto it, no F5. The one stand-down: the visual
-        // editor is open (the user may be mid-edit) — the
-        // reload then waits for a dashboard visit or a manual
-        // refresh, never yanks an editing session.
-        if (
-          r.serverBuildId &&
-          r.serverBuildId !== BUILD_ID &&
-          !props.editorOpen
-        ) {
-          window.location.reload();
+        // onto it, no F5. Dictation guard (Q6): never while a
+        // text field is focused or received input within the
+        // last 10s; unsent text is persisted first and
+        // restored by the mount effect after the reload.
+        if (r.serverBuildId && r.serverBuildId !== BUILD_ID) {
+          const typingNow =
+            isTextField(document.activeElement) ||
+            Date.now() - lastInputAt < 10_000;
+          if (!typingNow) {
+            persistUnsentText();
+            window.location.reload();
+          }
         }
       } catch {
         if (!stopped) setReadiness(null);
       }
     };
+    const noteInput = (e: Event) => {
+      if (isTextField(e.target as Element | null)) {
+        lastInputAt = Date.now();
+      }
+    };
+    window.addEventListener("input", noteInput, true);
+    window.addEventListener("focusin", noteInput, true);
     void beat();
     void poll();
     const beatTimer = window.setInterval(() => void beat(), 10_000);
@@ -159,8 +247,15 @@ export function AutopilotBar(props: {
       stopped = true;
       window.clearInterval(beatTimer);
       window.clearInterval(pollTimer);
+      window.removeEventListener("input", noteInput, true);
+      window.removeEventListener("focusin", noteInput, true);
     };
-  }, [props.editorOpen]);
+  }, []);
+
+  // Restore any unsent text a guarded reload persisted.
+  useEffect(() => {
+    restoreUnsentText();
+  }, []);
 
   const runStage3 = async (analysisId: number): Promise<string> => {
     const gate = await api.getStage3Readiness({ analysisId });
@@ -340,6 +435,23 @@ export function AutopilotBar(props: {
         background: "var(--surface)",
       }}
     >
+      {syncing && (
+        <div
+          role="status"
+          style={{
+            background: "#fdf6e0",
+            border: "1px solid #f0d48a",
+            color: "#6b5410",
+            borderRadius: 8,
+            padding: "6px 10px",
+            marginBottom: 8,
+            fontWeight: 600,
+          }}
+        >
+          ⏸ Đang Sync — tạm dừng gõ phím / đọc voice tới khi
+          xong (cửa sổ capture đang chạy).
+        </div>
+      )}
       <div
         style={{
           display: "flex",
