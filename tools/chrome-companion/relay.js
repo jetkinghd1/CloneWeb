@@ -56,6 +56,12 @@
     // command has no bridge HTTP route behind it.
     "bridge:stage3_run": true,
     "bridge:sync_capture": true,
+    // Build 44: presence handshake — the SW answers with the
+    // extension manifest version (see sw.js). NOTE: the
+    // CSP_RELAY_READY "version" field is this RELAY script's
+    // own version (1.5.0), never the Companion's — the app
+    // must not feed it to the presence heartbeat.
+    "bridge:companion_info": true,
   };
 
   // --- Sổ đăng ký instance + bắt tay teardown -----------------

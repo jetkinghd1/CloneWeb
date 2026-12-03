@@ -54,6 +54,23 @@ var HANDLERS = {
   "bridge:health": function () {
     return call("GET", "/health");
   },
+  // Build 44 (presence handshake fix): the app tab asks the
+  // Companion DIRECTLY what version it is — the answer comes
+  // from the extension manifest, never from a value some
+  // other flow happened to remember. Before this command the
+  // heartbeat reported a sessionStorage value whose only
+  // writer was the editor's verification manifest pull, so a
+  // fresh tab reported "" forever and preflight returned
+  // companion_outdated no matter what was installed.
+  "bridge:companion_info": function () {
+    var v = "";
+    try {
+      v = chrome.runtime.getManifest().version || "";
+    } catch (e) {
+      v = "";
+    }
+    return { ok: true, status: 200, body: { companionVersion: v } };
+  },
   "bridge:manifest_get": function (p) {
     return call(
       "GET",

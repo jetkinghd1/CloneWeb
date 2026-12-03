@@ -163,6 +163,46 @@ export const windowCompanionChannel: CompanionChannel = {
   },
 };
 
+/** Build 44 (presence handshake): ask the Companion, through
+ *  the relay channel, for its own version — the extension
+ *  manifest version reported by the service worker. Returns
+ *  "" when no Companion answers: presence must be MEASURED
+ *  at heartbeat time, never remembered from an unrelated
+ *  flow (the pre-44 heartbeat read a sessionStorage key whose
+ *  only writer was the editor's verification path, so every
+ *  fresh tab reported "" and preflight failed forever). */
+export async function probeCompanionVersion(
+  channel: CompanionChannel,
+  timeoutMs = 4000,
+): Promise<string> {
+  try {
+    const r = await channel.request(
+      "bridge:companion_info",
+      {},
+      timeoutMs,
+    );
+    if (!r.ok) return "";
+    const body = r.body as { companionVersion?: string } | null;
+    return typeof body?.companionVersion === "string"
+      ? body.companionVersion
+      : "";
+  } catch {
+    return "";
+  }
+}
+
+/** The bridge's /health body names its release as `release`
+ *  (bridge 2.x); older shapes used `buildId`. Read both —
+ *  the pre-44 heartbeat read ONLY `buildId`, so
+ *  bridgeBuildId was always "" against bridge 2.4. */
+export function bridgeReleaseOf(body: unknown): string {
+  const b = body as { release?: string; buildId?: string } | null;
+  if (!b) return "";
+  if (typeof b.release === "string" && b.release) return b.release;
+  if (typeof b.buildId === "string" && b.buildId) return b.buildId;
+  return "";
+}
+
 export interface BridgeDeps {
   fetchImpl?: (url: string, init?: RequestInit) => Promise<Response>;
   /** Pass null to disable the Companion leg (tests, non-shell). */

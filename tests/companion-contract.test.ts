@@ -41,6 +41,9 @@ const COMMANDS = [
   "bridge:canvas_state_post",
   "bridge:canvas_state_get",
   "bridge:canvas_events_get",
+  // Build 44: presence handshake — the SW answers with its
+  // own manifest version; relay allows the command through.
+  "bridge:companion_info",
 ];
 
 describe("companion manifest", () => {

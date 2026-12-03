@@ -24,7 +24,12 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { BUILD_ID } from "./build-info";
-import { bridgeCall, windowCompanionChannel } from "./bridge-transport";
+import {
+  bridgeCall,
+  bridgeReleaseOf,
+  probeCompanionVersion,
+  windowCompanionChannel,
+} from "./bridge-transport";
 import { fetchBridgeManifest } from "./verification";
 
 export const BENCHMARK_URLS: { name: string; url: string }[] = [
@@ -178,31 +183,55 @@ export function AutopilotBar(props: { analysisId: number | null }) {
   // Heartbeat (~10s) + readiness poll (~15s) + auto-reload.
   useEffect(() => {
     let stopped = false;
+    // Defect 3 (Build 44): reachability hysteresis — the
+    // bridge is a single-threaded listener and the MV3
+    // service worker sleeps; one slow beat must not flap the
+    // readiness badge. Two consecutive failures report down.
+    let lastReachable = false;
+    let failStreak = 0;
+    let lastBridgeRelease = "";
     const beat = async () => {
-      let bridgeReachable = false;
-      let bridgeBuildId = "";
-      try {
-        const health = await bridgeCall({
+      // Defect 1 (Build 44): the Companion version is
+      // MEASURED every beat by asking the Companion itself
+      // (bridge:companion_info → the SW reads its own
+      // manifest). The sessionStorage value remains only as
+      // a fallback for a beat where the probe times out.
+      const [health, probedVersion] = await Promise.all([
+        bridgeCall({
           base: BRIDGE_BASE,
           path: "/health",
           command: "bridge:health",
-          timeoutMs: 3000,
-        });
-        if (health.ok) {
-          bridgeReachable = true;
-          const body = health.body as { buildId?: string } | null;
-          bridgeBuildId = body?.buildId ?? "";
+          timeoutMs: 9000,
+        }).catch(() => null),
+        probeCompanionVersion(windowCompanionChannel).catch(() => ""),
+      ]);
+      if (health && health.ok) {
+        failStreak = 0;
+        lastReachable = true;
+        // Defect 2 (Build 44): /health names the field
+        // `release`, not `buildId`.
+        lastBridgeRelease = bridgeReleaseOf(health.body);
+      } else {
+        failStreak += 1;
+        if (failStreak >= 2) lastReachable = false;
+      }
+      if (probedVersion) {
+        try {
+          window.sessionStorage.setItem(
+            "csp-companion-version",
+            probedVersion,
+          );
+        } catch {
+          // The beat still reports the probed value directly.
         }
-      } catch {
-        bridgeReachable = false;
       }
       try {
         await api.reportClientPresence({
           machineLabel: machineLabel(),
           appBuildId: BUILD_ID,
-          companionVersion: lastCompanionVersion(),
-          bridgeReachable,
-          bridgeBuildId,
+          companionVersion: probedVersion || lastCompanionVersion(),
+          bridgeReachable: lastReachable,
+          bridgeBuildId: lastBridgeRelease,
         });
       } catch {
         // The heartbeat is best-effort; the readiness poll
@@ -339,6 +368,23 @@ export function AutopilotBar(props: { analysisId: number | null }) {
         }
         const manifest = await fetchBridgeManifest(b.url).catch(() => null);
         if (manifest) {
+          // A manifest in hand is a measured Companion
+          // version — seed the stash the heartbeat falls
+          // back to (the per-beat probe stays authoritative).
+          const seenVersion = (
+            manifest as { companionVersion?: string }
+          ).companionVersion;
+          if (seenVersion) {
+            try {
+              window.sessionStorage.setItem(
+                "csp-companion-version",
+                seenVersion,
+              );
+            } catch {
+              // Fallback only — a storage failure changes
+              // nothing about the Sync itself.
+            }
+          }
           const raw = (manifest as { rawV2?: Record<string, unknown> }).rawV2;
           const saved = await api.saveVaultCapture({
             url: b.url,
