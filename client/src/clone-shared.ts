@@ -722,6 +722,9 @@ export interface CloneForm {
   // CLONEABILITY_VERDICT (Handoff 4B WS5), carried from the draft.
   cloneabilityVerdict?: string;
   cloneabilityTriggers?: string[];
+  // Capture Vault provenance (Build 43, WS2), carried from the draft.
+  vaultCaptureId?: number;
+  vaultCapturedAt?: string;
   ctaHeadline: string;
   ctaSubtext: string;
   faqs: {
@@ -2835,6 +2838,27 @@ export const COLOR_HEX: Record<string, string> = {
   santa: "#DC2626",
 };
 
+/**
+ * N5 (Build 43) — accent provenance. "#E4571D" was this app's
+ * original built-in default: present since the first commit
+ * (276b88f, 2026-11-27 "khoi-tao") as the blank form's
+ * accentHex and as a DATA-PLAN.md design constant ("Accent
+ * (#E4571D or brand accent)"). It was NEVER a measured value —
+ * measured accents arrive per page via
+ * designTokens.accentColor → draftToForm. Yet the literal sat
+ * as the normalizeHex fallback at ~20 render/export sites, so
+ * any page whose accent went unmeasured silently shipped the
+ * sample orange. ORACLE discipline: an unmeasured accent now
+ * resolves to a DECLARED NEUTRAL stamped provenance "unknown"
+ * (UNKNOWN_ACCENT_HEX) — visible, honest, and covered by the
+ * N5 sentinel test (an unmeasured accent cannot leak #E4571D
+ * into render/export). The InsoleAir sample form keeps its
+ * #E4571D: that is declared sample DATA (the owner's own
+ * store branding), not a fallback.
+ */
+export const UNKNOWN_ACCENT_HEX = "#202223";
+export const ACCENT_FALLBACK_PROVENANCE = "unknown" as const;
+
 export function normalizeHex(value: string, fallback = "#CCCCCC"): string {
   const v = value.trim();
   if (/^#[0-9a-fA-F]{6}$/.test(v)) return v.toUpperCase();
@@ -3100,7 +3124,7 @@ export function blankForm(): CloneForm {
     compareAtPrice: "",
     currency: "USD",
     priceFormat: null,
-    accentHex: "#E4571D",
+    accentHex: UNKNOWN_ACCENT_HEX,
     colors: [{ name: "", hex: "#CCCCCC" }],
     sizes: [],
     benefits: [benefitItem()],
@@ -3187,6 +3211,9 @@ export function insoleAirSample(): CloneForm {
     supplierUrl: "",
     images: [],
     videos: [],
+    // Declared SAMPLE data (the owner's own InsoleAir store
+    // branding) — this accentHex is sample content, not a
+    // fallback; see the N5 provenance note at UNKNOWN_ACCENT_HEX.
     brand: "InsoleAir",
     logoUrl: "",
     productName: "Massage Insoles",
@@ -3751,6 +3778,8 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
       draft.cloneabilityVerdict ?? base.cloneabilityVerdict,
     cloneabilityTriggers:
       draft.cloneabilityTriggers ?? base.cloneabilityTriggers,
+    vaultCaptureId: draft.vaultCaptureId ?? base.vaultCaptureId,
+    vaultCapturedAt: draft.vaultCapturedAt ?? base.vaultCapturedAt,
     galleryThumbs: draft.galleryThumbs ?? base.galleryThumbs ?? false,
     ebookMediaSide: draft.ebookMediaSide ?? base.ebookMediaSide,
     ugcPlayPx: draft.ugcPlayPx ?? base.ugcPlayPx,

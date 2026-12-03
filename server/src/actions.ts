@@ -17,6 +17,7 @@ import {
 import { and, asc, desc, eq } from "drizzle-orm";
 import { privileged } from "@space/privileged";
 import * as schema from "./schema";
+import { BUILD_ID as SERVER_BUILD_ID } from "../../client/src/build-info";
 import {
   detectBundle,
   detectBundleFootprint,
@@ -591,6 +592,12 @@ export const formDraftSchema = z.object({
   // predating the field.
   cloneabilityVerdict: z.string().default(""),
   cloneabilityTriggers: z.array(z.string()).default([]),
+  // Capture Vault provenance (Build 43, WS2): a draft built
+  // from a Cloud Capture Vault entry stamps the vault capture
+  // it came from so parity oracles pair against the SAME
+  // snapshot. 0 / "" = not vault-built.
+  vaultCaptureId: z.number().int().min(0).default(0),
+  vaultCapturedAt: z.string().max(64).default(""),
   // The source bundle widget's literal Total label (price
   // stripped), measured visible-at-rest by the Companion.
   bundleTotalLabel: z.string().default(""),
@@ -6801,6 +6808,8 @@ function basicDraft(facts: ShopifyFacts): FormDraft {
     bundleTotalLabel: "",
     cloneabilityVerdict: "",
     cloneabilityTriggers: [],
+    vaultCaptureId: 0,
+    vaultCapturedAt: "",
     reviews: [],
     stats: [],
     expertName: "",
@@ -10536,6 +10545,8 @@ function emptyDeterministicBase(): FormDraft {
     bundleTotalLabel: "",
     cloneabilityVerdict: "",
     cloneabilityTriggers: [],
+    vaultCaptureId: 0,
+    vaultCapturedAt: "",
     reviews: [],
     stats: [],
     expertName: "",
@@ -12323,6 +12334,156 @@ const analysisSummary = z.object({
   gateScore: z.number().nullable(),
 });
 
+// The media mirror's blob-key hash (djb2, base 36): hoisted to
+// module level in Build 43 so the Capture Vault's capture-time
+// mirror writes under the EXACT key scheme the analyze mirror
+// stage reads (`analysis-media/<hash>/<stem>.<ext>`) — one key
+// space, no divergent copies.
+export function mediaUrlHash(s: string): string {
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) {
+    h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+  }
+  return (h >>> 0).toString(36);
+}
+
+// ---------------------------------------------------------------------------
+// Build 43 — Cloud Capture Vault (WS2) + Presence Preflight (WS3)
+// ---------------------------------------------------------------------------
+
+/** Vault entries live 14 days from capture (Carbon's vault contract). */
+export const VAULT_TTL_MS = 14 * 24 * 3600 * 1000;
+/** A presence heartbeat older than this is not presence. */
+export const PRESENCE_STALE_MS = 30_000;
+/** The Companion floor the preflight enforces (Frozen Companion 2.0). */
+export const PREFLIGHT_COMPANION_FLOOR = "2.0.0";
+
+export interface VaultPayload {
+  schema: string;
+  url: string;
+  capturedCurrency: string;
+  companionVersion: string;
+  renderedHtml: string;
+  cssBundle: string[];
+  shopifyProductJson: string;
+  elementGeometryMap: unknown[];
+  tickDeltas: unknown[];
+  mirror?: { mirrored: number; failed: number; at: string };
+}
+
+export function parseVaultPayload(json: string): VaultPayload | null {
+  try {
+    const p = JSON.parse(json) as Partial<VaultPayload>;
+    if (typeof p.renderedHtml !== "string" || !p.renderedHtml) return null;
+    return {
+      schema: typeof p.schema === "string" ? p.schema : "",
+      url: typeof p.url === "string" ? p.url : "",
+      capturedCurrency:
+        typeof p.capturedCurrency === "string" ? p.capturedCurrency : "",
+      companionVersion:
+        typeof p.companionVersion === "string" ? p.companionVersion : "",
+      renderedHtml: p.renderedHtml,
+      cssBundle: Array.isArray(p.cssBundle)
+        ? p.cssBundle.filter((x): x is string => typeof x === "string")
+        : [],
+      shopifyProductJson:
+        typeof p.shopifyProductJson === "string" ? p.shopifyProductJson : "",
+      elementGeometryMap: Array.isArray(p.elementGeometryMap)
+        ? p.elementGeometryMap
+        : [],
+      tickDeltas: Array.isArray(p.tickDeltas) ? p.tickDeltas : [],
+      mirror: p.mirror,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Builds a draft from a vault payload with ZERO requests to the
+ *  store: the deterministic pipeline over the captured snapshot,
+ *  exactly the analyzeSnapshot recipe. The caller stamps the
+ *  vault provenance onto the returned draft. */
+export function draftFromVaultPayload(
+  payload: VaultPayload,
+  url: string,
+): { draft: FormDraft; pageTitle: string } {
+  const stylesheets: HeadingStylesheetInput[] = payload.cssBundle.map(
+    (css, i) => ({ url: `${url}#vault-css-${i}`, css }),
+  );
+  const built = buildDeterministicDraft(payload.renderedHtml, url, {
+    productJsonRaw: payload.shopifyProductJson || undefined,
+    stylesheets,
+    stylesheetComplete: stylesheets.length > 0,
+    inputSource: "browser_snapshot",
+  });
+  const draft = built.draft;
+  const inv = buildSourceInventory(
+    payload.renderedHtml,
+    url,
+    draft.descriptionPoints.join("\n"),
+    stylesheets,
+  );
+  inv.coverageUnaccounted = built.coverageUnaccounted;
+  const g = safeGate(draft, inv, []);
+  draft.analysisDiff = { ...g.gate, rounds: 1 };
+  draft.stepStatuses = [
+    ...draft.stepStatuses,
+    { step: "gate", ok: !g.error, message: g.error ?? "" },
+  ];
+  if (gateCriticals(g.gate).length > 0) {
+    draft.partial = true;
+    draft.partialNote =
+      `Bản phân tích từ Capture Vault còn ${gateCriticals(g.gate).length} lệch mức critical theo cổng đối chiếu trang gốc: ${gateCriticals(g.gate).map((i) => i.message).join(" · ")}`.slice(
+        0,
+        600,
+      );
+  }
+  return { draft, pageTitle: built.pageTitle };
+}
+
+function semverBelow(a: string, b: string): boolean {
+  const pa = a.split(".").map((x) => parseInt(x, 10) || 0);
+  const pb = b.split(".").map((x) => parseInt(x, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (d !== 0) return d < 0;
+  }
+  return false;
+}
+
+export type PreflightReason =
+  | ""
+  | "no_presence"
+  | "presence_stale"
+  | "companion_outdated"
+  | "bridge_unreachable";
+
+/** The HARD preflight (WS3): verification work is only worth
+ *  queueing when the user's side is actually ready — a fresh
+ *  heartbeat, Companion at the 2.0 floor, bridge reachable.
+ *  Returns the EXACT blocker so the UI badge and the queue
+ *  refusal name the same reason. */
+export function evaluatePreflight(
+  presence: {
+    updatedAt: Date;
+    companionVersion: string;
+    bridgeReachable: number;
+  } | null,
+  now: Date,
+): { ready: boolean; reason: PreflightReason } {
+  if (!presence) return { ready: false, reason: "no_presence" };
+  if (now.getTime() - presence.updatedAt.getTime() > PRESENCE_STALE_MS)
+    return { ready: false, reason: "presence_stale" };
+  if (
+    !presence.companionVersion ||
+    semverBelow(presence.companionVersion, PREFLIGHT_COMPANION_FLOOR)
+  )
+    return { ready: false, reason: "companion_outdated" };
+  if (!presence.bridgeReachable)
+    return { ready: false, reason: "bridge_unreachable" };
+  return { ready: true, reason: "" };
+}
+
 export const Actions = {
   analyzeUrl: defineAction({
     description:
@@ -12556,6 +12717,39 @@ export const Actions = {
         savedGalleryThumbs = null;
         savedPayload = null;
       }
+      // Cloud Capture Vault preference (Build 43, WS2): a FRESH
+      // vault entry for this URL beats every other payload
+      // source — the draft is extracted from the frozen
+      // snapshot (Render(Extract(S_T0)) === S_T0), the live
+      // fetch below stays a single optional attempt, and the
+      // rotating-price / GeoIP-currency noise of a live page
+      // can no longer leak into the draft or its parity pair.
+      let vaultStamp: { id: number; capturedAt: string } | null = null;
+      try {
+        const vrows = await ctx
+          .db<typeof schema>()
+          .select()
+          .from(schema.captureVault)
+          .where(eq(schema.captureVault.url, url))
+          .limit(1);
+        const vrow = vrows[0];
+        if (vrow && vrow.expiresAt.getTime() > Date.now()) {
+          const vp = parseVaultPayload(vrow.payloadJson);
+          if (vp) {
+            savedPayload = {
+              renderedHtml: vp.renderedHtml,
+              sameOriginProductJs: vp.shopifyProductJson,
+              resolvedStylesheets: vp.cssBundle,
+            };
+            vaultStamp = {
+              id: vrow.id,
+              capturedAt: vrow.capturedAt.toISOString(),
+            };
+          }
+        }
+      } catch {
+        vaultStamp = null;
+      }
       // One full fetch + extraction pass, kept as a closure so the
       // handler can re-run the WHOLE pass (fresh Shopify endpoints +
       // fresh inference call) when a pass comes back degraded — the
@@ -12735,7 +12929,7 @@ export const Actions = {
       // legs below. The draft records the swap on its fetch
       // step (fetchNote) — never silently.
       let payloadAdopted = false;
-      if (!pageHtml && savedPayload?.renderedHtml) {
+      if ((!pageHtml || vaultStamp) && savedPayload?.renderedHtml) {
         payloadAdopted = true;
         pageHtml = savedPayload.renderedHtml;
         pageText = htmlToText(pageHtml).slice(0, 24000);
@@ -12743,7 +12937,16 @@ export const Actions = {
           const tm = pageHtml.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
           if (tm?.[1]) pageTitle = htmlToText(tm[1]).slice(0, 200);
         }
-        if (!facts && savedPayload.sameOriginProductJs) {
+        if (vaultStamp && savedPayload.sameOriginProductJs) {
+          // Vault contract: the snapshot's own product JSON is
+          // the facts — a live endpoint answer (rotating sale
+          // prices, GeoIP currency) must not override it.
+          const vf = parseShopifyJson(savedPayload.sameOriginProductJs);
+          if (vf) {
+            facts = vf;
+            factsRaw = savedPayload.sameOriginProductJs;
+          }
+        } else if (!facts && savedPayload.sameOriginProductJs) {
           facts = parseShopifyJson(savedPayload.sameOriginProductJs);
           if (facts) factsRaw = savedPayload.sameOriginProductJs;
         }
@@ -12751,7 +12954,10 @@ export const Actions = {
       }
       fetchMs = Date.now() - phaseStart;
       const fetchNote = [
-        payloadAdopted
+        vaultStamp
+          ? `Đã phân tích từ Cloud Capture Vault (capture #${vaultStamp.id} · ${vaultStamp.capturedAt}) — không dùng bản live của store.`
+          : "",
+        payloadAdopted && !vaultStamp
           ? `Tải trực tiếp bị chặn (${htmlFetchFailed || "không có HTML"}) — đã phân tích từ Companion payload của tab đang mở (browser_snapshot).`
           : "",
         htmlFetchFailed && facts && !payloadAdopted
@@ -12836,6 +13042,10 @@ export const Actions = {
       } catch (detErr) {
         if (!facts) throw detErr;
         draft = basicDraft(facts);
+      }
+      if (vaultStamp) {
+        draft.vaultCaptureId = vaultStamp.id;
+        draft.vaultCapturedAt = vaultStamp.capturedAt;
       }
       const inferenceStart = Date.now();
       try {
@@ -14483,13 +14693,7 @@ export const Actions = {
           // consumed in plan order — frame and gallery media
           // are planned first, so they win the variant slots.
           let variantAllowance = 40;
-          const hashOf = (s: string): string => {
-            let h = 5381;
-            for (let i = 0; i < s.length; i++) {
-              h = ((h << 5) + h + s.charCodeAt(i)) | 0;
-            }
-            return (h >>> 0).toString(36);
-          };
+          const hashOf = mediaUrlHash;
           const mirrorOne = async (t: MirrorTarget) => {
                 try {
                   const res = await transportFetch(ctx, t.url, {
@@ -16010,6 +16214,24 @@ export const Actions = {
         .where(eq(schema.analyses.id, args.analysisId))
         .limit(1);
       if (!parent[0]) throw new Error("Không tìm thấy bản phân tích để xếp việc kiểm chứng.");
+      // HARD preflight (Build 43, WS3): never queue work the
+      // user's side cannot run — a job queued against a stale
+      // tab / old Companion / dead bridge only expires silently
+      // 30 minutes later, which is the owner-as-manual-bridge
+      // failure mode this gate exists to kill. The refusal names
+      // the exact blocker; the app header badge shows the same
+      // reason from getPresenceReadiness.
+      const presenceRows = await db
+        .select()
+        .from(schema.clientPresence)
+        .orderBy(desc(schema.clientPresence.updatedAt))
+        .limit(1);
+      const verdict = evaluatePreflight(presenceRows[0] ?? null, new Date());
+      if (!verdict.ready) {
+        throw new Error(
+          `PREFLIGHT_NOT_READY: ${verdict.reason} — mở app trên máy của bạn (bản mới nhất), Companion ${PREFLIGHT_COMPANION_FLOOR}+ và bridge đang chạy rồi xếp lại.`,
+        );
+      }
       const now = new Date();
       await sweepVerificationJobs(db, now);
       const inserted = await db
@@ -16354,6 +16576,386 @@ export const Actions = {
         }
       }
       return { manifest: null };
+    },
+  }),
+
+  // -------------------------------------------------------------
+  // Build 43 WS2 — Cloud Capture Vault. The Companion 2.0 raw
+  // capture (CAPTURE_SCHEMA_V2) is stored per benchmark URL for
+  // 14 days; drafts build from it with zero store requests and
+  // parity pairs against the same snapshot.
+  // -------------------------------------------------------------
+  saveVaultCapture: defineAction({
+    description:
+      "Stores a Companion 2.0 CAPTURE_SCHEMA_V2 payload in the Cloud Capture Vault (upsert by URL, 14-day expiry) and mirrors the capture's media into blob storage under the analyze mirror's own key scheme.",
+    request: z.object({
+      url: z.string().trim().min(1).max(2000),
+      capturedCurrency: z.string().max(8).default(""),
+      companionVersion: z.string().max(32).default(""),
+      capturedAtIso: z.string().max(40).optional(),
+      renderedHtml: z.string().min(1).max(6_000_000),
+      cssBundle: z.array(z.string().max(600_000)).max(12).default([]),
+      shopifyProductJson: z.string().max(2_000_000).default(""),
+      elementGeometryMap: z
+        .array(z.record(z.string(), z.unknown()))
+        .max(30_000)
+        .default([]),
+      tickDeltas: z
+        .array(z.record(z.string(), z.unknown()))
+        .max(2_000)
+        .default([]),
+    }),
+    response: z.object({
+      id: z.number(),
+      expiresAt: z.string(),
+      mirrored: z.number(),
+      mirrorFailed: z.number(),
+    }),
+    privileged: [privileged.fetchHttp],
+    async handler(ctx, args) {
+      const now = new Date();
+      let capturedAt = now;
+      if (args.capturedAtIso) {
+        const t = new Date(args.capturedAtIso);
+        // Any parseable non-future capture time is taken at
+        // face value — including one already past the TTL: an
+        // old capture re-saved must be BORN EXPIRED, not quietly
+        // refreshed (a forged old date only hurts the forger).
+        if (!Number.isNaN(t.getTime()) && t.getTime() <= now.getTime()) {
+          capturedAt = t;
+        }
+      }
+      const expiresAt = new Date(capturedAt.getTime() + VAULT_TTL_MS);
+      // Capture-time media mirror (WS2): fetch the capture's
+      // media ONCE, now, and store the bytes under the analyze
+      // mirror stage's own key scheme — later drafts read the
+      // cached objects instead of re-hitting store CDNs.
+      // Best-effort by design: a failed file is counted, never
+      // fatal to the vault save.
+      let mirrored = 0;
+      let mirrorFailed = 0;
+      try {
+        const urls = htmlMediaUrls(args.renderedHtml).slice(0, 40);
+        for (let i = 0; i < urls.length; i += 6) {
+          const chunk = urls.slice(i, i + 6);
+          await Promise.all(
+            chunk.map(async (u) => {
+              try {
+                const res = await transportFetch(ctx, u, {
+                  headers: { "User-Agent": UA },
+                  timeoutMs: 15000,
+                });
+                if (res.status < 200 || res.status >= 300) {
+                  mirrorFailed++;
+                  return;
+                }
+                const buf = new Uint8Array(res.body);
+                const isVideo = /\.(?:mp4|webm|mov)(?:[?#]|$)/i.test(u);
+                if (
+                  buf.byteLength === 0 ||
+                  buf.byteLength >
+                    mirrorMaxBytes(isVideo ? "video" : "image", u, res.contentType)
+                ) {
+                  mirrorFailed++;
+                  return;
+                }
+                const file =
+                  (u.split("?")[0] ?? "").split("/").pop() ?? "file";
+                const stem =
+                  file
+                    .replace(/\.[a-z0-9]+$/i, "")
+                    .replace(/[^a-z0-9-_]+/gi, "-")
+                    .slice(0, 40) || "file";
+                const fromUrl = /\.((?:png|jpe?g|webp|gif|svg|mp4|webm|mov))(?:\?|#|$)/i.exec(
+                  u,
+                )?.[1];
+                const ext = (fromUrl ?? (isVideo ? "mp4" : "jpg"))
+                  .toLowerCase()
+                  .replace("jpeg", "jpg");
+                await ctx.blobs.put(
+                  `analysis-media/${mediaUrlHash(u)}/${stem}.${ext}`,
+                  buf,
+                  { contentType: res.contentType || undefined },
+                );
+                mirrored++;
+              } catch {
+                mirrorFailed++;
+              }
+            }),
+          );
+        }
+      } catch {
+        // The mirror pass is an optimization; the vault save stands.
+      }
+      const payload: VaultPayload = {
+        schema: "CAPTURE_SCHEMA_V2",
+        url: args.url,
+        capturedCurrency: args.capturedCurrency,
+        companionVersion: args.companionVersion,
+        renderedHtml: args.renderedHtml,
+        cssBundle: args.cssBundle,
+        shopifyProductJson: args.shopifyProductJson,
+        elementGeometryMap: args.elementGeometryMap,
+        tickDeltas: args.tickDeltas,
+        mirror: { mirrored, failed: mirrorFailed, at: now.toISOString() },
+      };
+      const db = ctx.db<typeof schema>();
+      const existing = await db
+        .select({ id: schema.captureVault.id })
+        .from(schema.captureVault)
+        .where(eq(schema.captureVault.url, args.url))
+        .limit(1);
+      let id: number;
+      if (existing[0]) {
+        id = existing[0].id;
+        await db
+          .update(schema.captureVault)
+          .set({
+            payloadJson: JSON.stringify(payload),
+            capturedCurrency: args.capturedCurrency,
+            companionVersion: args.companionVersion,
+            capturedAt,
+            expiresAt,
+            updatedAt: now,
+          })
+          .where(eq(schema.captureVault.id, id));
+      } else {
+        const inserted = await db
+          .insert(schema.captureVault)
+          .values({
+            url: args.url,
+            payloadJson: JSON.stringify(payload),
+            capturedCurrency: args.capturedCurrency,
+            companionVersion: args.companionVersion,
+            capturedAt,
+            expiresAt,
+          })
+          .returning({ id: schema.captureVault.id });
+        id = inserted[0]?.id ?? 0;
+      }
+      return { id, expiresAt: expiresAt.toISOString(), mirrored, mirrorFailed };
+    },
+  }),
+
+  getVaultCapture: defineAction({
+    description:
+      "Returns the Cloud Capture Vault entry for a URL (with its payload), or null. Expired entries are reported with expired=true and no payload.",
+    request: z.object({ url: z.string().trim().min(1).max(2000) }),
+    response: z.object({
+      entry: z
+        .object({
+          id: z.number(),
+          url: z.string(),
+          capturedAt: z.string(),
+          expiresAt: z.string(),
+          capturedCurrency: z.string(),
+          companionVersion: z.string(),
+          expired: z.boolean(),
+        })
+        .nullable(),
+      payloadJson: z.string().nullable(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.captureVault)
+        .where(eq(schema.captureVault.url, args.url))
+        .limit(1);
+      const row = rows[0];
+      if (!row) return { entry: null, payloadJson: null };
+      const expired = row.expiresAt.getTime() <= Date.now();
+      return {
+        entry: {
+          id: row.id,
+          url: row.url,
+          capturedAt: row.capturedAt.toISOString(),
+          expiresAt: row.expiresAt.toISOString(),
+          capturedCurrency: row.capturedCurrency,
+          companionVersion: row.companionVersion,
+          expired,
+        },
+        payloadJson: expired ? null : row.payloadJson,
+      };
+    },
+  }),
+
+  listVaultCaptures: defineAction({
+    description:
+      "Lists the Cloud Capture Vault's entries (summaries only) for the benchmark sync surface.",
+    request: z.object({}),
+    response: z.object({
+      entries: z.array(
+        z.object({
+          id: z.number(),
+          url: z.string(),
+          capturedAt: z.string(),
+          expiresAt: z.string(),
+          capturedCurrency: z.string(),
+          companionVersion: z.string(),
+          expired: z.boolean(),
+        }),
+      ),
+    }),
+    async handler(ctx) {
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.captureVault)
+        .orderBy(desc(schema.captureVault.capturedAt));
+      const now = Date.now();
+      return {
+        entries: rows.map((r) => ({
+          id: r.id,
+          url: r.url,
+          capturedAt: r.capturedAt.toISOString(),
+          expiresAt: r.expiresAt.toISOString(),
+          capturedCurrency: r.capturedCurrency,
+          companionVersion: r.companionVersion,
+          expired: r.expiresAt.getTime() <= now,
+        })),
+      };
+    },
+  }),
+
+  buildDraftFromVault: defineAction({
+    description:
+      "Builds a fresh clone draft from a non-expired Cloud Capture Vault entry with ZERO HTTP requests to the store, saves it to the analysis history with its vault provenance stamped, and returns it.",
+    request: z.object({ url: z.string().trim().min(1).max(2000) }),
+    response: z.object({
+      id: z.number(),
+      url: z.string(),
+      pageTitle: z.string(),
+      source: z.enum(["shopify-json", "html"]),
+      draft: formDraftSchema,
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.captureVault)
+        .where(eq(schema.captureVault.url, args.url))
+        .limit(1);
+      const row = rows[0];
+      if (!row) {
+        throw new Error(
+          `VAULT_MISSING: chưa có capture nào trong Vault cho ${args.url} — hãy Sync benchmark trước.`,
+        );
+      }
+      if (row.expiresAt.getTime() <= Date.now()) {
+        throw new Error(
+          `VAULT_EXPIRED: capture của ${args.url} đã hết hạn 14 ngày — hãy Sync lại.`,
+        );
+      }
+      const payload = parseVaultPayload(row.payloadJson);
+      if (!payload) {
+        throw new Error(
+          `VAULT_CORRUPT: payload của capture #${row.id} không đọc được.`,
+        );
+      }
+      const { draft, pageTitle } = draftFromVaultPayload(payload, args.url);
+      draft.vaultCaptureId = row.id;
+      draft.vaultCapturedAt = row.capturedAt.toISOString();
+      const inserted = await db
+        .insert(schema.analyses)
+        .values({
+          url: args.url,
+          pageTitle,
+          source: "html",
+          formJson: serializeDraft(draft),
+        })
+        .returning({ id: schema.analyses.id });
+      const id = inserted[0]?.id;
+      if (id == null) throw new Error("Không lưu được bản phân tích từ Vault.");
+      ctx.invalidateQueries();
+      return { id, url: args.url, pageTitle, source: "html" as const, draft };
+    },
+  }),
+
+  // -------------------------------------------------------------
+  // Build 43 WS3 — presence heartbeat + preflight readiness.
+  // -------------------------------------------------------------
+  reportClientPresence: defineAction({
+    description:
+      "Records the open app tab's presence heartbeat (machine, app build, Companion version, bridge reachability) for the preflight gate.",
+    request: z.object({
+      machineLabel: z.string().trim().min(1).max(120),
+      appBuildId: z.string().max(80).default(""),
+      companionVersion: z.string().max(32).default(""),
+      bridgeReachable: z.boolean().default(false),
+      bridgeBuildId: z.string().max(80).default(""),
+    }),
+    response: z.object({ ok: z.boolean(), serverBuildId: z.string() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const existing = await db
+        .select({ id: schema.clientPresence.id })
+        .from(schema.clientPresence)
+        .where(eq(schema.clientPresence.machineLabel, args.machineLabel))
+        .limit(1);
+      const values = {
+        machineLabel: args.machineLabel,
+        appBuildId: args.appBuildId,
+        companionVersion: args.companionVersion,
+        bridgeReachable: args.bridgeReachable ? 1 : 0,
+        bridgeBuildId: args.bridgeBuildId,
+        updatedAt: new Date(),
+      };
+      if (existing[0]) {
+        await db
+          .update(schema.clientPresence)
+          .set(values)
+          .where(eq(schema.clientPresence.id, existing[0].id));
+      } else {
+        await db.insert(schema.clientPresence).values(values);
+      }
+      return { ok: true, serverBuildId: SERVER_BUILD_ID };
+    },
+  }),
+
+  getPresenceReadiness: defineAction({
+    description:
+      "Returns the preflight verdict for verification work: ready, or the exact blocker (no_presence / presence_stale / companion_outdated / bridge_unreachable), plus the server's build id for the app tab's auto-reload check.",
+    request: z.object({}),
+    response: z.object({
+      ready: z.boolean(),
+      reason: z.string(),
+      serverBuildId: z.string(),
+      presence: z
+        .object({
+          machineLabel: z.string(),
+          appBuildId: z.string(),
+          companionVersion: z.string(),
+          bridgeReachable: z.boolean(),
+          bridgeBuildId: z.string(),
+          updatedAt: z.string(),
+        })
+        .nullable(),
+    }),
+    async handler(ctx) {
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.clientPresence)
+        .orderBy(desc(schema.clientPresence.updatedAt))
+        .limit(1);
+      const row = rows[0] ?? null;
+      const verdict = evaluatePreflight(row, new Date());
+      return {
+        ready: verdict.ready,
+        reason: verdict.reason,
+        serverBuildId: SERVER_BUILD_ID,
+        presence: row
+          ? {
+              machineLabel: row.machineLabel,
+              appBuildId: row.appBuildId,
+              companionVersion: row.companionVersion,
+              bridgeReachable: row.bridgeReachable === 1,
+              bridgeBuildId: row.bridgeBuildId,
+              updatedAt: row.updatedAt.toISOString(),
+            }
+          : null,
+      };
     },
   }),
 

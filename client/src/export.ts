@@ -44,6 +44,7 @@ videoEmbedUrl,
 type CloneForm,
 type PreservedSectionForm,
 type ModuleState,
+  UNKNOWN_ACCENT_HEX,
 } from "./clone-shared";
 import { slotIconHtml } from "./icons";
 import { formatPriceDisplay } from "./price-format";
@@ -239,7 +240,7 @@ function videoEmbedHtml(form: CloneForm): string | null {
       form,
       v.url,
       v.poster?.trim() || undefined,
-      normalizeHex(form.accentHex, "#E4571D"),
+      normalizeHex(form.accentHex, UNKNOWN_ACCENT_HEX),
     );
   }
   return `<div style="border:1px solid #ddd;border-radius:10px;padding:14px;text-align:center"><a href="${esc(v.url)}" target="_blank" rel="noopener">▶ Watch the product video</a></div>`;
@@ -315,7 +316,7 @@ const h2s = (form: CloneForm, section: string, text: string) => {
   const align = st.align && st.align !== "left" ? `text-align:${st.align};` : "";
   const mt = st.headPadTop != null ? `${st.headPadTop}px` : "0";
   const mb = st.headPadBottom != null ? `${st.headPadBottom}px` : "14px";
-  const hiColor = st.highlightColor?.trim() || normalizeHex(form.accentHex, "#E4571D");
+  const hiColor = st.highlightColor?.trim() || normalizeHex(form.accentHex, UNKNOWN_ACCENT_HEX);
   // The analyzer's heading record (2026-11-27): the heading renders
   // as its own segments — each highlight span in its own resolved
   // colour/style — and a fluid source size keeps its expression.
@@ -375,7 +376,7 @@ const h2s = (form: CloneForm, section: string, text: string) => {
 // top of the exported page (directly under the announcement marquee
 // section when that module is enabled and renders first).
 function headerHtml(form: CloneForm): string {
-  const accent = normalizeHex(form.accentHex, "#E4571D");
+  const accent = normalizeHex(form.accentHex, UNKNOWN_ACCENT_HEX);
   const icon =
     "width:22px;height:22px;flex:none;color:#1c1c1e;display:block";
   const center = form.logoUrl.trim()
@@ -435,7 +436,7 @@ export function galleryColorSets(
 }
 
 function galleryCarouselHtml(form: CloneForm, opts: ExportOptions): string {
-  const accent = normalizeHex(form.accentHex, "#E4571D");
+  const accent = normalizeHex(form.accentHex, UNKNOWN_ACCENT_HEX);
   // Only the product's own gallery images — page graphics extracted
   // from elsewhere on the source page never enter the product slider.
   const imgs = galleryImages(form);
@@ -733,7 +734,7 @@ function beforeAfterHtml(form: CloneForm, opts: ExportOptions): string {
 // with snap, plus clickable dots. Self-contained markup + vanilla
 // JS, same drag pattern as the gallery carousel.
 function useCasesCarouselHtml(form: CloneForm, opts: ExportOptions): string {
-  const accent = normalizeHex(form.accentHex, "#E4571D");
+  const accent = normalizeHex(form.accentHex, UNKNOWN_ACCENT_HEX);
   // A case whose photo cannot be resolved is dropped from the
   // rendered carousel (no empty frame on a storefront surface);
   // only the labelled-frame template mode keeps a placeholder the
@@ -1152,7 +1153,7 @@ export function detailsBlockHtml(
   key: string,
   raw = false,
 ): string {
-  const accent = normalizeHex(form.accentHex, "#E4571D");
+  const accent = normalizeHex(form.accentHex, UNKNOWN_ACCENT_HEX);
   const blockId = `details:${key}`;
   if (!raw) {
     const ov = form.codeOverrides?.[blockId];
@@ -1632,7 +1633,7 @@ const GENERIC_CAROUSEL_CSS = `<style>
 .cspc-nav.next{right:-4px}
 .cspc-dots{display:flex;gap:6px;justify-content:center;margin-top:10px}
 .cspc-dots button{width:10px;height:10px;min-height:0;border-radius:50%;border:0;padding:0;background:#d5dbe1;cursor:pointer}
-.cspc-dots button[aria-current="true"]{background:var(--cspc-accent,#E4571D)}
+.cspc-dots button[aria-current="true"]{background:var(--cspc-accent,#202223)}
 .csp-vid{position:relative;display:block}
 .csp-vid video{width:100%;height:auto;display:block;border-radius:12px;background:#000}
 .csp-play{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:56px;height:56px;border-radius:50%;pointer-events:none}
@@ -2019,7 +2020,7 @@ export function genericBlocksHtml(
   form: CloneForm,
   opts?: { includePreserved?: boolean },
 ): string {
-  const accent = normalizeHex(form.accentHex, "#E4571D");
+  const accent = normalizeHex(form.accentHex, UNKNOWN_ACCENT_HEX);
   const { kept, absorbed } = absorbGenericBlocks(form);
   let usedCarouselCss = false;
   const genericRendered = kept
@@ -2258,7 +2259,7 @@ export function sectionHtml(
   opts: ExportOptions,
   raw = false,
 ): string | null {
-  const accent = normalizeHex(form.accentHex, "#E4571D");
+  const accent = normalizeHex(form.accentHex, UNKNOWN_ACCENT_HEX);
   const btn = `display:inline-block;background:${accent};color:#fff;padding:13px 26px;border-radius:999px;font-weight:700;text-decoration:none`;
   if (!raw) {
     const ov = form.codeOverrides?.[id];
@@ -3205,7 +3206,7 @@ function buildPreviewParts(
   modules: ModuleState[],
   opts: ExportOptions,
 ): { parts: string[]; partIds: string[]; headerAt: number } {
-  const accent = normalizeHex(form.accentHex, "#E4571D");
+  const accent = normalizeHex(form.accentHex, UNKNOWN_ACCENT_HEX);
   const parts: string[] = [];
   // Parallel to `parts`: which module produced each part, so the page
   // header can be spliced in right under the marquee part.

@@ -42,6 +42,7 @@ import {
   textBlockValues,
   type CloneForm,
   type ModuleState,
+  UNKNOWN_ACCENT_HEX,
 } from "./clone-shared";
 import {
   PRICE_SCHEMA,
@@ -440,7 +441,7 @@ function headingSetting(
 // to /cart) or, when the user configured a target checkout URL in
 // Brand & Store Settings, a plain link to that URL.
 export function checkoutCtaLiquid(form: CloneForm): string {
-  const accent = normalizeHex(form.accentHex, "#E4571D");
+  const accent = normalizeHex(form.accentHex, UNKNOWN_ACCENT_HEX);
   const label = esc(pageLabels(form).addToCart);
   const url = (form.checkoutUrl ?? "").trim();
   if (url) {
@@ -806,7 +807,7 @@ function featuresSection(
   ].join("\n");
   const blocks: BuiltSection["blocks"] = {};
   const blockOrder: string[] = [];
-  const accent = normalizeHex(form.accentHex, "#E4571D");
+  const accent = normalizeHex(form.accentHex, UNKNOWN_ACCENT_HEX);
   feats.forEach((f, i) => {
     const id = `b${i + 1}`;
     blocks[id] = {

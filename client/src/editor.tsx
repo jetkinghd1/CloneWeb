@@ -67,6 +67,7 @@ type EditorTreeNode,
 type MediaImage,
 type ModuleState,
 type ModuleStyle,
+  UNKNOWN_ACCENT_HEX,
 } from "./clone-shared";
 import {
   ICON_TOTAL,
@@ -3643,7 +3644,7 @@ export function EditorView({
               type="color"
               aria-label="Chọn màu nhấn"
               className="h-9 w-14 shrink-0 rounded-lg border border-[var(--border)] bg-[var(--surface-alt)]"
-              value={normalizeHex(form.accentHex, "#E4571D")}
+              value={normalizeHex(form.accentHex, UNKNOWN_ACCENT_HEX)}
               onChange={(e) => onPatch({ accentHex: e.target.value })}
             />
             <input
@@ -4123,7 +4124,7 @@ export function EditorView({
               className="h-9 w-14 shrink-0 rounded-lg border border-[var(--border)] bg-[var(--surface-alt)]"
               value={normalizeHex(
                 form.bundleAccent || bundleData.tokens.accent,
-                "#E4571D",
+                UNKNOWN_ACCENT_HEX,
               )}
               onChange={(e) => onPatch({ bundleAccent: e.target.value })}
             />
@@ -5070,7 +5071,7 @@ export function EditorView({
                     type="color"
                     aria-label="Chọn màu nút thêm vào giỏ"
                     className="h-9 w-14 shrink-0 rounded-lg border border-[var(--border)] bg-[var(--surface-alt)]"
-                    value={normalizeHex(form.accentHex, "#E4571D")}
+                    value={normalizeHex(form.accentHex, UNKNOWN_ACCENT_HEX)}
                     onChange={(e) => onPatch({ accentHex: e.target.value })}
                   />
                   <input

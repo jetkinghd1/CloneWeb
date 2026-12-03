@@ -43,6 +43,20 @@
       "when": 1795853805431,
       "tag": "0006_add_verification_jobs_and_app_pairing",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1796263355886,
+      "tag": "0007_add_capture_vault",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1796263355887,
+      "tag": "0008_add_client_presence",
+      "breakpoints": true
     }
   ]
 }

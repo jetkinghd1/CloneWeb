@@ -69,6 +69,57 @@ export const sourceManifests = sqliteTable(
   (t) => [uniqueIndex("source_manifests_url_unique").on(t.url)],
 );
 
+// Cloud Capture Vault (Build 43, WS2 — Carbon "Cloud Capture
+// Vault"): one row per benchmark URL holding the full
+// CAPTURE_SCHEMA_V2 payload (renderedHtml + cssBundle +
+// shopifyProductJson + elementGeometryMap + tickDeltas) captured
+// by Companion 2.0 in the user's own Chrome. A draft built from a
+// non-expired vault entry needs ZERO HTTP requests to the store,
+// and parity oracles pair against this same snapshot — the
+// contract Render(Extract(S_T0)) === S_T0. Entries expire 14
+// days after capture (expires_at stamped by the save action).
+export const captureVault = sqliteTable(
+  "capture_vault",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    url: text("url").notNull(),
+    payloadJson: text("payload_json").notNull(),
+    capturedCurrency: text("captured_currency").notNull().default(""),
+    companionVersion: text("companion_version").notNull().default(""),
+    capturedAt: integer("captured_at", { mode: "timestamp_ms" }).notNull(),
+    expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .notNull()
+      .$defaultFn(() => new Date()),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+      .notNull()
+      .$defaultFn(() => new Date()),
+  },
+  (t) => [uniqueIndex("capture_vault_url_unique").on(t.url)],
+);
+
+// Client presence heartbeat (Build 43, WS3): the open app tab
+// writes one row per machine every ~10s. The preflight gate reads
+// the freshest row and refuses to queue verification work when
+// the user side is not actually ready (stale presence, outdated
+// Companion, unreachable bridge) instead of queueing jobs that
+// silently expire — the owner-as-manual-bridge failure mode.
+export const clientPresence = sqliteTable(
+  "client_presence",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    machineLabel: text("machine_label").notNull(),
+    appBuildId: text("app_build_id").notNull().default(""),
+    companionVersion: text("companion_version").notNull().default(""),
+    bridgeReachable: integer("bridge_reachable").notNull().default(0),
+    bridgeBuildId: text("bridge_build_id").notNull().default(""),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+      .notNull()
+      .$defaultFn(() => new Date()),
+  },
+  (t) => [uniqueIndex("client_presence_machine_unique").on(t.machineLabel)],
+);
+
 // One row per analyzeUrl run, keyed by the client-supplied runId:
 // created the moment a run starts (status "running") and updated as
 // the pipeline advances, so a run that dies mid-pipeline still

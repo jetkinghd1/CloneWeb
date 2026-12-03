@@ -32,7 +32,8 @@ shouldApplyRunResult,
 removeAt,
 stepStatusLabel,
 type CloneForm,
-type Draft, type ModuleState
+type Draft, type ModuleState,
+  UNKNOWN_ACCENT_HEX,
 } from "./clone-shared";
 import { type ExportOptions } from "./export";
 import { EditorView } from "./editor";
@@ -743,7 +744,7 @@ function BrandStep({
     sourceSwatches.length >= 2
       ? sourceSwatches
       : deriveSourceSwatches(form);
-  const srcAccent = normalizeHex(srcSwatches[0] ?? "", "#E4571D");
+  const srcAccent = normalizeHex(srcSwatches[0] ?? "", UNKNOWN_ACCENT_HEX);
   const cards = [
     {
       id: "source",
@@ -755,7 +756,7 @@ function BrandStep({
     ...PALETTES,
   ];
   const [selected, setSelected] = useState<string>(() => {
-    const cur = normalizeHex(form.accentHex, "#E4571D");
+    const cur = normalizeHex(form.accentHex, UNKNOWN_ACCENT_HEX);
     if (cur === srcAccent) return "source";
     return PALETTES.find((p) => p.accent === cur)?.id ?? "custom";
   });
@@ -933,7 +934,7 @@ function BrandStep({
                 type="color"
                 aria-label="Chọn màu nhấn tuỳ chỉnh"
                 className="h-10 w-14 shrink-0 rounded-lg border border-[var(--border)] bg-[var(--surface-alt)]"
-                value={normalizeHex(form.accentHex, "#E4571D")}
+                value={normalizeHex(form.accentHex, UNKNOWN_ACCENT_HEX)}
                 onChange={(e) => onPatch({ accentHex: e.target.value })}
               />
               <input
@@ -1253,7 +1254,7 @@ export function App() {
   // "the source palette" was. Empty until the first analysis; the
   // brand step then derives it from the current form instead.
   const [sourceSwatches, setSourceSwatches] = useState<string[]>([]);
-  const accentRef = useRef("#E4571D");
+  const accentRef = useRef(UNKNOWN_ACCENT_HEX);
   accentRef.current = form.accentHex;
   const previewRef = useRef<HTMLDivElement>(null);
   // Set once the form has been populated from anywhere (auto-load of
