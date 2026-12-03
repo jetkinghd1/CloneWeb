@@ -92,7 +92,7 @@ function manifest(
     // carries the Companion capture stamps — without them the
     // freshness gate blocks as BLOCKED_STALE_COMPANION_CAPTURE
     // before the build-mismatch check these tests exercise.
-    companionVersion: "2.0.1", // current capture (1.15.0 in 4B; Build 43 Frozen Companion 2.0 raises the floor; 2.0.1 in Build 44/45)
+    companionVersion: "2.0.2", // current capture (1.15.0 in 4B; Build 43 Frozen Companion 2.0 raises the floor; 2.0.1 in Build 44/45)
     probeContractVersion: "2.0",
     videos: [],
     countdown: { present: false, textAt0: null, textAt1200: null, format: null },
@@ -262,20 +262,21 @@ describe("Architecture D shell contract (grep-level)", () => {
     expect(src).toContain("BLOCKED_BUILD_MISMATCH");
   });
 
-  test("bridge: Cache-Control no-store + release 2.4 in every operative place", async () => {
+  test("bridge: Cache-Control no-store + release 2.5 in every operative place", async () => {
     // Release history: 2.3 (Reset 1B) → 2.4 (Build 43
-    // amendment Q2: Stage-3 harness + /draft routes).
+    // amendment Q2: Stage-3 harness + /draft routes) → 2.5
+    // (Build 46: /manifest cap to the vault contract's 64MB).
     const ps1 = await Bun.file(
       "tools/local-preview-bridge/bridge.ps1",
     ).text();
     expect(ps1).toContain("Cache-Control");
     expect(ps1).toContain("no-store");
-    expect(ps1).toContain('"release":"2.4"');
-    expect(ps1).toContain("v2.4 dang chay");
+    expect(ps1).toContain('"release":"2.5"');
+    expect(ps1).toContain("v2.5 dang chay");
     const bat = await Bun.file(
       "tools/local-preview-bridge/Mo-Cau-Noi-Local-Preview.bat",
     ).text();
-    expect(bat).toContain("v2.4");
+    expect(bat).toContain("v2.5");
     expect(ps1).toContain("/__stage3-harness/");
     expect(ps1).toContain("/draft/");
   });

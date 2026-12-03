@@ -173,18 +173,29 @@ describe("Build 43 amendment (Q2) — capturedViewport gate", () => {
       elementGeometryMap: [],
       tickDeltas: [],
     };
-    await expect(
-      action.handler(
-        fakeCtx(db),
-        action.request.parse({
-          ...base,
-          capturedViewport: { innerWidth: 800, innerHeight: 900 },
-        }),
-      ),
-    ).rejects.toThrow("VAULT_VIEWPORT_TOO_NARROW");
-    await expect(
-      action.handler(fakeCtx(db), action.request.parse({ ...base })),
-    ).rejects.toThrow("VAULT_VIEWPORT_TOO_NARROW");
+    // Build 46: the refusal is a STRUCTURED return, not a
+    // throw (a throw is masked by the platform into "Something
+    // went wrong" — the failure this build exists to fix).
+    const narrow = (await action.handler(
+      fakeCtx(db),
+      action.request.parse({
+        ...base,
+        capturedViewport: { innerWidth: 800, innerHeight: 900 },
+      }),
+    )) as {
+      ok: boolean;
+      error: { field: string; limit: number; actual: number; message: string } | null;
+    };
+    expect(narrow.ok).toBe(false);
+    expect(narrow.error?.field).toBe("capturedViewport");
+    expect(narrow.error?.actual).toBe(800);
+    expect(narrow.error?.message).toContain("VAULT_VIEWPORT_TOO_NARROW");
+    const missing = (await action.handler(
+      fakeCtx(db),
+      action.request.parse({ ...base }),
+    )) as { ok: boolean; error: { field: string } | null };
+    expect(missing.ok).toBe(false);
+    expect(missing.error?.field).toBe("capturedViewport");
   });
 });
 
@@ -192,7 +203,7 @@ describe("Build 43 WS3 — presence preflight", () => {
   const now = new Date("2026-12-03T02:00:00.000Z");
   const fresh = {
     updatedAt: new Date(now.getTime() - 5_000),
-    companionVersion: "2.0.1",
+    companionVersion: "2.0.2",
     bridgeReachable: 1,
   };
 
@@ -252,13 +263,13 @@ describe("Build 43 WS3 — presence preflight", () => {
         Actions.queueVerificationJob.request.parse({ analysisId }),
       ),
     ).rejects.toThrow("PREFLIGHT_NOT_READY: companion_outdated");
-    // Companion 2.0.1 (current floor) + bridge up → the job queues.
+    // Companion 2.0.2 (current floor) + bridge up → the job queues.
     await Actions.reportClientPresence.handler(
       fakeCtx(db),
       Actions.reportClientPresence.request.parse({
         machineLabel: "test-machine",
         appBuildId: "43 · test",
-        companionVersion: "2.0.1",
+        companionVersion: "2.0.2",
         bridgeReachable: true,
         bridgeBuildId: "2.3",
       }),

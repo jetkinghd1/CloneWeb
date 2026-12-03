@@ -33,6 +33,8 @@
 #   GET  /verify/ , /verify/<path> -> phuc vu file trong verify\
 #
 # v2.3 (2026-12-02) Cache-Control: no-store tren moi response (Reset Directive 1/4).
+# v2.5 (2026-12-03, Build 46) /manifest route cap raised to
+#   the vault contract's 64MB (2.0 manifests outgrew 5MB).
 # v2.4 (2026-12-03, Build 43 amendment Q2) Stage-3 harness:
 #   GET /__stage3-harness/<draftId>?vw=<W>&vh=<H> -> trang
 #                     harness cung origin, nhung iframe
@@ -280,7 +282,7 @@ try {
     exit 1
 }
 
-Write-Host "Cau noi Local Preview v2.4 dang chay o http://127.0.0.1:4173 — de nguyen cua so nay khi dung. Dong cua so de tat."
+Write-Host "Cau noi Local Preview v2.5 dang chay o http://127.0.0.1:4173 — de nguyen cua so nay khi dung. Dong cua so de tat."
 Write-Host "Thu muc luu ban xem: $Root"
 Write-Host "Thu muc luu ban kiem chung: $VerifyRoot"
 Write-Host "Thu muc luu canvas: $CanvasRoot"
@@ -305,7 +307,7 @@ while ($listener.IsListening) {
         }
 
         if ($method -eq 'GET' -and $path -eq '/health') {
-            Send-Json $res $req 200 '{"ok":true,"app":"clone-studio-preview-bridge","version":2,"release":"2.4","capabilities":["preview","verify","telemetry","manifest","canvas"]}'
+            Send-Json $res $req 200 '{"ok":true,"app":"clone-studio-preview-bridge","version":2,"release":"2.5","capabilities":["preview","verify","telemetry","manifest","canvas"]}'
             continue
         }
 
@@ -489,7 +491,11 @@ while ($listener.IsListening) {
 
         if ($method -eq 'POST' -and $path -eq '/manifest') {
             $bodyText = Read-BodyText $req
-            if ([Text.Encoding]::UTF8.GetByteCount($bodyText) -gt 5MB) {
+            # Vault contract (Build 46): MANIFEST_POST_MAX_BYTES
+            # = 64,000,000 (client/src/vault-contract.ts) - a 2.0
+            # manifest (HTML 16M + CSS 7.2M + JSON 2M + geometry)
+            # outgrew this route's 1.x-era 5MB.
+            if ([Text.Encoding]::UTF8.GetByteCount($bodyText) -gt 67108864) {
                 Send-Json $res $req 413 '{"ok":false,"error":"payload_too_large"}'
                 continue
             }

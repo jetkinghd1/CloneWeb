@@ -255,7 +255,7 @@ function manifest(
     capturedAt: new Date().toISOString(),
     source: "chrome-companion",
     schemaVersion: "2.0",
-    companionVersion: "2.0.1", // current capture (was 1.15.0 in 4B; Build 43 Frozen Companion 2.0 raises the floor; 2.0.1 in Build 44/45)
+    companionVersion: "2.0.2", // current capture (was 1.15.0 in 4B; Build 43 Frozen Companion 2.0 raises the floor; 2.0.1 in Build 44/45)
     probeContractVersion: PROBE_CONTRACT_VERSION,
     videos: [],
     countdown: { present: true, textAt0: "14:59", textAt1200: "14:58", format: "MM:SS" },
@@ -534,7 +534,7 @@ describe("single implementation — the contract after Frozen Companion 2.0 (Bui
     expect(captureSrc).toContain(
       `var PROBE_CONTRACT_VERSION = "${PROBE_CONTRACT_VERSION}"`,
     );
-    expect(CURRENT_COMPANION_VERSION).toBe("2.0.1");
+    expect(CURRENT_COMPANION_VERSION).toBe("2.0.2");
   });
 
   test("rolebox.ts keeps the shared pick markers; capture.js carries NO mirror implementations", () => {

@@ -31,6 +31,10 @@ import {
 } from "../../client/src/parity-probes";
 import { deriveSemanticScanFromGeometry } from "../../client/src/geometry-adapter";
 import {
+  MANIFEST_JSON_MAX_CHARS,
+  vaultPayloadViolation,
+} from "../../client/src/vault-contract";
+import {
   buildPreservedSection,
   type PreservedSectionData,
 } from "./preservation";
@@ -12499,7 +12503,7 @@ export const VAULT_TTL_MS = 14 * 24 * 3600 * 1000;
 /** A presence heartbeat older than this is not presence. */
 export const PRESENCE_STALE_MS = 30_000;
 /** The Companion floor the preflight enforces (Frozen Companion 2.0). */
-export const PREFLIGHT_COMPANION_FLOOR = "2.0.1";
+export const PREFLIGHT_COMPANION_FLOOR = "2.0.2";
 
 export interface VaultPayload {
   schema: string;
@@ -16779,22 +16783,59 @@ export const Actions = {
     request: z.object({
       url: z.string().trim().min(1).max(2000),
       // Envelope (audit N4, 2026-12-02): since Companion 1.14.0
-      // the manifest object carries the ingestion payload —
-      // renderedHtml (capture cap 6,000,000) + resolvedStylesheets
-      // (12 × 600,000) + sameOriginProductJs (2,000,000) — on top
-      // of the behavior fields. The old 500,000 cap, written when
-      // a manifest was ~15KB of behavior data, rejected EVERY
-      // 1.14.0+ save, so source_manifests stayed frozen at the
-      // last pre-payload capture (1.13.0) while verification ran
-      // on the in-memory bridge copy. The cap now matches the
-      // capture envelope's own sum (15.2M) + behavior headroom.
-      manifestJson: z.string().min(2).max(16_000_000),
+      // the manifest object carries the ingestion payload on
+      // top of the behavior fields. The old 500,000 cap, written
+      // when a manifest was ~15KB of behavior data, rejected
+      // EVERY 1.14.0+ save, so source_manifests stayed frozen
+      // at the last pre-payload capture (1.13.0).
+      // Build 46: the size bound lives in the shared vault
+      // contract (MANIFEST_JSON_MAX_CHARS — the 2.0 envelope:
+      // 16M HTML + 7.2M CSS + 2M product JSON + geometry) and
+      // is enforced by the HANDLER as a structured return: a
+      // zod max here would be masked by the platform into
+      // "Something went wrong", the Stepprs Sync failure mode.
+      manifestJson: z.string().min(2),
     }),
-    response: z.object({ id: z.number(), updatedAt: z.string() }),
+    response: z.object({
+      ok: z.boolean(),
+      error: z
+        .object({
+          field: z.string(),
+          limit: z.number(),
+          actual: z.number(),
+          message: z.string(),
+        })
+        .nullable(),
+      id: z.number(),
+      updatedAt: z.string(),
+    }),
     async handler(
       ctx,
       args,
-    ): Promise<{ id: number; updatedAt: string }> {
+    ): Promise<{
+      ok: boolean;
+      error: {
+        field: string;
+        limit: number;
+        actual: number;
+        message: string;
+      } | null;
+      id: number;
+      updatedAt: string;
+    }> {
+      if (args.manifestJson.length > MANIFEST_JSON_MAX_CHARS) {
+        return {
+          ok: false,
+          error: {
+            field: "manifestJson",
+            limit: MANIFEST_JSON_MAX_CHARS,
+            actual: args.manifestJson.length,
+            message: `MANIFEST_TOO_LARGE: manifestJson vượt giới hạn ${MANIFEST_JSON_MAX_CHARS} (thực tế ${args.manifestJson.length}).`,
+          },
+          id: 0,
+          updatedAt: "",
+        };
+      }
       let parsed: unknown;
       try {
         parsed = JSON.parse(args.manifestJson);
@@ -16827,7 +16868,12 @@ export const Actions = {
           });
         const row = updated[0];
         if (!row) throw new Error("Không cập nhật được manifest hành vi nguồn.");
-        return { id: row.id, updatedAt: row.updatedAt.toISOString() };
+        return {
+          ok: true,
+          error: null,
+          id: row.id,
+          updatedAt: row.updatedAt.toISOString(),
+        };
       }
       const inserted = await db
         .insert(schema.sourceManifests)
@@ -16838,7 +16884,12 @@ export const Actions = {
         });
       const created = inserted[0];
       if (!created) throw new Error("Không lưu được manifest hành vi nguồn.");
-      return { id: created.id, updatedAt: created.updatedAt.toISOString() };
+      return {
+        ok: true,
+        error: null,
+        id: created.id,
+        updatedAt: created.updatedAt.toISOString(),
+      };
     },
   }),
 
@@ -16892,9 +16943,15 @@ export const Actions = {
       capturedCurrency: z.string().max(8).default(""),
       companionVersion: z.string().max(32).default(""),
       capturedAtIso: z.string().max(40).optional(),
-      renderedHtml: z.string().min(1).max(6_000_000),
-      cssBundle: z.array(z.string().max(600_000)).max(12).default([]),
-      shopifyProductJson: z.string().max(2_000_000).default(""),
+      // Build 46: NO size caps in zod — the caps live in the
+      // shared vault contract (client/src/vault-contract.ts)
+      // and are enforced by the handler, which RETURNS the
+      // violation ({field, limit, actual}) instead of letting
+      // the platform mask a boundary rejection as a generic
+      // "Something went wrong" (the Stepprs Sync failure).
+      renderedHtml: z.string(),
+      cssBundle: z.array(z.string()).default([]),
+      shopifyProductJson: z.string().default(""),
       capturedViewport: z
         .object({
           innerWidth: z.number().int().positive(),
@@ -16903,14 +16960,19 @@ export const Actions = {
         .optional(),
       elementGeometryMap: z
         .array(z.record(z.string(), z.unknown()))
-        .max(30_000)
         .default([]),
-      tickDeltas: z
-        .array(z.record(z.string(), z.unknown()))
-        .max(2_000)
-        .default([]),
+      tickDeltas: z.array(z.record(z.string(), z.unknown())).default([]),
     }),
     response: z.object({
+      ok: z.boolean(),
+      error: z
+        .object({
+          field: z.string(),
+          limit: z.number(),
+          actual: z.number(),
+          message: z.string(),
+        })
+        .nullable(),
       id: z.number(),
       expiresAt: z.string(),
       mirrored: z.number(),
@@ -16920,12 +16982,38 @@ export const Actions = {
     }),
     privileged: [privileged.fetchHttp],
     async handler(ctx, args) {
+      // Build 46: structured validation failures — returned,
+      // never thrown (a throw is masked by the platform into
+      // "Something went wrong" and the Sync row cannot name
+      // the cause).
+      const fail = (field: string, limit: number, actual: number, message: string) => ({
+        ok: false as const,
+        error: { field, limit, actual, message },
+        id: 0,
+        expiresAt: "",
+        mirrored: 0,
+        mirrorFailed: 0,
+        cloneabilityVerdict: "",
+        cloneabilityTriggers: [] as string[],
+      });
+      const violation = vaultPayloadViolation(args);
+      if (violation) {
+        return fail(
+          violation.field,
+          violation.limit,
+          violation.actual,
+          `VAULT_PAYLOAD_TOO_LARGE: ${violation.field} vượt giới hạn ${violation.limit} (thực tế ${violation.actual}).`,
+        );
+      }
       // Carbon Q2: the capture must record the ACHIEVED
       // viewport and it must be desktop-class — a narrow
       // capture window silently changes every breakpoint the
       // parity pair will compare.
       if (!args.capturedViewport || args.capturedViewport.innerWidth < 1024) {
-        throw new Error(
+        return fail(
+          "capturedViewport",
+          1024,
+          args.capturedViewport?.innerWidth ?? 0,
           `VAULT_VIEWPORT_TOO_NARROW: capture thiếu viewport hoặc hẹp hơn 1024px (đạt ${args.capturedViewport?.innerWidth ?? 0}px) — hãy Sync lại bằng cửa sổ capture 1440×900.`,
         );
       }
@@ -17088,6 +17176,8 @@ export const Actions = {
           .where(eq(schema.captureVault.id, id));
       }
       return {
+        ok: true as const,
+        error: null,
         id,
         expiresAt: expiresAt.toISOString(),
         mirrored,

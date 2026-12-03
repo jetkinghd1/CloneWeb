@@ -99,13 +99,35 @@ describe("N4 — pulled Companion manifests persist durably", () => {
     expect(got?.renderedHtml?.length).toBe(700_000);
   });
 
-  test("counterfactual: the envelope still rejects an absurd payload", () => {
+  test("counterfactual: the envelope still rejects an absurd payload — structured, at the Build 46 contract bound", async () => {
+    // Build 46: the bound moved from a zod max (16M, masked by
+    // the platform when it fired) into the handler, at the
+    // shared contract's MANIFEST_JSON_MAX_CHARS (40M — the 2.0
+    // capture envelope's own sum). A 17M manifest now SAVES
+    // (it is a legitimate 2.0 envelope); a >40M one is refused
+    // with the field/limit/actual named, and nothing is stored.
+    const db = provisionedDb();
     const action = Actions.saveSourceBehaviorManifest;
-    const huge = manifestJson("1.15.0", 17_000_000);
-    expect(huge.length).toBeGreaterThan(16_000_000);
-    expect(() =>
+    const big = manifestJson("2.0.1", 17_000_000);
+    expect(big.length).toBeGreaterThan(16_000_000);
+    const saved = (await action.handler(
+      { db: () => db } as never,
+      action.request.parse({ url: URL_UNDER_TEST, manifestJson: big }),
+    )) as { ok: boolean; id: number };
+    expect(saved.ok).toBe(true);
+    expect(saved.id).toBeGreaterThan(0);
+    const huge = manifestJson("2.0.1", 41_000_000);
+    const refused = (await action.handler(
+      { db: () => db } as never,
       action.request.parse({ url: URL_UNDER_TEST, manifestJson: huge }),
-    ).toThrow();
+    )) as {
+      ok: boolean;
+      error: { field: string; limit: number; actual: number } | null;
+    };
+    expect(refused.ok).toBe(false);
+    expect(refused.error?.field).toBe("manifestJson");
+    expect(refused.error?.limit).toBe(40_000_000);
+    expect(refused.error?.actual).toBe(huge.length);
   });
 
   test("an uncaptured URL still returns null", async () => {

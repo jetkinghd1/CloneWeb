@@ -2772,10 +2772,15 @@ export function EditorView({
       // stayed frozen at 1.13.0. A failed persist is now awaited
       // and logged, never silent.
       try {
-        await api.saveSourceBehaviorManifest({
+        const savedManifest = await api.saveSourceBehaviorManifest({
           url,
           manifestJson: JSON.stringify(fromBridge),
         });
+        if (!savedManifest.ok) {
+          console.warn(
+            `loadSourceManifest: the server refused to persist the relayed manifest for ${url} (${savedManifest.error?.message ?? "unknown"}) — parity will use the in-memory copy for this run only.`,
+          );
+        }
       } catch (err) {
         console.warn(
           `loadSourceManifest: could not persist the relayed manifest for ${url} — parity will use the in-memory copy for this run only.`,

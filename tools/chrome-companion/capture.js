@@ -22,7 +22,7 @@
   // the app can fail closed on a stale capture
   // (BLOCKED_STALE_COMPANION_CAPTURE). COMPANION_VERSION must
   // equal manifest.json's "version".
-  var COMPANION_VERSION = "2.0.1";
+  var COMPANION_VERSION = "2.0.2";
   var PROBE_CONTRACT_VERSION = "2.1";
 
   function sleep(ms) {
@@ -698,12 +698,18 @@
 
   function captureIngestion() {
     var renderedHtml = null;
+    var htmlOversize = false;
     try {
       var html = document.documentElement.outerHTML;
-      // The analyzeSnapshot envelope caps html at 6,000,000 —
-      // an over-cap DOM is omitted rather than truncated (a
-      // truncated document parses into a wrong page).
-      renderedHtml = html.length <= 6000000 ? html : null;
+      // The vault contract caps html at 16,000,000 chars
+      // (client/src/vault-contract.ts — pinned equal by the
+      // build46 contract test). An over-cap DOM is omitted
+      // rather than truncated (a truncated document parses
+      // into a wrong page) and the omission is EXPLICIT:
+      // htmlOversize rides the payload so the app can name
+      // the reason instead of failing on an empty string.
+      htmlOversize = html.length > 16000000;
+      renderedHtml = htmlOversize ? null : html;
     } catch (e) {
       renderedHtml = null;
     }
@@ -758,6 +764,7 @@
     return productJsPromise.then(function (productJs) {
       return {
         renderedHtml: renderedHtml,
+        htmlOversize: htmlOversize,
         sameOriginProductJs: productJs,
         resolvedStylesheets: sheets,
       };
@@ -847,7 +854,14 @@
     var children = root.children || [];
     for (var i = 0; i < children.length; i++) {
       var el = children[i];
-      if (out.length >= 4000) return;
+      if (out.length >= 30000) {
+        // Shared vault contract cap (30,000 — the same number
+        // the save action enforces). Reaching it mid-walk is
+        // recorded, never silent: rawV2.geometryTruncated
+        // tells the parity layer the map is partial.
+        state.geometryTruncated = true;
+        return;
+      }
       var nid = parentNid;
       try {
         var r = el.getBoundingClientRect();
@@ -958,12 +972,13 @@
             .trim()
             .slice(0, 120);
         } catch (e) {}
-        if (t1 !== t0[id] && deltas.length < 200) {
+        if (t1 !== t0[id] && deltas.length < 2000) {
           deltas.push({ nid: Number(id), t0: t0[id], t1: t1 });
         }
       }
       return {
         elementGeometryMap: out,
+        geometryTruncated: state.geometryTruncated === true,
         tickDeltas: deltas,
         viewport: { w: window.innerWidth, h: window.innerHeight },
       };
@@ -1022,9 +1037,11 @@
               capturedCurrency: capturedCurrency,
               viewport: geo.viewport,
               elementGeometryMap: geo.elementGeometryMap,
+              geometryTruncated: geo.geometryTruncated,
               tickDeltas: geo.tickDeltas,
               regionTiles: tiles,
               renderedHtml: ing.renderedHtml,
+              htmlOversize: ing.htmlOversize === true,
               cssBundle: ing.resolvedStylesheets,
               shopifyProductJson: ing.sameOriginProductJs,
             };

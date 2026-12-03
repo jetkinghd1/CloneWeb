@@ -31,6 +31,7 @@ import {
   windowCompanionChannel,
 } from "./bridge-transport";
 import { fetchBridgeManifest } from "./verification";
+import { vaultArgsFromManifest } from "./vault-contract";
 
 export const BENCHMARK_URLS: { name: string; url: string }[] = [
   { name: "Stepprs", url: "https://stepprs.com/products/massage" },
@@ -351,6 +352,14 @@ export function AutopilotBar(props: { analysisId: number | null }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Build 46: reasons are DATA now, not guesses — the SW's
+  // sync_capture returns a per-URL outcome (captured | failed
+  // + reason), and a bridge manifest that cannot enter the
+  // Vault yields its contract violation. Both land here so
+  // the second pass can name the real cause on the row.
+  const syncOutcomesRef = useRef<Record<string, string>>({});
+  const staleReasonsRef = useRef<Record<string, string>>({});
+
   const syncBenchmarks = async (secondPass = false) => {
     setSyncing(true);
     const rows: SyncRow[] = [];
@@ -385,56 +394,47 @@ export function AutopilotBar(props: { analysisId: number | null }) {
               // nothing about the Sync itself.
             }
           }
-          const raw = (manifest as { rawV2?: Record<string, unknown> }).rawV2;
-          const saved = await api.saveVaultCapture({
-            url: b.url,
-            capturedCurrency:
-              (raw?.capturedCurrency as string) ??
-              (manifest as { currencySymbol?: string }).currencySymbol ??
-              "",
-            companionVersion:
-              (manifest as { companionVersion?: string }).companionVersion ?? "",
-            capturedAtIso: (manifest as { capturedAt?: string }).capturedAt,
-            renderedHtml:
-              (raw?.renderedHtml as string) ??
-              (manifest as { renderedHtml?: string }).renderedHtml ??
-              "",
-            cssBundle:
-              (raw?.cssBundle as string[]) ??
-              (manifest as { resolvedStylesheets?: string[] })
-                .resolvedStylesheets ??
-              [],
-            shopifyProductJson:
-              (raw?.shopifyProductJson as string) ??
-              (manifest as { sameOriginProductJs?: string })
-                .sameOriginProductJs ??
-              "",
-            capturedViewport: (() => {
-              const vp = raw?.viewport as
-                | { w?: number; h?: number }
-                | undefined;
-              return vp && typeof vp.w === "number" && typeof vp.h === "number"
-                ? { innerWidth: vp.w, innerHeight: vp.h }
-                : undefined;
-            })(),
-            elementGeometryMap:
-              (raw?.elementGeometryMap as Record<string, unknown>[]) ?? [],
-            tickDeltas:
-              (raw?.tickDeltas as Record<string, unknown>[]) ?? [],
-          });
-          rows.push({
-            name: b.name,
-            url: b.url,
-            state: `✓ Đã khoá vào Vault (capture #${saved.id}, mirror ${saved.mirrored} file)`,
-          });
-          continue;
+          // Build 46: ONE conversion, owned by the shared
+          // vault contract. A manifest that can never enter
+          // the Vault (error manifest, oversize HTML, a stale
+          // 1.x shape with an out-of-contract field) does NOT
+          // die inside the action with a masked error — the
+          // URL is treated as needing a FRESH capture and the
+          // violation is remembered for the row.
+          const converted = vaultArgsFromManifest(
+            manifest as unknown as Record<string, unknown>,
+            b.url,
+          );
+          if ("violation" in converted) {
+            staleReasonsRef.current[b.url] = converted.violation.reason;
+          } else {
+            const saved = await api.saveVaultCapture(converted.args);
+            if (!saved.ok) {
+              rows.push({
+                name: b.name,
+                url: b.url,
+                state: `✗ Vault từ chối: ${saved.error?.message ?? "không rõ lý do"}`,
+              });
+              continue;
+            }
+            rows.push({
+              name: b.name,
+              url: b.url,
+              state: `✓ Đã khoá vào Vault (capture #${saved.id}, mirror ${saved.mirrored} file)`,
+            });
+            continue;
+          }
         }
         missing.push({ name: b.name, url: b.url });
         rows.push({
           name: b.name,
           url: b.url,
           state: secondPass
-            ? "⏳ Vẫn chưa có capture — trang có thể chặn hoặc Companion chưa sẵn sàng."
+            ? `⏳ Chưa có capture — ${
+                syncOutcomesRef.current[b.url] ??
+                staleReasonsRef.current[b.url] ??
+                "Companion không báo lý do (kiểm tra cửa sổ capture + bridge)."
+              }`
             : "⏳ Chưa có capture — đang mở cửa sổ capture 1440×900…",
         });
       } catch (e) {
@@ -458,6 +458,18 @@ export function AutopilotBar(props: { analysisId: number | null }) {
           300_000,
         );
         if (reply.ok) {
+          const outcomes = (
+            reply as {
+              outcomes?: { url: string; status: string; reason: string }[];
+            }
+          ).outcomes;
+          if (Array.isArray(outcomes)) {
+            for (const o of outcomes) {
+              if (o.status !== "captured" && o.reason) {
+                syncOutcomesRef.current[o.url] = o.reason;
+              }
+            }
+          }
           setSyncing(false);
           await syncBenchmarks(true);
           return;

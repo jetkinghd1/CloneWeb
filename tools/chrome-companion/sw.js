@@ -397,8 +397,19 @@ function cspSyncCapture(payload) {
     return Promise.resolve({ ok: false, error: "no_urls" });
   var captured = 0;
   var failed = [];
+  // Build 46: per-URL outcomes with REASONS — the app shows
+  // these on the Sync rows. Before, every failure collapsed
+  // into the bare `failed` list and the app guessed a reason
+  // ("trang có thể chặn hoặc Companion chưa sẵn sàng") that
+  // was wrong in the cases that mattered (an error manifest
+  // counted as captured; a bridge 413 counted as nothing).
+  var outcomes = [];
   var winId = null;
   var tabId = null;
+  function failWith(url, reason) {
+    failed.push(url);
+    outcomes.push({ url: url, status: "failed", reason: reason });
+  }
   function sleep(ms) {
     return new Promise(function (res) {
       setTimeout(res, ms);
@@ -435,19 +446,47 @@ function cspSyncCapture(payload) {
       })
       .then(function (resp) {
         if (!resp || !resp.ok || !resp.manifest) {
-          failed.push(url);
+          failWith(url, "capture_no_response");
+          return null;
+        }
+        var manifest = resp.manifest;
+        // An ERROR manifest (capture() threw on the page and
+        // returned its fallback shape) is a FAILED capture —
+        // never post it to the bridge as if it were data: it
+        // would sit in the store and short-circuit the next
+        // Sync with an empty renderedHtml.
+        if (manifest.captureError || !manifest.rawV2) {
+          failWith(
+            url,
+            "capture_error: " +
+              String(manifest.captureError || "rawV2 missing").slice(0, 160),
+          );
           return null;
         }
         return call("POST", "/manifest", {
-          url: resp.manifest.url,
-          manifest: resp.manifest,
+          url: manifest.url,
+          manifest: manifest,
         }).then(function (reply) {
-          if (reply && reply.ok && reply.body && reply.body.ok) captured++;
-          else failed.push(url);
+          if (reply && reply.ok && reply.body && reply.body.ok) {
+            captured++;
+            outcomes.push({ url: url, status: "captured", reason: "" });
+          } else {
+            failWith(
+              url,
+              "manifest_post_failed: " +
+                (reply && reply.body && reply.body.error
+                  ? String(reply.body.error)
+                  : "status " + (reply ? reply.status : "no_reply")),
+            );
+          }
         });
       })
-      .catch(function () {
-        failed.push(url);
+      .catch(function (err) {
+        failWith(
+          url,
+          "capture_exception: " +
+            String((err && err.message) || err).slice(0, 160),
+        );
       });
   }
   var chain = Promise.resolve();
@@ -457,7 +496,12 @@ function cspSyncCapture(payload) {
     });
   });
   return chain.then(function () {
-    var done = { ok: true, captured: captured, failed: failed };
+    var done = {
+      ok: true,
+      captured: captured,
+      failed: failed,
+      outcomes: outcomes,
+    };
     if (winId !== null) {
       return chrome.windows
         .remove(winId)
