@@ -2271,12 +2271,28 @@ function computeParityChecks(
           const same =
             srcSeq.length === cloneSeq.length &&
             srcSeq.every((h, i) => h === cloneSeq[i]);
+          // Build 50 (Steppillow amendment): the old detail
+          // printed only the first 6 anchors of each side —
+          // on draft 156 the printed sequences were IDENTICAL
+          // while the check FAILed on a divergence past #6,
+          // so the evidence accused the wrong thing. Name
+          // the FIRST divergence + both lengths instead.
+          let divergence = "";
+          if (!same) {
+            const n = Math.max(srcSeq.length, cloneSeq.length);
+            for (let i = 0; i < n; i++) {
+              if (srcSeq[i] !== cloneSeq[i]) {
+                divergence = `lệch tại neo #${i + 1}: nguồn "${srcSeq[i] ?? "(hết)"}" · clone "${cloneSeq[i] ?? "(hết)"}" (dài ${srcSeq.length} vs ${cloneSeq.length})`;
+                break;
+              }
+            }
+          }
           subs.push({
             id: "section_order_equality",
             state: same ? "PASS" : "FAIL",
             detail: same
               ? `${srcSeq.length} neo tiêu đề cùng thứ tự`
-              : `thứ tự neo lệch: nguồn [${srcSeq.slice(0, 6).join(" > ")}] · clone [${cloneSeq.slice(0, 6).join(" > ")}]`,
+              : `thứ tự neo ${divergence}`,
           });
         }
       }

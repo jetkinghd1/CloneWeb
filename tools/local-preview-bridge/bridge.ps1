@@ -250,6 +250,38 @@ function Send-StaticFile($Response, $Request, [string]$ServeRoot, [string]$RelPa
     $mime = $MimeTypes[$ext]
     if (-not $mime) { $mime = 'application/octet-stream' }
     $bytes = [IO.File]::ReadAllBytes($targetFull)
+    # Build 50 (CloudSole C1): HTTP Range support. Without it
+    # Chromium cannot seek/buffer <video> media served here —
+    # the verify probe's autoplay videos stalled at ~1.3s on
+    # CloudSole twice (reports 144 + 147). A single-range
+    # request gets 206 + Content-Range; everything advertises
+    # Accept-Ranges.
+    $range = $null
+    try { $range = $Request.Headers["Range"] } catch {}
+    if ($range -and $range -match '^bytes=(\d*)-(\d*)$') {
+        $total = $bytes.Length
+        $start = 0
+        $end = $total - 1
+        if ($Matches[1] -ne '') { $start = [int64]$Matches[1] }
+        if ($Matches[2] -ne '') { $end = [int64]$Matches[2] }
+        if ($Matches[1] -eq '' -and $Matches[2] -ne '') {
+            $suffix = [int64]$Matches[2]
+            $start = [Math]::Max(0, $total - $suffix)
+            $end = $total - 1
+        }
+        if ($start -lt 0) { $start = 0 }
+        if ($end -ge $total) { $end = $total - 1 }
+        if ($start -le $end -and $total -gt 0) {
+            $len = $end - $start + 1
+            $slice = New-Object byte[] $len
+            [Array]::Copy($bytes, $start, $slice, 0, $len)
+            try { $Response.Headers["Accept-Ranges"] = "bytes" } catch {}
+            try { $Response.Headers["Content-Range"] = "bytes $start-$end/$total" } catch {}
+            Send-Bytes $Response $Request 206 $mime $slice
+            return
+        }
+    }
+    try { $Response.Headers["Accept-Ranges"] = "bytes" } catch {}
     Send-Bytes $Response $Request 200 $mime $bytes
 }
 
@@ -282,7 +314,7 @@ try {
     exit 1
 }
 
-Write-Host "Cau noi Local Preview v2.6 dang chay o http://127.0.0.1:4173 — de nguyen cua so nay khi dung. Dong cua so de tat."
+Write-Host "Cau noi Local Preview v2.7 dang chay o http://127.0.0.1:4173 — de nguyen cua so nay khi dung. Dong cua so de tat."
 Write-Host "Thu muc luu ban xem: $Root"
 Write-Host "Thu muc luu ban kiem chung: $VerifyRoot"
 Write-Host "Thu muc luu canvas: $CanvasRoot"
@@ -307,7 +339,7 @@ while ($listener.IsListening) {
         }
 
         if ($method -eq 'GET' -and $path -eq '/health') {
-            Send-Json $res $req 200 '{"ok":true,"app":"clone-studio-preview-bridge","version":2,"release":"2.6","capabilities":["preview","verify","telemetry","manifest","canvas"]}'
+            Send-Json $res $req 200 '{"ok":true,"app":"clone-studio-preview-bridge","version":2,"release":"2.7","capabilities":["preview","verify","telemetry","manifest","canvas"]}'
             continue
         }
 

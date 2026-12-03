@@ -104,11 +104,11 @@ describe("bridge.ps1 — preflight + CORS/PNA contract", () => {
     expect(ps1).toContain(
       '"capabilities":["preview","verify","telemetry","manifest","canvas"]',
     );
-    // Bridge release 2.6 (Build 46: /manifest cap raised to
+    // Bridge release 2.7 (Build 46: /manifest cap raised to
     // the vault contract's 64MB; was 2.4 in Build 43 amendment
     // Q2, 2.3 in Reset 1B): Cache-Control: no-store on every
     // response + the bumped health release.
-    expect(ps1).toContain('"release":"2.6"');
+    expect(ps1).toContain('"release":"2.7"');
     expect(ps1).toContain("Cache-Control");
     expect(ps1).toContain("no-store");
     // Canvas channel (Lối A, bridge 2.2): package slot + event

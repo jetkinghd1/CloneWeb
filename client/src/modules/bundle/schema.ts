@@ -320,6 +320,26 @@ export function deriveTierPrice(
 /** Which tier starts selected, by the source widget's own signals in
  *  priority order: an explicit selected flag (the checked radio),
  *  a "most popular" highlight, the 2-unit tier, else the first. */
+/** Build 50 (S4, Steppillow amendment): a tier's flat
+ *  nested-variant list often contains the SAME option set
+ *  repeated once per pair (the source widget renders one
+ *  selector row per pair; the extractor flattened them all).
+ *  When the list is an exact repetition of a shorter period,
+ *  collapse it to that period — the clone's pill row shows
+ *  the option set once. Non-tiling lists pass through. */
+export function collapseRepeatedPeriod(list: string[]): string[] {
+  const n = list.length;
+  for (let period = 1; period <= n / 2; period++) {
+    if (n % period !== 0) continue;
+    let tiles = true;
+    for (let i = period; i < n; i++) {
+      if (list[i] !== list[i % period]) { tiles = false; break; }
+    }
+    if (tiles) return list.slice(0, period);
+  }
+  return list;
+}
+
 export function selectedTierIndex(tiers: BundleTierData[]): number {
   if (tiers.length === 0) return 0;
   const flagged = tiers.findIndex((t) => t.selected);
@@ -364,7 +384,9 @@ export function bundleDataFromForm(form: BundleFormShape): BundleData {
             ? "per pair"
             : "each"),
       giftBar: (t.giftBar ?? "").trim(),
-      nestedVariants: (t.nestedVariants ?? []).filter((v) => v.trim()),
+      nestedVariants: collapseRepeatedPeriod(
+        (t.nestedVariants ?? []).filter((v) => v.trim()),
+      ),
       selected: t.selected === true,
       inferredPrice: t.inferredPrice === true,
       priceConfirmed: t.priceConfirmed === true,

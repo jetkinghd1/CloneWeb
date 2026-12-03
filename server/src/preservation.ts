@@ -66,7 +66,7 @@ export interface PreservedSectionData {
 const APP_WIDGET_SIGNATURES: [RegExp, string][] = [
   // ROOT markers only — a star badge inside a product card
   // (jdgm-preview-badge) must never collapse a buy box.
-  [/jdgm-review-widget|judgeme_product_reviews|jdgm-all-reviews/i, "Judge.me"],
+  [/jdgm-review-widget|jdgm-reviews-grid|judgeme_product_reviews|jdgm-all-reviews/i, "Judge.me"],
   [/loox-reviews|id="looxReviews"/i, "Loox"],
   [/data-oke-reviews|okeReviews/i, "Okendo"],
   [/stamped-main-widget/i, "Stamped"],
@@ -281,6 +281,13 @@ function isDataIslandOrLoadingState(el: El): boolean {
   const cls = attrOf(el, "class") || "";
   const tokens = cls.split(/\s+/).filter(Boolean);
   if (tokens.some((t) => /data-json/i.test(t))) return true;
+  // Build 50 (S1): the payload can also ride in a data-*-json
+  // ATTRIBUTE (Judge.me's data-jdgm-json on the grid widget's
+  // data div — the class test caught the element only when
+  // its tag survived; the payload itself is the invariant).
+  for (const [k, v] of el.attrs) {
+    if (/^data-[\w-]*json$/i.test(k) && v.length > 400) return true;
+  }
   const hasLoadingToken = tokens.some((t) => /(^|[-_])loading([-_]|$)/i.test(t));
   if (hasLoadingToken && tokens.some((t) => /overlay|badge|placeholder|spinner|skeleton/i.test(t))) {
     return true;
@@ -449,6 +456,20 @@ export function sanitizeForPreservation(
         const vsrc = attrOf(el, "src");
         const vdata = attrOf(el, "data-src");
         if (vdata && !vsrc) setAttr(el, "src", vdata);
+        // Build 50 (S8, Steppillow amendment): a <source>
+        // child carrying data-src is the same lazy shape one
+        // level down — the hero video in image_with_text
+        // sections ships <source data-src="….mp4"> with no
+        // src anywhere, so the media mirror never harvested
+        // it and the clone lost the video entirely (draft
+        // 156: source 1 video, clone 0). Promote it, and the
+        // video's own data-src on the <video> element too.
+        for (const c of el.children) {
+          if (typeof c === "string" || c.tag !== "source") continue;
+          const ssrc = attrOf(c, "src");
+          const sdata = attrOf(c, "data-src");
+          if (sdata && !ssrc) setAttr(c, "src", sdata);
+        }
       }
       for (const name of ["src", "srcset", "poster"]) {
         const v = attrOf(el, name);
@@ -1142,7 +1163,18 @@ function collectBoundLeaves(root: El): BoundLeaf[] {
     if (
       ["p", "li", "blockquote", "span", "div", "td"].includes(el.tag) &&
       el.children.length > 0 &&
-      el.children.every((c) => typeof c === "string")
+      // Build 50 (S2, Steppillow amendment): inline-only
+      // children bind as ONE leaf — a stats label like
+      // <p><strong>Reduce Injury Risk</strong>: Cushioning…</p>
+      // failed the string-only test, so the leaf existed only
+      // on the plain-text item and the other items read ""
+      // (draft 156: 3 of 4 stat labels lost). Same rule as the
+      // B50-B4 heading branch.
+      el.children.every(
+        (c) =>
+          typeof c === "string" ||
+          ["strong", "em", "b", "i", "span", "a", "small", "u", "br"].includes(c.tag),
+      )
     ) {
       const text = textOf(el).trim();
       if (text.length >= 12) {

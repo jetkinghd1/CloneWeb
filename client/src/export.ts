@@ -470,6 +470,21 @@ export function galleryColorSets(
   });
   const resolved = new Set(perSlide.flat());
   if (resolved.size < 2) return null;
+  // Build 50 (S3, Steppillow amendment): variant-image sets
+  // are not gallery partitions. The thumbnail signature is
+  // THREE OR MORE color sets where at most one carries >=2
+  // slides (one real set + per-variant single shots: 5/1/1/1)
+  // — partitioning on those collapsed the clone gallery to
+  // the default color's first image while the source gallery
+  // is one shared set of 8. Two-set galleries partition even
+  // at 1/1 (each color genuinely owns its image), and so do
+  // 3+ sets when at least two are rich.
+  if (sets.length >= 3) {
+    const richSets = sets.filter(
+      (_set, si) => perSlide.filter((owners) => owners.includes(si)).length >= 2,
+    );
+    if (richSets.length < 2) return null;
+  }
   const names = sets.map((s) => s.color);
   // Default Variant Fidelity (Reset 2B item 1): the gallery
   // opens on the source's default color's set when the IR names
@@ -2046,7 +2061,20 @@ const PRESERVED_FONT_FALLBACK_SCRIPT = `<script>(function(){var s=document.curre
  *  three bare digit text nodes — HH MM SS, or the last two —
  *  MM SS) inside the bar and ticks it down once per second,
  *  preserving each node's zero-padded width. Plain page APIs. */
-const ANNOUNCEMENT_HYDRATION_SCRIPT = `<script>(function(){var s=document.currentScript;var root=s&&s.parentElement;if(!root)return;var walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);var digits=[];var n;while((n=walker.nextNode())){var t=(n.nodeValue||"").trim();if(/^\d{1,3}$/.test(t))digits.push({node:n,text:t});}if(digits.length<2)return;var groups=digits.slice(-3);var vals=groups.map(function(g){return parseInt(g.text,10);});var total=vals.length===3?vals[0]*3600+vals[1]*60+vals[2]:vals[0]*60+vals[1];if(!(total>0))return;setInterval(function(){total=total>0?total-1:0;var v=vals.length===3?[Math.floor(total/3600),Math.floor(total%3600/60),total%60]:[Math.floor(total/60),total%60];for(var i=0;i<groups.length;i++){var str=String(v[i]);while(str.length<groups[i].text.length)str="0"+str;groups[i].node.nodeValue=str;groups[i].text=str;}},1000);})();</script>`;
+const ANNOUNCEMENT_HYDRATION_SCRIPT = `<script>(function(){var s=document.currentScript;var root=s&&s.parentElement;if(!root)return;var walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);var digits=[];var n;while((n=walker.nextNode())){var t=(n.nodeValue||"").trim();if(/^\d{1,3}$/.test(t))digits.push({node:n,text:t});}if(digits.length>=2){var groups=digits.slice(-3);var vals=groups.map(function(g){return parseInt(g.text,10);});var total=vals.length===3?vals[0]*3600+vals[1]*60+vals[2]:vals[0]*60+vals[1];if(!(total>0))return;setInterval(function(){total=total>0?total-1:0;var v=vals.length===3?[Math.floor(total/3600),Math.floor(total%3600/60),total%60]:[Math.floor(total/60),total%60];for(var i=0;i<groups.length;i++){var str=String(v[i]);while(str.length<groups[i].text.length)str="0"+str;groups[i].node.nodeValue=str;groups[i].text=str;}},1000);return;}
+// Build 50 (unit-labelled bars): unit-labelled timers — the digits
+// ride inside mixed text ("00 Days 16 Hrs 24 Mins 05 Secs"),
+// so the bare-digit walk above finds nothing and the bar
+// froze at its captured text. Collect the labelled groups
+// in order, tick the same total, rewrite each number in
+// place keeping its label and zero-padding.
+var labelled=[];var walker2=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);var m;var unitRe=/(\d{1,3})\s*(days?|hrs?|hours?|mins?|minutes?|secs?|seconds?)\b/gi;
+while((m=walker2.nextNode())){var tv=m.nodeValue||"";var mm;unitRe.lastIndex=0;while((mm=unitRe.exec(tv))){var u=mm[2].toLowerCase();var mult=u.indexOf("day")===0?86400:(u.indexOf("hr")===0||u.indexOf("hour")===0)?3600:(u.indexOf("min")===0)?60:1;labelled.push({node:m,index:mm.index,len:mm[1].length,val:parseInt(mm[1],10),mult:mult,pad:mm[1].length});}}
+if(labelled.length<2)return;var total2=0;for(var li=0;li<labelled.length;li++)total2+=labelled[li].val*labelled[li].mult;if(!(total2>0))return;
+setInterval(function(){total2=total2>0?total2-1:0;var byNode={};for(var li=0;li<labelled.length;li++){var g=labelled[li];var v=Math.floor(total2/g.mult)%(g.mult===86400?100000:(g.mult===3600||g.mult===60)?60:60);if(g.mult===86400)v=Math.floor(total2/86400);var str=String(v);while(str.length<g.pad)str="0"+str;(byNode[g.node.nodeValue]=byNode[g.node.nodeValue]||[]);}
+// rewrite per node from the end so indices stay valid
+var perNode={};for(var li=0;li<labelled.length;li++){var g2=labelled[li];var key=String(g2.node);perNode[key]=perNode[key]||{node:g2.node,parts:[]};perNode[key].parts.push(g2);}
+for(var key in perNode){var rec=perNode[key];var text=rec.node.nodeValue||"";rec.parts.sort(function(a,b){return b.index-a.index;});for(var pi=0;pi<rec.parts.length;pi++){var g3=rec.parts[pi];var v3=g3.mult===86400?Math.floor(total2/86400):Math.floor(total2/g3.mult)%60;var s3=String(v3);while(s3.length<g3.pad)s3="0"+s3;text=text.slice(0,g3.index)+s3+text.slice(g3.index+g3.len);}rec.node.nodeValue=text;}},1000);})();</script>`;
 
 export function announcementBarHtml(form: CloneForm): string {
   const bar = preservedSectionsFor(form).find(
@@ -2143,6 +2171,51 @@ export function wireCapturedCtas(html: string): string {
 
 export function finalizePreservedHtml(html: string): string {
   return neutralizeTemplateTokens(wireCapturedCtas(html));
+}
+
+export /** Build 50 (S7, Steppillow amendment): Material icon
+ *  ligatures. Source icon bars use the Material Symbols font
+ *  — the icon IS a text ligature ("health_and_safety") that
+ *  only a loaded icon font turns into a glyph. The clone
+ *  ships no such font, so the literal word painted (draft
+ *  156's benefit bar). Per the CSS-recreation rule the
+ *  ligature is recreated as an inline SVG; unknown names
+ *  fall back to a neutral spark glyph and the verification
+ *  sweep flags any ligature that still reaches the page. */
+const MATERIAL_ICON_PATHS: Record<string, string> = {
+  health_and_safety:
+    '<path d="M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6l7-3z" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 8v6M9 11h6" stroke="currentColor" stroke-width="1.8"/>',
+  clean_hands:
+    '<path d="M7 11.5V6a1.5 1.5 0 013 0V5a1.5 1.5 0 013 0v1a1.5 1.5 0 013 0v5c0 4-2.5 7-6.5 7S4 15.5 3.2 12l-.7-3c-.2-1 .8-1.8 1.7-1.3L7 9z" fill="none" stroke="currentColor" stroke-width="1.6"/>',
+  straighten:
+    '<rect x="3" y="9" width="18" height="6" rx="1" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M7 9v3M11 9v3M15 9v3M19 9v3" stroke="currentColor" stroke-width="1.4"/>',
+  steps:
+    '<ellipse cx="9" cy="7" rx="3" ry="4.5" fill="none" stroke="currentColor" stroke-width="1.6" transform="rotate(-18 9 7)"/><ellipse cx="16" cy="16" rx="3" ry="4.5" fill="none" stroke="currentColor" stroke-width="1.6" transform="rotate(-18 16 16)"/>',
+  verified:
+    '<circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8.5 12.5l2.5 2.5 4.5-5" fill="none" stroke="currentColor" stroke-width="1.8"/>',
+  local_shipping:
+    '<path d="M3 7h11v9H3zM14 10h4l3 3v3h-7z" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="7" cy="18" r="1.8" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="17" cy="18" r="1.8" fill="none" stroke="currentColor" stroke-width="1.5"/>',
+  payments:
+    '<rect x="3" y="6" width="18" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="12" cy="12" r="2.6" fill="none" stroke="currentColor" stroke-width="1.5"/>',
+  support_agent:
+    '<circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 7v5l3.5 2" fill="none" stroke="currentColor" stroke-width="1.6"/>',
+};
+export function materialIconSvg(name: string): string {
+  const body =
+    MATERIAL_ICON_PATHS[name] ??
+    '<path d="M12 4l1.8 5.2L19 11l-5.2 1.8L12 18l-1.8-5.2L5 11l5.2-1.8L12 4z" fill="currentColor"/>';
+  return `<svg viewBox="0 0 24 24" width="1.6em" height="1.6em" aria-hidden="true" data-csp-icon="material:${name}" style="display:inline-block;vertical-align:-0.35em">${body}</svg>`;
+}
+
+/** Replace Material ligature text inside icon elements with
+ *  the recreated SVG. Matches elements carrying a material
+ *  icon class whose whole text is one ligature name. */
+export function replaceMaterialLigatures(html: string): string {
+  return html.replace(
+    /<(span|i)(\s[^>]*class="[^"]*(?:material-symbols|material-icons)[^"]*"[^>]*)>\s*([a-z][a-z0-9_]*)\s*<\/\1>/gi,
+    (_m, _tag: string, attrs: string, name: string) =>
+      `<span${attrs}>${materialIconSvg(name.toLowerCase())}</span>`,
+  );
 }
 
 export function preservedSectionHtml(
@@ -2268,6 +2341,9 @@ export function preservedSectionHtml(
   // Stage 3 role-box pairing sees preserved sections as the
   // modules they replaced (moduleId) or as generic_block.
   const moduleAttr = p.moduleId ?? "generic_block";
+  // Build 50 (S7): Material ligature text becomes the
+  // recreated SVG icon — never the literal word.
+  html = replaceMaterialLigatures(html);
   const isLibrarySlider = /splide|swiper|flickity/i.test(html);
   // STEP-V5: theme-native slider constructs (an image-slider /
   // carousel class on the section markup, no library rail)

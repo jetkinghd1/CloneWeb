@@ -230,6 +230,16 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
     const all = Array.prototype.slice.call(doc.querySelectorAll(SEL));
     const controls = all
       .filter(function (el: any) {
+        // Build 50 (CloudSole C3): an anchor whose source-
+        // domain href was neutralized at capture carries
+        // data-csp-source-link="neutralized" — a declared
+        // template placeholder for the merchant's own page,
+        // not a dead button. It leaves the sweep's set.
+        if (
+          el.getAttribute &&
+          el.getAttribute("data-csp-source-link") === "neutralized"
+        )
+          return false;
         return visible(el) && !inOverlay(el);
       })
       .slice(0, 48);
@@ -1097,6 +1107,35 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
                 ) {
                   leaks += 1;
                   noteLeak("data-json-payload", node, "visible");
+                }
+                // Build 50 (S1+S7, Steppillow amendment):
+                // two more visible-leak shapes. (a) Escaped
+                // markup / JSON payloads painted as text —
+                // a long text node carrying markup signatures
+                // or a JSON+markup mix (the Judge.me grid
+                // widget's data payload survived B49-4's
+                // prune in a mangled-tag form). (b) Material
+                // icon ligature words — an icon font's name
+                // painted literally because the font is not
+                // loaded; the render belt recreates known
+                // names as SVG, so any survivor is a defect.
+                if (trimmed.length > 200) {
+                  const markupHits =
+                    (trimmed.match(/<(div|span|p|img|a|section|ul|li)[\s>]/g) || []).length;
+                  const jsonMix =
+                    trimmed.indexOf('":"') > 0 && trimmed.indexOf("<") > 0;
+                  if (markupHits >= 2 || jsonMix) {
+                    leaks += 1;
+                    noteLeak("escaped-markup-payload", node, "visible");
+                  }
+                }
+                if (
+                  /^[a-z][a-z0-9]*(_[a-z0-9]+)+$/.test(trimmed) &&
+                  (String(parent.className || "").indexOf("material") >= 0 ||
+                    /^(health_and_safety|clean_hands|straighten|steps|verified|local_shipping|payments|support_agent|shopping_cart|arrow_forward|arrow_back|expand_more|check_circle|cancel|star|favorite|thumb_up|lock|shield|timer|schedule)$/.test(trimmed))
+                ) {
+                  leaks += 1;
+                  noteLeak("material-ligature:" + trimmed, node, "visible");
                 }
                 // Tofu: PUA glyphs whose font failed to load
                 // (§12) — the glyph renders as a box. A PUA

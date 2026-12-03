@@ -158,11 +158,15 @@ export function sanitizeSnippet(html: string, sourceOrigin = ""): string {
   // Neutralize javascript: URLs.
   out = out.replace(/(href|src)\s*=\s*(["'])\s*javascript:[^"']*\2/gi, '$1="#"');
   // Strip links pointing back at the source domain.
+  // Build 50 (CloudSole C3): a neutralized anchor keeps a marker —
+  // in the clone template it is a declared placeholder for the
+  // merchant's own page; the interaction sweep must not count it
+  // as a dead button (the source's "learn more" died this way).
   if (sourceOrigin) {
     const esc = sourceOrigin.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     out = out.replace(
       new RegExp(`(href|src)\\s*=\\s*(["'])${esc}[^"']*\\2`, "gi"),
-      '$1="#"',
+      '$1="#" data-csp-source-link="neutralized"',
     );
   }
   return out.trim();

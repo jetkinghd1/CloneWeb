@@ -725,7 +725,7 @@
    "title": "Verification job 44 (FeetyFirst draft 155) RAN and finished ~23:07 but its report could not be posted back ('server từ chối hoặc lỗi mạng sau 2 lần thử'); the job expired with reportId=null and the whole run's report was lost",
    "invariantId": "A finished run's report is durable before it is delivered: the report is stashed in a localStorage outbox BEFORE the first save attempt, save retries on a fixed ladder, a recovery sweep on editor mount re-saves a pending entry and completes its job, a job never expires while its completed report is unsaved, and the server revives an expired job to 'reported' when the linked report exists and postdates the claim (failReason recovered_after_expiry); an unsaved-locally report fails the job by the name report_unsaved_local_only",
    "beforeFixtureProof": {
-    "metric": "Job 44 run verify-mx7qjjzu-8u56 finished on the owner's machine; the panel's single save attempt failed; job state=expired, reportId=null, report unrecoverable",
+    "metric": "Job 44 run verify-mx7qjjzu-8u56 finished on the owner's machine; the panel's single save attempt failed; job state=expired, reportId=null, report unrecoverable | AMENDMENT 2 (2026-12-04): job 45 (CloudSole 154) was claimed 23:22, its run completed (verify page exists), yet the job ended state=expired with reportId=null — the result-save failure hit 2 of tonight's 3 runs (jobs 44 + 45; only job 46 saved, report 145). A2 is the common path tonight, not an edge case.",
     "source": "Stage 3 on draft 155 + Main eye pass 2026-12-03 23:12 + Sync test round 2026-12-03 22:36-23:24"
    },
    "ciCrossStoreCheck": "tests/build50-verification-plane.test.ts",
@@ -869,6 +869,426 @@
     "source": "User approval 2026-12-03 17:42 (ChatGPT design, relayed by Main)"
    },
    "ciCrossStoreCheck": "tests/build50-learning-layer.test.ts",
+   "liveFreshDraftProof": null
+  },
+  {
+   "id": "B50-S1",
+   "class": "B",
+   "page": "steppillow",
+   "status": "CODE_COMMITTED",
+   "title": "Judge.me reviews-grid JSON wall survives on Steppillow (report 145 RAW_TEMPLATE_LEAK caught only the LOADING token): the grid widget's data payload (jdgm-reviews-grid-widget-data-json, incl. reviews of OTHER products) paints as 2-3 screens of visible JSON text; FeetyFirst was clean because its widget root matched the B50-B5 marker but the GRID variant did not",
+   "invariantId": "App-widget root markers cover the widget family (jdgm-review-widget AND jdgm-reviews-grid-widget); a data payload is pruned by its invariant too (any element carrying a data-*-json attribute > 400 chars is a data island); the visible-leak sweep detects escaped-markup/JSON payload text runs (long text nodes with markup signatures or a JSON+markup mix) as VISIBLE leaks, not just the enumerated token classes",
+   "beforeFixtureProof": {
+    "metric": "Draft 156 region-56 (59KB) carries the grid widget + its data payload; the stored draft's tag was additionally mangled downstream (server rebuild from the same capture is intact); the section now stamps appWidget Judge.me and renders as the slot",
+    "source": "Stage 3 report 145 (draft 156) + Main eye pass on run verify-mx7rnbt8-a4hk, 2026-12-03 23:33"
+   },
+   "ciCrossStoreCheck": "tests/build50-amendment.test.ts",
+   "liveFreshDraftProof": null
+  },
+  {
+   "id": "B50-S2",
+   "class": "B",
+   "page": "steppillow",
+   "status": "CODE_COMMITTED",
+   "title": "Stats block broken in production on draft 156: 4x '90%' stacked with only ONE label surviving — labels with a <strong> lead-in ('<p><strong>Reduce Injury Risk</strong>: …') failed the leaf collector's string-only test, so the text leaf existed only on the plain-text item and the other items read '' (B49-6's standalone renders did not reproduce it; the real draft 156 payload does)",
+   "invariantId": "Text containers (p/li/blockquote/span/div/td) whose children are inline-only (strings + strong/em/b/i/span/a/small/u/br) bind as ONE leaf keyed by structural path — the B50-B4 heading rule generalized to text containers",
+   "beforeFixtureProof": {
+    "metric": "Region-47 items before: values ['', '', '', 'Noticed that…']; after: all four labels bound distinctly on the real vault rebuild",
+    "source": "Stage 3 report 145 (draft 156) + Main eye pass on run verify-mx7rnbt8-a4hk, 2026-12-03 23:33"
+   },
+   "ciCrossStoreCheck": "tests/build50-amendment.test.ts (real-rebuild integration)",
+   "liveFreshDraftProof": null
+  },
+  {
+   "id": "B50-S3",
+   "class": "B",
+   "page": "steppillow",
+   "status": "CODE_COMMITTED",
+   "title": "Buy-box gallery paints only 1-2 slides on draft 156 (source 9 via geometry-scope / 8 via media): the per-color partition treated variant-image sets (Orange=5, Green/Grey/Black=1 each) as gallery sets and opened on the default color's first image",
+   "invariantId": "galleryColorSets partitions ONLY when at least two colors each resolve >=2 slides; singleton variant thumbnails are not a gallery partition — the gallery stays one shared set",
+   "beforeFixtureProof": {
+    "metric": "Probe on draft 156: clone 2 via dots vs source 9; eye: 1 static image, 1 dot",
+    "source": "Stage 3 report 145 (draft 156) + Main eye pass on run verify-mx7rnbt8-a4hk, 2026-12-03 23:33"
+   },
+   "ciCrossStoreCheck": "tests/build50-amendment.test.ts",
+   "liveFreshDraftProof": null
+  },
+  {
+   "id": "B50-S4",
+   "class": "B",
+   "page": "steppillow",
+   "status": "CODE_COMMITTED",
+   "title": "Tier cards repeat the full color+size pill set 2-3 rows (worse on 3/5 Pairs): nestedVariants data itself is the option set repeated once per pair (extractor flattened the source widget's per-pair selector rows)",
+   "invariantId": "collapseRepeatedPeriod: a flat variant list that is an exact repetition of a shorter period collapses to that period, applied at the server tier mapping AND in the client bundle schema; non-tiling lists pass through untouched",
+   "beforeFixtureProof": {
+    "metric": "Draft 156 nestedVariants lengths 185/277/369 chars (2/3/4 tiled sets); after: every tier carries the 10-option set once",
+    "source": "Stage 3 report 145 (draft 156) + Main eye pass on run verify-mx7rnbt8-a4hk, 2026-12-03 23:33"
+   },
+   "ciCrossStoreCheck": "tests/build50-amendment.test.ts",
+   "liveFreshDraftProof": null
+  },
+  {
+   "id": "B50-S5",
+   "class": "B",
+   "page": "steppillow",
+   "status": "CODE_COMMITTED",
+   "title": "Coherence again on draft 156 (B50-B2 family): pressed tier = 5 Pairs while the draft data selects 1 Pair — the Build 49 render path let the badge-shaped tiers win over the measured selected flag",
+   "invariantId": "The B50-B2 invariant extended to this page shape: selectedTierIndex honors the measured selected flag before any badge/qty heuristic, the server normalization guarantees exactly one flag, and the bundle_coherence probe check asserts pressed == data-selected == price source on every run; pinned with Steppillow-shaped tiers (flag on tier 1, 'Most Popular'/'Best Value' badges on later tiers)",
+   "beforeFixtureProof": {
+    "metric": "Report 145 eye pass: pressed 5 Pairs vs data selected 1 Pair; with Build 50 code the local render of the stored draft presses tier 1 only",
+    "source": "Stage 3 report 145 (draft 156) + Main eye pass on run verify-mx7rnbt8-a4hk, 2026-12-03 23:33"
+   },
+   "ciCrossStoreCheck": "tests/build50-amendment.test.ts + tests/build50-verification-plane.test.ts (B2)",
+   "liveFreshDraftProof": null
+  },
+  {
+   "id": "B50-S6",
+   "class": "B",
+   "page": "steppillow",
+   "status": "CODE_COMMITTED",
+   "title": "'Designed for Any Activity' duplicated on draft 156: the intro module is a chimera (hero section's media + the use-cases section's heading and first card label 'Adventure') rendered as a hollow shell beside the real section, which is preserved and claimed by use_cases — B49-8's stamped-section dedupe could not see it because the modules carry different stamps",
+   "invariantId": "dropPhantomIntro: an intro whose heading echoes a preserved section that is NOT the intro's own stamped section is that section's echo and leaves detectedSections; an intro echoing its OWN section (the legitimate subsumption case) stays. Runs on the classic, inference and vault assembly paths",
+   "beforeFixtureProof": {
+    "metric": "Draft 156 detectedSections included intro with introText 'Adventure'; the real vault rebuild now drops it",
+    "source": "Stage 3 report 145 (draft 156) + Main eye pass on run verify-mx7rnbt8-a4hk, 2026-12-03 23:33"
+   },
+   "ciCrossStoreCheck": "tests/build50-amendment.test.ts",
+   "liveFreshDraftProof": null
+  },
+  {
+   "id": "B50-S7",
+   "class": "B",
+   "page": "steppillow",
+   "status": "CODE_COMMITTED",
+   "title": "Benefit icons render as raw Material ligature text ('health_and_safety', 'steps', 'straighten', 'clean_hands') instead of glyphs — the clone ships no Material Symbols font, so the ligature words paint literally",
+   "invariantId": "CSS-recreation rule applied to icon fonts: elements carrying a material-symbols/material-icons class whose whole text is a ligature name render the recreated inline SVG (dictionary for the common set, neutral spark fallback); the visible-leak sweep flags any surviving ligature text (known names, or any ligature-shaped text inside a material-class element) as a visible leak",
+   "beforeFixtureProof": {
+    "metric": "Draft 156 icon bar (region-42) item values are the ligature names themselves; the render belt now converts them (data-csp-icon='material:<name>')",
+    "source": "Stage 3 report 145 (draft 156) + Main eye pass on run verify-mx7rnbt8-a4hk, 2026-12-03 23:33"
+   },
+   "ciCrossStoreCheck": "tests/build50-amendment.test.ts",
+   "liveFreshDraftProof": null
+  },
+  {
+   "id": "B50-S8",
+   "class": "B",
+   "page": "steppillow",
+   "status": "CODE_COMMITTED",
+   "title": "Hero video absent entirely on draft 156 (source 1 video in the image_with_text hero section, clone 0; parity_videos count_scope_mismatch): the video's only URL rides in a <source data-src> child, which the preservation sanitize never promoted (B49-9 promoted data-src only on archetype/module paths), so the media mirror never harvested it",
+   "invariantId": "Preservation promotes <source data-src> -> src inside <video> elements (and the video's own data-src), the same lazy-shape rule as <img>, before the mirror pass harvests URLs",
+   "beforeFixtureProof": {
+    "metric": "Source hero: <video poster=…><source data-src='….mp4'>; preserved fragment after the fix carries src='https://…mp4' and no data-src",
+    "source": "Stage 3 report 145 (draft 156) + Main eye pass on run verify-mx7rnbt8-a4hk, 2026-12-03 23:33"
+   },
+   "ciCrossStoreCheck": "tests/build50-amendment.test.ts",
+   "liveFreshDraftProof": null
+  },
+  {
+   "id": "B50-S9",
+   "class": "B",
+   "page": "steppillow",
+   "status": "OPEN",
+   "title": "Marquee content match 4/5 on draft 156: the draft carries all 3 distinct strips (marqueeStrips with before/after anchors, rendered by marqueeRepeats) yet the probe counts source 5 strip ELEMENTS vs clone 4 — the residual delta is one source-side duplicated strip element (theme desktop/mobile duplicate), a counting-scope question, not missing content. CARRIED to Build 51 for a probe-scope ruling (count distinct content sets vs elements)",
+   "invariantId": "(pending ruling) marquee parity should compare distinct strip content sets, with element duplication on the source side normalized the same way loop clones are",
+   "beforeFixtureProof": {
+    "metric": "Report 145 parity_marquee: source 5 strips, clone 4, content match 4/5; draft.marqueeStrips holds 3 distinct strips, all rendered",
+    "source": "Stage 3 report 145 (draft 156) + Main eye pass on run verify-mx7rnbt8-a4hk, 2026-12-03 23:33"
+   },
+   "ciCrossStoreCheck": "",
+   "liveFreshDraftProof": null
+  },
+  {
+   "id": "B50-S10",
+   "class": "B",
+   "page": "steppillow",
+   "status": "CODE_COMMITTED",
+   "title": "Countdown incoherence on draft 156: the captured heading itself ends with the timer text ('…9 lucky customers! 10 : 00'), so the page showed a static '10:00' in the heading while the model's digits ticked below — two clocks disagreeing; placement per the model (cart_drawer) stands",
+   "invariantId": "One countdown model drives ONE displayed clock: a trailing timer pattern (H:MM[:SS]) is stripped from countdownHeading when the model is applied, leaving the model's digits as the only clock",
+   "beforeFixtureProof": {
+    "metric": "Draft 156 countdownHeading before: 'Congratulations! You're one of the 9 lucky customers! 10 : 00'; after: 'Congratulations! You're one of the 9 lucky customers!'",
+    "source": "Stage 3 report 145 (draft 156) + Main eye pass on run verify-mx7rnbt8-a4hk, 2026-12-03 23:33"
+   },
+   "ciCrossStoreCheck": "tests/build50-amendment.test.ts (real-rebuild integration)",
+   "liveFreshDraftProof": null
+  },
+  {
+   "id": "B50-S11",
+   "class": "B",
+   "page": "steppillow",
+   "status": "OPEN",
+   "title": "Geometry scoreboard for draft 156 (Mục 2 — recorded, no separate action beyond the mandated CSS work): parity_geometry 0 module PASS; primaryCta pos (0.84,0.11)->(0.52,0.90), mediaFrame fillW 0.32->1.00, repeatingItems 2->9; page ~13 screens, clonedSpanY 17,032. CloudSole report 147 geometry: moduleBox H/W drift 94% (0.41 vs 0.80), primaryColumns two-column -> stacked",
+   "invariantId": "Geometry remains the open fidelity front; numbers recorded here per the amendment so the scoreboard carries them",
+   "beforeFixtureProof": {
+    "metric": "Reports 145 + 147 parity_geometry details",
+    "source": "Stage 3 report 145 (draft 156) + Main eye pass on run verify-mx7rnbt8-a4hk, 2026-12-03 23:33 + Stage 3 report 147 (draft 154, CloudSole)"
+   },
+   "ciCrossStoreCheck": "",
+   "liveFreshDraftProof": null
+  },
+  {
+   "id": "B50-S0",
+   "class": "B",
+   "page": "steppillow",
+   "status": "CODE_COMMITTED",
+   "title": "Check-precision defect (report 145): section_order_equality FAILed while its printed source/clone anchor sequences were IDENTICAL — the detail printed only the first 6 anchors of each side while the comparison runs over the full sequences, so the evidence accused the wrong thing (a divergence past #6 is invisible in the report)",
+   "invariantId": "A FAIL detail must name the evidence that failed: section_order_equality now reports the FIRST divergence (index, both anchors, both lengths) instead of truncated sequences",
+   "beforeFixtureProof": {
+    "metric": "Main eye pass on report 145: printed sequences identical, verdict FAIL",
+    "source": "Stage 3 report 145 (draft 156) + Main eye pass on run verify-mx7rnbt8-a4hk, 2026-12-03 23:33"
+   },
+   "ciCrossStoreCheck": "tests/build50-amendment.test.ts (contract) + verification suite",
+   "liveFreshDraftProof": null
+  },
+  {
+   "id": "B50-C1",
+   "class": "B",
+   "page": "cloudsole",
+   "status": "CODE_COMMITTED",
+   "title": "Autoplay video stalls at ~1.3s in the verify render on CloudSole (reports 144 AND 147 — the declared bridge-Range follow-up whose trigger condition has now fired twice): the bridge served media with no Range support, so Chromium cannot buffer/seek the mirrored mp4",
+   "invariantId": "The bridge answers single-range requests with 206 + Content-Range and advertises Accept-Ranges on static files (bridge release 2.7)",
+   "beforeFixtureProof": {
+    "metric": "Report 147 videos VERIFIED_FAIL: 1 autoplay video, currentTime not advancing after ~1.3s",
+    "source": "Stage 3 report 147 (draft 154, CloudSole)"
+   },
+   "ciCrossStoreCheck": "tests/bridge-contract.test.ts + tests/reset-1b-shell.test.ts (release 2.7 pins)",
+   "liveFreshDraftProof": null
+  },
+  {
+   "id": "B50-C2",
+   "class": "B",
+   "page": "cloudsole",
+   "status": "CODE_COMMITTED",
+   "title": "Countdown frozen in the announcement bar on draft 154: the bar's timer text is unit-labelled ('00 Days 16 Hrs 24 Mins 05 Secs') — the hydration script only recognized BARE digit text nodes, found none, and left the captured text standing (parity_countdown ticking=false)",
+   "invariantId": "The announcement hydration script handles BOTH timer shapes: bare-digit groups and unit-labelled groups (numbers rewritten in place, labels and zero-padding preserved, one total driving all groups)",
+   "beforeFixtureProof": {
+    "metric": "Report 147 countdown VERIFIED_FAIL: text static at '…05 Secs' after ~1.2s",
+    "source": "Stage 3 report 147 (draft 154, CloudSole)"
+   },
+   "ciCrossStoreCheck": "tests/build50-amendment.test.ts",
+   "liveFreshDraftProof": null
+  },
+  {
+   "id": "B50-C3",
+   "class": "B",
+   "page": "cloudsole",
+   "status": "CODE_COMMITTED",
+   "title": "DEAD_INTERACTIVE 1/48 on draft 154: the stats section's 'learn more' button links to the source's own page (/pages/why-cloudsole); capture neutralizes source-domain hrefs to '#', leaving a button-styled anchor that does nothing in the clone",
+   "invariantId": "A neutralized source-domain anchor is a DECLARED placeholder: capture marks it data-csp-source-link='neutralized' and the interaction sweep excludes marked anchors from the dead-control set (unmarked dead controls still fail)",
+   "beforeFixtureProof": {
+    "metric": "Report 147 interaction_sweep: deadInteractiveCount 1/48 — 'stats: learn more'",
+    "source": "Stage 3 report 147 (draft 154, CloudSole)"
+   },
+   "ciCrossStoreCheck": "tests/build50-amendment.test.ts + probe contract tests",
+   "liveFreshDraftProof": null
+  },
+  {
+   "id": "B50-C4",
+   "class": "B",
+   "page": "cloudsole",
+   "status": "CODE_COMMITTED",
+   "title": "parity_gallery on draft 154 counted clone 14 dots vs source 7 — the B50-B7 defect shape (desktop+mobile pagination sets, hidden set counted) measured before B7 shipped; B7's painted-only rule (getClientRects) covers this page unchanged",
+   "invariantId": "Covered by B50-B7's invariant (a dot counts only when it paints); re-verification rides the post-publish Stage 3 round",
+   "beforeFixtureProof": {
+    "metric": "Report 147 parity_gallery: source 7 (geometry-scope) vs clone 14 (dots)",
+    "source": "Stage 3 report 147 (draft 154, CloudSole)"
+   },
+   "ciCrossStoreCheck": "tests/parity-probes.test.ts (B50-B7 case)",
+   "liveFreshDraftProof": null
+  },
+  {
+   "id": "B50-C5",
+   "class": "B",
+   "page": "cloudsole",
+   "status": "OPEN",
+   "title": "parity_accordion on draft 154: buy-box disclosure zone source 0 vs clone 2 — buyBoxRangeOf bounds disclosures by the smallest shopify-section containing the form, but CloudSole's main section is one giant section and the 'Shipping Policy' disclosure sits ~1.7M chars below the form (outside the probe's geometric buy-box zone). The range must be bound by the form's product-info CONTAINER (DOM ancestor walk), not the section. CARRIED to Build 51 with the mechanism + proposed rule",
+   "invariantId": "(proposed) buy-box disclosures are collected only inside the form's product-info container subtree — the smallest ancestor holding the form + price/title block and no subsequent content section",
+   "beforeFixtureProof": {
+    "metric": "Report 147 parity_accordion: source 0 items vs clone 2 in the buy-box zone; source offsets: form at 44,897, 'Shipping Policy' at 1,711,861, same shopify-section",
+    "source": "Stage 3 report 147 (draft 154, CloudSole)"
+   },
+   "ciCrossStoreCheck": "",
+   "liveFreshDraftProof": null
+  },
+  {
+   "id": "B50-C6",
+   "class": "B",
+   "page": "cloudsole",
+   "status": "OPEN",
+   "title": "CLONED_REPEATER_CARDS on draft 154 'Frequently Bought With': clone cards 12->18 with media 6->6 — repeater inflation in the upsell region, measured on the Build 49 render; the local Build 50 preview renders the heading once. Needs re-measurement on the fresh post-publish round before a mechanism is chosen. CARRIED to Build 51",
+   "invariantId": "(pending re-measurement) a preserved repeater's rendered card count must equal its bound item count",
+   "beforeFixtureProof": {
+    "metric": "Report 147 P0 CLONED_REPEATER_CARDS: cards 12->18, media 6->6 in 'Frequently Bought With'",
+    "source": "Stage 3 report 147 (draft 154, CloudSole)"
+   },
+   "ciCrossStoreCheck": "",
+   "liveFreshDraftProof": null
+  },
+  {
+   "id": "B50-C7",
+   "class": "B",
+   "page": "cloudsole",
+   "status": "OPEN",
+   "title": "parity_visual_semantics FAIL on report 147 although section_order_equality=PASS and no_foreign_top_media=PASS — a third sub-criterion failed (the stored detail truncates before naming it). With B50-S0's first-divergence discipline the next round's report will name the failing sub-criterion directly. CARRIED to Build 51 as a measurement item",
+   "invariantId": "Every semantics sub-criterion FAIL names itself in the report detail (same discipline as B50-S0)",
+   "beforeFixtureProof": {
+    "metric": "Report 147 parity_visual_semantics detail shows two PASS sub-criteria and an overall FAIL",
+    "source": "Stage 3 report 147 (draft 154, CloudSole)"
+   },
+   "ciCrossStoreCheck": "",
+   "liveFreshDraftProof": null
+  },
+  {
+   "id": "B50-C1b",
+   "class": "B",
+   "page": "cloudsole",
+   "status": "CODE_COMMITTED",
+   "title": "Bundle coherence on CloudSole (Amendment 2 C1 — the B50-B2 family now confirmed on ALL THREE pages): pressed tier = 3 Pairs while main price + sticky show tier 1's $29.99 instead of $22.99. Draft 154's tiers carry NO selected flag at all (badges 'FREE SHIPPING'), so every consumer's private fallback picked a different tier",
+   "invariantId": "One selection rule for every consumer (the B50-B2 invariant, asserted per page by the bundle_coherence probe check): the server normalization stamps exactly one flag even when the capture carries none (flagged -> 'most popular' badge -> qty 2 -> first), selectedTierIndex is the only reader, and price/sticky/total read the same tier. Verified on the stored draft 154 with Build 50 code: root data-csp-selected-tier=1, pressed=[false,true,false]",
+   "beforeFixtureProof": {
+    "metric": "Eye pass: pressed 3 Pairs vs price $29.99 (tier 1) vs expected $22.99 (tier 3's unit) — three signals, three tiers",
+    "source": "Stage 3 eye pass on draft 154, run verify-mx7s6ti9-iz1o, 2026-12-03 23:53 (Amendment 2 of 2)"
+   },
+   "ciCrossStoreCheck": "tests/build50-amendment.test.ts (S5) + tests/build50-verification-plane.test.ts (B2)",
+   "liveFreshDraftProof": null
+  },
+  {
+   "id": "B50-C2b",
+   "class": "B",
+   "page": "cloudsole",
+   "status": "CODE_COMMITTED",
+   "title": "Sale countdown frozen at 00:16:24:05 in the verify render (Amendment 2 C2) — the instance the eye saw is the preserved announcement bar's static text (unit-labelled groups), which B50-C2's hydration now ticks. The remaining half — the bar is DUPLICATED top and bottom and the module's evergreen deadline (59,045s, static_digits_inferred) can disagree with the bar's captured digits — is carried as B50-C2c",
+   "invariantId": "The bar instance ticks via the hydration script's unit-labelled branch (B50-C2); one-model-one-clock across bar + module instances is B50-C2c's rule",
+   "beforeFixtureProof": {
+    "metric": "Eye pass: both banner instances frozen at 00:16:24:05 while FeetyFirst/Steppillow countdowns tick",
+    "source": "Stage 3 eye pass on draft 154, run verify-mx7s6ti9-iz1o, 2026-12-03 23:53 (Amendment 2 of 2)"
+   },
+   "ciCrossStoreCheck": "tests/build50-amendment.test.ts (C2)",
+   "liveFreshDraftProof": null
+  },
+  {
+   "id": "B50-C2c",
+   "class": "B",
+   "page": "cloudsole",
+   "status": "OPEN",
+   "title": "Countdown duplication (Amendment 2 C2, second half): the announcement banner renders top AND bottom with the same time, and the countdown module (mountZone announcement_bar, evergreen 59,045s from static digits) is a second clock that can drift from the bar's. Needs the B49-14-style placement rule: the source places the banner once; one model must drive every displayed instance. CARRIED to Build 51",
+   "invariantId": "(proposed) exactly one countdown instance per placement the source shows; all instances read the model's deadline, never their own captured digits",
+   "beforeFixtureProof": {
+    "metric": "Eye pass: banner duplicated top + bottom, identical frozen time",
+    "source": "Stage 3 eye pass on draft 154, run verify-mx7s6ti9-iz1o, 2026-12-03 23:53 (Amendment 2 of 2)"
+   },
+   "ciCrossStoreCheck": "",
+   "liveFreshDraftProof": null
+  },
+  {
+   "id": "B50-C3b",
+   "class": "B",
+   "page": "cloudsole",
+   "status": "OPEN",
+   "title": "Testimonials layout collapse on draft 154 (Amendment 2 C3): author photos render >1 screen tall and cropped, quote text tiny, the heading 'I'm totally blown away.' repeats 3x, and one testimonial (Maya L.) has a name with NO quote text anywhere — content missing at extraction, not just layout. Note draft 154's testimonials array is EMPTY: the section renders from a preserved twin whose repeater binding lost the quote leaf for at least one item. CARRIED to Build 51",
+   "invariantId": "(proposed) a testimonial item with an author but an empty quote is an extraction failure the draft gate must flag, never a renderable item",
+   "beforeFixtureProof": {
+    "metric": "Eye pass on run verify-mx7s6ti9-iz1o",
+    "source": "Stage 3 eye pass on draft 154, run verify-mx7s6ti9-iz1o, 2026-12-03 23:53 (Amendment 2 of 2)"
+   },
+   "ciCrossStoreCheck": "",
+   "liveFreshDraftProof": null
+  },
+  {
+   "id": "B50-C4b",
+   "class": "B",
+   "page": "cloudsole",
+   "status": "OPEN",
+   "title": "Customer Reviews text cards do not paint on draft 154 (Amendment 2 C4) while the section's header/aggregate DO — a sub-region paint failure, unlike B49-5's whole-section cases; only the photo viewer (giant arrows) and a misaligned thumbnail grid render, pagination shows. CARRIED to Build 51 (sub-region paint gate investigation)",
+   "invariantId": "(proposed) the paint gate measures sub-regions of a claimed section, not only the section box",
+   "beforeFixtureProof": {
+    "metric": "Eye pass on run verify-mx7s6ti9-iz1o",
+    "source": "Stage 3 eye pass on draft 154, run verify-mx7s6ti9-iz1o, 2026-12-03 23:53 (Amendment 2 of 2)"
+   },
+   "ciCrossStoreCheck": "",
+   "liveFreshDraftProof": null
+  },
+  {
+   "id": "B50-C5b",
+   "class": "B",
+   "page": "cloudsole",
+   "status": "OPEN",
+   "title": "Top review carousel text overlaps/illegible on draft 154 (Amendment 2 C5): titles, stars and excerpts stacked on each other, a hand-holding-insole image overlapping text — the carousel's per-card layout geometry (absolute-positioned source internals) does not survive preservation. CARRIED to Build 51",
+   "invariantId": "(pending investigation) preserved carousel cards keep their internal stacking context or fall back to the archetype card layout",
+   "beforeFixtureProof": {
+    "metric": "Eye pass on run verify-mx7s6ti9-iz1o",
+    "source": "Stage 3 eye pass on draft 154, run verify-mx7s6ti9-iz1o, 2026-12-03 23:53 (Amendment 2 of 2)"
+   },
+   "ciCrossStoreCheck": "",
+   "liveFreshDraftProof": null
+  },
+  {
+   "id": "B50-C6b",
+   "class": "B",
+   "page": "cloudsole",
+   "status": "OPEN",
+   "title": "Oversized media on draft 154 (Amendment 2 C6): a ~2-screen solid-blue image block inside 'JUST ADD CLOUDSOLE' and a ghost serif duplicate of that section's heading painting beneath the real one (the source heading's duplicate/decorative layer surviving as a second visible heading). CARRIED to Build 51",
+   "invariantId": "(pending investigation) a section's heading paints exactly once; media frames keep the source's aspect budget",
+   "beforeFixtureProof": {
+    "metric": "Eye pass on run verify-mx7s6ti9-iz1o",
+    "source": "Stage 3 eye pass on draft 154, run verify-mx7s6ti9-iz1o, 2026-12-03 23:53 (Amendment 2 of 2)"
+   },
+   "ciCrossStoreCheck": "",
+   "liveFreshDraftProof": null
+  },
+  {
+   "id": "B50-C7b",
+   "class": "B",
+   "page": "cloudsole",
+   "status": "OPEN",
+   "title": "'INSOLES LIKE THESE…' image+text block duplicated back-to-back identically on draft 154 (Amendment 2 C7) — the module + preserved-twin family (B49-8/S6): no preserved region in draft 154 carries that heading, so the twin likely comes from the generic-capture path. CARRIED to Build 51",
+   "invariantId": "(proposed) the phantom-echo rule generalizes beyond intro: a module whose heading + media duplicate a flow entry's is dropped once, at the assembly that owns both",
+   "beforeFixtureProof": {
+    "metric": "Eye pass on run verify-mx7s6ti9-iz1o",
+    "source": "Stage 3 eye pass on draft 154, run verify-mx7s6ti9-iz1o, 2026-12-03 23:53 (Amendment 2 of 2)"
+   },
+   "ciCrossStoreCheck": "",
+   "liveFreshDraftProof": null
+  },
+  {
+   "id": "B50-C8b",
+   "class": "B",
+   "page": "cloudsole",
+   "status": "OPEN",
+   "title": "Stats block occupies only the left half on draft 154 (Amendment 2 C8) — the numbers/rings are fixed (B49-6) but the preserved stats section's column geometry collapses to half width, right half white. CARRIED to Build 51 with the geometry scoreboard (B50-S11)",
+   "invariantId": "(pending) preserved grid sections keep their source column template or gain the recreated row belt (the B50-B4 multicolumn pattern)",
+   "beforeFixtureProof": {
+    "metric": "Eye pass on run verify-mx7s6ti9-iz1o",
+    "source": "Stage 3 eye pass on draft 154, run verify-mx7s6ti9-iz1o, 2026-12-03 23:53 (Amendment 2 of 2)"
+   },
+   "ciCrossStoreCheck": "",
+   "liveFreshDraftProof": null
+  },
+  {
+   "id": "B50-C9b",
+   "class": "B",
+   "page": "cloudsole",
+   "status": "OPEN",
+   "title": "'Shipping Policy' disclosure content truncates mid-sentence in the render on draft 154 (Amendment 2 C9: 'Please note' and stops) — the STORED draft answer is complete ('…each order requires 1 to 3 business days for processing. Shipping & Returns Policy'), so the truncation is a render-side clamp on the buy-box disclosure body. Compounds B50-C5 (the disclosure is also mis-zoned). CARRIED to Build 51",
+   "invariantId": "(proposed) disclosure bodies render their full captured answer; any clamp is a visible 'expand' affordance, never a silent cut",
+   "beforeFixtureProof": {
+    "metric": "Eye pass vs the stored draft's full answer text",
+    "source": "Stage 3 eye pass on draft 154, run verify-mx7s6ti9-iz1o, 2026-12-03 23:53 (Amendment 2 of 2)"
+   },
+   "ciCrossStoreCheck": "",
+   "liveFreshDraftProof": null
+  },
+  {
+   "id": "B50-C10b",
+   "class": "B",
+   "page": "cloudsole",
+   "status": "OPEN",
+   "title": "Video candidates never play on CloudSole (Amendment 2 C10; reports 144 + 147 agree): frames static over 10s of observation. The stats region's video is an autoplay <video src=[[csp-set:link_1]]> whose setting value is a real cdn.shopify.com mp4 — candidates: the bridge Range gap (fixed for the verify render by B50-C1), the b-lazy class set confusing the media script, or the verify env's media policy. Re-measure on the post-publish round with bridge 2.7 before choosing a mechanism. CARRIED to Build 51",
+   "invariantId": "(pending re-measurement) an autoplay-marked source video plays in the clone render",
+   "beforeFixtureProof": {
+    "metric": "Reports 144 + 147 videos VERIFIED_FAIL on this page; eye pass: frames static over 10s",
+    "source": "Stage 3 eye pass on draft 154, run verify-mx7s6ti9-iz1o, 2026-12-03 23:53 (Amendment 2 of 2)"
+   },
+   "ciCrossStoreCheck": "",
    "liveFreshDraftProof": null
   }
  ],

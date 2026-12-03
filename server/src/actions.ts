@@ -7141,6 +7141,47 @@ export function enforceRegionIdentity(draft: FormDraft): void {
   }
 }
 
+export function dropPhantomIntro(draft: FormDraft): void {
+  // Build 50 (S6, Steppillow amendment): a phantom intro —
+  // the analyzer stitched the hero section's media to the
+  // use-cases section's heading + first card label
+  // ("Designed for Any Activity" / "Adventure") while that
+  // section is preserved and claimed by use_cases; the
+  // clone rendered the section twice, the intro copy a
+  // hollow shell. Rule: when the intro's heading echoes a
+  // preserved section that is NOT the intro's own stamped
+  // section, the intro is that section's echo — drop the
+  // module. An intro whose heading echoes its OWN section
+  // is the legitimate subsumption case and stays.
+  if (
+    !Array.isArray(draft.detectedSections) ||
+    !draft.detectedSections.includes("intro")
+  )
+    return;
+  const norm = (t: string) =>
+    t.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const introHead = norm(String(draft.introHeading ?? ""));
+  if (introHead.length < 8) return;
+  const ownSection = (draft.sectionSourceIds as
+    | Record<string, string>
+    | undefined)?.["intro"];
+  const echoForeign = (draft.preservedSections ?? []).some((p) => {
+    if (ownSection && p.sourceSectionId === ownSection) return false;
+    const text = norm(
+      String(p.html ?? "")
+        .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+        .replace(/<[^>]+>/g, " ")
+        .slice(0, 400),
+    );
+    return text.includes(introHead);
+  });
+  if (echoForeign) {
+    draft.detectedSections = draft.detectedSections.filter(
+      (id) => id !== "intro",
+    );
+  }
+}
+
 export function mergeInferenceFillEmpty(
   base: FormDraft,
   inferred: FormDraft,
@@ -7947,7 +7988,7 @@ export function applyBundleModelToDraft(
       compareAtPrice: t.compareAtPrice,
       unitSuffix: t.unitSuffix,
       giftBar: t.giftBar,
-      nestedVariants: t.nestedVariants,
+      nestedVariants: collapseRepeatedPeriod(t.nestedVariants ?? []),
       selected: t.selected,
       inferredPrice: t.inferredPrice === true,
       priceConfirmed: t.priceConfirmed === true,
@@ -8086,7 +8127,17 @@ export function applyCountdownModelToDraft(
   // is its physical placement, normalized to the render zones.
   draft.countdownMountZone = mountZoneOfPlacement(model.placement);
   draft.countdownLayout = model.layout;
-  draft.countdownHeading = (model.heading_text ?? "").slice(0, 200);
+  // Build 50 (S10, Steppillow amendment): the captured
+  // heading often ENDS with the timer's own text ("…9 lucky
+  // customers! 10 : 00") — the model renders its digits
+  // separately, so the heading's copy of the clock is a
+  // second, static clock that disagrees with the ticking
+  // one. Strip a trailing timer pattern from the heading;
+  // ONE countdown model drives ONE displayed clock.
+  draft.countdownHeading = (model.heading_text ?? "")
+    .replace(/\s*\d{1,2}\s*:\s*\d{2}(\s*:\s*\d{2})?\s*$/, "")
+    .trim()
+    .slice(0, 200);
   draft.countdownSubtext = (model.subtext ?? "").slice(0, 300);
   draft.countdownUnits = model.units.slice(0, 4).map((u) => ({
     unit: u.unit,
@@ -8511,6 +8562,22 @@ function claimModuleForSlice(slice: string, baseUrl: string): string {
 // when they have one (never a silent drop — the reconciler
 // accounts every region either way).
 const GENERIC_BLOCK_CAP = 24;
+
+export // Build 50 (S4): mirror of the client bundle schema's
+// collapseRepeatedPeriod — a tier's flat nested-variant list
+// often repeats the same option set once per pair.
+function collapseRepeatedPeriod(list: string[]): string[] {
+  const n = list.length;
+  for (let period = 1; period <= n / 2; period++) {
+    if (n % period !== 0) continue;
+    let tiles = true;
+    for (let i = period; i < n; i++) {
+      if (list[i] !== list[i % period]) { tiles = false; break; }
+    }
+    if (tiles) return list.slice(0, period);
+  }
+  return list;
+}
 
 export function applyCoverageToDraft(
   draft: FormDraft,
@@ -11473,6 +11540,7 @@ export function buildDeterministicDraft(
       ? faqPairs
       : extractFaqQuestions(html).map((q) => ({ q, a: "" }));
   enforceRegionIdentity(draft);
+  dropPhantomIntro(draft);
   const faqQuestions = draft.faqs.map((f) => f.q);
   draft.marqueeItems = extractMarqueeItems(html).slice(0, 8);
   // WS3-V4 mountZone (Handoff 4A): the first strip's physical
@@ -13130,6 +13198,10 @@ export function draftFromVaultPayload(
     stylesheets,
   );
   inv.coverageUnaccounted = built.coverageUnaccounted;
+  // Build 50 (S6): the vault assembly never passed the
+  // region-identity sweep — run the phantom-intro drop here
+  // too, before the gate scores the draft.
+  dropPhantomIntro(draft);
   const g = safeGate(draft, inv, []);
   draft.analysisDiff = { ...g.gate, rounds: 1 };
   draft.stepStatuses = [
@@ -13982,6 +14054,7 @@ export const Actions = {
         );
         mergeInferenceFillEmpty(draft, inferred);
         enforceRegionIdentity(draft);
+        dropPhantomIntro(draft);
         extractInfo =
           "Trích xuất chính: deterministic (kho hàng, copy, biến thể/combo đọc thẳng từ HTML + Shopify JSON). AI chỉ bổ sung các trường deterministic còn trống.";
       } catch (e) {

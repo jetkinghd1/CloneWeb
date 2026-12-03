@@ -67,13 +67,13 @@ describe("Build 50 · A1 — capturedViewport survives the capture → Vault pat
     expect(pop).toContain("KHÔNG mang viewport hợp lệ");
   });
 
-  test("the bridge serves a normalized-key fallback and reports release 2.6 in lockstep", () => {
+  test("the bridge serves a normalized-key fallback and reports release 2.7 in lockstep", () => {
     const ps1 = readFileSync("tools/local-preview-bridge/bridge.ps1", "utf8");
-    expect(ps1).toContain('"release":"2.6"');
-    expect(ps1).toContain("Cau noi Local Preview v2.6 dang chay");
+    expect(ps1).toContain('"release":"2.7"');
+    expect(ps1).toContain("Cau noi Local Preview v2.7 dang chay");
     expect(ps1).toContain("UNAMBIGUOUS");
     const bat = readFileSync("tools/local-preview-bridge/Mo-Cau-Noi-Local-Preview.bat", "utf8");
-    expect(bat).toContain("v2.6");
+    expect(bat).toContain("v2.7");
   });
 });
 
