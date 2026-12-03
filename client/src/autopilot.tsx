@@ -397,7 +397,7 @@ export function AutopilotBar(props: { analysisId: number | null }) {
             rows.push({
               name: b.name,
               url: b.url,
-              state: `✓ Vault tươi (capture ${got.entry.capturedAt.slice(0, 10)}, ${got.entry.capturedCurrency || "?"})`,
+              state: `✓ Vault tươi (capture ${got.entry.capturedAt.slice(0, 10)}, ${got.entry.capturedCurrency || "?"}${got.entry.captureMethod === "manual_popup" ? ", chụp thủ công qua popup" : ""})`,
             });
             continue;
           }

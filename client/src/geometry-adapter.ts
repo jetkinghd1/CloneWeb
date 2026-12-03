@@ -229,6 +229,71 @@ export function deriveSemanticScanFromGeometry(
  *  ORIGINAL measureRoleBoxes over the adapter (section roots
  *  present as [data-csp-module] elements carrying their
  *  section key). */
+/**
+ * Build 48 (B12, Carbon ruling 2026-12-03): the source-side
+ * scoped video count for a 2.0 capture, derived from the
+ * geometry map with the SAME eligible-set definition the
+ * in-page scan applies live (parity-probes videoRegions):
+ * videos inside the page's eligible MAIN sections only —
+ * header/footer subtrees, app-slot subtrees and loop clones
+ * excluded — deduped by normalized video URL, grouped by
+ * section key. Whole-page counts (the old 21) are rejected;
+ * the set is the source's eligible sections, never "what
+ * the clone happened to emit".
+ */
+export function deriveVideosScopedFromGeometry(
+  map: GeometryEntry[],
+): { total: number; regions: { region: string; kind: string; count: number }[] } {
+  const byNid = new Map<number, GeometryEntry>();
+  for (const e of map) byNid.set(e.nid, e);
+  const ancestorsOf = (e: GeometryEntry): GeometryEntry[] => {
+    const chain: GeometryEntry[] = [];
+    let cur: GeometryEntry | undefined = e;
+    const guard = new Set<number>();
+    while (cur && !guard.has(cur.nid)) {
+      guard.add(cur.nid);
+      chain.push(cur);
+      cur = cur.parentNid ? byNid.get(cur.parentNid) : undefined;
+    }
+    return chain;
+  };
+  const mainEntry = map.find((e) => e.main) ?? map.find((e) => e.tag === "MAIN");
+  const LOOP_TOKENS = new Set(["cloned", "swiper-slide-duplicate", "slick-cloned"]);
+  const isLoopCloneCls = (cls: string): boolean =>
+    (cls || "").split(/\s+/).some((t) => LOOP_TOKENS.has(t) || t.endsWith("--clone"));
+  const APP_SLOT_RE = /jdgm|judgeme|loox|okendo|stamped|yotpo/;
+  const normUrl = (u: string): string => {
+    let x = String(u || "").trim();
+    if (x.indexOf("//") === 0) x = "https:" + x;
+    const cut = x.search(/[?#]/);
+    if (cut > 0) x = x.slice(0, cut);
+    return x;
+  };
+  const seen = new Set<string>();
+  const byRegion = new Map<string, number>();
+  let total = 0;
+  for (const e of map) {
+    if (e.tag !== "VIDEO") continue;
+    const chain = ancestorsOf(e);
+    if (mainEntry && !chain.some((a) => a.nid === mainEntry.nid)) continue;
+    if (chain.some((a) => a.tag === "HEADER" || a.tag === "FOOTER")) continue;
+    if (chain.some((a) => APP_SLOT_RE.test((a.cls || "").toLowerCase()))) continue;
+    if (chain.some((a) => isLoopCloneCls(a.cls || ""))) continue;
+    const url = normUrl(e.src || "");
+    if (url) {
+      if (seen.has(url)) continue;
+      seen.add(url);
+    }
+    const key = e.sec || "(no-section)";
+    byRegion.set(key, (byRegion.get(key) ?? 0) + 1);
+    total += 1;
+  }
+  const regions = [...byRegion.entries()]
+    .map(([region, count]) => ({ region, kind: "video", count }))
+    .sort((a, b) => (a.region < b.region ? -1 : 1));
+  return { total, regions };
+}
+
 export function deriveRoleBoxesFromGeometry(
   map: GeometryEntry[],
   viewportWidth: number,
@@ -237,7 +302,52 @@ export function deriveRoleBoxesFromGeometry(
     innerWidth: viewportWidth,
     innerHeight: 900,
   });
-  return measureRoleBoxes(doc);
+  const boxes = measureRoleBoxes(doc);
+  // Build 48 (B2, Carbon Q1): stamp each source box with
+  // its TOP-LEVEL source section — the outermost ancestor
+  // entry that is itself a shopify-section wrapper (its cls
+  // carries the theme's "shopify-section" class and it is a
+  // section root). diffRoleBoxes aggregates boxes sharing
+  // the stamp into one comparison unit, the same identity
+  // the clone stamps from its inventory regions.
+  const byNid = new Map(map.map((e) => [e.nid, e] as const));
+  const secSelfBySec = new Map<string, GeometryEntry>();
+  for (const e of map) {
+    if (e.secSelf && e.sec) secSelfBySec.set(e.sec, e);
+  }
+  const isWrapper = (e: GeometryEntry): boolean =>
+    !!e.secSelf && /\bshopify-section\b/.test(e.cls || "");
+  for (const b of boxes) {
+    const own = secSelfBySec.get(b.key);
+    if (!own) continue;
+    let top: GeometryEntry | undefined = isWrapper(own) ? own : undefined;
+    let cur: GeometryEntry | undefined = own;
+    const guard = new Set<number>();
+    while (cur && cur.parentNid && !guard.has(cur.nid)) {
+      guard.add(cur.nid);
+      cur = byNid.get(cur.parentNid);
+      if (cur && isWrapper(cur)) top = cur;
+    }
+    if (top?.sec) b.sourceSectionId = top.sec;
+  }
+  return boxes;
+}
+
+/** Build 48 (B2/Q1): the page's top-level source section
+ *  keys in document order, deduped — the sequence
+ *  section_order_equality compares the clone's stamped
+ *  sequence against. */
+export function topLevelSectionSequence(map: GeometryEntry[]): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const e of map) {
+    if (!e.secSelf || !e.sec) continue;
+    if (!/\bshopify-section\b/.test(e.cls || "")) continue;
+    if (seen.has(e.sec)) continue;
+    seen.add(e.sec);
+    out.push(e.sec);
+  }
+  return out;
 }
 
 /** Countdown reading from raw tick deltas: a text node whose

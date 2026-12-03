@@ -316,14 +316,14 @@
         "metric": "Reports 137/138/140 parity_geometry 0 PASS (11 source vs 22 clone sections)",
         "source": "Main handoff 2026-12-03 14:09 (Build 48 scope) — Stage 3 report 140 (draft 146, Companion 2.0.3 manifest, blocked=null)"
       },
-      "ciCrossStoreCheck": "tests/build48-vault-round2.test.ts",
+      "ciCrossStoreCheck": "tests/build48-vault-round2.test.ts (identity grouping both directions, no-merge counterfactual, wrong-aggregate fail, fixture sectionSourceIds + preview stamps)",
       "class": "geometry-segmentation",
       "id": "B48-B2",
-      "invariantId": "diffRoleBoxes aggregates unpaired clone sections into the nearest preceding anchor pair (same width class) and diffs the merged box (moduleAR = sum of members); a source section with no anchor stays unpaired (UNVERIFIED), a wrong aggregate still fails moduleBox naming the aggregate size",
+      "invariantId": "diffRoleBoxes groups BOTH sides by sourceSectionId (clone: data-source-section-id render stamp from the inventory region's top-level section, capture-sec form; source: geometry adapter's outermost shopify-section wrapper ancestor) before pairing; un-stamped boxes stay units of one; a wrong aggregate still fails moduleBox naming the aggregate size; staticGate3 section_order_equality compares deduped source-section sequences when both sides carry them (heading check as fallback)",
       "liveFreshDraftProof": null,
       "page": "stepprs",
       "status": "CODE_COMMITTED",
-      "title": "parity_geometry 0 PASS for the third report: source segments 11 Shopify sections, the clone renders 22 preservation/module regions — the comparison units never matched"
+      "title": "parity_geometry compared mismatched units: source role boxes segment by inner section (22 on Stepprs) while the clone renders top-level-section fragments + modules (11) — Carbon Q1 ruling (2026-12-03): the comparison unit is the TOP-LEVEL source section ([id^=shopify-section-] wrapper or top-level <main> flow container); sub-regions are stamped data-source-section-id and the PROBE aggregates boxes sharing it (union/moduleAR-sum + merged roles) BEFORE Role-Box pairing; regions are never merged at build; section_order_equality runs on the deduped stamped sequences"
     },
     {
       "beforeFixtureProof": {
@@ -414,14 +414,14 @@
         "metric": "Owner test session 2026-12-03: sensor 2.0.3 data absent until manual capture; bản 147 (CloudSole, built under Build 47) still carried Build 46's SKIP_UNSUPPORTED",
         "source": "Main handoff 2026-12-03 14:09 (Build 48 scope) — Stage 3 report 140 (draft 146, Companion 2.0.3 manifest, blocked=null)"
       },
-      "ciCrossStoreCheck": "tests/build48-vault-round2.test.ts",
+      "ciCrossStoreCheck": "tests/build48-vault-round2.test.ts (v1 SKIP re-evaluation DB test + missing-field countdown report tests) + tests/parity-probes.test.ts (Q2 freshness contract)",
       "class": "capture-lifecycle",
       "id": "B48-B9",
-      "invariantId": "(a) The vault-fresh branch compares the capture's companionVersion against CURRENT_COMPANION_VERSION and re-captures when older; (b) VERDICT_CONTRACT bumped to canonical-5/v2 and buildDraftFromVault re-evaluates stale-contract rows from their payload (pure evaluator) and converges the row",
+      "invariantId": "VERDICT_CONTRACT canonical-5/v2: a stored verdict under an older contract (or null) is re-evaluated from the vault payload at buildDraftFromVault and written back, no live Sync needed; evaluateVersionLocks blocks only on schemaVersion <2.0 or missing P0 ingestion fields (renderedHtml, shopifyProductJson, elementGeometryMap, capturedViewport; roleBoxes for 1.x-shaped manifests); parity_countdown on a capture whose rawV2 lacks the countdown field = UNVERIFIED missing_field (UNVERIFIED_MISSING_FIELD(countdown)), never capture_suspect, never contagion",
       "liveFreshDraftProof": null,
       "page": "stepprs",
       "status": "CODE_COMMITTED",
-      "title": "Two lifecycle gaps: (a) Sync treated a stored capture as fresh regardless of its Companion version, so 2.0.3 sensor data never arrived until a manual capture; (b) drafts inherited verdicts stored under an older evaluator contract (bản 147 kept Build 46's SKIP_UNSUPPORTED after M2 changed the evaluator)"
+      "title": "(a) Sync called a vault capture fresh without comparing its Companion version to the current one, so verdicts ran on pre-fix sensor data until a manual capture; (b) buildDraftFromVault inherited bản 147's stored SKIP_UNSUPPORTED verdict because evaluateVaultCloneability semantics changed in Build 47 (M2) without a contract bump. Carbon Q2 ruling (2026-12-03): Versioned Verdicts + per-field capability checks — the whole-capture stale block on companionVersion is ABOLISHED (stale only when schema <2.0 or a P0 ingestion field is missing); a missing optional sensor field reports UNVERIFIED_MISSING_FIELD(<field>) on its own gate only"
     },
     {
       "beforeFixtureProof": {
@@ -436,6 +436,48 @@
       "page": "cross",
       "status": "CODE_COMMITTED",
       "title": "FeetyFirst's sync outcome vanished AGAIN (2nd occurrence): cspSyncCapture posted the manifest under the page's post-redirect URL while the app reads by the requested URL, and only failures recorded outcomes — a redirected capture left neither manifest nor reason. Dashboard cards also showed only date + score, so the owner could not tell drafts apart (asked 13:53)"
+    },
+    {
+      "beforeFixtureProof": {
+        "metric": "Owner report 2026-12-03: FeetyFirst Sync produces no outcome and no reason; Carbon Q3 directed stopping automated-Sync debugging on FeetyFirst in favour of the manual path",
+        "source": "Carbon rulings via Main Addendum 3, 2026-12-03 14:49 (5 questions answered in one pass)"
+      },
+      "ciCrossStoreCheck": "tests/build48-vault-round2.test.ts",
+      "class": "A",
+      "id": "B48-B11",
+      "invariantId": "saveVaultCapture accepts captureMethod (automated_sync | manual_popup), stores it in the vault payload, getVaultCapture surfaces it, parseVaultPayload carries it, and the autopilot's fresh-vault row names manual captures; the verdict for a manual FeetyFirst capture decides its scope permanently through the normal pipeline (IN_SCOPE stays, fail parks as SKIP_UNSUPPORTED)",
+      "liveFreshDraftProof": null,
+      "page": "stepprs",
+      "status": "CODE_COMMITTED",
+      "title": "FeetyFirst-class pages could only enter the Vault through the automated Sync, which their anti-clone defences defeat — Carbon Q3 ruling (2026-12-03): a Manual Capture path in the SAME build: the Companion popup's 'Save Current Tab to Vault' stamps captureMethod manual_popup and rides the identical bridge -> vaultArgsFromManifest -> saveVaultCapture upsert 2.0 + media mirror + verdict pipeline as Sync; Sync captures stamp automated_sync"
+    },
+    {
+      "beforeFixtureProof": {
+        "metric": "Reports 137/138/140: parity_videos UNVERIFIED on scope mismatch (21 whole-page vs clone in-module counts); vault manifests carried videosScoped=null per contract 2.1",
+        "source": "Carbon rulings via Main Addendum 3, 2026-12-03 14:49 (5 questions answered in one pass)"
+      },
+      "ciCrossStoreCheck": "tests/build48-vault-round2.test.ts",
+      "class": "A",
+      "id": "B48-B12",
+      "invariantId": "deriveVideosScopedFromGeometry derives the source scoped count from the capture geometry map with the in-page scan's own eligible-set definition (main subtree via the Q5 main resolution, header/footer + app-signature + loop-clone cls exclusions, normUrl dedupe, grouped by section key); deriveManifestFields fills videosScoped for every 2.0 capture so the scoped branch of parity_videos always has comparable numbers",
+      "liveFreshDraftProof": null,
+      "page": "stepprs",
+      "status": "CODE_COMMITTED",
+      "title": "parity_videos compared mismatched scopes (whole-page 21 source videos vs in-module clone counts) and the 2.0 vault manifest's videosScoped was never derived (null) — Carbon Q4 ruling (2026-12-03): the count runs on eligibleMainSourceSections (visible <main> sections, header/footer + app_slot/EXEMPT_DYNAMIC_SLOT subtrees + loop clones excluded, deduped by normalized video URL), compared against the clone sections paired with those eligible sections"
+    },
+    {
+      "beforeFixtureProof": {
+        "metric": "Carbon Q5 review of the Build 43 verdict code (the AND-vs-OR question flagged since the Build 43 FIX REPORT)",
+        "source": "Carbon rulings via Main Addendum 3, 2026-12-03 14:49 (5 questions answered in one pass)"
+      },
+      "ciCrossStoreCheck": "tests/build48-vault-round2.test.ts",
+      "class": "A",
+      "id": "B48-Q5",
+      "invariantId": "capture.js resolves state.mainEl with the exact selector and stamps entry.main on it; stampWalk empties the stamped text of aria-hidden-rooted and script/style/noscript elements (open shadow roots are already walked); the server's evaluator prefers entry.main over the MAIN tag for mainHeight",
+      "liveFreshDraftProof": null,
+      "page": "stepprs",
+      "status": "CODE_COMMITTED",
+      "title": "opaque_dom_deficit hygiene (Carbon Q5 ratification, 2026-12-03): the AND formula (readableWords < 80 && (mainHeight >= 1500 || isAppShell)) is ratified as-is; two hygiene fixes — main resolution must be document.querySelector('main, [role=\"main\"], #MainContent') (a #MainContent div page had no MAIN entry, so mainHeight fell back to the document-wide max bottom) and readableWords must count only visible Light DOM + open shadowRoot text (aria-hidden / script / style / noscript subtrees excluded)"
     }
   ],
   "headlineScoreRule": "The 0-100 headline score is RETIRED as a quality claim. Pages report SHIP_STATUS (BLOCKED | IN_PROGRESS | CLONE_READY), locked sections X/N, P0 hard blockers, and open ledger defects (docs/qa/scoreboard.md).",

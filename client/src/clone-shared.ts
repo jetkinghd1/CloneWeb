@@ -80,6 +80,8 @@ export interface GenericBlockForm {
   order?: number;
   /** Build 48 (B1): source region domIndex (render interleave key). */
   domIndex?: number;
+  /** Build 48 (B2/Q1): see PreservedSectionForm. */
+  sourceSectionId?: string;
 }
 
 /** Tier B preserved section (Reset Phase 2): sanitized DOM +
@@ -106,6 +108,9 @@ export interface PreservedSectionForm {
   moduleId?: string;
   /** Build 48 (B1): source region domIndex (render interleave key). */
   domIndex?: number;
+  /** Build 48 (B2/Q1): top-level source section key this
+   *  preserved section belongs to (capture-sec form). */
+  sourceSectionId?: string;
   /** WS3-V4 (Handoff 4A): "announcement_bar" for the ONE
    *  preserved top bar above <main>; absent = body flow. */
   zone?: string;
@@ -618,6 +623,10 @@ export interface CloneForm {
   genericBlocks?: GenericBlockForm[];
   /** Build 48 (B1): module id -> source region domIndex. */
   sectionDomOrder?: Record<string, number>;
+  /** Build 48 (B2/Q1): module id -> top-level source section key,
+   *  stamped from the claiming region; renderers emit it as
+   *  data-source-section-id for probe-side aggregation. */
+  sectionSourceIds?: Record<string, string>;
   // Tier B preserved sections (Phase 2) + the animation record.
   preservedSections?: PreservedSectionForm[];
   animations?: { sectionId: string; name: string; trigger: string; action: string }[];
@@ -3320,6 +3329,7 @@ type DraftWave0 = Draft &
     genericBlocks?: GenericBlockForm[];
   /** Build 48 (B1): module id -> source region domIndex. */
   sectionDomOrder?: Record<string, number>;
+  sectionSourceIds?: Record<string, string>;
     preservedSections?: PreservedSectionForm[];
     animations?: { sectionId: string; name: string; trigger: string; action: string }[];
   };
@@ -3639,6 +3649,7 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
     countdownDiagReason: wd.countdownDiagReason ?? base.countdownDiagReason,
     countdownWarnings: wd.countdownWarnings ?? base.countdownWarnings,
     sectionDomOrder: wd.sectionDomOrder ?? base.sectionDomOrder,
+    sectionSourceIds: wd.sectionSourceIds ?? base.sectionSourceIds,
     coverageJson: wd.coverageJson ?? base.coverageJson,
     evidenceJson: wd.evidenceJson ?? base.evidenceJson,
     timingJson: wd.timingJson ?? base.timingJson,

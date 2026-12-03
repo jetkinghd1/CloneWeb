@@ -1399,6 +1399,8 @@ const UNVERIFIED_REASON_VI: Record<string, string> = {
     "Bản ghi nguồn không đọc được nội dung mục này (mẫu rỗng) nên chưa đối chiếu được — ghi lại manifest nguồn rồi chạy lại",
   count_scope_mismatch:
     "Hai phía đếm khác phạm vi (nguồn đếm toàn trang, clone đếm trong các module đã clone) nên số lượng không đối chiếu trực tiếp được",
+  missing_field:
+    "Bản chụp thiếu trường dữ liệu mà mục này cần đọc (UNVERIFIED_MISSING_FIELD) — chỉ mục này chưa kết luận được, các mục khác không bị ảnh hưởng; chụp lại bằng Companion hiện tại để có trường đó",
   vacuous_both_absent:
     "Cả nguồn lẫn clone đều không có mục này — không có gì để đối chiếu, mục được bỏ qua chứ không tính là đạt (chống PASS oan khi cả hai phía cùng mù)",
 };

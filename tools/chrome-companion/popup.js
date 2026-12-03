@@ -10,6 +10,7 @@
 const BRIDGE_BASE = "http://127.0.0.1:4173";
 
 const btn = document.getElementById("capture");
+const vaultBtn = document.getElementById("save-vault");
 const status = document.getElementById("status");
 const downloadBtn = document.getElementById("download");
 let lastManifest = null;
@@ -29,8 +30,9 @@ async function postToBridge(manifest) {
   if (!body?.ok) throw new Error("Cầu nối không xác nhận đã nhận manifest.");
 }
 
-btn.addEventListener("click", async () => {
+async function runCapture(manual) {
   btn.disabled = true;
+  if (vaultBtn) vaultBtn.disabled = true;
   downloadBtn.style.display = "none";
   setStatus("Đang đo hành vi trang (mất khoảng 2 giây)…");
   try {
@@ -49,13 +51,21 @@ btn.addEventListener("click", async () => {
     }
     lastManifest = response.manifest;
     const m = lastManifest;
+    // Build 48 (B11): the Vault button stamps the capture's
+    // provenance — the app stores it in the Vault payload so
+    // a manual capture is distinguishable from a Sync one.
+    if (manual) m.captureMethod = "manual_popup";
     const summary =
       `Đã ghi: ${m.videos.length} video · countdown ${m.countdown.present ? "có" : "không"} · ` +
       `gallery ${m.gallery.slideCount} slide · accordion ${m.accordions.itemCount} mục · ` +
       `${m.priceSamples.length} mẫu giá.`;
     try {
       await postToBridge(m);
-      setStatus(`${summary}\n✓ Đã gửi về cầu nối — mở Clone Studio Pro, bản clone của trang này sẽ đối chiếu được hành vi nguồn.`);
+      setStatus(
+        manual
+          ? `${summary}\n✓ Đã gửi vào Vault qua cầu nối — mở Clone Studio Pro và chạy Sync: bản chụp thủ công này sẽ vào Vault (captureMethod: manual_popup) và dựng được bản nháp như một bản Sync.`
+          : `${summary}\n✓ Đã gửi về cầu nối — mở Clone Studio Pro, bản clone của trang này sẽ đối chiếu được hành vi nguồn.`,
+      );
     } catch (err) {
       setStatus(
         `${summary}\n⚠ Chưa gửi được về cầu nối (${err instanceof Error ? err.message : String(err)}). Hãy chạy file Mo-Cau-Noi-Local-Preview.bat (cầu nối v2) rồi bấm ghi lại, hoặc tải file manifest bên dưới để giữ.`,
@@ -66,8 +76,12 @@ btn.addEventListener("click", async () => {
     setStatus(`Không ghi được: ${err instanceof Error ? err.message : String(err)}`);
   } finally {
     btn.disabled = false;
+    if (vaultBtn) vaultBtn.disabled = false;
   }
-});
+}
+
+btn.addEventListener("click", () => runCapture(false));
+if (vaultBtn) vaultBtn.addEventListener("click", () => runCapture(true));
 
 downloadBtn.addEventListener("click", () => {
   if (!lastManifest) return;

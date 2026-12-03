@@ -138,6 +138,10 @@ export interface VaultArgs {
   /** Build 47 (M4b): the sensor's countdown observation,
    *  carried so the vault path's draft + parity layers see
    *  the same measured presence the bridge path sees. */
+  /** Build 48 (B11): how the capture reached the Vault —
+   *  the automated Sync sweep, or the owner's manual
+   *  popup capture ("Save Current Tab to Vault"). */
+  captureMethod?: "automated_sync" | "manual_popup";
   countdown?: {
     present: boolean;
     textAt0: string | null;
@@ -187,6 +191,10 @@ export function vaultArgsFromManifest(
       (manifest.currencySymbol as string) ??
       "",
     companionVersion: (manifest.companionVersion as string) ?? "",
+    captureMethod:
+      manifest.captureMethod === "manual_popup"
+        ? "manual_popup"
+        : "automated_sync",
     capturedAtIso: manifest.capturedAt as string | undefined,
     renderedHtml:
       (raw?.renderedHtml as string) ??

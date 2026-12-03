@@ -37,7 +37,6 @@ import {
 } from "./bridge-transport";
 import { diffRoleBoxes } from "./rolebox";
 import {
-  CURRENT_COMPANION_VERSION,
   type ParityScanRegion,
   type SemanticScan,
   mediaKeysMatch,
@@ -45,6 +44,7 @@ import {
 import {
   deriveCountdownFromTickDeltas,
   deriveRoleBoxesFromGeometry,
+  deriveVideosScopedFromGeometry,
   deriveSemanticScanFromGeometry,
 } from "./geometry-adapter";
 
@@ -512,6 +512,12 @@ export interface SourceBehaviorManifest {
    *  app-side by deriveManifestFields — fill-empty only, a
    *  field the capture itself carries always wins. */
   rawV2?: import("./parity-probes").RawCaptureV2 | null;
+  /** Build 48 (Q2): whether the capture's sensor recorded
+   *  the rawV2.countdown FIELD at all (present:false is a
+   *  real observation; an absent field is not). Derived by
+   *  deriveManifestFields for rawV2 manifests; undefined on
+   *  1.x manifests, whose sensor always wrote the field. */
+  countdownFieldPresent?: boolean;
 }
 
 /** Build 43 (WS1): fill a 2.0 manifest's parity fields from
@@ -526,6 +532,7 @@ export function deriveManifestFields(
   if (!manifest || !manifest.rawV2) return manifest;
   const raw = manifest.rawV2;
   const out: SourceBehaviorManifest = { ...manifest };
+  out.countdownFieldPresent = raw.countdown != null;
   // Build 47 (M4b): the sensor's countdown observation is
   // not a geometry derivation — it applies even when the
   // map is empty, and before the tick-delta derivation.
@@ -552,6 +559,14 @@ export function deriveManifestFields(
       );
     } catch {
       // As above.
+    }
+  }
+  if (!out.videosScoped && map.length > 0) {
+    try {
+      out.videosScoped = deriveVideosScopedFromGeometry(map);
+    } catch {
+      // As above: an underived field stays null and the
+      // videos check reports its scoped-missing UNVERIFIED.
     }
   }
   if (!out.countdown?.present && Array.isArray(raw.tickDeltas)) {
@@ -598,7 +613,13 @@ export type UnverifiedReason =
   // Companion recorded none) — the capture is suspect, the
   // verdict is UNVERIFIED, never a FAIL, and the clone keeps
   // its countdown block.
-  | "capture_suspect";
+  | "capture_suspect"
+  // Build 48 (Q2, Carbon ruling 2026-12-03): a capture that
+  // never recorded the field a gate reads reports
+  // UNVERIFIED_MISSING_FIELD(<field>) for THAT gate only —
+  // never a whole-capture stale block, never contagion to
+  // other gates.
+  | "missing_field";
 
 /** Transport failure code → panel reason code (same fact, the
  *  panel's vocabulary). */
@@ -691,31 +712,39 @@ export function evaluateVersionLocks(input: {
         detail: `Manifest nguồn có schemaVersion "${v || "(thiếu)"}" < "${CURRENT_MANIFEST_SCHEMA_VERSION}" — ghi lại manifest bằng Companion hiện tại rồi kiểm chứng lại.`,
       };
     }
-    if (!Array.isArray(m.roleBoxes) || m.roleBoxes.length === 0) {
+    // Build 48 (Q2, Carbon ruling 2026-12-03): the
+    // whole-capture stale block on companionVersion is
+    // ABOLISHED. A capture blocks as stale ONLY when its
+    // schema predates 2.0 (above) or a P0 INGESTION field is
+    // missing (renderedHtml, elementGeometryMap,
+    // capturedViewport, shopifyProductJson — the fields the
+    // pipeline ingests, as opposed to derived parity fields,
+    // which the current server code re-derives from any 2.0
+    // capture: zero invalidation). A missing OPTIONAL sensor
+    // field never blocks the capture; the gate reading it
+    // reports UNVERIFIED_MISSING_FIELD instead.
+    const raw = (m as { rawV2?: import("./parity-probes").RawCaptureV2 | null }).rawV2;
+    const missingP0: string[] = [];
+    if (raw != null) {
+      // A 2.0 capture: the P0 ingestion fields ride on the
+      // manifest envelope (renderedHtml, shopifyProductJson)
+      // and inside rawV2 (elementGeometryMap, viewport).
+      if ((m as { renderedHtml?: unknown }).renderedHtml === undefined)
+        missingP0.push("renderedHtml");
+      if ((m as { shopifyProductJson?: unknown }).shopifyProductJson === undefined)
+        missingP0.push("shopifyProductJson");
+      if (!Array.isArray(raw.elementGeometryMap))
+        missingP0.push("elementGeometryMap");
+      if (!raw.viewport) missingP0.push("capturedViewport");
+    } else if (!Array.isArray(m.roleBoxes) || m.roleBoxes.length === 0) {
+      // A 1.x-shaped manifest ingests through its in-page
+      // computed fields; roleBoxes is its P0 parity field.
+      missingP0.push("roleBoxes");
+    }
+    if (missingP0.length > 0) {
       return {
         state: "BLOCKED_STALE_MANIFEST",
-        detail:
-          "Manifest nguồn thiếu roleBoxes (bản ghi cũ, trước Companion 1.9.0) — ghi lại manifest rồi kiểm chứng lại.",
-      };
-    }
-    // Handoff 3A freshness gate: parity semantics changed
-    // (scoped counting, countdown text-cluster capture, CTA /
-    // heading picks) — a manifest recorded by a Companion
-    // older than the current release, or without its capture
-    // timestamp, cannot be judged under the new definitions
-    // and blocks CLOSED, exactly like a stale schema.
-    const cv = typeof m.companionVersion === "string" ? m.companionVersion : "";
-    if (!cv || schemaVersionBelow(cv, CURRENT_COMPANION_VERSION)) {
-      return {
-        state: "BLOCKED_STALE_COMPANION_CAPTURE",
-        detail: `Manifest nguồn do Companion "${cv || "(không rõ phiên bản)"}" ghi — bản ghi trước ${CURRENT_COMPANION_VERSION} dùng ngữ nghĩa đo cũ (đếm toàn trang, countdown chỉ tìm trong <main>). Cập nhật Companion lên ${CURRENT_COMPANION_VERSION}, ghi lại manifest rồi kiểm chứng lại.`,
-      };
-    }
-    if (typeof m.capturedAt !== "string" || !m.capturedAt) {
-      return {
-        state: "BLOCKED_STALE_COMPANION_CAPTURE",
-        detail:
-          "Manifest nguồn thiếu capturedAt (bản ghi cũ, không đóng dấu thời gian) — ghi lại manifest bằng Companion hiện tại rồi kiểm chứng lại.",
+        detail: `Manifest nguồn thiếu trường ingestion P0: ${missingP0.join(", ")} — bản ghi không đủ dữ liệu đầu vào cho pipeline; ghi lại manifest bằng Companion hiện tại rồi kiểm chứng lại.`,
       };
     }
   }
@@ -1595,7 +1624,20 @@ function computeParityChecks(
   // (observed_absent) does the clone-side check pass on
   // matched absence.
   const srcCd = manifest.countdown;
-  if (
+  if (manifest.countdownFieldPresent === false) {
+    // Build 48 (Q2): the capture never recorded the
+    // countdown field — this gate alone reports
+    // UNVERIFIED_MISSING_FIELD(countdown); the draft is not
+    // blocked and no other gate is affected.
+    out.push({
+      id: "parity_countdown",
+      label: "Parity · countdown",
+      state: "UNVERIFIED",
+      reason: "missing_field",
+      evidence:
+        "UNVERIFIED_MISSING_FIELD(countdown) — bản chụp không có trường rawV2.countdown (sensor đời cũ không ghi trường này) nên gate countdown không kết luận được; chụp lại bằng Companion hiện tại để có trường này",
+    });
+  } else if (
     !srcCd.present &&
     exp.hasCountdown &&
     exp.countdownStaticProvenance === "inferred"

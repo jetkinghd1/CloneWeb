@@ -1199,6 +1199,9 @@ export interface GeometryEntry {
   sec?: string;
   /** True on the section element's own entry. */
   secSelf?: boolean;
+  /** Build 48 (Q5): true on the page's resolved main element
+   *  (main / [role="main"] / #MainContent, stamped at capture). */
+  main?: boolean;
   /** Normalized subtree text, capped at capture time. */
   text?: string;
   /** Media identity (IMG currentSrc / VIDEO poster or src). */

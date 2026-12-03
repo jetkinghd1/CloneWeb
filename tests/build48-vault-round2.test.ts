@@ -39,7 +39,13 @@ import {
 } from "../client/src/export";
 import { buildShopifyProject } from "../client/src/shopify-export";
 import { diffRoleBoxes, roleboxHeadingHash, type RoleBoxSection } from "../client/src/rolebox";
-import { evaluateP0Blockers } from "../client/src/verification";
+import {
+  computeVerificationReport,
+  evaluateP0Blockers,
+} from "../client/src/verification";
+import { deriveVideosScopedFromGeometry } from "../client/src/geometry-adapter";
+import { vaultArgsFromManifest } from "../client/src/vault-contract";
+import { evaluateVaultCloneability } from "../server/src/actions";
 
 const captureSrc = readFileSync("tools/chrome-companion/capture.js", "utf8");
 const swSrc = readFileSync("tools/chrome-companion/sw.js", "utf8");
@@ -179,7 +185,7 @@ describe("Build 48 · B1 — section order on the vault path", () => {
   });
 });
 
-describe("Build 48 · B2 — role-box aggregation across segmentation", () => {
+describe("Build 48 · B2 — role-box aggregation by source-section identity (Carbon Q1)", () => {
   const box = (over: Partial<RoleBoxSection>): RoleBoxSection => ({
     key: "k",
     headingHash: "",
@@ -188,30 +194,55 @@ describe("Build 48 · B2 — role-box aggregation across segmentation", () => {
     ...over,
   });
 
-  test("three stacked clone sections aggregate into the source section and pass", () => {
+  test("three clone sub-regions sharing one sourceSectionId aggregate into the source section and pass", () => {
     const h = roleboxHeadingHash("Look At How Others");
-    const source = [box({ key: "s", headingHash: h, moduleAR: 3.0 })];
+    const source = [box({ key: "s", headingHash: h, moduleAR: 3.0, sourceSectionId: "sec-main" })];
     const clone = [
-      box({ key: "c1", headingHash: h, moduleAR: 1.0 }),
-      box({ key: "c2", headingHash: roleboxHeadingHash("sub two"), moduleAR: 1.0 }),
-      box({ key: "c3", headingHash: roleboxHeadingHash("sub three"), moduleAR: 1.0 }),
+      box({ key: "c1", headingHash: h, moduleAR: 1.0, sourceSectionId: "sec-main" }),
+      box({ key: "c2", headingHash: roleboxHeadingHash("sub two"), moduleAR: 1.0, sourceSectionId: "sec-main" }),
+      box({ key: "c3", headingHash: roleboxHeadingHash("sub three"), moduleAR: 1.0, sourceSectionId: "sec-main" }),
     ];
     const entries = diffRoleBoxes(source, clone);
     // moduleBox reports failures only — a passing aggregate
-    // is the ABSENCE of a moduleBox fail, and folded clones
+    // is the ABSENCE of a moduleBox fail, and grouped clones
     // must not surface as unpaired either.
     expect(entries.some((e) => e.role === "moduleBox" && e.status === "fail")).toBe(false);
     expect(entries.some((e) => e.status === "unpaired")).toBe(false);
     expect(entries.some((e) => e.status === "fail")).toBe(false);
   });
 
-  test("a genuinely wrong aggregate still fails", () => {
+  test("source-side sub-sections sharing an id aggregate too (22 -> 11 direction)", () => {
+    const h = roleboxHeadingHash("Look At How Others");
+    const source = [
+      box({ key: "s1", headingHash: h, moduleAR: 1.5, sourceSectionId: "sec-main" }),
+      box({ key: "s2", headingHash: roleboxHeadingHash("sub two"), moduleAR: 1.5, sourceSectionId: "sec-main" }),
+    ];
+    const clone = [box({ key: "c1", headingHash: h, moduleAR: 3.0, sourceSectionId: "sec-main" })];
+    const entries = diffRoleBoxes(source, clone);
+    expect(entries.some((e) => e.status === "fail")).toBe(false);
+    expect(entries.some((e) => e.status === "unpaired")).toBe(false);
+  });
+
+  test("sections with DIFFERENT ids (or none) never merge", () => {
     const h = roleboxHeadingHash("Look At How Others");
     const source = [box({ key: "s", headingHash: h, moduleAR: 3.0 })];
     const clone = [
-      box({ key: "c1", headingHash: h, moduleAR: 1.0 }),
-      box({ key: "c2", headingHash: roleboxHeadingHash("sub two"), moduleAR: 0.5 }),
-      box({ key: "c3", headingHash: roleboxHeadingHash("sub three"), moduleAR: 0.5 }),
+      box({ key: "c1", headingHash: h, moduleAR: 1.0, sourceSectionId: "sec-a" }),
+      box({ key: "c2", headingHash: roleboxHeadingHash("sub two"), moduleAR: 1.0, sourceSectionId: "sec-b" }),
+      box({ key: "c3", headingHash: roleboxHeadingHash("sub three"), moduleAR: 1.0 }),
+    ];
+    const entries = diffRoleBoxes(source, clone);
+    // No identity group formed: c1 pairs alone and drifts.
+    expect(entries.some((e) => e.role === "moduleBox" && e.status === "fail")).toBe(true);
+  });
+
+  test("a genuinely wrong aggregate still fails, naming the aggregate", () => {
+    const h = roleboxHeadingHash("Look At How Others");
+    const source = [box({ key: "s", headingHash: h, moduleAR: 3.0, sourceSectionId: "sec-main" })];
+    const clone = [
+      box({ key: "c1", headingHash: h, moduleAR: 1.0, sourceSectionId: "sec-main" }),
+      box({ key: "c2", headingHash: roleboxHeadingHash("sub two"), moduleAR: 0.5, sourceSectionId: "sec-main" }),
+      box({ key: "c3", headingHash: roleboxHeadingHash("sub three"), moduleAR: 0.5, sourceSectionId: "sec-main" }),
     ];
     const entries = diffRoleBoxes(source, clone);
     const moduleBox = entries.filter((e) => e.role === "moduleBox");
@@ -219,6 +250,23 @@ describe("Build 48 · B2 — role-box aggregation across segmentation", () => {
     expect(moduleBox[0]!.status).toBe("fail");
     // The fail detail proves the merge happened (and names it).
     expect(moduleBox[0]!.detail).toContain("aggregate of 3 clone sections");
+  });
+
+  test("the fixture draft carries sectionSourceIds and the preview stamps them", () => {
+    const html = readFileSync("tests/fixtures/stepprs-massage.html", "utf8");
+    const url = "https://stepprs.com/products/massage";
+    const { draft } = buildDeterministicDraft(html, url, "Massage Insoles");
+    const ids = (draft as { sectionSourceIds?: Record<string, string> }).sectionSourceIds ?? {};
+    expect(ids.product_details).toContain("__main");
+    expect(Object.keys(ids).length).toBeGreaterThan(3);
+    const form = applyDraft(blankForm(), draft as never, url);
+    const modules = (draft.detectedSections as string[]).map((id) => ({
+      id,
+      enabled: true,
+    })) as ModuleState[];
+    const page = buildPreviewHtml(form, modules, {});
+    expect(page).toContain("data-source-section-id=");
+    expect(page).toContain("__main");
   });
 
   test("an unpaired SOURCE section is still reported (no silent drop)", () => {
@@ -473,5 +521,210 @@ describe("Build 48 · B9b — stale-contract verdicts are re-evaluated at draft 
       .where(eq(schema.captureVault.id, saved.id));
     expect(rows[0]!.verdictContract).toBe("canonical-5/v2");
     expect(rows[0]!.cloneabilityVerdict).not.toBe("SKIP_UNSUPPORTED");
+  });
+});
+
+describe("Build 48 · Q5 — opaque_dom_deficit hygiene (Carbon ruling)", () => {
+  test("capture resolves main the standard way and suppresses hidden text (source pins)", () => {
+    expect(captureSrc).toContain("document.querySelector('main, [role=\"main\"], #MainContent')");
+    expect(captureSrc).toContain("entry.main = true");
+    expect(captureSrc).toContain('[aria-hidden="true"]');
+  });
+
+  const geoMap = (mainH: number) => [
+    { nid: 1, parentNid: 0, tag: "DIV", main: true, rect: [0, 0, 1000, mainH], text: "", sec: "s" },
+    { nid: 2, parentNid: 1, tag: "P", rect: [0, 0, 500, 20], text: "hello world", sec: "s" },
+    { nid: 3, parentNid: 0, tag: "DIV", rect: [0, 0, 1000, 3000], text: "", sec: "x" },
+  ] as never;
+
+  test("the stamped main entry drives mainHeight (tall main + few words -> deficit)", () => {
+    const v = evaluateVaultCloneability({
+      url: "https://x.invalid/p",
+      renderedHtml: "<main></main>",
+      shopifyProductJson: null,
+      elementGeometryMap: geoMap(2000),
+    });
+    expect(v.triggers).toContain("opaque_dom_deficit");
+  });
+
+  test("a SHORT stamped main does not inherit the document-wide fallback height", () => {
+    const v = evaluateVaultCloneability({
+      url: "https://x.invalid/p",
+      renderedHtml: "<main></main>",
+      shopifyProductJson: null,
+      elementGeometryMap: geoMap(100),
+    });
+    expect(v.triggers).not.toContain("opaque_dom_deficit");
+  });
+});
+
+describe("Build 48 · Q2 — UNVERIFIED_MISSING_FIELD(countdown)", () => {
+  const USD_FMT = {
+    symbol: "$",
+    position: "prefix",
+    thousandsSep: ",",
+    decimalSep: ".",
+    decimals: 2,
+    symbolSpace: false,
+  } as never;
+  const baseManifest = (rawV2: unknown) =>
+    ({
+      url: "https://example.com/products/x",
+      capturedAt: new Date().toISOString(),
+      source: "chrome-companion",
+      schemaVersion: "2.0",
+      companionVersion: "2.0.2",
+      probeContractVersion: "2.0",
+      renderedHtml: "<main></main>",
+      shopifyProductJson: "{}",
+      videos: [],
+      countdown: { present: false, textAt0: null, textAt1200: null, format: null },
+      gallery: { present: false, slideCount: 0, clickChangesMedia: false, countVia: "none" },
+      accordions: { itemCount: 0, initiallyOpenCount: 0 },
+      priceSamples: [],
+      currencySymbol: "$",
+      priceFormat: USD_FMT,
+      marqueePresent: false,
+      roleBoxes: [],
+      rawV2,
+    }) as never;
+  const telemetry = {
+    url: "http://127.0.0.1:4173/verify/?run=x",
+    capturedAt: new Date().toISOString(),
+    images: { total: 0, broken: [] },
+    videos: [],
+    countdown: { present: false, slotOnly: false, textAt0: null, textAt1200: null, ticking: false },
+    gallery: { present: false, slideCount: 0, countVia: "none", activeBefore: 0, activeAfter: 0, mediaBefore: "", mediaAfter: "", clickChangesMedia: false },
+    accordion: { present: false, itemCount: 0, openBefore: false, openAfter: false, clickChangesState: false },
+    consoleErrors: [],
+    failedRequests: [],
+    priceSamples: [],
+    marqueePresent: false,
+    roleBoxes: [],
+  } as never;
+  const expected = {
+    currency: "USD",
+    priceFormat: USD_FMT,
+    hasCountdown: false,
+    countdownSlotOnly: false,
+    hydrationRequired: false,
+  } as never;
+  const countdownCheck = (manifest: never) =>
+    computeVerificationReport({
+      runId: "verify-q2",
+      analysisId: 1,
+      sourceUrl: "https://example.com/products/x",
+      bridgeOnline: true,
+      telemetry,
+      manifest,
+      expected,
+    }).parityChecks.find((c) => c.id === "parity_countdown");
+
+  test("a capture whose rawV2 never recorded countdown -> UNVERIFIED_MISSING_FIELD(countdown)", () => {
+    const chk = countdownCheck(
+      baseManifest({ schema: "2.0", elementGeometryMap: [], tickDeltas: [], viewport: { w: 1440, h: 900 } }),
+    );
+    expect(chk?.state).toBe("UNVERIFIED");
+    expect(chk?.reason).toBe("missing_field");
+    expect(chk?.evidence).toContain("UNVERIFIED_MISSING_FIELD(countdown)");
+  });
+
+  test("a capture that recorded countdown present:false is a real observation, not a missing field", () => {
+    const chk = countdownCheck(
+      baseManifest({
+        schema: "2.0",
+        elementGeometryMap: [],
+        tickDeltas: [],
+        viewport: { w: 1440, h: 900 },
+        countdown: { present: false, textAt0: null, textAt1200: null, format: null, via: "text-cluster", observedTick: false },
+      }),
+    );
+    expect(chk?.reason).toBe("vacuous_both_absent");
+  });
+});
+
+describe("Build 48 · B12 — parity_videos eligible-section scope", () => {
+  const e = (over: Record<string, unknown>) =>
+    ({ nid: 0, parentNid: 0, tag: "DIV", rect: [0, 0, 100, 100], text: "", ...over }) as never;
+  test("only eligible main-section videos count; header/app-slot/loop-clone/dupes excluded", () => {
+    const map = [
+      e({ nid: 1, tag: "MAIN", main: true }),
+      e({ nid: 2, parentNid: 1, tag: "HEADER" }),
+      e({ nid: 3, parentNid: 2, tag: "VIDEO", sec: "hdr", src: "https://cdn.example/header.mp4" }),
+      e({ nid: 4, parentNid: 1, tag: "SECTION", sec: "sec-a" }),
+      e({ nid: 5, parentNid: 4, tag: "VIDEO", sec: "sec-a", src: "https://cdn.example/a.mp4?x=1" }),
+      e({ nid: 6, parentNid: 4, tag: "VIDEO", sec: "sec-a", src: "https://cdn.example/a.mp4" }),
+      e({ nid: 7, parentNid: 1, tag: "DIV", cls: "swiper-slide-duplicate", sec: "sec-a" }),
+      e({ nid: 8, parentNid: 7, tag: "VIDEO", sec: "sec-a", src: "https://cdn.example/clone.mp4" }),
+      e({ nid: 9, parentNid: 1, tag: "DIV", cls: "jdgm-widget", sec: "sec-r" }),
+      e({ nid: 10, parentNid: 9, tag: "VIDEO", sec: "sec-r", src: "https://cdn.example/review.mp4" }),
+      e({ nid: 11, parentNid: 1, tag: "SECTION", sec: "sec-b" }),
+      e({ nid: 12, parentNid: 11, tag: "VIDEO", sec: "sec-b", src: "https://cdn.example/b.mp4" }),
+    ];
+    const scoped = deriveVideosScopedFromGeometry(map as never);
+    expect(scoped.total).toBe(2);
+    expect(scoped.regions).toEqual([
+      { region: "sec-a", kind: "video", count: 1 },
+      { region: "sec-b", kind: "video", count: 1 },
+    ]);
+  });
+});
+
+describe("Build 48 · B11 — Manual Capture -> Vault (captureMethod: manual_popup)", () => {
+  const popupHtml = readFileSync("tools/chrome-companion/popup.html", "utf8");
+  const popupJs = readFileSync("tools/chrome-companion/popup.js", "utf8");
+
+  test("the popup offers Save Current Tab to Vault (source pins)", () => {
+    expect(popupHtml).toContain("Lưu tab này vào Vault");
+    expect(popupJs).toContain('m.captureMethod = "manual_popup"');
+    expect(swSrc).toContain('manifest.captureMethod = "automated_sync"');
+  });
+
+  test("vaultArgsFromManifest carries the manual provenance into the upsert args", () => {
+    const out = vaultArgsFromManifest(
+      {
+        url: "https://feety.example/products/x",
+        captureMethod: "manual_popup",
+        companionVersion: "2.0.4",
+        capturedAt: new Date().toISOString(),
+        renderedHtml: "<main></main>",
+        rawV2: {
+          schema: "2.0",
+          renderedHtml: "<main></main>",
+          shopifyProductJson: "{}",
+          elementGeometryMap: [],
+          tickDeltas: [],
+          viewport: { w: 1440, h: 900 },
+        },
+      } as never,
+      "https://feety.example/products/x",
+    );
+    expect("args" in out && out.args.captureMethod).toBe("manual_popup");
+  });
+
+  test("a manual capture round-trips through saveVaultCapture -> getVaultCapture", async () => {
+    const db = provisionedDb();
+    const url = "https://feety.invalid/products/anti-clone";
+    const html = `<!doctype html><html><head><title>Anti Clone</title></head><body><main><h1>Anti Clone</h1><p class="price">$10.00</p></main></body></html>`;
+    await Actions.saveVaultCapture.handler(
+      fakeCtx(db),
+      Actions.saveVaultCapture.request.parse({
+        url,
+        capturedCurrency: "USD",
+        companionVersion: "2.0.4",
+        captureMethod: "manual_popup",
+        renderedHtml: html,
+        cssBundle: [],
+        shopifyProductJson: "",
+        capturedViewport: { innerWidth: 1440, innerHeight: 900 },
+        elementGeometryMap: [],
+        tickDeltas: [],
+      }),
+    );
+    const got = (await Actions.getVaultCapture.handler(
+      fakeCtx(db),
+      Actions.getVaultCapture.request.parse({ url }),
+    )) as { entry: { captureMethod?: string } | null };
+    expect(got.entry?.captureMethod).toBe("manual_popup");
   });
 });

@@ -350,22 +350,33 @@ function compute(
   });
 }
 
-describe("freshness gate — BLOCKED_STALE_COMPANION_CAPTURE", () => {
-  test("counterfactual: Companion 1.11.0 and 1.10.0 manifests block", () => {
-    for (const v of ["1.11.0", "1.10.0"]) {
-      const b = evaluateVersionLocks({
-        manifest: manifest({ companionVersion: v }),
-      });
-      expect(b?.state).toBe("BLOCKED_STALE_COMPANION_CAPTURE");
+describe("freshness gate — Build 48 (Q2): stale = schema <2.0 or missing P0 ingestion field only", () => {
+  test("counterfactual: an old Companion version no longer blocks (zero invalidation)", () => {
+    for (const v of ["1.11.0", "1.10.0", "2.0.2"]) {
+      expect(
+        evaluateVersionLocks({ manifest: manifest({ companionVersion: v }) }),
+      ).toBeNull();
     }
   });
 
-  test("counterfactual: a manifest without capturedAt blocks", () => {
+  test("counterfactual: a manifest without capturedAt no longer blocks", () => {
     const m = manifest();
     delete (m as { capturedAt?: string }).capturedAt;
-    expect(evaluateVersionLocks({ manifest: m })?.state).toBe(
-      "BLOCKED_STALE_COMPANION_CAPTURE",
-    );
+    expect(evaluateVersionLocks({ manifest: m })).toBeNull();
+  });
+
+  test("a 2.0 capture missing a P0 ingestion field blocks as BLOCKED_STALE_MANIFEST, naming the field", () => {
+    const m = manifest({
+      rawV2: {
+        schema: "2.0",
+        elementGeometryMap: [],
+        tickDeltas: [],
+        // viewport missing → capturedViewport is a P0 gap
+      } as never,
+    });
+    const b = evaluateVersionLocks({ manifest: m });
+    expect(b?.state).toBe("BLOCKED_STALE_MANIFEST");
+    expect(b?.detail).toContain("capturedViewport");
   });
 
   test("a current capture passes the lock and stamps the report header info", () => {

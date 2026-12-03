@@ -29,7 +29,10 @@ import {
   type GeometryEntry,
   type SemanticScan,
 } from "../../client/src/parity-probes";
-import { deriveSemanticScanFromGeometry } from "../../client/src/geometry-adapter";
+import {
+  deriveSemanticScanFromGeometry,
+  topLevelSectionSequence,
+} from "../../client/src/geometry-adapter";
 import {
   MANIFEST_JSON_MAX_CHARS,
   vaultPayloadViolation,
@@ -835,6 +838,7 @@ export const formDraftSchema = z.object({
         provenance: z.string(),
         order: z.number().optional(),
         domIndex: z.number().optional(),
+      sourceSectionId: z.string().optional(),
       }),
     )
 
@@ -856,6 +860,7 @@ export const formDraftSchema = z.object({
         // Build 48 (B1): the source region's absolute DOM index
         // (coverage domIndex) — the render interleaver's key.
         domIndex: z.number().optional(),
+      sourceSectionId: z.string().optional(),
         basis: z.string().default(""),
         // WS3-V4 (Handoff 4A): "announcement_bar" marks the ONE
         // preserved top bar; absent/"" = body flow.
@@ -1174,6 +1179,7 @@ export const formDraftSchema = z.object({
   // DOM truth instead of detector order. Absent on pre-B48
   // drafts (legacy rendering, byte-identical).
   sectionDomOrder: z.record(z.string(), z.number()).optional(),
+  sectionSourceIds: z.record(z.string(), z.string()).optional(),
   // Modules that ARE in detectedSections but whose required
   // content the pipeline could not fill (Archetype wave 1: the
   // phantom-drop gate is gone — an unfilled module stays in the
@@ -8332,6 +8338,9 @@ export interface CoverageAccounting {
   /** WS3-V6 (Handoff 4A): claiming module → smallest domIndex
    *  among its regions; the builder sorts assembly by it. */
   moduleDomIndex: Record<string, number>;
+  /** Build 48 (B2/Q1): claiming module → the top-level
+   *  source section key of its earliest region. */
+  moduleSourceSections: Record<string, string>;
 }
 
 /** Which first-class module a region's own HTML slice evidences,
@@ -8417,6 +8426,7 @@ export function applyCoverageToDraft(
     candidates: [],
     nativePct: 100,
     moduleDomIndex: {},
+    moduleSourceSections: {},
   };
   if (!html) return empty;
   const inv = inventoryRegions(html, baseUrl);
@@ -8999,12 +9009,18 @@ export function applyCoverageToDraft(
   // smallest domIndex among the regions it claimed — the
   // builder sorts the final assembly strictly by it.
   const moduleDomIndex: Record<string, number> = {};
+  const moduleSourceSections: Record<string, string> = {};
   for (const a of reconciled.assignments) {
     const region = scoped.find((r) => r.id === a.regionId);
     if (region?.domIndex === undefined) continue;
     const by = assignmentByOverride.get(a.regionId) ?? a.by;
     if (moduleDomIndex[by] === undefined || region.domIndex < moduleDomIndex[by]!) {
       moduleDomIndex[by] = region.domIndex;
+      // Build 48 (B2/Q1): the module's source section = the
+      // section of the same earliest region that set its
+      // domIndex.
+      if (region.sourceSectionId) moduleSourceSections[by] = region.sourceSectionId;
+      else delete moduleSourceSections[by];
     }
     // STEP-V5/V6 (Handoff 4B): an image-slider region flipped
     // by the construct exception renders its candidate module
@@ -9065,6 +9081,22 @@ export function applyCoverageToDraft(
     const d = domByRegion.get(g.id.replace(/^generic-/, ""));
     if (d !== undefined) g.domIndex = d;
   }
+  // Build 48 (B2/Q1): the same stamp for source section
+  // identity — preserved sections and generic blocks carry
+  // the top-level source section they were segmented from.
+  const secByRegion = new Map(
+    scoped
+      .filter((r) => r.sourceSectionId)
+      .map((r) => [r.id, r.sourceSectionId!] as const),
+  );
+  for (const p of preservedSections) {
+    const sec = secByRegion.get(p.regionId);
+    if (sec) p.sourceSectionId = sec;
+  }
+  for (const g of genericBlocks) {
+    const sec = secByRegion.get(g.id.replace(/^generic-/, ""));
+    if (sec) g.sourceSectionId = sec;
+  }
   return {
     coverageJson,
     genericBlocks,
@@ -9073,6 +9105,7 @@ export function applyCoverageToDraft(
     candidates,
     nativePct: reconciled.coverageScore.nativePct,
     moduleDomIndex,
+    moduleSourceSections,
   };
 }
 
@@ -10838,7 +10871,12 @@ export function evaluateVaultCloneability(payload: {
   const buyArea = buyEntries
     .filter((e) => e.secSelf)
     .reduce((s, e) => s + area(e), 0);
-  const mainEntry = map.find((e) => e.tag === "MAIN");
+  // Build 48 (Q5, Carbon ruling): the main element is the
+  // one the capture resolved (main / [role="main"] /
+  // #MainContent → entry.main); the MAIN tag is the fallback
+  // for captures that predate the stamp.
+  const mainEntry =
+    map.find((e) => e.main) ?? map.find((e) => e.tag === "MAIN");
   const mainHeight = mainEntry
     ? rectOf(mainEntry)[3]
     : map.reduce((m, e) => Math.max(m, rectOf(e)[1] + rectOf(e)[3]), 0);
@@ -11590,6 +11628,7 @@ export function buildDeterministicDraft(
   // against it.
   if (Object.keys(coverage.moduleDomIndex).length > 0) {
     draft.sectionDomOrder = coverage.moduleDomIndex;
+    draft.sectionSourceIds = coverage.moduleSourceSections;
   }
   if (Object.keys(coverage.moduleDomIndex).length > 0) {
     const mdi = coverage.moduleDomIndex;
@@ -12698,6 +12737,8 @@ export interface VaultPayload {
   url: string;
   capturedCurrency: string;
   companionVersion: string;
+  /** Build 48 (B11): "automated_sync" | "manual_popup". */
+  captureMethod?: string;
   renderedHtml: string;
   cssBundle: string[];
   shopifyProductJson: string;
@@ -12731,6 +12772,8 @@ export function parseVaultPayload(json: string): VaultPayload | null {
         typeof p.capturedCurrency === "string" ? p.capturedCurrency : "",
       companionVersion:
         typeof p.companionVersion === "string" ? p.companionVersion : "",
+      captureMethod:
+        typeof p.captureMethod === "string" ? p.captureMethod : undefined,
       renderedHtml: p.renderedHtml,
       cssBundle: Array.isArray(p.cssBundle)
         ? p.cssBundle.filter((x): x is string => typeof x === "string")
@@ -12814,6 +12857,10 @@ export function draftFromVaultPayload(
 export function staticGate3(
   draft: FormDraft,
   source: SemanticScan | null,
+  // Build 48 (B2/Q1): the source's top-level section
+  // sequence (document order, deduped) from the capture's
+  // geometry map, when the caller has it.
+  sourceSectionSeq?: string[] | null,
 ): {
   blockers: string[];
   checks: { id: string; state: string; detail: string }[];
@@ -12861,6 +12908,7 @@ export function staticGate3(
   const draftRegions = [...(draft.preservedSections ?? [])]
     .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
     .map((s) => ({ key: s.regionId || s.id, heading: headingOf(s.html ?? "") || (s.label ?? "").toLowerCase() }));
+  const draftHeadings = draftRegions.map((r) => r.heading).filter(Boolean);
 
   if (!source) {
     checks.push(
@@ -12871,9 +12919,50 @@ export function staticGate3(
     return { blockers, checks };
   }
 
+  // section_order_equality — Build 48 (B2, Carbon Q1):
+  // when both sides carry top-level source-section
+  // identity, the check runs on the DEDUPED
+  // data-source-section-id sequences (the draft's render
+  // order across modules + preserved sections, keyed by
+  // domIndex). The heading-relative-order check below
+  // remains the fallback for drafts/captures without the
+  // stamps.
+  const draftSecSeq: string[] = [];
+  {
+    const units: { dom: number; sec: string }[] = [];
+    const domOrder = draft.sectionDomOrder ?? {};
+    const secIds = draft.sectionSourceIds ?? {};
+    for (const [mod, dom] of Object.entries(domOrder)) {
+      const sec = secIds[mod];
+      if (sec) units.push({ dom, sec });
+    }
+    for (const ps of draft.preservedSections ?? []) {
+      if (ps.sourceSectionId) {
+        units.push({ dom: ps.domIndex ?? ps.order ?? 0, sec: ps.sourceSectionId });
+      }
+    }
+    units.sort((a, b) => a.dom - b.dom);
+    for (const u of units) {
+      if (draftSecSeq[draftSecSeq.length - 1] !== u.sec) draftSecSeq.push(u.sec);
+    }
+  }
+  if (draftSecSeq.length > 0 && sourceSectionSeq && sourceSectionSeq.length > 0) {
+    const common = new Set(draftSecSeq.filter((x) => sourceSectionSeq.includes(x)));
+    const aSeq = draftSecSeq.filter((x) => common.has(x));
+    const bSeq = sourceSectionSeq.filter((x) => common.has(x));
+    const seqOk =
+      aSeq.length === bSeq.length && aSeq.every((x, i) => x === bSeq[i]);
+    checks.push({
+      id: "section_order_equality",
+      state: seqOk ? "PASS" : "FAIL",
+      detail: seqOk
+        ? `deduped source-section sequences agree (${aSeq.length} sections)`
+        : `source-section order diverges — clone [${aSeq.slice(0, 6).join(" > ")}] vs source [${bSeq.slice(0, 6).join(" > ")}]`,
+    });
+    if (!seqOk) blockers.push("section_order_equality");
+  } else {
   // section_order_equality — matched source headings must
   // appear in the draft in the same relative order.
-  const draftHeadings = draftRegions.map((r) => r.heading).filter(Boolean);
   let lastIdx = -1;
   let orderOk = true;
   for (const region of source.regions) {
@@ -12890,6 +12979,7 @@ export function staticGate3(
     detail: orderOk ? "matched region headings keep source order" : "a matched region renders out of source order",
   });
   if (!orderOk) blockers.push("section_order_equality");
+  }
 
   // region_content_identity — every source region (buy box
   // exempt: archetype-rendered) has a draft region with the
@@ -14511,6 +14601,7 @@ export const Actions = {
         coverageCandidates = coverage.candidates;
         if (Object.keys(coverage.moduleDomIndex).length > 0) {
           draft.sectionDomOrder = coverage.moduleDomIndex;
+          draft.sectionSourceIds = coverage.moduleSourceSections;
         }
         if (
           (coverage.genericBlocks.length > 0 ||
@@ -17183,6 +17274,9 @@ export const Actions = {
         .array(z.record(z.string(), z.unknown()))
         .default([]),
       tickDeltas: z.array(z.record(z.string(), z.unknown())).default([]),
+      // Build 48 (B11): capture provenance — the manual
+      // popup path and the automated Sync share this upsert.
+      captureMethod: z.enum(["automated_sync", "manual_popup"]).optional(),
       // Build 47 (M4b): the sensor's countdown observation.
       countdown: z
         .object({
@@ -17329,6 +17423,7 @@ export const Actions = {
         url: args.url,
         capturedCurrency: args.capturedCurrency,
         companionVersion: args.companionVersion,
+        captureMethod: args.captureMethod ?? "automated_sync",
         renderedHtml: args.renderedHtml,
         cssBundle: args.cssBundle,
         shopifyProductJson: args.shopifyProductJson,
@@ -17435,6 +17530,7 @@ export const Actions = {
           expiresAt: z.string(),
           capturedCurrency: z.string(),
           companionVersion: z.string(),
+          captureMethod: z.string().default(""),
           expired: z.boolean(),
         })
         .nullable(),
@@ -17458,6 +17554,9 @@ export const Actions = {
           expiresAt: row.expiresAt.toISOString(),
           capturedCurrency: row.capturedCurrency,
           companionVersion: row.companionVersion,
+          captureMethod: expired
+            ? ""
+            : (parseVaultPayload(row.payloadJson)?.captureMethod ?? ""),
           expired,
         },
         payloadJson: expired ? null : row.payloadJson,
@@ -17645,6 +17744,7 @@ export const Actions = {
       // against (a vault-built draft names its capture; any
       // other draft pairs against the fresh entry for its URL).
       let source: SemanticScan | null = null;
+      let sourceSectionSeq: string[] | null = null;
       let capturedViewport: { innerWidth: number; innerHeight: number } | null =
         null;
       const vrows = await db
@@ -17661,10 +17761,13 @@ export const Actions = {
             source = deriveSemanticScanFromGeometry(
               payload.elementGeometryMap as GeometryEntry[],
             );
+            sourceSectionSeq = topLevelSectionSequence(
+              payload.elementGeometryMap as GeometryEntry[],
+            );
           }
         }
       }
-      const gate = staticGate3(draft, source);
+      const gate = staticGate3(draft, source, sourceSectionSeq);
       return {
         capturedViewport,
         ready: gate.blockers.length === 0 && source !== null,

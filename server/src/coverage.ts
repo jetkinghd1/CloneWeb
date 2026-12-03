@@ -215,6 +215,14 @@ export interface SourceRegion {
   flowHidden?: boolean;
   /** True when the root tag is a custom element (contains '-'). */
   isCustomElement: boolean;
+  /** Build 48 (B2, Carbon Q1 ruling 2026-12-03): the
+   *  top-level source section this region belongs to — the
+   *  enclosing [id^="shopify-section-"] element's id, else
+   *  the region's top-level <main> flow container key. The
+   *  clone stamps it as data-source-section-id so the
+   *  geometry probe aggregates sub-regions by SOURCE
+   *  section identity (regions are never merged at build). */
+  sourceSectionId?: string;
   /** Sanitized HTML of the region (capped), for Tier 2 assignment. */
   htmlSnippet: string;
 }
@@ -479,6 +487,88 @@ export function inventoryRegions(html: string, baseUrl: string): RegionInventory
   mainAnchors.forEach((r, i) => {
     r.domIndex = i;
   });
+  // Build 48 (B2/Q1): stamp each region's top-level source
+  // section. One stack pass over the tag stream: at a
+  // region's offset the stack holds its ancestors — the
+  // nearest [id^="shopify-section-"] ancestor wins; else the
+  // top-level <main> child the region sits in (its id, or a
+  // positional main-child-N key). Best-effort by design: a
+  // region the pass cannot place keeps no stamp and simply
+  // does not join a probe-side aggregate.
+  try {
+    const idOfRaw = (raw: string): string => {
+      const m = /\bid\s*=\s*"([^"]*)"/i.exec(raw) ?? /\bid\s*=\s*'([^']*)'/i.exec(raw);
+      return m ? m[1]! : "";
+    };
+    type Frame = { name: string; id: string; mainChildKey: string | null };
+    const stack: Frame[] = [];
+    let mainChildOrdinal = 0;
+    const sorted = [...regions].sort((a, b) => a.offset - b.offset);
+    let ri = 0;
+    // The stamp uses the CAPTURE's section-key form: the
+    // wrapper's data-shopify-section-id (its element id
+    // minus the "shopify-section-" prefix), so a clone stamp
+    // and a source geometry `sec` name the same section.
+    const secKey = (elementId: string): string =>
+      elementId.startsWith("shopify-section-")
+        ? elementId.slice("shopify-section-".length)
+        : elementId;
+    const assignFromStack = (r: SourceRegion): void => {
+      for (let i = stack.length - 1; i >= 0; i--) {
+        if (stack[i]!.id.startsWith("shopify-section-")) {
+          r.sourceSectionId = secKey(stack[i]!.id);
+          return;
+        }
+      }
+      // The region root itself may be the section element.
+      const own = /^<[^>]*\bid\s*=\s*"(shopify-section-[^"]*)"/i.exec(r.htmlSnippet);
+      if (own) {
+        r.sourceSectionId = secKey(own[1]!);
+        return;
+      }
+      for (let i = stack.length - 1; i >= 0; i--) {
+        const mc = stack[i]!.mainChildKey;
+        if (mc) {
+          r.sourceSectionId = mc;
+          return;
+        }
+      }
+      if (stack.length > 0 && stack[stack.length - 1]!.name === "main") {
+        const ownId = /^<[^>]*\bid\s*=\s*"([^"]*)"/i.exec(r.htmlSnippet);
+        r.sourceSectionId = ownId ? ownId[1]! : `main-child-${mainChildOrdinal + 1}`;
+      }
+    };
+    for (const t of scanTags(html)) {
+      while (ri < sorted.length && sorted[ri]!.offset <= t.start) {
+        assignFromStack(sorted[ri]!);
+        ri++;
+      }
+      if (t.closing) {
+        for (let i = stack.length - 1; i >= 0; i--) {
+          if (stack[i]!.name === t.name) {
+            stack.length = i;
+            break;
+          }
+        }
+        continue;
+      }
+      if (t.selfClosing) continue;
+      const parent = stack.length > 0 ? stack[stack.length - 1]! : null;
+      let mainChildKey: string | null = parent ? parent.mainChildKey : null;
+      if (parent && parent.name === "main") {
+        mainChildOrdinal++;
+        mainChildKey = idOfRaw(t.raw) || `main-child-${mainChildOrdinal}`;
+      }
+      stack.push({ name: t.name, id: idOfRaw(t.raw), mainChildKey });
+    }
+    while (ri < sorted.length) {
+      assignFromStack(sorted[ri]!);
+      ri++;
+    }
+  } catch {
+    // Section stamping is evidence, not a gate: a malformed
+    // document leaves the stamps absent.
+  }
   return { regions, ignoredCount };
 }
 

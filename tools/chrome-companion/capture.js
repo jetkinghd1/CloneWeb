@@ -1034,10 +1034,23 @@
         if (visible) {
           nid = state.nextNid++;
           el.setAttribute("data-csp-nid", String(nid));
-          var text = (el.innerText || el.textContent || "")
-            .replace(/\s+/g, " ")
-            .trim()
-            .slice(0, 120);
+          // Build 48 (Q5 hygiene): readable text counts only
+          // visible Light DOM (+ open shadow roots, which this
+          // walk already descends into) — subtrees rooted at
+          // aria-hidden="true" and script/style/noscript carry
+          // no readable words, so their stamped text is empty
+          // (the geometry entry itself is kept).
+          var textSuppressed =
+            el.tagName === "SCRIPT" ||
+            el.tagName === "STYLE" ||
+            el.tagName === "NOSCRIPT" ||
+            (el.closest && el.closest('[aria-hidden="true"]'));
+          var text = textSuppressed
+            ? ""
+            : (el.innerText || el.textContent || "")
+                .replace(/\s+/g, " ")
+                .trim()
+                .slice(0, 120);
           var entry = {
             nid: nid,
             parentNid: parentNid,
@@ -1069,6 +1082,7 @@
             },
           };
           if (el === state.secSelfOf[entry.sec]) entry.secSelf = true;
+          if (state.mainEl && el === state.mainEl) entry.main = true;
           if (el.tagName === "IMG") {
             entry.src = el.currentSrc || el.src || "";
             entry.natural = [el.naturalWidth || 0, el.naturalHeight || 0];
@@ -1105,6 +1119,13 @@
       elByNid: {},
       fallbackKeys: new Map(),
       secSelfOf: {},
+      // Build 48 (Q5 hygiene, Carbon ruling 2026-12-03): the
+      // page's main element resolved the standard way — a
+      // <main>, a [role="main"], or the theme's #MainContent
+      // wrapper. Its geometry entry is stamped main:true so
+      // the server's opaque_dom_deficit height reads the real
+      // main instead of a document-wide fallback.
+      mainEl: document.querySelector('main, [role="main"], #MainContent'),
     };
     // Pre-mark section roots so their entries can stamp
     // secSelf (the section's own box is the module box).

@@ -295,7 +295,12 @@ function sectionWrap(form: CloneForm, id: string, inner: string, opts?: { contai
   // section needs a container exemption anymore (the opts
   // parameter stays for call-site compatibility).
   void opts;
-  return `<div data-csp-module="${esc(id)}" style="${bg}${padVars}text-align:${st.align}"><div style="max-width:1100px;margin:0 auto;padding:${padTop} 16px ${padBottom};font-family:system-ui,sans-serif;color:#1c1c1e;font-size:16px;line-height:1.55">${inner}</div></div>`;
+  // Build 48 (B2/Q1): the module's top-level source section,
+  // when the draft recorded one — the geometry probe groups
+  // clone sub-regions by this identity.
+  const srcSec = form.sectionSourceIds?.[id];
+  const srcSecAttr = srcSec ? ` data-source-section-id="${esc(srcSec)}"` : "";
+  return `<div data-csp-module="${esc(id)}"${srcSecAttr} style="${bg}${padVars}text-align:${st.align}"><div style="max-width:1100px;margin:0 auto;padding:${padTop} 16px ${padBottom};font-family:system-ui,sans-serif;color:#1c1c1e;font-size:16px;line-height:1.55">${inner}</div></div>`;
 }
 // Section heading at the module's configured desktop title size,
 // weight and line-height (defaults reproduce the measured sample
@@ -2105,7 +2110,10 @@ export function preservedSectionHtml(
     css.includes("@font-face") && /[\uE000-\uF8FF]/.test(html);
   const isBar = p.zone === "announcement_bar";
   const scopeId = `csp-sec-${esc(p.id)}`;
-  return `<div class="csp-preserved-scope" id="${scopeId}" data-preserved-section="${esc(p.id)}" data-csp-module="${esc(moduleAttr)}">${css.trim() ? `<style>${css}</style>` : ""}<style>${preservedOverflowGuardCss(scopeId)}</style>${isLibrarySlider ? `<style>${PRESERVED_SLIDER_CSS(scopeId)}</style>` : ""}${isGenericSlider ? `<style>${PRESERVED_GENERIC_SLIDER_CSS(scopeId)}</style>` : ""}${html}${isLibrarySlider ? PRESERVED_SLIDER_SCRIPT : ""}${isGenericSlider ? PRESERVED_GENERIC_SLIDER_SCRIPT : ""}${hasPlayableMedia ? PRESERVED_MEDIA_SCRIPT : ""}${needsFontFallback ? PRESERVED_FONT_FALLBACK_SCRIPT : ""}${isBar ? ANNOUNCEMENT_HYDRATION_SCRIPT : ""}</div>`;
+  const srcSecAttr = p.sourceSectionId
+    ? ` data-source-section-id="${esc(p.sourceSectionId)}"`
+    : "";
+  return `<div class="csp-preserved-scope" id="${scopeId}" data-preserved-section="${esc(p.id)}" data-csp-module="${esc(moduleAttr)}"${srcSecAttr}>${css.trim() ? `<style>${css}</style>` : ""}<style>${preservedOverflowGuardCss(scopeId)}</style>${isLibrarySlider ? `<style>${PRESERVED_SLIDER_CSS(scopeId)}</style>` : ""}${isGenericSlider ? `<style>${PRESERVED_GENERIC_SLIDER_CSS(scopeId)}</style>` : ""}${html}${isLibrarySlider ? PRESERVED_SLIDER_SCRIPT : ""}${isGenericSlider ? PRESERVED_GENERIC_SLIDER_SCRIPT : ""}${hasPlayableMedia ? PRESERVED_MEDIA_SCRIPT : ""}${needsFontFallback ? PRESERVED_FONT_FALLBACK_SCRIPT : ""}${isBar ? ANNOUNCEMENT_HYDRATION_SCRIPT : ""}</div>`;
 }
 
 /** Build 48 (B1): the captured flow as ENTRIES — generic
@@ -2148,7 +2156,7 @@ export function genericFlowEntries(
       return {
         domIndex: g.domIndex,
         order: g.order ?? i + 1,
-        html: `<div class="csp-generic-scope" id="generic-${esc(g.id || `block-${i + 1}`)}" data-generic-block="${esc(g.id)}">${html}</div>`,
+        html: `<div class="csp-generic-scope" id="generic-${esc(g.id || `block-${i + 1}`)}" data-generic-block="${esc(g.id)}"${g.sourceSectionId ? ` data-source-section-id="${esc(g.sourceSectionId)}"` : ""}>${html}</div>`,
       };
     },
   );

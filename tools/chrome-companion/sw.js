@@ -517,6 +517,11 @@ function cspSyncCapture(payload) {
           }
           return null;
         }
+        // Build 48 (B11): Sync captures carry their
+        // provenance into the Vault; a manifest that already
+        // declares a method (a manual popup capture re-posted
+        // through here) keeps it.
+        if (!manifest.captureMethod) manifest.captureMethod = "automated_sync";
         return call("POST", "/manifest", {
           url: url,
           manifest: manifest,
