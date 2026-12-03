@@ -44,6 +44,8 @@ import {
 import {
   deriveCountdownFromTickDeltas,
   deriveRoleBoxesFromGeometry,
+  deriveGalleryFromGeometry,
+  GALLERY_DERIVATION_VERSION,
   deriveVideosScopedFromGeometry,
   deriveSemanticScanFromGeometry,
 } from "./geometry-adapter";
@@ -125,7 +127,15 @@ export interface CloneProbeTelemetry {
   /** Build 48 (B6): the first leaks, named — token, module,
    *  snippet — so a RAW_TEMPLATE_LEAK report identifies the
    *  offender instead of repeating a bare count. */
-  leakDetails?: { token: string; module: string; snippet: string }[] | null;
+  leakDetails?: { token: string; module: string; snippet: string; kind?: string }[] | null;
+  /** Build 49 (B49-3): markup/attribute template traces —
+   *  hidden, non-rendered; reported by the markup_hygiene
+   *  check at lower severity, never a P0 block. */
+  markupLeaks?: number | null;
+  /** Build 49 (B49-5): per-section paint measurement —
+   *  a stamped section in the DOM with no effectively
+   *  visible content descendant is a non-painting section. */
+  sectionPaint?: { id: string; painted: boolean }[] | null;
   /** PUA glyphs rendered under a font that failed to load
    *  (tofu boxes, AGENTS.md §12). */
   tofuGlyphs?: number | null;
@@ -448,6 +458,9 @@ export interface SourceBehaviorManifest {
     /** Scoped-count derivation (Companion 1.12.0): "dots" |
      *  "slides" | "legacy" | "none". */
     countVia?: string;
+    /** Build 49 (B49-2): set when the count was re-derived
+     *  app-side from rawV2 at verify time (versioned). */
+    derivedVia?: string;
     clickChangesMedia: boolean;
     /** Source media column pinned (position:sticky ancestor),
      *  recorded by Companion 1.3.1+; absent on older manifests. */
@@ -512,6 +525,17 @@ export interface SourceBehaviorManifest {
    *  app-side by deriveManifestFields — fill-empty only, a
    *  field the capture itself carries always wins. */
   rawV2?: import("./parity-probes").RawCaptureV2 | null;
+  /** The capture's rendered source HTML (2.0 envelope field;
+   *  also inside rawV2). Declared for the version locks' P0
+   *  ingestion check. */
+  renderedHtml?: string | null;
+  /** The source product's Shopify product JSON (string). The
+   *  2.0 envelope carries it as `sameOriginProductJs` (and
+   *  inside rawV2 as shopifyProductJson); deriveManifestFields
+   *  maps it onto this canonical name ONCE (Build 49 B49-1 —
+   *  reports 141–144 all blocked "thiếu shopifyProductJson"
+   *  on captures whose payload demonstrably held the data). */
+  shopifyProductJson?: string | null;
   /** Build 48 (Q2): whether the capture's sensor recorded
    *  the rawV2.countdown FIELD at all (present:false is a
    *  real observation; an absent field is not). Derived by
@@ -533,6 +557,23 @@ export function deriveManifestFields(
   const raw = manifest.rawV2;
   const out: SourceBehaviorManifest = { ...manifest };
   out.countdownFieldPresent = raw.countdown != null;
+  // Build 49 (B49-1): map the product JSON onto its canonical
+  // name once, here — the 2.0 envelope stores it as
+  // sameOriginProductJs (top level) and as rawV2.shopify
+  // ProductJson; a capture whose payload contains product
+  // variants must never trip the P0 "missing shopifyProductJson"
+  // block over a key name.
+  if (out.shopifyProductJson == null) {
+    const env = manifest as { sameOriginProductJs?: unknown };
+    const rawAny = raw as { sameOriginProductJs?: unknown; shopifyProductJson?: unknown };
+    const cand = [rawAny.shopifyProductJson, env.sameOriginProductJs, rawAny.sameOriginProductJs].find(
+      (v): v is string => typeof v === "string" && v.length > 0,
+    );
+    if (cand) out.shopifyProductJson = cand;
+  }
+  if (!out.renderedHtml && typeof raw.renderedHtml === "string" && raw.renderedHtml) {
+    out.renderedHtml = raw.renderedHtml;
+  }
   // Build 47 (M4b): the sensor's countdown observation is
   // not a geometry derivation — it applies even when the
   // map is empty, and before the tick-delta derivation.
@@ -560,6 +601,27 @@ export function deriveManifestFields(
     } catch {
       // As above.
     }
+  }
+  // Build 49 (B49-2): derived parity inputs are RE-DERIVED
+  // at verify time under current code (Carbon Q2's versioned
+  // re-evaluation, extended from verdicts to derived fields).
+  // The gallery count a stored manifest carries belongs to
+  // its Companion era's counting (294 page-wide, 69, 112 —
+  // and 52 over-wide on the freshest capture); the scoped
+  // derivation replaces it and stamps its version on the
+  // gallery record itself.
+  try {
+    const g = deriveGalleryFromGeometry(map);
+    if (g && out.gallery) {
+      out.gallery = {
+        ...out.gallery,
+        slideCount: g.slideCount,
+        countVia: g.countVia,
+        derivedVia: GALLERY_DERIVATION_VERSION,
+      } as SourceBehaviorManifest["gallery"];
+    }
+  } catch {
+    // As above: an underivable field keeps its stored value.
   }
   if (!out.videosScoped && map.length > 0) {
     try {
@@ -831,6 +893,8 @@ const CLONE_CHECK_DEFS: { id: string; label: string }[] = [
   { id: "console", label: "Không lỗi console" },
   { id: "requests", label: "Không request media hỏng" },
   { id: "prices", label: "Giá đã render đúng ký hiệu + định dạng nguồn" },
+  { id: "markup_hygiene", label: "Vết template trong markup/attribute (ẩn, không hiển thị — báo riêng, không chặn)" },
+  { id: "section_paint", label: "Mọi section đều sơn nội dung (không section trắng/mờ)" },
 ];
 
 function unverifiedAll(reason: UnverifiedReason): VerificationCheck[] {
@@ -976,6 +1040,7 @@ export function priceStringMatchesFormat(
 export type P0BlockerId =
   | "STALE_DRAFT"
   | "RAW_TEMPLATE_LEAK"
+  | "SECTION_NOT_PAINTED"
   | "CLONED_REPEATER_CARDS"
   | "BROKEN_MEDIA_OR_TOFU_GLYPHS"
   | "HORIZONTAL_OVERFLOW_BLOWOUT"
@@ -1007,6 +1072,15 @@ export function evaluateP0Blockers(input: {
       id: "RAW_TEMPLATE_LEAK",
       detail: `${t.rawTokenLeaks} dấu vết template thô trong bản render (tập §12: [[csp-, {{, {%, undefined, NaN, [object Object], placeholder chưa nở)${first ? ` — đầu tiên: token "${first.token}"${first.module ? ` ở vùng ${first.module}` : ""}${first.snippet ? `: "${first.snippet}"` : ""}` : ""}`,
     });
+  }
+  if (Array.isArray(t?.sectionPaint)) {
+    const unpainted = t.sectionPaint.filter((x) => !x.painted);
+    if (unpainted.length > 0) {
+      out.push({
+        id: "SECTION_NOT_PAINTED",
+        detail: `${unpainted.length} section có trong DOM nhưng không sơn nội dung (mờ/trắng) — đầu tiên: ${unpainted[0]!.id}`,
+      });
+    }
   }
   const srcSem = input.manifest?.semantics ?? null;
   const cloneSem = t?.semantics ?? null;
@@ -1489,6 +1563,46 @@ export function computeVerificationReport(input: {
         evidence: `Không mẫu giá nào mang ký hiệu ${sym} của tiền tệ bản nháp — mẫu: ${t.priceSamples[0]}`,
       });
     }
+  }
+
+  // --- markup hygiene (Build 49, B49-3) -------------------
+  // Attribute/hidden template traces: reported on their own
+  // check at lower severity — they never feed the
+  // RAW_TEMPLATE_LEAK P0, which counts VISIBLE text only.
+  if (typeof t.markupLeaks === "number") {
+    if (t.markupLeaks === 0) {
+      push({ ...def("markup_hygiene"), state: "VERIFIED_PASS", evidence: "0 vết template trong markup/attribute" });
+    } else {
+      const firstM = (t.leakDetails ?? []).find((d) => d.kind === "markup");
+      push({
+        ...def("markup_hygiene"),
+        state: "VERIFIED_FAIL",
+        evidence: `${t.markupLeaks} vết template ẩn trong markup/attribute${firstM ? ` — đầu tiên: token "${firstM.token}"${firstM.module ? ` ở vùng ${firstM.module}` : ""}: "${firstM.snippet}"` : ""} (không hiển thị — không chặn phát hành)`,
+      });
+    }
+  } else {
+    push({ ...def("markup_hygiene"), state: "UNVERIFIED", reason: "probe_error" });
+  }
+
+  // --- section paint (Build 49, B49-5) --------------------
+  if (Array.isArray(t.sectionPaint)) {
+    const unpainted = t.sectionPaint.filter((x) => !x.painted);
+    if (unpainted.length === 0) {
+      push({
+        ...def("section_paint"),
+        state: "VERIFIED_PASS",
+        evidence: `${t.sectionPaint.length} section đều sơn nội dung`,
+      });
+    } else {
+      push({
+        ...def("section_paint"),
+        state: "VERIFIED_FAIL",
+        evidence: `${unpainted.length}/${t.sectionPaint.length} section không sơn nội dung — đầu tiên: ${unpainted[0]!.id}`,
+        needsCodeFix: true,
+      });
+    }
+  } else {
+    push({ ...def("section_paint"), state: "UNVERIFIED", reason: "probe_error" });
   }
 
   base.checks = checks;

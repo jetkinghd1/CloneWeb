@@ -122,6 +122,11 @@ function goodTelemetry(): CloneProbeTelemetry {
       dead: 0,
       controls: [{ label: "ADD TO CART", module: "product_details", ok: true, effect: "dom-mutation" }],
     },
+    // Build 49 (B49-3/B49-5): the healthy page carries no
+    // visible or markup leaks and every section paints.
+    rawTokenLeaks: 0,
+    markupLeaks: 0,
+    sectionPaint: [{ id: "s1", painted: true }],
     consoleErrors: [],
     failedRequests: [],
     priceSamples: ["526.000₫", "967.840₫"],
@@ -196,8 +201,10 @@ function compute(
 describe("computeVerificationReport — clone-side checks", () => {
   test("healthy telemetry → every clone check VERIFIED_PASS", () => {
     const r = compute();
-    // 9 since Reset 2B item 5 added the interaction_sweep check.
-    expect(r.checks).toHaveLength(9);
+    // 9 since Reset 2B item 5 added the interaction_sweep
+    // check; 11 since Build 49 (B49-3 markup_hygiene +
+    // B49-5 section_paint).
+    expect(r.checks).toHaveLength(11);
     expect(r.checks.every((c) => c.state === "VERIFIED_PASS")).toBe(true);
   });
 

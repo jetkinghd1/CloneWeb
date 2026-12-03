@@ -51,7 +51,7 @@ export const PROBE_CONTRACT_VERSION = "2.1";
  *  raw sensor (CAPTURE_SCHEMA_V2); the parity derivations that
  *  used to live inside capture.js (semantic scan, role boxes,
  *  countdown cluster) are computed HERE from its geometry map. */
-export const CURRENT_COMPANION_VERSION = "2.0.4";
+export const CURRENT_COMPANION_VERSION = "2.0.5";
 
 // ---------------------------------------------------------------------
 // Timer text — pure string functions (identical on both sides;
@@ -1238,6 +1238,15 @@ export interface TickDelta {
 export interface RawCaptureV2 {
   schema: string;
   capturedCurrency?: string;
+  /** CAPTURE_SCHEMA_V2 payload fields (Companion 2.0): the
+   *  rendered source HTML, its stylesheets and the product
+   *  JSON ride inside rawV2; deriveManifestFields maps them
+   *  onto the manifest envelope's canonical names. */
+  renderedHtml?: string | null;
+  shopifyProductJson?: string | null;
+  cssBundle?: string[];
+  geometryTruncated?: boolean;
+  htmlOversize?: boolean;
   viewport?: { w: number; h: number };
   elementGeometryMap: GeometryEntry[];
   tickDeltas: TickDelta[];

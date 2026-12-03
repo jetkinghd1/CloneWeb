@@ -2735,6 +2735,52 @@ function parseSizeChartTable(scope: string): {
   return { columns, rows: rows.slice(0, 30) };
 }
 
+/** Build 49 (B49-13): parse a FLATTENED size grid — the chart
+ *  pasted as running text inside an accordion/disclosure body
+ *  (FeetyFirst's "Find Your Fit": the table's rows survive as
+ *  prose tokens "XS 35 – 36 5 6 4 23.5 S 37 – 38 …"). A row =
+ *  size token + EU range + 3 numeric columns + a decimal
+ *  length; >=4 rows in canonical size order make a grid.
+ *  Returns the grid's span so callers can lift it out of the
+ *  prose and render a real table instead. */
+export function parseSizeGridText(text: string): {
+  columns: string[];
+  rows: string[][];
+  start: number;
+  end: number;
+} | null {
+  const ORDER = ["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL", "5XL"];
+  const rowRe =
+    /\b(XS|S|M|L|XL|2XL|3XL|4XL|5XL)\s+(\d{2})\s*[\u2013\u2014-]\s*(\d{2})\s+(\d{1,2}(?:\.\d+)?)\s+(\d{1,2}(?:\.\d+)?)\s+(\d{1,2}(?:\.\d+)?)\s+(\d{2}\.\d)\b/g;
+  const rows: string[][] = [];
+  let start = -1;
+  let end = -1;
+  let lastOrder = -1;
+  for (const m of text.matchAll(rowRe)) {
+    const oi = ORDER.indexOf(m[1]!);
+    if (rows.length > 0 && oi <= lastOrder) continue;
+    if (start < 0) start = m.index ?? 0;
+    lastOrder = oi;
+    rows.push([m[1]!, `${m[2]} \u2013 ${m[3]}`, m[4]!, m[5]!, m[6]!, m[7]!]);
+    end = (m.index ?? 0) + m[0].length;
+  }
+  if (rows.length < 4 || start < 0) return null;
+  const head = text.slice(Math.max(0, start - 160), start);
+  // The strip span includes the header run ("Insole Size EU
+  // US Men ... Length (cm)") sitting right before row one.
+  const headIdx = head.search(/insole size|size(?=\s+EU\b)/i);
+  const stripStart = headIdx >= 0 ? start - head.length + headIdx : start;
+  const columns = [
+    /insole size/i.test(head) ? "Insole Size" : "Size",
+    "EU",
+    /us men/i.test(head) ? "US Men" : "US",
+    /us women/i.test(head) ? "US Women" : "Women",
+    "UK",
+    /length/i.test(head) ? "Length (cm)" : "Length",
+  ];
+  return { columns, rows, start: stripStart, end };
+}
+
 export function extractSizeChart(
   html: string,
   baseUrl: string,
@@ -2851,6 +2897,29 @@ export function extractSizeChart(
       rows,
       image,
       notes: scope ? parseSizeChartNotes(scope) : [],
+    };
+  }
+  // Build 49 (B49-13): no trigger/dialog yielded a table —
+  // the chart may live FLATTENED inside a <details> disclosure
+  // body (accordion size guides whose markup holds no <table>).
+  for (const dm of html.matchAll(/<details\b[^>]*>([\s\S]*?)<\/details>/gi)) {
+    const body = dm[1] ?? "";
+    const grid = parseSizeGridText(htmlToText(body).replace(/\s+/g, " "));
+    if (!grid) continue;
+    const title = htmlToText(body.match(/<summary[^>]*>([\s\S]*?)<\/summary>/i)?.[1] ?? "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 120);
+    const flat = htmlToText(body).replace(/\s+/g, " ");
+    const tip = flat.slice(grid.end).match(/tip:[^.]*(\.|$)/i)?.[0]?.trim() ?? "";
+    return {
+      label: "SIZE CHART",
+      icon: "",
+      title,
+      columns: grid.columns,
+      rows: grid.rows,
+      image: "",
+      notes: tip ? [tip] : [],
     };
   }
   return null;
@@ -7849,13 +7918,27 @@ export function applyBundleModelToDraft(
     }
   }
   if (model.tiers.length > 0) {
+    // Build 49 (B49-4b): bundle apps template their tier
+    // titles with bracketed tokens ("[quantity] Pair") that
+    // the app expands at runtime; the static title carries
+    // the raw token into the clone's buy box (Steppillow
+    // bản 151 printed "[quantity] Pair/Pairs" verbatim).
+    // Expand the tokens the tier's own data can answer at
+    // draft build — [quantity] from the tier qty, [price] /
+    // [discount] from its price fields — on every user-
+    // visible tier string.
+    const expandTierTokens = (text: string, t: (typeof model.tiers)[number]): string =>
+      String(text ?? "")
+        .replace(/\[quantity\]/gi, String(Math.max(1, Math.min(99, t.qty || 1))))
+        .replace(/\[price\]/gi, String(t.price ?? ""))
+        .replace(/\[discount\]/gi, t.discountPct ? `${t.discountPct}%` : "");
     draft.bundleTiers = model.tiers.slice(0, 5).map((t) => ({
       qty: Math.max(1, Math.min(99, t.qty || 1)),
-      label: t.title,
+      label: expandTierTokens(t.title, t),
       discountPct: Math.max(0, Math.min(100, t.discountPct || 0)),
-      subtitle: t.subtitle,
-      discountBadge: t.discountBadge,
-      highlightBadge: t.highlightBadge,
+      subtitle: expandTierTokens(t.subtitle, t),
+      discountBadge: expandTierTokens(t.discountBadge, t),
+      highlightBadge: expandTierTokens(t.highlightBadge, t),
       price: t.price,
       compareAtPrice: t.compareAtPrice,
       unitSuffix: t.unitSuffix,
@@ -8912,9 +8995,38 @@ export function applyCoverageToDraft(
     const barRegion =
       headerRegions.find((r) => /\d{1,2}\s*:\s*\d{2}/.test(r.htmlSnippet)) ??
       headerRegions.find((r) => /announcement/i.test(r.selector));
-    if (barRegion) {
+    // Build 49 (B49-14): the bar is not always a header
+    // REGION — app sale bars (an .sbf-timer cluster, a
+    // role="timer" element) sit above the header as bare
+    // markup the region inventory never segments (Stepprs:
+    // the timer lives ~7k chars before the header section).
+    // Fall back to a timer-cluster scan of the pre-main
+    // HTML: the bar is the smallest enclosing element whose
+    // text stays bar-sized.
+    let barEl = "";
+    if (!barRegion) {
+      const head = html.slice(0, mainStart > 0 ? mainStart : html.length);
+      const timerAt = head.search(/role\s*=\s*"timer"|class\s*=\s*"[^"]*(timer|countdown)[^"]*"/i);
+      if (timerAt > 0) {
+        const opens: number[] = [];
+        for (const om of head.slice(Math.max(0, timerAt - 6000), timerAt).matchAll(/<(div|section|aside|header)\b/gi)) {
+          opens.push(Math.max(0, timerAt - 6000) + (om.index ?? 0));
+        }
+        for (const off of opens.reverse()) {
+          try {
+            const cand = extractElementAt(html, off);
+            if (!cand || cand.length > 60_000) continue;
+            if (!cand.includes(head.slice(timerAt, timerAt + 40))) continue;
+            if (htmlToText(cand).replace(/\s+/g, " ").trim().length > 400) continue;
+            barEl = cand;
+            break;
+          } catch { /* try the next enclosing tag */ }
+        }
+      }
+    }
+    if (barRegion || barEl) {
       try {
-        const el = extractElementAt(html, barRegion.offset);
+        const el = barEl || extractElementAt(html, barRegion!.offset);
         const data = buildPreservedSection({
           sectionId: "sec-announcement-bar",
           rawHtml: el.slice(0, 60_000),
@@ -8924,8 +9036,8 @@ export function applyCoverageToDraft(
         if (data.css.trim().length > 0 || /\sstyle\s*=/i.test(el)) {
           preservedSections.push({
             id: "sec-announcement-bar",
-            regionId: barRegion.id,
-            label: barRegion.selector.slice(0, 120),
+            regionId: barRegion?.id ?? "announcement-bar-timer-scan",
+            label: (barRegion?.selector ?? "announcement bar (timer scan)").slice(0, 120),
             order: 0,
             basis: preservationBasis,
             zone: "announcement_bar",
@@ -9096,6 +9208,79 @@ export function applyCoverageToDraft(
   for (const g of genericBlocks) {
     const sec = secByRegion.get(g.id.replace(/^generic-/, ""));
     if (sec) g.sourceSectionId = sec;
+  }
+  // Build 49 (B49-8): the buy-box pair never earns a
+  // domIndex from region claims — Tier A detects it from the
+  // product data, outside the claim system — so on pages
+  // whose claims are all body regions (Steppillow bản 151,
+  // a 2.0.1 capture) gallery/product_details carried NO key
+  // and the assembly dropped the buy box behind the reviews.
+  // Floor: the pair takes the earliest domIndex of the MAIN
+  // PRODUCT SECTION — the section of the region whose
+  // selector names the product form (fallback: a region
+  // whose text carries the add-to-cart control). Only empty
+  // slots are filled; a claimed key always wins.
+  {
+    const formRegion =
+      scoped.find((r) => /productform/i.test(r.selector)) ??
+      scoped.find((r) => /add to cart/i.test(r.textPreview));
+    const mainSec = formRegion?.sourceSectionId;
+    if (mainSec) {
+      const secDoms = scoped
+        .filter((r) => r.sourceSectionId === mainSec && r.domIndex !== undefined)
+        .map((r) => r.domIndex!);
+      if (secDoms.length > 0) {
+        const floor = Math.min(...secDoms);
+        for (const m of ["gallery", "product_details"] as const) {
+          if (moduleDomIndex[m] === undefined) moduleDomIndex[m] = floor;
+          if (!moduleSourceSections[m]) moduleSourceSections[m] = mainSec;
+        }
+      }
+    }
+  }
+  // Build 49 (B49-8): a body region that stayed preserved
+  // (moduleId null) while an archetype ALSO extracted its
+  // section (the region's flip candidate) renders TWICE —
+  // once as the archetype module, once as a flow entry
+  // (Steppillow: the hero image_with_text section as intro
+  // AND as preserved region-35). Record the candidate's
+  // section identity so the module part carries the stamp
+  // and the render-side dedupe can drop the flow twin.
+  for (const [regionId, candidate] of flipCandidates) {
+    if (!candidate || candidate === "preservation" || candidate === "generic_static_block") continue;
+    if (moduleSourceSections[candidate]) continue;
+    const region = scoped.find((r) => r.id === regionId);
+    if (!region?.sourceSectionId) continue;
+    const pres = preservedSections.find((p) => p.regionId === regionId);
+    if (pres && pres.moduleId && pres.moduleId !== candidate) continue;
+    moduleSourceSections[candidate] = region.sourceSectionId;
+  }
+  // Build 49 (B49-8, cont.): FLIP_PROTECTED archetypes
+  // (intro, ugc) never enter flipCandidates, and their
+  // claim can land on a NEIGHBOUR region of the same
+  // section — the section then twins anyway (archetype
+  // part + the section's preserved chunk). Provenance by
+  // media identity: the module's signature media file (the
+  // intro's video poster / image, the UGC rail's first
+  // poster) appearing inside an unlinked preserved section
+  // identifies that section as the module's source.
+  {
+    const fileOf = (u: string | undefined): string =>
+      String(u ?? "").split(/[?#]/)[0]!.split("/").pop() ?? "";
+    const provenance: [string, string][] = [];
+    const introPoster = draft.videoPlayers?.[0]?.poster || draft.introImage;
+    if (introPoster) provenance.push(["intro", fileOf(introPoster)]);
+    if (draft.introImage) provenance.push(["intro", fileOf(draft.introImage)]);
+    const ugcFirst = (draft.ugcImages ?? [])[0] as { poster?: string; url?: string } | undefined;
+    if (ugcFirst?.poster) provenance.push(["ugc", fileOf(ugcFirst.poster)]);
+    if (ugcFirst?.url) provenance.push(["ugc", fileOf(ugcFirst.url)]);
+    for (const [mod, file] of provenance) {
+      if (!file || moduleSourceSections[mod]) continue;
+      const hit = preservedSections.find(
+        (p) => !p.moduleId && p.sourceSectionId && (p.html.includes(file) || (p.settings ?? []).some((st) => String(st.value ?? "").includes(file))),
+      );
+      if (hit?.sourceSectionId) moduleSourceSections[mod] = hit.sourceSectionId;
+    }
   }
   return {
     coverageJson,
@@ -11167,6 +11352,19 @@ export function buildDeterministicDraft(
         .slice(0, 8)
         .map(({ q, a }) => ({ q, a }))
     : [];
+  // Build 49 (B49-13): when the size chart was lifted from a
+  // disclosure's flattened text, the disclosure keeps its
+  // prose (intro + tip) and drops the grid run — the chart
+  // dialog renders the real table.
+  if ((draft.sizeChartRows ?? []).length >= 4) {
+    for (const d of draft.buyBoxDisclosures) {
+      const grid = parseSizeGridText(d.a);
+      if (!grid) continue;
+      d.a = `${d.a.slice(0, grid.start)}${d.a.slice(grid.end)}`
+        .replace(/\s{2,}/g, " ")
+        .trim();
+    }
+  }
   const faqPairs = extractFaqPairs(html, {
     excludeRanges: buyBoxRange ? [buyBoxRange] : [],
   });
@@ -12730,7 +12928,7 @@ export const VAULT_TTL_MS = 14 * 24 * 3600 * 1000;
 /** A presence heartbeat older than this is not presence. */
 export const PRESENCE_STALE_MS = 30_000;
 /** The Companion floor the preflight enforces (Frozen Companion 2.0). */
-export const PREFLIGHT_COMPANION_FLOOR = "2.0.4";
+export const PREFLIGHT_COMPANION_FLOOR = "2.0.5";
 
 export interface VaultPayload {
   schema: string;

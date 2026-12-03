@@ -395,3 +395,96 @@ export function deriveCountdownFromTickDeltas(deltas: TickDelta[]): {
     observedTick: false,
   };
 }
+
+/** Build 49 (B49-2 + B49-5b): the buy-box gallery count,
+ *  derived from the raw geometry map under CURRENT code —
+ *  stored manifests keep whatever counting their Companion
+ *  era used (294 page-wide on Stepprs, 52 over-wide on
+ *  FeetyFirst), so deriveManifestFields re-derives this at
+ *  verify time and stamps the derivation version. Scope is
+ *  the stamped buy-box section boundary: the section of the
+ *  first product (cart) form plus its shopify-section wrapper
+ *  section. Inside that scope, the gallery cluster is the
+ *  closest ancestor of the widest media entry that holds
+ *  >= 2 distinct media files (the slide track; thumbnails of
+ *  the same files dedupe by normalized URL, loop clones
+ *  likewise). Returns null when no product form / no media
+ *  cluster can be established — the stored count then stands.
+ */
+export const GALLERY_DERIVATION_VERSION = "gallery-scope/v1";
+export function deriveGalleryFromGeometry(
+  map: GeometryEntry[],
+): { slideCount: number; countVia: string } | null {
+  if (!Array.isArray(map) || map.length === 0) return null;
+  const byNid = new Map<number, GeometryEntry>();
+  for (const e of map) byNid.set(e.nid, e);
+  const ancestorsOf = (e: GeometryEntry): GeometryEntry[] => {
+    const chain: GeometryEntry[] = [];
+    let cur: GeometryEntry | undefined = e;
+    const guard = new Set<number>();
+    while (cur && !guard.has(cur.nid)) {
+      guard.add(cur.nid);
+      chain.push(cur);
+      cur = cur.parentNid ? byNid.get(cur.parentNid) : undefined;
+    }
+    return chain;
+  };
+  const normUrl = (u: string): string => {
+    let x = String(u || "").trim();
+    if (x.indexOf("//") === 0) x = "https:" + x;
+    const cut = x.search(/[?#]/);
+    if (cut > 0) x = x.slice(0, cut);
+    return x;
+  };
+  const form = map.find(
+    (e) =>
+      e.tag === "FORM" &&
+      !/localization|newsletter/i.test(e.cls || ""),
+  );
+  if (!form) return null;
+  const scopeSecs = new Set<string>();
+  if (form.sec) scopeSecs.add(form.sec);
+  for (const a of ancestorsOf(form)) {
+    if (a.secSelf && /shopify-section/.test(a.cls || "")) {
+      if (a.sec) scopeSecs.add(a.sec);
+      break;
+    }
+  }
+  const media = map.filter(
+    (e) =>
+      (e.tag === "IMG" || e.tag === "VIDEO") &&
+      !!e.src &&
+      !!e.sec &&
+      scopeSecs.has(e.sec),
+  );
+  if (media.length === 0) return null;
+  const width = (e: GeometryEntry): number =>
+    Array.isArray(e.rect) ? Number(e.rect[2] ?? 0) : 0;
+  const widest = media.reduce((a, b) => (width(b) > width(a) ? b : a), media[0]!);
+  const mediaUnder = (ancestor: GeometryEntry): GeometryEntry[] =>
+    media.filter((m) => ancestorsOf(m).some((a) => a.nid === ancestor.nid));
+  const distinct = (list: GeometryEntry[]): number =>
+    new Set(list.map((m) => normUrl(m.src!)).filter(Boolean)).size;
+  // The gallery cluster root is the HIGHEST ancestor of
+  // the widest slide that does NOT contain the product
+  // form: everything above it is the buy-box grid (media
+  // column + info column with the form), everything below
+  // it inside the media column is gallery (track + lightbox
+  // + thumbnail strip — one file set, deduped by normalized
+  // URL). Measured on the four production maps: Stepprs 12,
+  // Steppillow 9, CloudSole 7, FeetyFirst 8 — each the
+  // page's true slide set.
+  const formAncestors = new Set(ancestorsOf(form).map((a) => a.nid));
+  let root: GeometryEntry | null = null;
+  for (const anc of ancestorsOf(widest)) {
+    if (anc.nid === widest.nid) continue;
+    if (formAncestors.has(anc.nid)) break;
+    root = anc;
+  }
+  if (root) {
+    const n = distinct(mediaUnder(root));
+    if (n > 0) return { slideCount: n, countVia: "geometry-scope" };
+  }
+  const single = distinct(media);
+  return single > 0 ? { slideCount: single, countVia: "geometry-scope" } : null;
+}

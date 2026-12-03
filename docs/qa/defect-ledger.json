@@ -478,6 +478,230 @@
       "page": "stepprs",
       "status": "CODE_COMMITTED",
       "title": "opaque_dom_deficit hygiene (Carbon Q5 ratification, 2026-12-03): the AND formula (readableWords < 80 && (mainHeight >= 1500 || isAppShell)) is ratified as-is; two hygiene fixes — main resolution must be document.querySelector('main, [role=\"main\"], #MainContent') (a #MainContent div page had no MAIN entry, so mainHeight fell back to the document-wide max bottom) and readableWords must count only visible Light DOM + open shadowRoot text (aria-hidden / script / style / noscript subtrees excluded)"
+    },
+    {
+      "beforeFixtureProof": {
+        "metric": "reports 141-144 all BLOCKED_STALE_MANIFEST (missing shopifyProductJson) while the stored FeetyFirst manifest carries full variant data under sameOriginProductJs/rawV2.shopifyProductJson",
+        "source": "Stage 3 reports 141-144 (drafts 150-153, Build 48) + Main eye pass 2026-12-03"
+      },
+      "ciCrossStoreCheck": "tests/build49-stage3-batch.test.ts",
+      "class": "A",
+      "id": "B49-1",
+      "invariantId": "deriveManifestFields hoists raw.shopifyProductJson ?? envelope.sameOriginProductJs ?? raw.sameOriginProductJs (and renderedHtml from raw) BEFORE the geometry-map early return; a payload with variant data never blocks as missing; a genuinely absent field still blocks and names it",
+      "liveFreshDraftProof": null,
+      "page": "all",
+      "status": "CODE_COMMITTED",
+      "title": "shopifyProductJson envelope mapping: the 2.0 envelope stores product JSON as sameOriginProductJs (top level) and rawV2.shopifyProductJson, but the verifier's P0 ingestion check demanded a top-level shopifyProductJson, so all 4 Stage 3 reports blocked as BLOCKED_STALE_MANIFEST despite complete variant data"
+    },
+    {
+      "beforeFixtureProof": {
+        "metric": "stored gallery counts vs eye counts: FeetyFirst 52 vs 8, Stepprs 294 vs 12, CloudSole 69 vs ~7, Steppillow 112 vs ~9",
+        "source": "Stage 3 reports 141-144 (drafts 150-153, Build 48) + Main eye pass 2026-12-03"
+      },
+      "ciCrossStoreCheck": "tests/build49-stage3-batch.test.ts",
+      "class": "A",
+      "id": "B49-2",
+      "invariantId": "deriveManifestFields ALWAYS re-derives the gallery from the geometry map when derivation succeeds and stamps gallery.derivedVia; measured on the 4 real stored maps: 8/12/7/9; a second carousel elsewhere on the page never inflates the count",
+      "liveFreshDraftProof": null,
+      "page": "all",
+      "status": "CODE_COMMITTED",
+      "title": "Derived-field freshness for the buy-box gallery: verify-time re-derivation under GALLERY_DERIVATION_VERSION gallery-scope/v1 (gallery root = highest ancestor of the widest media entry that does not contain the product form; count = distinct normalized media URLs under it)"
+    },
+    {
+      "beforeFixtureProof": {
+        "metric": "reports 141-144 each carried rawTokenLeaks = 3 while all 4 standalone renders score ZERO under the probe's DOM channels",
+        "source": "Stage 3 reports 141-144 (drafts 150-153, Build 48) + Main eye pass 2026-12-03"
+      },
+      "ciCrossStoreCheck": "tests/build49-stage3-batch.test.ts",
+      "class": "A",
+      "id": "B49-3",
+      "invariantId": "the leak step counts VISIBLE text only into telemetry.rawTokenLeaks (the P0 set); markup traces ([data-csp-blocks] elements + attribute hits) report separately as telemetry.markupLeaks under the non-P0 markup_hygiene check naming the first detail; a probe never counts its own source",
+      "liveFreshDraftProof": null,
+      "page": "all",
+      "status": "CODE_COMMITTED",
+      "title": "RAW_TEMPLATE_LEAK split: the probe counted ITSELF — its innerHTML blanket scan matched the probe's own serialized source injected into the page (the literal data-csp-blocks appears exactly 3 times in it), producing a phantom '3' on all 4 reports"
+    },
+    {
+      "beforeFixtureProof": {
+        "metric": "report 143: preserved region-55 paints a raw reviews JSON wall; draft 151 tiers literally read '[quantity] Pair'; a bare cross-sell badge paints 'Loading...'",
+        "source": "Stage 3 reports 141-144 (drafts 150-153, Build 48) + Main eye pass 2026-12-03"
+      },
+      "ciCrossStoreCheck": "tests/build49-stage3-batch.test.ts",
+      "class": "A",
+      "id": "B49-4",
+      "invariantId": "sanitize prunes data-json-classed elements and loading-state elements (class-token rule + bare loading-text rule); expandTierTokens expands [quantity]/[price]/[discount] from the tier's own data at assignment; the probe's visible-leak set includes app bracket tokens, LOADING placeholders and data-json payload text",
+      "liveFreshDraftProof": null,
+      "page": "steppillow",
+      "status": "CODE_COMMITTED",
+      "title": "Visible-text leak classes: Judge.me data-island JSON walls (a data-json element paints because author CSS beats the UA [hidden] rule), literal [quantity]/[price] app tokens in bundle tiers, and LOADING... placeholder text"
+    },
+    {
+      "beforeFixtureProof": {
+        "metric": "report 144 + Playwright on the CloudSole standalone render: scroll-trigger wrappers compute opacity 0.01 up the chain (children are 1)",
+        "source": "Stage 3 reports 141-144 (drafts 150-153, Build 48) + Main eye pass 2026-12-03"
+      },
+      "ciCrossStoreCheck": "tests/build49-stage3-batch.test.ts",
+      "class": "A",
+      "id": "B49-5",
+      "invariantId": "sanitize strips scroll-trigger/animate--* reveal classes; the export guard belt forces reveal end-states; the probe measures per-section paint (effective opacity multiplied up the chain) into telemetry.sectionPaint and the SECTION_NOT_PAINTED P0 names the first unpainted section; a stored draft re-rendered with only the belt paints 11/11",
+      "liveFreshDraftProof": null,
+      "page": "cloudsole",
+      "status": "CODE_COMMITTED",
+      "title": "Non-painting preserved sections: Dawn scroll-trigger animate--slide-in wrappers sit at effective opacity 0.01 in the clone (the theme's IntersectionObserver never ships), painting nothing while every DOM check passed"
+    },
+    {
+      "beforeFixtureProof": {
+        "metric": "Build 48 B3 scoped the SERVER derivation; the capture-side sensor still walked page-wide media on fresh captures",
+        "source": "Stage 3 reports 141-144 (drafts 150-153, Build 48) + Main eye pass 2026-12-03"
+      },
+      "ciCrossStoreCheck": "tests/build49-stage3-batch.test.ts",
+      "class": "A",
+      "id": "B49-5b",
+      "invariantId": "captureGallery clamps its walk to the buy-box media column; CURRENT_COMPANION_VERSION, manifest.json version, capture.js COMPANION_VERSION and PREFLIGHT_COMPANION_FLOOR all read 2.0.5 (guard tests pin the lockstep)",
+      "liveFreshDraftProof": null,
+      "page": "all",
+      "status": "CODE_COMMITTED",
+      "title": "Capture-side gallery scope (companion of B49-2): capture.js captureGallery gained the media-column clamp so fresh captures scope the gallery at the source; Companion 2.0.4 -> 2.0.5 in all four lockstep spots"
+    },
+    {
+      "beforeFixtureProof": {
+        "metric": "CloudSole standalone: all rings --value: 78 with ::after content 'none'; Steppillow page height 134,609px vs source ~16k",
+        "source": "Stage 3 reports 141-144 (drafts 150-153, Build 48) + Main eye pass 2026-12-03"
+      },
+      "ciCrossStoreCheck": "tests/build49-stage3-batch.test.ts",
+      "class": "A",
+      "id": "B49-6",
+      "invariantId": "the section vocabulary collects attribute names/values from the section DOM and selectorTouchesSection honours attribute selectors (exact-value check for =); @property rules are emitted when a kept rule references the property; style attributes carrying custom properties + aria-valuenow bind per item ONLY on cross-item variance. Measured after: heights FeetyFirst 6065->5912, Steppillow 134609->16377, CloudSole 13301->12504, Stepprs 15249->15043; CloudSole rings 70x70 with distinct 78/89/97 and counter content restored",
+      "liveFreshDraftProof": null,
+      "page": "cloudsole",
+      "status": "CODE_COMMITTED",
+      "title": "Preserved-CSS distillation drops whole rule families: attribute-selector rules ([role=progressbar] — the CloudSole stats numbers are CSS counters painted from --value, never text), @property registrations, and per-item data-attribute values (every repeater card kept the template item's --value)"
+    },
+    {
+      "beforeFixtureProof": {
+        "metric": "draft 153 preserved reviews: Gino/Lynda/Erik/Ned/Shanice each hold their own photo in data, yet the render paints Gino's photo on all five cards",
+        "source": "Stage 3 reports 141-144 (drafts 150-153, Build 48) + Main eye pass 2026-12-03"
+      },
+      "ciCrossStoreCheck": "tests/build49-stage3-batch.test.ts",
+      "class": "A",
+      "id": "B49-7",
+      "invariantId": "the leaf collector also binds ${key}@srcset per item; the render belt collapses an img's srcset to its own src when the first srcset file differs from the src file (repairs stored drafts without rebuild); the real draft-153 ratchet reads >=5 distinct avatar files",
+      "liveFreshDraftProof": null,
+      "page": "stepprs",
+      "status": "CODE_COMMITTED",
+      "title": "Vault-path repeater media: collectBoundLeaves bound only img @src; each item kept the TEMPLATE item's literal srcset and browsers prefer srcset, so every review card painted the first item's photo although the draft data was correct"
+    },
+    {
+      "beforeFixtureProof": {
+        "metric": "report 143 section_order_equality FAIL; Main eye pass: buy box at the bottom, hero video section duplicated",
+        "source": "Stage 3 reports 141-144 (drafts 150-153, Build 48) + Main eye pass 2026-12-03"
+      },
+      "ciCrossStoreCheck": "tests/build49-stage3-batch.test.ts",
+      "class": "A",
+      "id": "B49-8",
+      "invariantId": "applyCoverageToDraft stamps missing gallery/product_details keys from the product-form region's section (floor, empty slots only); flip-candidate and media-provenance stamps attribute the hero section to intro; genericFlowEntries dedupes flow twins ONLY for subsuming modules (intro/ugc — a stamped reviews/stats twin still flows, per the Build 48 B1 fixture) and among flow entries themselves",
+      "liveFreshDraftProof": null,
+      "page": "steppillow",
+      "status": "CODE_COMMITTED",
+      "title": "Steppillow buy box landed AFTER the reviews and the hero section rendered twice: moduleDomIndex is built only from region claims (the Tier-A buy box earns none, so gallery/product_details carried no key), and the hero image_with_text section was claimed by the flip-protected intro AND preserved as region-35, rendering on both paths"
+    },
+    {
+      "beforeFixtureProof": {
+        "metric": "report 143 countdown FAIL + videos 'click-to-play, not autoplay'; draft 151 has a complete countdown model with mountZone cart_drawer and an.mp4 hero source in data-src",
+        "source": "Stage 3 reports 141-144 (drafts 150-153, Build 48) + Main eye pass 2026-12-03"
+      },
+      "ciCrossStoreCheck": "tests/build49-stage3-batch.test.ts",
+      "class": "A",
+      "id": "B49-9",
+      "invariantId": "the countdown case renders the Tier-1 fragment in the standard page slot regardless of mountZone (only the announcement_bar transplant still suppresses); the CS-4 walk promotes data-src to src for a <source> whose parent is <video> and keeps the srcset behaviour for picture sources",
+      "liveFreshDraftProof": null,
+      "page": "steppillow",
+      "status": "CODE_COMMITTED",
+      "title": "Two render losses: a cart_drawer-mount countdown rendered NOTHING (the mount zone suppressed the whole module although the draft carries a full Tier-1 model), and the hero <video><source data-src> never promoted (the CS-4 walk stuffed data-src into srcset, a picture-only attribute)"
+    },
+    {
+      "beforeFixtureProof": {
+        "metric": "Main eye pass on draft 150: selected Value Pack 984400 vs displayed price 535000; size XS unmarked although every tier's nestedVariants read 'Size: XS'",
+        "source": "Stage 3 reports 141-144 (drafts 150-153, Build 48) + Main eye pass 2026-12-03"
+      },
+      "ciCrossStoreCheck": "tests/build49-stage3-batch.test.ts",
+      "class": "B",
+      "id": "B49-10",
+      "invariantId": "selectedTierTotal initializes price displays only when the selected tier's price is a TOTAL (qty>1 price above the unit price — per-unit bundles like Stepprs keep the unit price); selectedTierSize parses the size from the selected tier's nestedVariants and paints it; display state only, the Liquid export's real variant state stays app-owned",
+      "liveFreshDraftProof": null,
+      "page": "feetyfirst",
+      "status": "CODE_COMMITTED",
+      "title": "Bundle initial-state incoherence: the standalone render selected tier 2 correctly but the buy-box/sticky price initialized from form.price (tier 1) and the size picker painted no initial selection"
+    },
+    {
+      "beforeFixtureProof": {
+        "metric": "Main eye pass on draft 150: every FAQ answer open at load; the section's 6 answer regions all labelled 'Text'",
+        "source": "Stage 3 reports 141-144 (drafts 150-153, Build 48) + Main eye pass 2026-12-03"
+      },
+      "ciCrossStoreCheck": "tests/build49-stage3-batch.test.ts",
+      "class": "B",
+      "id": "B49-11",
+      "invariantId": "the guard belt hides details:not([open]) bodies; the render belt opens the FIRST details of a multi-details section with none open (repairs stored drafts); repeater leaf labels dedupe with ordinals (Text, Text 2, ...) at build time",
+      "liveFreshDraftProof": null,
+      "page": "feetyfirst",
+      "status": "CODE_COMMITTED",
+      "title": "FAQ initial state: a preserved Dawn collapsible section paints ALL answers (author CSS overrides the UA closed-details rule) and its repeater answer leaves share one duplicated settings label"
+    },
+    {
+      "beforeFixtureProof": {
+        "metric": "report 144 images VERIFIED_FAIL 8/49 (accentuate check_1check...png?33x27 cells)",
+        "source": "Stage 3 reports 141-144 (drafts 150-153, Build 48) + Main eye pass 2026-12-03"
+      },
+      "ciCrossStoreCheck": "tests/build49-stage3-batch.test.ts",
+      "class": "B",
+      "id": "B49-12",
+      "invariantId": "classifyIconImg accepts only check/cross filename stems at icon size (dimension attr <=64, a ?WxH size suffix, or an svg not declared large) and recreateIconImages swaps them for inline SVG slots (data-csp-icon) before distillation; photos never classify (checkered-shirt-photo.jpg and an 800x800 check image both return null)",
+      "liveFreshDraftProof": null,
+      "page": "cloudsole",
+      "status": "CODE_COMMITTED",
+      "title": "Comparison-table check/cross cells are accentuate CDN icon images that never paint in the clone; recreated as native inline SVG slots classified by the source filename + declared icon size"
+    },
+    {
+      "beforeFixtureProof": {
+        "metric": "Main eye pass on draft 150: size guide opens as a wall of flattened text ('XS 35 - 36 5 6 4 23.5 S 37 - 38 ...')",
+        "source": "Stage 3 reports 141-144 (drafts 150-153, Build 48) + Main eye pass 2026-12-03"
+      },
+      "ciCrossStoreCheck": "tests/build49-stage3-batch.test.ts",
+      "class": "B",
+      "id": "B49-13",
+      "invariantId": "parseSizeGridText recognizes a flattened grid (canonical size order strictly increasing + EU range + 3 numeric columns + decimal length, >=4 rows); extractSizeChart falls back to scanning <details> bodies, and buildDeterministicDraft strips the grid span from the disclosure (prose + Tip remain); the real rebuild yields 8 rows with US Men among the columns",
+      "liveFreshDraftProof": null,
+      "page": "feetyfirst",
+      "status": "CODE_COMMITTED",
+      "title": "'Find Your Fit' size chart: the draft's sizeChart rows were EMPTY — the full grid lived flattened as prose inside a buy-box disclosure answer, so no table rendered anywhere"
+    },
+    {
+      "beforeFixtureProof": {
+        "metric": "Main eye pass on draft 153: no top announcement bar; countdown renders only as the bottom block; the manifest records countdownMountZone announcement_bar",
+        "source": "Stage 3 reports 141-144 (drafts 150-153, Build 48) + Main eye pass 2026-12-03"
+      },
+      "ciCrossStoreCheck": "tests/build49-stage3-batch.test.ts",
+      "class": "B",
+      "id": "B49-14",
+      "invariantId": "when no header region matches, the bar search falls back to a timer-cluster scan of the pre-main HTML (role=timer or timer/countdown class): the bar is the smallest enclosing element whose text stays bar-sized (<=400 chars); the real Stepprs rebuild gains the preserved announcement_bar section and the countdown's bottom fallback suppresses",
+      "liveFreshDraftProof": null,
+      "page": "stepprs",
+      "status": "CODE_COMMITTED",
+      "title": "Announcement bar placement: the WS3-V4 bar preservation searched only header-PLACEMENT regions, but app sale bars (an .sbf-timer cluster at offset ~576k, ~7k chars BEFORE the header section) are bare markup the region inventory never segments — Stepprs kept no top bar and its countdown fell back to a bottom block"
+    },
+    {
+      "beforeFixtureProof": {
+        "metric": "Main eye pass on draft 153: 3 CLAIM OFFER anchors (stats, plan card, rich text) render as plain text links although wireCapturedCtas wired them to #csp-buy-box in Build 48",
+        "source": "Stage 3 reports 141-144 (drafts 150-153, Build 48) + Main eye pass 2026-12-03"
+      },
+      "ciCrossStoreCheck": "tests/build49-stage3-batch.test.ts",
+      "class": "B",
+      "id": "B49-15",
+      "invariantId": "CSS-recreate belt: a preserved section carrying .button anchors whose distilled CSS holds no .button rule with a background gains a recreated button face (inline-flex, padding, radius) in the section's own dominant color; sections whose CSS does carry a face are untouched",
+      "liveFreshDraftProof": null,
+      "page": "stepprs",
+      "status": "CODE_COMMITTED",
+      "title": "CLAIM OFFER buttons render as plain serif text at all 3 captured spots: the anchors carry Dawn .button classes, but the core .button face rule feeds on :root theme vars (global-only, dropped in distillation), so no background/padding ever applies"
     }
   ],
   "headlineScoreRule": "The 0-100 headline score is RETIRED as a quality claim. Pages report SHIP_STATUS (BLOCKED | IN_PROGRESS | CLONE_READY), locked sections X/N, P0 hard blockers, and open ledger defects (docs/qa/scoreboard.md).",

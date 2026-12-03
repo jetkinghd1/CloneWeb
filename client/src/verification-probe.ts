@@ -997,18 +997,27 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
             // code, not rendered output) plus markup-level
             // leaks ([[csp- tokens, leftover data-csp-blocks
             // placeholders) in the HTML itself.
-            const html = (doc.body && doc.body.innerHTML) || "";
-            let leaks =
-              (html.match(/\[\[csp-/g) || []).length +
-              (html.match(/data-csp-blocks/g) || []).length;
+            // Build 49 (B49-3): the count is SPLIT by kind.
+            // VISIBLE text leaks (this `leaks` counter) fail
+            // hard as RAW_TEMPLATE_LEAK; markup/attribute
+            // traces go to `markupLeaks`, reported separately
+            // at lower severity. The old blanket count over
+            // body.innerHTML is GONE: it counted the probe's
+            // OWN serialized source (injected into this very
+            // page), whose code contains the literal string
+            // "data-csp-blocks" three times — exactly the
+            // phantom "3" on reports 141–144, identical on
+            // every page. DOM queries never see script text.
+            let leaks = 0;
+            let markupLeaks = 0;
             // Build 48 (B6): a leak COUNT is not evidence —
             // three reports in a row said "1" and nothing
             // else, so the token was never identified. The
             // first few leaks are recorded with the token,
             // the module they sit in, and a text snippet.
-            const leakDetails: { token: string; module: string; snippet: string }[] = [];
-            const noteLeak = function (token: string, node: any) {
-              if (leakDetails.length >= 5) return;
+            const leakDetails: { token: string; module: string; snippet: string; kind?: string }[] = [];
+            const noteLeak = function (token: string, node: any, kind?: string) {
+              if (leakDetails.length >= 8) return;
               let module = "";
               try {
                 const host =
@@ -1027,12 +1036,13 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
                   .trim()
                   .slice(0, 60);
               } catch (e4) {}
-              leakDetails.push({ token, module, snippet });
+              leakDetails.push({ token, module, snippet, kind: kind || "visible" });
             };
             try {
               const marked = doc.querySelectorAll("[data-csp-blocks]");
+              markupLeaks += marked.length;
               for (let mi = 0; mi < marked.length; mi++)
-                noteLeak("data-csp-blocks", marked[mi]);
+                noteLeak("data-csp-blocks", marked[mi], "markup");
             } catch (e5) {}
             let tofu = 0;
             if (doc.body) {
@@ -1051,14 +1061,42 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
                 const braceHits = text.match(/\{\{|\{%/g) || [];
                 leaks += braceHits.length;
                 if (braceHits.length > 0)
-                  noteLeak(text.indexOf("{{") >= 0 ? "{{" : "{%", node);
+                  noteLeak(text.indexOf("{{") >= 0 ? "{{" : "{%", node, "visible");
+                const phHits = text.match(/\[\[csp-/g) || [];
+                leaks += phHits.length;
+                if (phHits.length > 0) noteLeak("[[csp-", node, "visible");
                 if (
                   text === "undefined" ||
                   text === "NaN" ||
                   text === "[object Object]"
                 ) {
                   leaks += 1;
-                  noteLeak(text, node);
+                  noteLeak(text, node, "visible");
+                }
+                // Build 49 (B49-4): the visible-text leak
+                // classes the token sweep used to miss —
+                // unexpanded app bracket tokens ("[quantity]
+                // Pair"), captured LOADING placeholders, and
+                // data-island JSON painted as text. All are
+                // VISIBLE leaks (fail hard, same counter).
+                const appToken = text.match(/\[(quantity|price|discount|variant|sku|count|index)\]/i) ||
+                  text.match(/\[[a-z]+_[a-z0-9_]+\]/);
+                if (appToken) {
+                  leaks += 1;
+                  noteLeak(appToken[0], node, "visible");
+                }
+                if (/^\s*loading[.…]+\s*$/i.test(text) || /\bLOADING\.\.\./.test(text)) {
+                  leaks += 1;
+                  noteLeak("LOADING...", node, "visible");
+                }
+                const trimmed = text.replace(/^\s+|\s+$/g, "");
+                if (
+                  trimmed.length > 120 &&
+                  trimmed.charAt(0) === "{" &&
+                  trimmed.indexOf('":') > 0
+                ) {
+                  leaks += 1;
+                  noteLeak("data-json-payload", node, "visible");
                 }
                 // Tofu: PUA glyphs whose font failed to load
                 // (§12) — the glyph renders as a box. A PUA
@@ -1109,8 +1147,8 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
                           ? "[object Object]"
                           : "";
                   if (hit) {
-                    leaks += 1;
-                    if (leakDetails.length < 5) {
+                    markupLeaks += 1;
+                    if (leakDetails.length < 8) {
                       let module = "";
                       try {
                         const m = elx.closest
@@ -1122,6 +1160,7 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
                         token: `${hit} (attr ${attr.name})`,
                         module,
                         snippet: av.replace(/\s+/g, " ").slice(0, 60),
+                        kind: "markup",
                       });
                     }
                   }
@@ -1129,10 +1168,110 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
               }
             } catch (e6) {}
             (telemetry as any).rawTokenLeaks = leaks;
+            (telemetry as any).markupLeaks = markupLeaks;
             (telemetry as any).leakDetails = leakDetails;
             (telemetry as any).tofuGlyphs = tofu;
+            // Build 49 (B49-5): PAINTED-SECTION gate. A
+            // section can sit in the DOM fully laid out yet
+            // paint nothing — Dawn-family scroll-trigger
+            // wrappers hold opacity .01 until an
+            // IntersectionObserver that never ships in the
+            // clone fires (CloudSole Testimonials / Frequently
+            // Bought With painted as tinted blanks). For each
+            // stamped section unit (topmost element per
+            // data-source-section-id, plus preserved-section
+            // wrappers), the section PAINTS when at least one
+            // content descendant (text >= 4 chars or a media
+            // element) has real area and an EFFECTIVE opacity
+            // (multiplied up the ancestor chain) above .05
+            // with no display:none / visibility:hidden on
+            // the chain.
+            try {
+              var paintOut: { id: string; painted: boolean }[] = [];
+              var paintSeen: Record<string, boolean> = {};
+              var paintRoots: any[] = [];
+              var stamped = doc.querySelectorAll(
+                "[data-source-section-id], [data-preserved-section]",
+              );
+              for (var psi = 0; psi < stamped.length; psi++) {
+                var sel = stamped[psi] as any;
+                var sid =
+                  sel.getAttribute("data-preserved-section") ||
+                  sel.getAttribute("data-source-section-id") ||
+                  "";
+                if (!sid) continue;
+                var par = sel.parentElement;
+                var nested = false;
+                while (par) {
+                  var pid =
+                    par.getAttribute &&
+                    (par.getAttribute("data-preserved-section") ||
+                      par.getAttribute("data-source-section-id"));
+                  if (pid && pid === sid) {
+                    nested = true;
+                    break;
+                  }
+                  par = par.parentElement;
+                }
+                if (nested) continue;
+                if (paintSeen[sid]) continue;
+                paintSeen[sid] = true;
+                paintRoots.push({ id: sid, el: sel });
+              }
+              var effPaint = function (el: any, rootEl: any): boolean {
+                var op = 1;
+                var cur = el;
+                while (cur && cur !== rootEl.parentElement) {
+                  var cs = w.getComputedStyle(cur);
+                  if (cs.display === "none" || cs.visibility === "hidden")
+                    return false;
+                  op *= parseFloat(cs.opacity || "1");
+                  if (op <= 0.05) return false;
+                  cur = cur.parentElement;
+                }
+                return op > 0.05;
+              };
+              for (var pri = 0; pri < paintRoots.length && pri < 40; pri++) {
+                var unit = paintRoots[pri];
+                var painted = false;
+                var cand = unit.el.querySelectorAll("*");
+                for (var pci = 0; pci < cand.length && !painted; pci++) {
+                  var cel = cand[pci] as any;
+                  var cr = cel.getBoundingClientRect();
+                  if (cr.width < 8 || cr.height < 8) continue;
+                  var isMedia =
+                    cel.tagName === "IMG" ||
+                    cel.tagName === "VIDEO" ||
+                    cel.tagName === "PICTURE";
+                  var hasText =
+                    String(cel.textContent || "").replace(/\s+/g, " ").trim()
+                      .length >= 4;
+                  if (!isMedia && !hasText) continue;
+                  // Only LEAF-ish carriers count: a wrapper
+                  // whose text is just its children's would
+                  // double-count; require no element child
+                  // with the same text mass.
+                  if (!isMedia && cel.children && cel.children.length > 0) {
+                    var childText = 0;
+                    for (var cci = 0; cci < cel.children.length; cci++) {
+                      childText += String(
+                        cel.children[cci].textContent || "",
+                      ).length;
+                    }
+                    if (childText >= String(cel.textContent || "").length - 2)
+                      continue;
+                  }
+                  if (effPaint(cel, unit.el)) painted = true;
+                }
+                paintOut.push({ id: unit.id, painted });
+              }
+              (telemetry as any).sectionPaint = paintOut;
+            } catch (e8) {
+              (telemetry as any).sectionPaint = null;
+            }
           } catch (e) {
             (telemetry as any).rawTokenLeaks = null;
+            (telemetry as any).markupLeaks = null;
             (telemetry as any).tofuGlyphs = null;
           }
           return null;

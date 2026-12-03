@@ -173,7 +173,7 @@ function walk(el: El, fn: (el: El, parent: El) => void, parent: El): void {
 // ---------------------------------------------------------------------
 
 const REVEAL_CLASS_RE =
-  /(^|\s)(aos-init|aos-animate|wow|reveal|reveal-init|invisible|opacity-0)(\s|$)/;
+  /(^|\s)(aos-init|aos-animate|wow|reveal|reveal-init|invisible|opacity-0|scroll-trigger|animate--[\w-]+)(\s|$)/;
 
 /** Build 47 (M3d): carousel loop duplicates (Splide's
  *  splide__slide--clone, Swiper's swiper-slide-duplicate,
@@ -211,6 +211,56 @@ function pruneLoopClones(node: El): void {
   }
 }
 
+/** Build 49 (B49-4): captured NON-CONTENT states that must
+ *  never reach a clone render.
+ *  (a) App DATA ISLANDS: elements whose class carries a
+ *  `data-json` token (Judge.me's jdgm-reviews-grid-widget-
+ *  data-json and its kin) hold machine payloads for the
+ *  app's own JS; without that JS the payload paints as a
+ *  wall of JSON text above the buy box (Steppillow, report
+ *  143 eye pass). They are data, not content — removed.
+ *  (b) Captured LOADING states: overlay/badge elements the
+ *  source's JS would have replaced with real content
+ *  (jm-loading-overlay, "LOADING..." price badges on
+ *  cross-sell cards). An element is a loading state when a
+ *  class token says loading AND it is an overlay/badge/
+ *  placeholder/spinner/skeleton, or when its whole text is
+ *  a loading placeholder and it holds no media. */
+function isDataIslandOrLoadingState(el: El): boolean {
+  const cls = attrOf(el, "class") || "";
+  const tokens = cls.split(/\s+/).filter(Boolean);
+  if (tokens.some((t) => /data-json/i.test(t))) return true;
+  const hasLoadingToken = tokens.some((t) => /(^|[-_])loading([-_]|$)/i.test(t));
+  if (hasLoadingToken && tokens.some((t) => /overlay|badge|placeholder|spinner|skeleton/i.test(t))) {
+    return true;
+  }
+  if (hasLoadingToken) {
+    const text = textOf(el).trim();
+    if (/^loading[.…]*$/i.test(text)) return true;
+  }
+  // A bare placeholder badge: the element's WHOLE text is a
+  // loading placeholder and it holds no photo/video content
+  // (the cross-sell price badge — "Massage Roller LOADING..."
+  // — carries no loading class at all; its text is the tell).
+  if (/^loading[.…]*$/i.test(textOf(el).trim())) {
+    let hasMedia = false;
+    walk(el, (c) => {
+      if (c.tag === "img" || c.tag === "video") hasMedia = true;
+    }, el);
+    if (!hasMedia) return true;
+  }
+  return false;
+}
+
+function pruneDataIslandsAndLoadingStates(node: El): void {
+  node.children = node.children.filter(
+    (c) => typeof c === "string" || !isDataIslandOrLoadingState(c),
+  );
+  for (const c of node.children) {
+    if (typeof c !== "string") pruneDataIslandsAndLoadingStates(c);
+  }
+}
+
 export function sanitizeForPreservation(
   html: string,
   sourceOrigin: string,
@@ -226,6 +276,7 @@ export function sanitizeForPreservation(
   out = sanitizeSnippet(out, sourceOrigin);
   const root = parseHtml(out);
   pruneLoopClones(root);
+  pruneDataIslandsAndLoadingStates(root);
   // Build 48 (B7, addendum): shared-placeholder lazy
   // promotion. On slider-driven pages the live DOM gives
   // every offscreen slide the SAME resolved src (the active
@@ -272,7 +323,7 @@ export function sanitizeForPreservation(
   }
   walk(
     root,
-    (el) => {
+    (el, parent) => {
       if (el.tag === "#root") return;
       // data-aos / data-reveal attributes mark JS scroll-reveal:
       // the animation can never run in a static clone, so the
@@ -324,7 +375,21 @@ export function sanitizeForPreservation(
         }
       }
       if (el.tag === "source") {
-        if (!attrOf(el, "srcset")) {
+        if (parent && parent.tag === "video") {
+          // Build 49 (B49-9): a <source> inside a <video>
+          // plays from its SRC — the old branch stuffed the
+          // data-src into srcset (a picture-only attribute,
+          // ignored in video), leaving the element with no
+          // playable source at all: the clone's hero video
+          // showed "Unable to play media." (Steppillow).
+          // Promote data-src -> src and drop the meaningless
+          // srcset on video sources.
+          const vds = attrOf(el, "data-src");
+          if (vds && !attrOf(el, "src")) setAttr(el, "src", vds);
+          el.attrs = el.attrs.filter(
+            ([k]) => k !== "data-src" && k !== "srcset" && k !== "data-srcset",
+          );
+        } else if (!attrOf(el, "srcset")) {
           const dss = attrOf(el, "data-srcset") || attrOf(el, "data-src");
           if (dss) setAttr(el, "srcset", dss);
         }
@@ -425,6 +490,12 @@ export interface SectionVocabulary {
   tags: Set<string>;
   classes: Set<string>;
   ids: Set<string>;
+  /** Build 49 (B49-6): attribute selectors are layout too —
+   *  [role="progressbar"], [data-aos], [type="checkbox"] rules
+   *  carry real layout/behaviour declarations, and the section
+   *  DOM's own attribute names/values are the evidence they
+   *  apply here. */
+  attrs: Map<string, Set<string>>;
 }
 
 export function sectionVocabulary(root: El): SectionVocabulary {
@@ -432,6 +503,7 @@ export function sectionVocabulary(root: El): SectionVocabulary {
     tags: new Set(),
     classes: new Set(),
     ids: new Set(),
+    attrs: new Map(),
   };
   walk(
     root,
@@ -443,6 +515,12 @@ export function sectionVocabulary(root: El): SectionVocabulary {
       }
       const id = attrOf(el, "id");
       if (id) vocab.ids.add(id);
+      for (const [name, value] of el.attrs) {
+        if (name === "class" || name === "id") continue;
+        const set = vocab.attrs.get(name) ?? new Set<string>();
+        set.add(value);
+        vocab.attrs.set(name, set);
+      }
     },
     root,
   );
@@ -467,6 +545,21 @@ function selectorTouchesSection(
   }
   for (const m of selector.matchAll(/(?:^|[\s>+~])([a-zA-Z][\w-]*)/g)) {
     if (vocab.tags.has(m[1]!.toLowerCase())) return true;
+  }
+  // Build 49 (B49-6): an attribute selector touches the
+  // section when the section DOM carries that attribute —
+  // with the named value when the selector pins one
+  // ([role="progressbar"] on CloudSole carried the stats
+  // ring's width/animation/counter rules; class/id/tag-only
+  // matching dropped the whole rule and the numbers never
+  // painted). Operators ~= |= ^= $= *= all count: the value
+  // set check applies to exact = only.
+  for (const m of selector.matchAll(/\[([\w-]+)(?:\s*([~|^$*]?=)\s*["']?([^\]"'\s]+)["']?)?\s*[is]?\]/g)) {
+    const values = vocab.attrs.get(m[1]!.toLowerCase());
+    if (!values) continue;
+    if (!m[2] || m[2] === "~=" || m[2] === "|=") return true;
+    if (m[2] === "=" && m[3] !== undefined && values.has(m[3])) return true;
+    if (m[2] !== "=") return true;
   }
   return false;
 }
@@ -638,6 +731,12 @@ export function distillSectionCss(
   // CS-3: @font-face candidates, held back until the kept rules
   // reveal which families the section actually uses.
   const fontFaceCandidates: { family: string; body: string; sheetUrl: string }[] = [];
+  // Build 49 (B49-6): @property candidates, same hold-back —
+  // a registered custom property is what lets @keyframes
+  // interpolate it (CloudSole's progress ring animates
+  // --percentage from 0 to var(--value)); unregistered, the
+  // animation is discrete and the ring never sweeps.
+  const propertyCandidates: { name: string; body: string }[] = [];
 
   const processRules = (rules: CssRule[], sheetUrl: string): string[] => {
     const out: string[] = [];
@@ -666,6 +765,11 @@ export function distillSectionCss(
         const fam =
           rule.body.match(/font-family\s*:\s*([^;]+)/i)?.[1]?.trim().replace(/["']/g, "") ?? "";
         fontFaceCandidates.push({ family: fam, body: rule.body, sheetUrl });
+        continue;
+      }
+      if (/^@property\b/i.test(prelude)) {
+        const name = prelude.replace(/^@property\s+/i, "").trim();
+        if (name.startsWith("--")) propertyCandidates.push({ name, body: rule.body });
         continue;
       }
       if (prelude.startsWith("@")) continue; // @import/@charset: theme-owned
@@ -703,6 +807,15 @@ export function distillSectionCss(
   // fonts speak in PUA codepoints; without the face they render
   // as empty boxes). URLs resolve against the sheet's own URL.
   let css = kept.join("\n");
+  if (propertyCandidates.length > 0) {
+    const props = propertyCandidates.filter((c) =>
+      new RegExp(`var\\(\\s*${c.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(css) ||
+      css.includes(`{ ${c.name}:`) || css.includes(` ${c.name}:`) || css.includes(`${c.name}:`),
+    );
+    if (props.length > 0) {
+      css = `${props.map((c) => `@property ${c.name} {${c.body}}`).join("\n")}\n${css}`;
+    }
+  }
   if (fontFaceCandidates.length > 0) {
     const referenced = new Set<string>();
     for (const m of css.matchAll(/font-family\s*:\s*([^;}]+)/gi)) {
@@ -886,6 +999,24 @@ function collectBoundLeaves(root: El): BoundLeaf[] {
           write: (ph) => setAttr(el, "src", ph),
         });
       }
+      // Build 49 (B49-7): the srcset must bind too. It used
+      // to stay literal in the item template — the TEMPLATE
+      // item's renditions — while src was substituted per
+      // item; browsers prefer srcset, so every repeater card
+      // painted the first item's photo (Stepprs reviews: all
+      // five cards showed Gino; "Built for All Purposes": all
+      // four the same hiker) even though the draft's per-item
+      // values were correct.
+      const srcset = attrOf(el, "srcset") || attrOf(el, "data-srcset");
+      if (srcset) {
+        out.push({
+          key: `${key}@srcset`,
+          type: "text",
+          label: "Image srcset",
+          read: () => srcset,
+          write: (ph) => setAttr(el, "srcset", ph),
+        });
+      }
       return;
     }
     if (el.tag === "video") {
@@ -1019,6 +1150,50 @@ function collectShortTextLeaves(root: El): BoundLeaf[] {
   return out;
 }
 
+/** Build 49 (B49-6): data-carrying ATTRIBUTE leaves. A stat
+ *  ring's number never appears as text — it lives in
+ *  style="--value: 78" + aria-valuenow on the progressbar
+ *  element, and CSS (counter + conic-gradient) paints it.
+ *  Text/src binding left the template item's style literal,
+ *  so every card inherited item 0's value. Like short texts,
+ *  these bind ONLY on variance: an attribute identical on
+ *  every item is shared chrome and stays literal. */
+function collectVaryingAttrLeaves(root: El): BoundLeaf[] {
+  const out: BoundLeaf[] = [];
+  const visit = (el: El, steps: string[]): void => {
+    const key = steps.join("/");
+    const style = attrOf(el, "style");
+    if (style && /--[^\s:;]+\s*:/.test(style)) {
+      out.push({
+        key: `${key}@style`,
+        type: "text",
+        label: "Style (data)",
+        read: () => style,
+        write: (ph) => setAttr(el, "style", ph),
+      });
+    }
+    const now = attrOf(el, "aria-valuenow");
+    if (now) {
+      out.push({
+        key: `${key}@aria-valuenow`,
+        type: "text",
+        label: "Value (aria)",
+        read: () => now,
+        write: (ph) => setAttr(el, "aria-valuenow", ph),
+      });
+    }
+    const seen = new Map<string, number>();
+    for (const c of el.children) {
+      if (typeof c === "string") continue;
+      const idx = seen.get(c.tag) ?? 0;
+      seen.set(c.tag, idx + 1);
+      visit(c, [...steps, `${c.tag}[${idx}]`]);
+    }
+  };
+  visit(root, [`${root.tag}[0]`]);
+  return out;
+}
+
 /** Find a repeating uniform sibling group (≥3 siblings sharing
  *  tag + first class token) — the block-group candidate. */
 function findBlockGroup(
@@ -1047,6 +1222,77 @@ function findBlockGroup(
   return best;
 }
 
+/** Build 49 (B49-12): check/cross ICON recreation (the
+ *  standing CSS-recreate rule). Comparison tables mark cells
+ *  with tiny check/cross images hosted on app CDNs
+ *  (accentuate.io et al.) that cannot mirror — the app serves
+ *  them only inside its own widget, so the hotlink 404s and
+ *  every cell paints a broken-image glyph (CloudSole report
+ *  144: 8/49 images broken, all comparison icons). An <img>
+ *  whose file name classifies it as a check/cross glyph at
+ *  icon size is recreated as a native inline SVG slot; photo
+ *  images are untouched (they keep the mirror/source-URL
+ *  fallback). */
+export function classifyIconImg(src: string, widthAttr: string, heightAttr: string): "check" | "cross" | null {
+  const base = (src.split(/[?#]/)[0]!.split("/").pop() ?? "").toLowerCase();
+  const kind = /(^|[-_.])(check|tick|yes)([-_.0-9]|$)/.test(base)
+    ? "check"
+    : /(^|[-_.])(cross|xmark|x-mark|close|no)([-_.0-9]|$)/.test(base)
+      ? "cross"
+      : null;
+  if (!kind) return null;
+  const w = Number.parseInt(widthAttr, 10);
+  const h = Number.parseInt(heightAttr, 10);
+  // An SVG glyph carries its size intrinsically — it counts
+  // as icon-sized unless the tag declares it large.
+  const svgSized = /\.svg$/i.test(base) && !(w > 64) && !(h > 64);
+  const sized = (Number.isFinite(w) && w <= 64) || (Number.isFinite(h) && h <= 64) || /[?&]\d{1,3}x\d{1,3}(&|$)/.test(src) || svgSized;
+  return sized ? kind : null;
+}
+
+function recreateIconImages(root: El): number {
+  let n = 0;
+  const visit = (el: El): void => {
+    el.children = el.children.map((c) => {
+      if (typeof c === "string") return c;
+      if (c.tag === "img") {
+        const kind = classifyIconImg(attrOf(c, "src") || attrOf(c, "data-src"), attrOf(c, "width"), attrOf(c, "height"));
+        if (kind) {
+          n++;
+          const path =
+            kind === "check"
+              ? "M20 6L9 17l-5-5"
+              : "M18 6L6 18M6 6l12 12";
+          const color = kind === "check" ? "#2f9e44" : "#e03131";
+          return {
+            tag: "svg",
+            attrs: [
+              ["viewBox", "0 0 24 24"],
+              ["width", "20"],
+              ["height", "20"],
+              ["fill", "none"],
+              ["stroke", color],
+              ["stroke-width", "3"],
+              ["stroke-linecap", "round"],
+              ["stroke-linejoin", "round"],
+              ["data-csp-icon", kind],
+              ["aria-hidden", "true"],
+              ["style", "display:inline-block;vertical-align:middle"],
+            ] as [string, string][],
+            children: [
+              { tag: "path", attrs: [["d", path]] as [string, string][], children: [] },
+            ],
+          } as El;
+        }
+      }
+      visit(c);
+      return c;
+    });
+  };
+  visit(root);
+  return n;
+}
+
 export function buildPreservedSection(args: {
   sectionId: string;
   rawHtml: string;
@@ -1060,6 +1306,7 @@ export function buildPreservedSection(args: {
     sectionId,
   );
   const root = parseHtml(sanitized.html);
+  recreateIconImages(root);
   const distilled = distillSectionCss(args.cssTexts, root, sectionId);
   const animations: AnimationRecord[] = [
     ...sanitized.animations,
@@ -1144,13 +1391,40 @@ export function buildPreservedSection(args: {
           if (capped.length >= 12) break;
           capped.push(c.leaf);
         }
+        // Build 49 (B49-6): varying data attributes join the
+        // same way (style custom properties, aria-valuenow).
+        if (capped.length < 12) {
+          const perItemAttr = parsed.map((el) =>
+            el ? new Map(collectVaryingAttrLeaves(el).map((l) => [l.key, l.read()])) : new Map<string, string>(),
+          );
+          const templateAttr = new Map(
+            collectVaryingAttrLeaves(templateEl).map((l) => [l.key, l]),
+          );
+          const have = new Set(capped.map((l) => l.key));
+          for (const [key, leaf] of templateAttr) {
+            if (capped.length >= 12) break;
+            if (have.has(key)) continue;
+            const values = perItemAttr.map((m) => (m.get(key) ?? "").trim()).filter(Boolean);
+            if (values.length >= 2 && new Set(values).size >= 2) capped.push(leaf);
+          }
+        }
       }
+      // Build 49 (B49-11): two leaves of the same kind in one
+      // group must not share one label ("Text" / "Text") —
+      // the editor (and the section-lock fingerprint) reads
+      // them as one duplicated region. Repeat occurrences
+      // gain an ordinal.
+      const labelSeen = new Map<string, number>();
       const itemSettings: PreservedBlockGroup["settings"] = capped.map(
-        (leaf, i) => ({
-          id: `item_${i + 1}`,
-          type: leaf.type,
-          label: leaf.label,
-        }),
+        (leaf, i) => {
+          const n = (labelSeen.get(leaf.label) ?? 0) + 1;
+          labelSeen.set(leaf.label, n);
+          return {
+            id: `item_${i + 1}`,
+            type: leaf.type,
+            label: n > 1 ? `${leaf.label} ${n}` : leaf.label,
+          };
+        },
       );
       const keyToId = new Map(capped.map((leaf, i) => [leaf.key, `item_${i + 1}`]));
       // Read EVERY item's values BEFORE writing placeholders into
@@ -1168,6 +1442,9 @@ export function buildPreservedSection(args: {
           collectBoundLeaves(el).map((l) => [l.key, l.read()]),
         );
         for (const l of collectShortTextLeaves(el)) {
+          if (!byKey.has(l.key)) byKey.set(l.key, l.read());
+        }
+        for (const l of collectVaryingAttrLeaves(el)) {
           if (!byKey.has(l.key)) byKey.set(l.key, l.read());
         }
         const values: Record<string, string> = {};

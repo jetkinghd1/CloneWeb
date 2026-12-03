@@ -22,7 +22,7 @@
   // the app can fail closed on a stale capture
   // (BLOCKED_STALE_COMPANION_CAPTURE). COMPANION_VERSION must
   // equal manifest.json's "version".
-  var COMPANION_VERSION = "2.0.4";
+  var COMPANION_VERSION = "2.0.5";
   var PROBE_CONTRACT_VERSION = "2.1";
 
   function sleep(ms) {
@@ -206,6 +206,26 @@
             /* unreadable style — leave sticky false */
           }
         }
+      }
+      // Build 49 (B49-5b): clamp the count to the MEDIA
+      // COLUMN — the highest ancestor of the main image that
+      // does NOT hold the cart form. The buy-box section also
+      // hosts the info column (bundle/upsell widgets carry
+      // their own slide-classed nodes — FeetyFirst counted 52
+      // inside the section while its gallery has 8). This is
+      // the same boundary deriveGalleryFromGeometry applies
+      // to stored captures app-side.
+      if (scope && main) {
+        var col = null;
+        var upc = main;
+        for (var ci = 0; ci < 12 && upc; ci++) {
+          upc = upc.parentElement;
+          if (!upc) break;
+          if (upc.querySelector('form[action*="/cart/add"]')) break;
+          col = upc;
+          if (upc === scope) break;
+        }
+        if (col && col !== scope && scope.contains(col)) scope = col;
       }
       var root = scope;
       var dots = [];

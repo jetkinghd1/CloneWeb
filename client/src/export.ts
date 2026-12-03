@@ -50,7 +50,7 @@ import { slotIconHtml } from "./icons";
 import { formatPriceDisplay } from "./price-format";
 import { BUILD_ID } from "./build-info";
 import { bundleStandaloneHtml } from "./modules/bundle/exporter";
-import { bundleDataFromForm } from "./modules/bundle/schema";
+import { bundleDataFromForm, selectedTierIndex } from "./modules/bundle/schema";
 import { purifyBundleHtml } from "./modules/bundle/purify";
 import { countdownStandaloneHtml } from "./modules/countdown/exporter";
 
@@ -119,6 +119,52 @@ export function money(form: CloneForm, value: string): string {
   // display format, prices render in that format ("526.000₫");
   // without it, formatPriceDisplay keeps the legacy convention.
   return formatPriceDisplay(value, form.currency, form.priceFormat ?? null);
+}
+
+/** Build 49 (B49-10): the bundle's INITIAL display state. When
+ *  the draft's selected tier carries a TOTAL price (its price
+ *  exceeds the single-unit price at qty > 1 — a per-unit tier
+ *  price stays below it), the buy-box price and the sticky bar
+ *  initialize from that tier, not from the tier-1 product
+ *  price: the source page loads with that tier pre-selected
+ *  and its price showing. Per-unit-priced bundles (Stepprs:
+ *  tier "2 Pairs" priced 35.70 against a 42 unit price) keep
+ *  the product price — their tier price is per pair, not a
+ *  total. Display state only; checkout pricing stays
+ *  app-owned. */
+export function selectedTierTotal(form: CloneForm): { price: string; compareAtPrice: string } | null {
+  try {
+    const data = bundleDataFromForm(form);
+    if (data.tiers.length === 0) return null;
+    const tier = data.tiers[selectedTierIndex(data.tiers)];
+    if (!tier || !tier.selected) return null;
+    const tp = Number(String(tier.price).replace(/[^0-9.]/g, ""));
+    const up = Number(String(form.price ?? "").replace(/[^0-9.]/g, ""));
+    if (!Number.isFinite(tp) || tp <= 0) return null;
+    if (tier.qty > 1 && Number.isFinite(up) && tp <= up) return null;
+    return { price: tier.price, compareAtPrice: tier.compareAtPrice || "" };
+  } catch {
+    return null;
+  }
+}
+
+/** Build 49 (B49-10): the size the selected tier's nested
+ *  variants name ("#1 — Color: Orange · Size: XS") — the
+ *  picker's initial selection, so the buy box opens in the
+ *  same state the source widget shows. */
+export function selectedTierSize(form: CloneForm): string {
+  try {
+    const data = bundleDataFromForm(form);
+    const tier = data.tiers[selectedTierIndex(data.tiers)];
+    if (!tier || !tier.selected) return "";
+    for (const v of tier.nestedVariants) {
+      const m = /size:\s*([^·|]+)/i.exec(v);
+      if (m && m[1]!.trim()) return m[1]!.trim();
+    }
+    return "";
+  } catch {
+    return "";
+  }
 }
 
 // Empty media slots export as PLAIN soft-coloured tiles with no text
@@ -1245,13 +1291,18 @@ export function detailsBlockHtml(
       // Companion MEASURED the source's main price following
       // tier clicks does this price follow the bundle here.
       const syncMain = (form.bundlePriceSyncTargets ?? []).includes("main");
+      // Build 49 (B49-10): initial display = the selected
+      // tier's total when the bundle prices by total.
+      const tierTotal = selectedTierTotal(form);
+      const initPrice = tierTotal?.price || form.price;
+      const initCompare = tierTotal ? tierTotal.compareAtPrice : form.compareAtPrice;
       const saleHtml = syncMain
-        ? `<span data-sync-price>${esc(money(form, form.price))}</span>`
-        : esc(money(form, form.price));
-      const compareHtml = form.compareAtPrice.trim()
+        ? `<span data-sync-price>${esc(money(form, initPrice))}</span>`
+        : esc(money(form, initPrice));
+      const compareHtml = initCompare.trim()
         ? syncMain
-          ? `<s data-sync-compare style="color:#999;font-weight:400;font-size:17px">${esc(money(form, form.compareAtPrice))}</s>`
-          : `<s style="color:#999;font-weight:400;font-size:17px">${esc(money(form, form.compareAtPrice))}</s>`
+          ? `<s data-sync-compare style="color:#999;font-weight:400;font-size:17px">${esc(money(form, initCompare))}</s>`
+          : `<s style="color:#999;font-weight:400;font-size:17px">${esc(money(form, initCompare))}</s>`
         : "";
       const ordered = saleFirst
         ? `${saleHtml} ${compareHtml}`
@@ -1319,7 +1370,8 @@ export function detailsBlockHtml(
       // picked option.
       const sizes = form.sizes.map((x) => x.trim()).filter(Boolean);
       if (sizes.length === 0) return "";
-      return `<p style="margin:10px 0 4px;font-weight:700">${esc(labels.size)}</p><div data-variant-picker style="display:grid;grid-template-columns:1fr 1fr;gap:6px">${sizes.map((sz) => `<span data-size-option="${esc(sz)}" style="border:2px solid #c9d1d9;border-radius:8px;padding:7px 10px;font-size:13px;text-align:center;cursor:pointer">${esc(sz)}</span>`).join("")}</div><script>(function(){var w=document.currentScript.parentElement;if(!w)return;var opts=w.querySelectorAll('[data-size-option]');function paint(sel){opts.forEach(function(o){var on=o===sel;o.style.borderColor=on?'${accent}':'#c9d1d9';o.style.fontWeight=on?'700':'';o.style.background=on?'#fff1e8':'';});}opts.forEach(function(o){o.addEventListener('click',function(){paint(o);});});})();</script>`;
+      const initSize = selectedTierSize(form);
+      return `<p style="margin:10px 0 4px;font-weight:700">${esc(labels.size)}</p><div data-variant-picker style="display:grid;grid-template-columns:1fr 1fr;gap:6px">${sizes.map((sz) => `<span data-size-option="${esc(sz)}" style="border:2px solid ${sz === initSize ? accent : "#c9d1d9"};border-radius:8px;padding:7px 10px;font-size:13px;text-align:center;cursor:pointer${sz === initSize ? ";font-weight:700;background:#fff1e8" : ""}">${esc(sz)}</span>`).join("")}</div><script>(function(){var w=document.currentScript.parentElement;if(!w)return;var opts=w.querySelectorAll('[data-size-option]');function paint(sel){opts.forEach(function(o){var on=o===sel;o.style.borderColor=on?'${accent}':'#c9d1d9';o.style.fontWeight=on?'700':'';o.style.background=on?'#fff1e8':'';});}opts.forEach(function(o){o.addEventListener('click',function(){paint(o);});});})();</script>`;
     }
     case "sizechart": {
       // The size-chart popup construct: an underlined trigger
@@ -1952,7 +2004,25 @@ export function dropUnbalancedCssRules(css: string): string {
  *  element was explicitly marked as an ambient background
  *  cover at sanitize time (data-csp-cover). */
 export const preservedOverflowGuardCss = (scopeId: string) =>
-  `#${scopeId}{overflow-x:clip}#${scopeId} img:not([data-csp-cover]),#${scopeId} svg,#${scopeId} video:not([data-csp-cover]){max-width:100%;height:auto}`;
+  `#${scopeId}{overflow-x:clip}#${scopeId} img:not([data-csp-cover]),#${scopeId} svg,#${scopeId} video:not([data-csp-cover]){max-width:100%;height:auto}` +
+  // Build 49 (B49-5): reveal end-state belt. Dawn-family
+  // scroll-trigger elements sit at opacity .01 until the
+  // theme's IntersectionObserver adds the in-class; the
+  // observer never ships in a clone, so any reveal-vocabulary
+  // element that SURVIVES sanitize (a stored draft predating
+  // the vocabulary, a variant spelling) is forced to its
+  // revealed end state here — the section paints its content
+  // instead of a tinted blank (CloudSole Testimonials /
+  // Frequently Bought With, FeetyFirst below-fold, report
+  // 141–144 eye pass).
+  `#${scopeId} .scroll-trigger,#${scopeId} [data-aos]{opacity:1!important;visibility:visible!important;transform:none!important}` +
+  // Build 49 (B49-11): closed-<details> semantics. The UA
+  // hides a closed details' non-summary children, but author
+  // display rules in distilled theme CSS (Dawn's accordion
+  // content grids) override the UA rule and paint every FAQ
+  // answer open. Restate the UA rule at author level inside
+  // preserved scopes.
+  `#${scopeId} details:not([open])>*:not(summary){display:none!important}`;
 
 /** CS-3 PUA fallback (Handoff 4A): when the section's icon
  *  webfont (a distilled @font-face) fails to load — cross-origin
@@ -2075,10 +2145,27 @@ export function preservedSectionHtml(
   for (const g of p.blocks ?? []) {
     const items = (g.items ?? [])
       .map((item) => {
-        let h = g.itemHtml;
+        let h = g.itemHtml ?? "";
         for (const [k, v] of Object.entries(item.values ?? {})) {
           h = h.split(`[[csp-block:${k}]]`).join(v);
         }
+        // Build 49 (B49-7) render belt: a stored draft whose
+        // item template still carries the FIRST item's
+        // literal srcset (pre-binding drafts) would paint
+        // that photo on every card — browsers prefer srcset
+        // over src. Reconcile per item: an img whose srcset's
+        // first file is not its (substituted) src's file gets
+        // its srcset collapsed to the item's own src.
+        h = h.replace(/<img\b[^>]*>/gi, (tag) => {
+          const srcM = /\bsrc="([^"]+)"/.exec(tag);
+          const setM = /\bsrcset="([^"]+)"/.exec(tag);
+          if (!srcM || !setM) return tag;
+          const fileOf = (u: string) =>
+            u.split(/[?#]/)[0]!.split("/").pop() ?? "";
+          const firstSet = setM[1]!.split(",")[0]!.trim().split(/\s+/)[0]!;
+          if (!firstSet || fileOf(firstSet) === fileOf(srcM[1]!)) return tag;
+          return tag.replace(setM[0], `srcset="${srcM[1]}"`);
+        });
         return h;
       })
       .join("");
@@ -2089,6 +2176,13 @@ export function preservedSectionHtml(
   html = finalizePreservedHtml(
     repairSplicedDeclarations(sweepCspTokens(html)),
   );
+  // Build 49 (B49-11): accordion initial state — a preserved
+  // section with several <details> and none open renders its
+  // FIRST row open (the source's collapsible-content
+  // behaviour); rows the source opened keep their state.
+  if ((html.match(/<details\b/g) ?? []).length >= 2 && !/<details[^>]*\sopen(\s|=|>)/.test(html)) {
+    html = html.replace(/<details\b/, "<details open");
+  }
   const css = dropUnbalancedCssRules(
     repairSplicedDeclarations(
       sweepCspTokens(substitutePreservedSettings(p.css, p.settings)),
@@ -2113,7 +2207,22 @@ export function preservedSectionHtml(
   const srcSecAttr = p.sourceSectionId
     ? ` data-source-section-id="${esc(p.sourceSectionId)}"`
     : "";
-  return `<div class="csp-preserved-scope" id="${scopeId}" data-preserved-section="${esc(p.id)}" data-csp-module="${esc(moduleAttr)}"${srcSecAttr}>${css.trim() ? `<style>${css}</style>` : ""}<style>${preservedOverflowGuardCss(scopeId)}</style>${isLibrarySlider ? `<style>${PRESERVED_SLIDER_CSS(scopeId)}</style>` : ""}${isGenericSlider ? `<style>${PRESERVED_GENERIC_SLIDER_CSS(scopeId)}</style>` : ""}${html}${isLibrarySlider ? PRESERVED_SLIDER_SCRIPT : ""}${isGenericSlider ? PRESERVED_GENERIC_SLIDER_SCRIPT : ""}${hasPlayableMedia ? PRESERVED_MEDIA_SCRIPT : ""}${needsFontFallback ? PRESERVED_FONT_FALLBACK_SCRIPT : ""}${isBar ? ANNOUNCEMENT_HYDRATION_SCRIPT : ""}</div>`;
+  // Build 49 (B49-15): captured Dawn-family .button anchors
+  // whose core face rule never distilled (its background is
+  // rgb(var(--color-button)) fed by :root theme vars that are
+  // global-only and dropped) render as plain serif text. When
+  // the section carries .button anchors but its CSS holds no
+  // .button rule with a background, recreate the button face
+  // (CSS-recreate rule) from the section's own dominant color.
+  const hasButtonAnchors = /class="[^"]*\bbutton\b/.test(html);
+  const cssHasButtonFace = /\.button[^{]*\{[^}]*background/.test(css);
+  const beltColor =
+    (p.settings ?? []).find((st) => st.type === "color")?.value || "#1c1c1e";
+  const buttonBelt =
+    hasButtonAnchors && !cssHasButtonFace
+      ? `<style>#${scopeId} .button{display:inline-flex;align-items:center;justify-content:center;background:${beltColor};color:#fff;padding:13px 30px;border-radius:8px;font-weight:600;letter-spacing:.02em;text-decoration:none;border:1px solid transparent;cursor:pointer}#${scopeId} .button--full-width{width:100%}</style>`
+      : "";
+  return `<div class="csp-preserved-scope" id="${scopeId}" data-preserved-section="${esc(p.id)}" data-csp-module="${esc(moduleAttr)}"${srcSecAttr}>${css.trim() ? `<style>${css}</style>` : ""}${buttonBelt}<style>${preservedOverflowGuardCss(scopeId)}</style>${isLibrarySlider ? `<style>${PRESERVED_SLIDER_CSS(scopeId)}</style>` : ""}${isGenericSlider ? `<style>${PRESERVED_GENERIC_SLIDER_CSS(scopeId)}</style>` : ""}${html}${isLibrarySlider ? PRESERVED_SLIDER_SCRIPT : ""}${isGenericSlider ? PRESERVED_GENERIC_SLIDER_SCRIPT : ""}${hasPlayableMedia ? PRESERVED_MEDIA_SCRIPT : ""}${needsFontFallback ? PRESERVED_FONT_FALLBACK_SCRIPT : ""}${isBar ? ANNOUNCEMENT_HYDRATION_SCRIPT : ""}</div>`;
 }
 
 /** Build 48 (B1): the captured flow as ENTRIES — generic
@@ -2122,6 +2231,16 @@ export function preservedSectionHtml(
  *  genericBlocksHtml (the legacy bucket) and the DOM-order
  *  interleavers in buildPreviewParts / the Shopify exporter
  *  are two assemblies over this one list. */
+/** Build 49 (B49-8): the stamped-section dedupe may only
+ *  drop a flow entry when the stamping module's archetype
+ *  render SUBSUMES the source section wholesale (a media
+ *  hero / media gallery IS its section). Other modules
+ *  (reviews, stats, expert…) render a summary beside the
+ *  preserved flow content by design — dropping their flow
+ *  twins would lose content (the Build 48 B1 fixture's
+ *  region-54 reviews grid proved it). */
+const SUBSUMING_MODULES = new Set(["intro", "ugc"]);
+
 export function genericFlowEntries(
   form: CloneForm,
   opts?: { includePreserved?: boolean },
@@ -2131,7 +2250,24 @@ export function genericFlowEntries(
   absorbedComment: string;
 } {
   const accent = normalizeHex(form.accentHex, UNKNOWN_ACCENT_HEX);
-  const { kept, absorbed } = absorbGenericBlocks(form);
+  const { kept: keptAll, absorbed } = absorbGenericBlocks(form);
+  // Build 49 (B49-8): the same dedupe for generic captures —
+  // a block whose stamped section a module part renders (or
+  // that an earlier flow entry already carried) is dropped.
+  const moduleSecs = new Set(
+    Object.entries(form.sectionSourceIds ?? {})
+      .filter(([m]) => SUBSUMING_MODULES.has(m))
+      .map(([, sec]) => sec),
+  );
+  const seenSecs = new Set<string>();
+  const kept = keptAll.filter((g) => {
+    if (g.sourceSectionId && moduleSecs.has(g.sourceSectionId)) return false;
+    if (g.sourceSectionId) {
+      if (seenSecs.has(g.sourceSectionId)) return false;
+      seenSecs.add(g.sourceSectionId);
+    }
+    return true;
+  });
   let usedCarouselCss = false;
   const entries: { domIndex?: number; order: number; html: string }[] = kept.map(
     (g, i) => {
@@ -2161,11 +2297,27 @@ export function genericFlowEntries(
     },
   );
   if (opts?.includePreserved !== false) {
+    // Build 49 (B49-8): dedupe by stamped source section —
+    // a section that a module part already renders (its id
+    // is in form.sectionSourceIds) must not ALSO appear as
+    // a flow entry, and two flow entries sharing one id
+    // keep only the first. A section renders exactly once.
+    const moduleSectionIds = new Set(
+      Object.entries(form.sectionSourceIds ?? {})
+        .filter(([m]) => SUBSUMING_MODULES.has(m))
+        .map(([, sec]) => sec),
+    );
+    const flowSeen = new Set<string>();
     for (const p of preservedSectionsFor(form)) {
       // Module-linked preserved sections render at their
       // module's slot via sectionHtml (Handoff 3B) — never
       // twice.
       if (p.moduleId) continue;
+      if (p.sourceSectionId && moduleSectionIds.has(p.sourceSectionId)) continue;
+      if (p.sourceSectionId) {
+        if (flowSeen.has(p.sourceSectionId)) continue;
+        flowSeen.add(p.sourceSectionId);
+      }
       entries.push({
         domIndex: p.domIndex,
         order: p.order ?? entries.length + 1,
@@ -2488,7 +2640,16 @@ export function sectionHtml(
       ) {
         return null;
       }
-      if (form.countdownMountZone === "cart_drawer") return null;
+      // Build 49 (B49-9): a cart_drawer mount zone used to
+      // suppress the module outright — the clone has no cart
+      // drawer, so the timer vanished entirely while the
+      // draft carried a full countdown model and the source
+      // manifest recorded one (Steppillow bản 151: probe
+      // countdown FAIL, no ticking element anywhere). The
+      // module now renders in its standard page slot; the
+      // announcement_bar suppression above stays, because
+      // that mount has a real home (the preserved bar).
+      void form.countdownMountZone;
       const cdTier = form.countdownRenderTier ?? 0;
       if (cdTier === 1) {
         // Universal Countdown Cloning Tier 1: the module's own
@@ -2553,7 +2714,7 @@ export function sectionHtml(
       return sectionWrap(
         form,
         "sticky_bar",
-        `<div data-sticky-bar data-sticky-atc style="position:fixed;left:0;right:0;bottom:0;z-index:80;background:rgba(255,255,255,.98);border-top:1px solid #d5dbe1;box-shadow:0 -6px 24px rgba(0,0,0,.14);padding:10px 16px;transform:translateY(110%);transition:transform .3s ease">${SMOOTH_SCROLL_STYLE}<div style="max-width:1100px;margin:0 auto;display:flex;align-items:center;gap:12px">${thumb ? `<img src="${esc(thumb.url)}" alt="" loading="lazy" style="width:44px;height:44px;border-radius:8px;object-fit:cover;flex:none">` : ""}<div style="flex:1;min-width:0"><div style="font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(form.productName)}</div><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span data-sticky-price style="color:${accent};font-weight:800">${esc(money(form, form.price))}</span>${compare ? `<span data-sticky-compare style="color:#8a94a0;text-decoration:line-through;font-size:13px">${esc(money(form, compare))}</span>` : ""}${badge ? `<span style="background:${accent};color:#fff;font-size:11px;font-weight:800;padding:2px 8px;border-radius:999px">${esc(badge)}</span>` : ""}</div></div><a data-sticky-atc-button href="${esc(href)}" style="background:${accent};color:#fff;padding:11px 20px;border-radius:999px;font-weight:700;text-decoration:none;flex:none">${esc(btnLabel)}</a></div></div><script>(function(){var bar=document.querySelector('[data-sticky-atc]');if(!bar)return;var main=document.querySelector('[data-atc-button]');function show(v){bar.style.transform=v?'translateY(0)':'translateY(110%)';}if(main&&'IntersectionObserver' in window){var io=new IntersectionObserver(function(es){es.forEach(function(e){show(!e.isIntersecting&&window.scrollY>120);});},{threshold:0});io.observe(main);}else{window.addEventListener('scroll',function(){show(window.scrollY>600);},{passive:true});}if(${JSON.stringify((form.bundlePriceSyncTargets ?? []).includes("sticky"))}){var sp=bar.querySelector('[data-sticky-price]');var sc=bar.querySelector('[data-sticky-compare]');document.addEventListener('csp:bundle-tier-change',function(e){var d=e&&e.detail;if(!d)return;if(sp&&d.priceText)sp.textContent=d.priceText;if(sc)sc.textContent=d.compareText||'';});}})();</script>`,
+        `<div data-sticky-bar data-sticky-atc style="position:fixed;left:0;right:0;bottom:0;z-index:80;background:rgba(255,255,255,.98);border-top:1px solid #d5dbe1;box-shadow:0 -6px 24px rgba(0,0,0,.14);padding:10px 16px;transform:translateY(110%);transition:transform .3s ease">${SMOOTH_SCROLL_STYLE}<div style="max-width:1100px;margin:0 auto;display:flex;align-items:center;gap:12px">${thumb ? `<img src="${esc(thumb.url)}" alt="" loading="lazy" style="width:44px;height:44px;border-radius:8px;object-fit:cover;flex:none">` : ""}<div style="flex:1;min-width:0"><div style="font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(form.productName)}</div><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span data-sticky-price style="color:${accent};font-weight:800">${esc(money(form, selectedTierTotal(form)?.price || form.price))}</span>${compare ? `<span data-sticky-compare style="color:#8a94a0;text-decoration:line-through;font-size:13px">${esc(money(form, compare))}</span>` : ""}${badge ? `<span style="background:${accent};color:#fff;font-size:11px;font-weight:800;padding:2px 8px;border-radius:999px">${esc(badge)}</span>` : ""}</div></div><a data-sticky-atc-button href="${esc(href)}" style="background:${accent};color:#fff;padding:11px 20px;border-radius:999px;font-weight:700;text-decoration:none;flex:none">${esc(btnLabel)}</a></div></div><script>(function(){var bar=document.querySelector('[data-sticky-atc]');if(!bar)return;var main=document.querySelector('[data-atc-button]');function show(v){bar.style.transform=v?'translateY(0)':'translateY(110%)';}if(main&&'IntersectionObserver' in window){var io=new IntersectionObserver(function(es){es.forEach(function(e){show(!e.isIntersecting&&window.scrollY>120);});},{threshold:0});io.observe(main);}else{window.addEventListener('scroll',function(){show(window.scrollY>600);},{passive:true});}if(${JSON.stringify((form.bundlePriceSyncTargets ?? []).includes("sticky"))}){var sp=bar.querySelector('[data-sticky-price]');var sc=bar.querySelector('[data-sticky-compare]');document.addEventListener('csp:bundle-tier-change',function(e){var d=e&&e.detail;if(!d)return;if(sp&&d.priceText)sp.textContent=d.priceText;if(sc)sc.textContent=d.compareText||'';});}})();</script>`,
         { container: false },
       );
     }
