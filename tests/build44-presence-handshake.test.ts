@@ -32,12 +32,12 @@ describe("Build 44 Defect 1 — companion version is measured, not remembered", 
     const seen: string[] = [];
     const v = await probeCompanionVersion(
       fakeChannel(
-        { ok: true, status: 200, body: { companionVersion: "2.0.0" } },
+        { ok: true, status: 200, body: { companionVersion: "2.0.1" } },
         seen,
       ),
     );
     expect(seen).toEqual(["bridge:companion_info"]);
-    expect(v).toBe("2.0.0");
+    expect(v).toBe("2.0.1");
   });
 
   test("probe returns '' on failure / malformed replies — never invents a version", async () => {
@@ -62,7 +62,7 @@ describe("Build 44 Defect 1 — companion version is measured, not remembered", 
       {
         machineLabel: "Win32-test",
         appBuildId: "44 · deadbee",
-        companionVersion: "2.0.0", // exactly what the probe returns
+        companionVersion: "2.0.1", // exactly what the probe returns
         bridgeReachable: 1,
         bridgeBuildId: "2.4",
         updatedAt: new Date(now.getTime() - 5_000),
@@ -84,6 +84,24 @@ describe("Build 44 Defect 1 — companion version is measured, not remembered", 
       now,
     );
     expect(broken).toEqual({ ready: false, reason: "companion_outdated" });
+    // And a 2.0.0 install (the zip shipped with Build 43,
+    // whose relay/SW predate bridge:companion_info) now
+    // reads honestly outdated against the 2.0.1 floor.
+    const oldInstall = evaluatePreflight(
+      {
+        machineLabel: "Win32-test",
+        appBuildId: "44 · deadbee",
+        companionVersion: "2.0.0",
+        bridgeReachable: 1,
+        bridgeBuildId: "2.4",
+        updatedAt: new Date(now.getTime() - 5_000),
+      },
+      now,
+    );
+    expect(oldInstall).toEqual({
+      ready: false,
+      reason: "companion_outdated",
+    });
   });
 
   test("the SW answers companion_info from its own manifest; the relay allows the command", async () => {

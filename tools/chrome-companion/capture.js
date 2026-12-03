@@ -22,7 +22,7 @@
   // the app can fail closed on a stale capture
   // (BLOCKED_STALE_COMPANION_CAPTURE). COMPANION_VERSION must
   // equal manifest.json's "version".
-  var COMPANION_VERSION = "2.0.0";
+  var COMPANION_VERSION = "2.0.1";
   var PROBE_CONTRACT_VERSION = "2.1";
 
   function sleep(ms) {

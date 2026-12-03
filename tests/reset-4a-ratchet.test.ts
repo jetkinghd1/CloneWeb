@@ -354,7 +354,7 @@ describe("WS1 — benchmark bundles are sufficient Companion payloads", () => {
     expect(src).toContain("function captureIngestion()");
     expect(src).toContain("sameOriginProductJs: ing.sameOriginProductJs");
     expect(src).toContain("renderedHtml: null");
-    expect(src).toContain('var COMPANION_VERSION = "2.0.0"');
+    expect(src).toContain('var COMPANION_VERSION = "2.0.1"');
   });
 });
 

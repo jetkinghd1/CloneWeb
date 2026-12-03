@@ -51,7 +51,7 @@ export const PROBE_CONTRACT_VERSION = "2.1";
  *  raw sensor (CAPTURE_SCHEMA_V2); the parity derivations that
  *  used to live inside capture.js (semantic scan, role boxes,
  *  countdown cluster) are computed HERE from its geometry map. */
-export const CURRENT_COMPANION_VERSION = "2.0.0";
+export const CURRENT_COMPANION_VERSION = "2.0.1";
 
 // ---------------------------------------------------------------------
 // Timer text — pure string functions (identical on both sides;

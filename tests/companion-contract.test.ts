@@ -92,7 +92,7 @@ describe("companion manifest", () => {
     // parity mirrors are GONE from capture.js; the Companion
     // is a raw CAPTURE_SCHEMA_V2 sensor and the derivations
     // live app-side. The version pin moves with the release.
-    expect(manifest.version).toBe("2.0.0");
+    expect(manifest.version).toBe("2.0.1");
   });
 
   test("Frozen Companion 2.0 (Build 43, SUPERSEDES the 1.12.0–1.15.0 mirror pins): capture.js is a raw sensor — no parity mirrors, geometry + tick deltas instead", () => {
@@ -105,7 +105,7 @@ describe("companion manifest", () => {
     expect(captureSrc).not.toContain("function captureCountdown()");
     expect(captureSrc).toContain("function captureGeometry()");
     expect(captureSrc).toContain("CAPTURE_SCHEMA_V2");
-    expect(captureSrc).toContain("var COMPANION_VERSION = \"2.0.0\"");
+    expect(captureSrc).toContain("var COMPANION_VERSION = \"2.0.1\"");
     expect(captureSrc).toContain("companionVersion: COMPANION_VERSION,");
     expect(captureSrc).toContain("probeContractVersion: PROBE_CONTRACT_VERSION,");
   });
@@ -257,5 +257,45 @@ describe("relay content script — carries messages, never fetches", () => {
     expect(relaySrc).toContain("chrome.runtime.sendMessage");
     // Upload-phase keepalive port only.
     expect(relaySrc).toContain("bridge-upload");
+  });
+});
+
+describe("Build 44/45 — version lockstep + relay↔SW command parity guard", () => {
+  // The Build 44 failure shape: the client learned to speak
+  // bridge:companion_info, but the shipped extension was
+  // never version-bumped or repackaged, so the owner could
+  // not install the code the client expects. These three
+  // assertions make that drift unshippable: the extension
+  // manifest, the client's current-version constant and the
+  // server's preflight floor are ONE number, and the relay's
+  // allowlist and the SW's handler table are ONE command set.
+  test("manifest version === CURRENT_COMPANION_VERSION === PREFLIGHT_COMPANION_FLOOR", async () => {
+    const { CURRENT_COMPANION_VERSION } = await import(
+      "../client/src/parity-probes"
+    );
+    const { PREFLIGHT_COMPANION_FLOOR } = await import(
+      "../server/src/actions"
+    );
+    expect(manifest.version).toBe(CURRENT_COMPANION_VERSION);
+    expect(PREFLIGHT_COMPANION_FLOOR).toBe(CURRENT_COMPANION_VERSION);
+    expect(manifest.version).toBe("2.0.1");
+  });
+
+  test("relay COMMANDS set === SW HANDLERS set (no one-sided commands)", () => {
+    const block = (src: string, start: string) => {
+      const at = src.indexOf(start);
+      expect(at, `block ${start} found`).toBeGreaterThan(-1);
+      const end = src.indexOf("\n}", at);
+      return src.slice(at, end);
+    };
+    const keys = (src: string) =>
+      new Set(
+        [...src.matchAll(/"(bridge:[a-z_0-9]+)"/g)].map((m) => m[1]),
+      );
+    const relayCmds = keys(block(relaySrc, "var COMMANDS = {"));
+    const swHandlers = keys(block(swSrc, "var HANDLERS = {"));
+    expect(relayCmds.size).toBeGreaterThan(10);
+    expect([...relayCmds].sort()).toEqual([...swHandlers].sort());
+    expect(relayCmds.has("bridge:companion_info")).toBe(true);
   });
 });

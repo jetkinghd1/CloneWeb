@@ -92,7 +92,7 @@ function manifest(
     // carries the Companion capture stamps — without them the
     // freshness gate blocks as BLOCKED_STALE_COMPANION_CAPTURE
     // before the build-mismatch check these tests exercise.
-    companionVersion: "2.0.0", // current capture (1.15.0 in 4B; Build 43 Frozen Companion 2.0 raises the floor)
+    companionVersion: "2.0.1", // current capture (1.15.0 in 4B; Build 43 Frozen Companion 2.0 raises the floor; 2.0.1 in Build 44/45)
     probeContractVersion: "2.0",
     videos: [],
     countdown: { present: false, textAt0: null, textAt1200: null, format: null },

@@ -12499,7 +12499,7 @@ export const VAULT_TTL_MS = 14 * 24 * 3600 * 1000;
 /** A presence heartbeat older than this is not presence. */
 export const PRESENCE_STALE_MS = 30_000;
 /** The Companion floor the preflight enforces (Frozen Companion 2.0). */
-export const PREFLIGHT_COMPANION_FLOOR = "2.0.0";
+export const PREFLIGHT_COMPANION_FLOOR = "2.0.1";
 
 export interface VaultPayload {
   schema: string;
