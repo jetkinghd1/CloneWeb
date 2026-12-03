@@ -121,7 +121,7 @@ describe("Build 47 · M4b — the sensor's countdown observation wins over tick 
       capturedAt: "2026-12-03T04:00:00.000Z",
       source: "chrome-companion",
       schemaVersion: "2.0",
-      companionVersion: "2.0.3",
+      companionVersion: "2.0.4",
       probeContractVersion: "2.1",
       transportVersion: "2.0",
       rawV2: {

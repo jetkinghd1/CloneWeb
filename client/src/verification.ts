@@ -122,6 +122,10 @@ export interface CloneProbeTelemetry {
    *  the rendered page + raw template-token leaks in the DOM. */
   overflowX?: { px: number; widest: string } | null;
   rawTokenLeaks?: number | null;
+  /** Build 48 (B6): the first leaks, named — token, module,
+   *  snippet — so a RAW_TEMPLATE_LEAK report identifies the
+   *  offender instead of repeating a bare count. */
+  leakDetails?: { token: string; module: string; snippet: string }[] | null;
   /** PUA glyphs rendered under a font that failed to load
    *  (tofu boxes, AGENTS.md §12). */
   tofuGlyphs?: number | null;
@@ -969,9 +973,10 @@ export function evaluateP0Blockers(input: {
   }
   const t = input.telemetry;
   if (t && typeof t.rawTokenLeaks === "number" && t.rawTokenLeaks > 0) {
+    const first = t.leakDetails?.[0];
     out.push({
       id: "RAW_TEMPLATE_LEAK",
-      detail: `${t.rawTokenLeaks} dấu vết template thô trong bản render (tập §12: [[csp-, {{, {%, undefined, NaN, [object Object], placeholder chưa nở)`,
+      detail: `${t.rawTokenLeaks} dấu vết template thô trong bản render (tập §12: [[csp-, {{, {%, undefined, NaN, [object Object], placeholder chưa nở)${first ? ` — đầu tiên: token "${first.token}"${first.module ? ` ở vùng ${first.module}` : ""}${first.snippet ? `: "${first.snippet}"` : ""}` : ""}`,
     });
   }
   const srcSem = input.manifest?.semantics ?? null;

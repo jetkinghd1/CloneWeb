@@ -834,6 +834,7 @@ export const formDraftSchema = z.object({
         html: z.string(),
         provenance: z.string(),
         order: z.number().optional(),
+        domIndex: z.number().optional(),
       }),
     )
 
@@ -852,6 +853,9 @@ export const formDraftSchema = z.object({
         regionId: z.string(),
         label: z.string(),
         order: z.number().default(0),
+        // Build 48 (B1): the source region's absolute DOM index
+        // (coverage domIndex) — the render interleaver's key.
+        domIndex: z.number().optional(),
         basis: z.string().default(""),
         // WS3-V4 (Handoff 4A): "announcement_bar" marks the ONE
         // preserved top bar; absent/"" = body flow.
@@ -1163,6 +1167,13 @@ export const formDraftSchema = z.object({
     
     .default([]),
   detectedSections: z.array(z.enum(MODULE_IDS)),
+  // Build 48 (B1): the assembly's DOM-order key map (module id
+  // -> source region domIndex), persisted with the draft so
+  // renderers can interleave the preserved/generic flow at
+  // true DOM positions and the order gate can compare against
+  // DOM truth instead of detector order. Absent on pre-B48
+  // drafts (legacy rendering, byte-identical).
+  sectionDomOrder: z.record(z.string(), z.number()).optional(),
   // Modules that ARE in detectedSections but whose required
   // content the pipeline could not fill (Archetype wave 1: the
   // phantom-drop gate is gone — an unfilled module stays in the
@@ -9010,9 +9021,18 @@ export function applyCoverageToDraft(
     // freeze gate's outline invariants on 3 benchmarks, whose
     // Amended-4A keying is the frozen baseline.
     const flipBy = flipCandidates.get(a.regionId);
+    // Build 48 (B1): the slider-only scope is lifted. Report
+    // 140's vault order was still wrong because on the
+    // preservation path the flip modules (ugc / stats /
+    // expert / ebook / comparison) render via preserved wins
+    // OUTSIDE the image-slider exception, so they never
+    // earned a domIndex and the assembly sorted them by
+    // detection order. The renders-here condition stays
+    // (that is what the first 4B cut lacked — it credited
+    // candidates that never rendered); only the
+    // slider-region restriction goes.
     const flipRendersHere =
       flipBy !== undefined &&
-      sliderFlipRegions.has(a.regionId) &&
       (assignmentByOverride.get(a.regionId) === flipBy ||
         preservedSections.some(
           (p) => p.regionId === a.regionId && p.moduleId === flipBy,
@@ -9026,6 +9046,24 @@ export function applyCoverageToDraft(
     ) {
       moduleDomIndex[flipBy] = region.domIndex;
     }
+  }
+  // Build 48 (B1): every preserved section and generic
+  // block carries its source region's absolute domIndex, so
+  // the renderers can interleave the captured flow at true
+  // DOM positions instead of one bucket at the generic_block
+  // slot (the second half of report 140's order defect).
+  const domByRegion = new Map(
+    scoped
+      .filter((r) => r.domIndex !== undefined)
+      .map((r) => [r.id, r.domIndex!] as const),
+  );
+  for (const p of preservedSections) {
+    const d = domByRegion.get(p.regionId);
+    if (d !== undefined) p.domIndex = d;
+  }
+  for (const g of genericBlocks) {
+    const d = domByRegion.get(g.id.replace(/^generic-/, ""));
+    if (d !== undefined) g.domIndex = d;
   }
   return {
     coverageJson,
@@ -9652,7 +9690,27 @@ export function compareDraftWithSource(
   const commonDraft = (draft.detectedSections as string[]).filter((s) =>
     inv.sections.includes(s),
   );
-  if (commonInv.join("|") !== commonDraft.join("|")) {
+  // Build 48 (B1): when the draft carries the DOM-order key
+  // map, the reference side is DOM order too — the inventory
+  // list is detector order by construction, so comparing
+  // against it flagged correct vault assemblies (reports
+  // 137/138/140) and could pass wrong ones. The buy-box pair
+  // shares the pair key, mirroring the assembly's keyOf.
+  const domOrder = draft.sectionDomOrder;
+  const referenceInv =
+    domOrder && Object.keys(domOrder).length > 0
+      ? [...commonInv].sort((a, b) => {
+          const keyOf = (id: string) =>
+            id === "gallery" || id === "product_details"
+              ? Math.min(
+                  domOrder["gallery"] ?? Number.MAX_SAFE_INTEGER,
+                  domOrder["product_details"] ?? Number.MAX_SAFE_INTEGER,
+                )
+              : (domOrder[id] ?? Number.MAX_SAFE_INTEGER);
+          return keyOf(a) - keyOf(b);
+        })
+      : commonInv;
+  if (referenceInv.join("|") !== commonDraft.join("|")) {
     push(
       "warning",
       "order_diff",
@@ -10682,7 +10740,7 @@ function emptyDeterministicBase(): FormDraft {
  *  ingestion state, NEVER SKIP_UNSUPPORTED — and a stored
  *  vault verdict is never overwritten by a later path
  *  (recompute only on a trigger-contract version bump). */
-export const VERDICT_CONTRACT = "canonical-5/v1";
+export const VERDICT_CONTRACT = "canonical-5/v2";
 
 export interface CloneabilitySignals {
   htmlChars: number;
@@ -11527,6 +11585,12 @@ export function buildDeterministicDraft(
   // relative order at the end; the gallery/product_details
   // pair shares the buy-box region's index and stays adjacent
   // via normalizeDetectedSections).
+  // Build 48 (B1): the key map persists with the draft —
+  // renderers interleave by it, the order gate compares
+  // against it.
+  if (Object.keys(coverage.moduleDomIndex).length > 0) {
+    draft.sectionDomOrder = coverage.moduleDomIndex;
+  }
   if (Object.keys(coverage.moduleDomIndex).length > 0) {
     const mdi = coverage.moduleDomIndex;
     // The buy-box pair is ONE DOM unit: coverage claims the
@@ -12627,7 +12691,7 @@ export const VAULT_TTL_MS = 14 * 24 * 3600 * 1000;
 /** A presence heartbeat older than this is not presence. */
 export const PRESENCE_STALE_MS = 30_000;
 /** The Companion floor the preflight enforces (Frozen Companion 2.0). */
-export const PREFLIGHT_COMPANION_FLOOR = "2.0.3";
+export const PREFLIGHT_COMPANION_FLOOR = "2.0.4";
 
 export interface VaultPayload {
   schema: string;
@@ -12761,20 +12825,29 @@ export function staticGate3(
   // template tokens (§12's token set).
   const TOKENS = ["[[csp-", "{{", "{%", "[object Object]", ">undefined<", ">NaN<"];
   let leaks = 0;
-  const haystacks: string[] = [];
+  // Build 48 (B6): the first leak is NAMED (token + section)
+  // — a bare count repeated across reports 137/138/140
+  // without ever identifying the offender.
+  let firstLeak: { token: string; section: string } | null = null;
   for (const s of draft.preservedSections ?? []) {
-    haystacks.push(s.html ?? "", s.css ?? "");
+    const haystacks: string[] = [s.html ?? "", s.css ?? ""];
     for (const st of s.settings ?? []) haystacks.push(st.value ?? "");
-  }
-  for (const h of haystacks) {
-    for (const t of TOKENS) {
-      if (h.includes(t)) leaks++;
+    for (const h of haystacks) {
+      for (const t of TOKENS) {
+        if (h.includes(t)) {
+          leaks++;
+          if (!firstLeak) firstLeak = { token: t, section: s.regionId || s.id };
+        }
+      }
     }
   }
   checks.push({
     id: "RAW_TEMPLATE_LEAK",
     state: leaks > 0 ? "FAIL" : "PASS",
-    detail: leaks > 0 ? `${leaks} raw template token(s) in preserved surfaces` : "no raw tokens in preserved surfaces",
+    detail:
+      leaks > 0
+        ? `${leaks} raw template token(s) in preserved surfaces${firstLeak ? ` — first: "${firstLeak.token}" in section ${firstLeak.section}` : ""}`
+        : "no raw tokens in preserved surfaces",
   });
   if (leaks > 0) blockers.push("RAW_TEMPLATE_LEAK");
 
@@ -14436,6 +14509,9 @@ export const Actions = {
         });
         coverageUnaccounted = coverage.unaccounted;
         coverageCandidates = coverage.candidates;
+        if (Object.keys(coverage.moduleDomIndex).length > 0) {
+          draft.sectionDomOrder = coverage.moduleDomIndex;
+        }
         if (
           (coverage.genericBlocks.length > 0 ||
             coverage.preservedSections.length > 0) &&
@@ -17466,8 +17542,18 @@ export const Actions = {
       draft.vaultCaptureId = row.id;
       draft.vaultCapturedAt = row.capturedAt.toISOString();
       // Drafts inherit the vault snapshot's stored verdict
-      // (Carbon Q5) — never a fresh path evaluation.
-      if (row.cloneabilityVerdict) {
+      // (Carbon Q5) — never a fresh path evaluation. Build 48
+      // (B9b): inheritance is only valid under the CURRENT
+      // verdict contract. A row stored under an older
+      // contract carries judgments the current evaluator no
+      // longer makes (Build 47's M2 core-density fix changed
+      // the canvas trigger's meaning; bản 147 kept Build
+      // 46's SKIP_UNSUPPORTED because the stored verdict was
+      // inherited verbatim). The evaluator is a pure
+      // function of the payload, so a stale-contract row is
+      // re-evaluated HERE from its own snapshot, and the row
+      // converges to the current contract.
+      if (row.cloneabilityVerdict && row.verdictContract === VERDICT_CONTRACT) {
         draft.cloneabilityVerdict = row.cloneabilityVerdict;
         try {
           draft.cloneabilityTriggers = JSON.parse(
@@ -17476,6 +17562,32 @@ export const Actions = {
         } catch {
           draft.cloneabilityTriggers = [];
         }
+      } else if (row.cloneabilityVerdict) {
+        const fresh = evaluateVaultCloneability({
+          url: args.url,
+          renderedHtml: payload.renderedHtml,
+          shopifyProductJson: payload.shopifyProductJson,
+          elementGeometryMap:
+            payload.elementGeometryMap as unknown as GeometryEntry[],
+        });
+        draft.cloneabilityVerdict = fresh.verdict;
+        draft.cloneabilityTriggers = fresh.triggers;
+        draft.stepStatuses = [
+          ...draft.stepStatuses,
+          {
+            step: "cloneability",
+            ok: true,
+            message: `verdict re-evaluated under ${VERDICT_CONTRACT} (stored was ${row.verdictContract || "pre-contract"})`,
+          },
+        ];
+        await db
+          .update(schema.captureVault)
+          .set({
+            cloneabilityVerdict: fresh.verdict,
+            cloneabilityTriggers: JSON.stringify(fresh.triggers),
+            verdictContract: VERDICT_CONTRACT,
+          })
+          .where(eq(schema.captureVault.id, row.id));
       }
       const inserted = await db
         .insert(schema.analyses)

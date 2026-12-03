@@ -2299,6 +2299,18 @@ export function App() {
                               {a.pageTitle}
                             </span>
                             <span className="mt-1 block text-xs text-[var(--dim)]">
+                              {/* Build 48 (B10b): the owner matches
+                                  drafts across chats by NUMBER +
+                                  creation TIME — the card leads
+                                  with both (they asked 13:53:
+                                  date + score alone cannot tell
+                                  two same-day drafts apart). */}
+                              Bản {a.id} ·{" "}
+                              {new Date(a.createdAt).toLocaleTimeString(
+                                "vi-VN",
+                                { hour: "2-digit", minute: "2-digit" },
+                              )}{" "}
+                              ·{" "}
                               {new Date(a.createdAt).toLocaleDateString(
                                 "vi-VN",
                               )}{" "}

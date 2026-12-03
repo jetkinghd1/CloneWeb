@@ -78,6 +78,8 @@ export interface GenericBlockForm {
   html: string;
   provenance: string;
   order?: number;
+  /** Build 48 (B1): source region domIndex (render interleave key). */
+  domIndex?: number;
 }
 
 /** Tier B preserved section (Reset Phase 2): sanitized DOM +
@@ -102,6 +104,8 @@ export interface PreservedSectionForm {
    *  module this preserved section replaces at render time,
    *  when the router linked them. Absent = generic flow. */
   moduleId?: string;
+  /** Build 48 (B1): source region domIndex (render interleave key). */
+  domIndex?: number;
   /** WS3-V4 (Handoff 4A): "announcement_bar" for the ONE
    *  preserved top bar above <main>; absent = body flow. */
   zone?: string;
@@ -612,6 +616,8 @@ export interface CloneForm {
   // Tier 2 generic captures: significant source regions no library
   // plugin claimed, preserved as sanitized scoped HTML.
   genericBlocks?: GenericBlockForm[];
+  /** Build 48 (B1): module id -> source region domIndex. */
+  sectionDomOrder?: Record<string, number>;
   // Tier B preserved sections (Phase 2) + the animation record.
   preservedSections?: PreservedSectionForm[];
   animations?: { sectionId: string; name: string; trigger: string; action: string }[];
@@ -3312,6 +3318,8 @@ type DraftWave0 = Draft &
     hydrationReason?: string;
     suspectedScripts?: string[];
     genericBlocks?: GenericBlockForm[];
+  /** Build 48 (B1): module id -> source region domIndex. */
+  sectionDomOrder?: Record<string, number>;
     preservedSections?: PreservedSectionForm[];
     animations?: { sectionId: string; name: string; trigger: string; action: string }[];
   };
@@ -3630,6 +3638,7 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
     countdownGateStatus: wd.countdownGateStatus ?? base.countdownGateStatus,
     countdownDiagReason: wd.countdownDiagReason ?? base.countdownDiagReason,
     countdownWarnings: wd.countdownWarnings ?? base.countdownWarnings,
+    sectionDomOrder: wd.sectionDomOrder ?? base.sectionDomOrder,
     coverageJson: wd.coverageJson ?? base.coverageJson,
     evidenceJson: wd.evidenceJson ?? base.evidenceJson,
     timingJson: wd.timingJson ?? base.timingJson,

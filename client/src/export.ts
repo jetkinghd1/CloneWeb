@@ -1947,7 +1947,7 @@ export function dropUnbalancedCssRules(css: string): string {
  *  element was explicitly marked as an ambient background
  *  cover at sanitize time (data-csp-cover). */
 export const preservedOverflowGuardCss = (scopeId: string) =>
-  `#${scopeId} img:not([data-csp-cover]),#${scopeId} svg,#${scopeId} video:not([data-csp-cover]){max-width:100%;height:auto}`;
+  `#${scopeId}{overflow-x:clip}#${scopeId} img:not([data-csp-cover]),#${scopeId} svg,#${scopeId} video:not([data-csp-cover]){max-width:100%;height:auto}`;
 
 /** CS-3 PUA fallback (Handoff 4A): when the section's icon
  *  webfont (a distilled @font-face) fails to load — cross-origin
@@ -1973,25 +1973,50 @@ export function announcementBarHtml(form: CloneForm): string {
   return bar ? preservedSectionHtml(bar) : "";
 }
 
-/** Build 47 (M3a + M3b): the last pass over a preserved
- *  section's assembled HTML, shared by the preview and the
- *  Shopify export.
- *  (M3b) A block-group placeholder whose group is absent
- *  from p.blocks (a legacy draft, a group dropped at
- *  distill) survives substitution as an empty marker div —
- *  and the §12 sweep counts the literal attribute as a
- *  RAW_TEMPLATE_LEAK (report 137: exactly 1). Leftover
- *  placeholders render as nothing, always.
- *  (M3a) A CTA-shaped <button> with NO wiring (no onclick,
- *  no controller class hook, not a submit) is a dead
- *  trigger — the source's own behavior for a section CTA
- *  is "go to the buy box" (the archetype stats renderer
- *  wires CLAIM OFFER exactly that way). Tier A law: wire
- *  the real behavior or drop the trigger; here the button
- *  becomes an anchor to the buy box, keeping its classes
- *  and inline style. Controller-owned buttons (slider /
- *  accordion / media classes) are never touched. */
-export function finalizePreservedHtml(html: string): string {
+/** Build 48 (B6): fail-closed template-token neutralization
+ *  for CAPTURED surfaces. A preserved section's substituted
+ *  output must never carry the §12 token set — a setting
+ *  value can inject one (a live app island's "{{amount}}"
+ *  money format is the canonical carrier), and the static
+ *  distill cannot see it because the token only exists
+ *  AFTER substitution. Applied to preserved HTML only:
+ *  archetype-rendered text is our own output, and the
+ *  editor's fields are the owner's words. */
+export function neutralizeTemplateTokens(html: string): string {
+  return html.replace(/\{\{|\{%|\[object Object\]/g, "");
+}
+
+const CSP_CTA_LABEL =
+  /^(claim|buy|get|order|shop|grab|try|add|unlock|activate)\b/i;
+const CSP_CONTROLLER_ATTRS =
+  /splide|swiper|slick|accordion|faq|toggle|arrow|prev|next|play|thumb|tab-/i;
+
+/** Build 47 (M3a/M3b) + Build 48 (B5): the wiring pass over
+ *  CAPTURED section HTML (preserved sections and generic
+ *  captures — both are source markup whose own JS is gone).
+ *  Three fail-closed rules:
+ *  1. A leftover repeater placeholder whose group is
+ *     missing from p.blocks survives substitution as a bare
+ *     <div data-csp-blocks="..."></div> — the §12 sweep
+ *     counts the literal attribute as a RAW_TEMPLATE_LEAK
+ *     (report 137's single leak). Strip any that remain.
+ *  2. A CTA-shaped <button> with no live wiring (no
+ *     onclick, not a submit, no controller class hook)
+ *     becomes a buy-box anchor keeping its classes/styles —
+ *     the behaviour the source's own JS gave it (scroll to
+ *     the offer). The archetype stats renderer already
+ *     wires its CTA exactly this way; preserved sections
+ *     get the same law.
+ *  3. Build 48 (B5): a CTA-shaped ANCHOR whose href points
+ *     at the SOURCE's product ("/products/insole" on
+ *     Stepprs — the stats section's CLAIM OFFER) is equally
+ *     dead in the clone: in the harness it navigates away
+ *     from the measured page, on a storefront it leaves the
+ *     clone for the source's product. It rewires to the
+ *     clone's own buy box, the destination the source's
+ *     shoppers reached. In-page anchors (#...), mailto: and
+ *     tel: keep their href; non-CTA links are untouched. */
+export function wireCapturedCtas(html: string): string {
   let out = html.replace(
     /<div data-csp-blocks="[\w-]+"><\/div>/g,
     "",
@@ -2000,29 +2025,42 @@ export function finalizePreservedHtml(html: string): string {
     /<button\b([^>]*)>([\s\S]*?)<\/button>/gi,
     (m, attrs: string, inner: string) => {
       if (/\bonclick\s*=|\btype\s*=\s*["']submit/i.test(attrs)) return m;
-      if (
-        /splide|swiper|slick|accordion|faq|toggle|arrow|prev|next|play|thumb|tab-/i.test(
-          attrs,
-        )
-      )
-        return m;
+      if (CSP_CONTROLLER_ATTRS.test(attrs)) return m;
       const label = inner
         .replace(/<[^>]+>/g, " ")
         .replace(/\s+/g, " ")
         .trim();
-      if (
-        label.length < 3 ||
-        label.length > 48 ||
-        !/^(claim|buy|get|order|shop|grab|try|add|unlock|activate)\b/i.test(
-          label,
-        )
-      )
+      if (label.length < 3 || label.length > 48 || !CSP_CTA_LABEL.test(label))
         return m;
       const kept = attrs.replace(/\s*type\s*=\s*["'][^"']*["']/i, "");
       return `<a href="#${BUY_BOX_ANCHOR_ID}"${kept}>${inner}</a>`;
     },
   );
+  out = out.replace(
+    /<a\b([^>]*)>([\s\S]*?)<\/a>/gi,
+    (m, attrs: string, inner: string) => {
+      if (CSP_CONTROLLER_ATTRS.test(attrs)) return m;
+      const label = inner
+        .replace(/<[^>]+>/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (label.length < 3 || label.length > 48 || !CSP_CTA_LABEL.test(label))
+        return m;
+      const hrefM = /\bhref\s*=\s*["']([^"']*)["']/i.exec(attrs);
+      const href = hrefM ? hrefM[1]!.trim() : "";
+      if (href.startsWith("#") && href.length > 1) return m;
+      if (/^(mailto:|tel:)/i.test(href)) return m;
+      if (hrefM) {
+        return `<a${attrs.replace(hrefM[0], `href="#${BUY_BOX_ANCHOR_ID}"`)}>${inner}</a>`;
+      }
+      return `<a href="#${BUY_BOX_ANCHOR_ID}"${attrs}>${inner}</a>`;
+    },
+  );
   return out;
+}
+
+export function finalizePreservedHtml(html: string): string {
+  return neutralizeTemplateTokens(wireCapturedCtas(html));
 }
 
 export function preservedSectionHtml(
@@ -2070,15 +2108,25 @@ export function preservedSectionHtml(
   return `<div class="csp-preserved-scope" id="${scopeId}" data-preserved-section="${esc(p.id)}" data-csp-module="${esc(moduleAttr)}">${css.trim() ? `<style>${css}</style>` : ""}<style>${preservedOverflowGuardCss(scopeId)}</style>${isLibrarySlider ? `<style>${PRESERVED_SLIDER_CSS(scopeId)}</style>` : ""}${isGenericSlider ? `<style>${PRESERVED_GENERIC_SLIDER_CSS(scopeId)}</style>` : ""}${html}${isLibrarySlider ? PRESERVED_SLIDER_SCRIPT : ""}${isGenericSlider ? PRESERVED_GENERIC_SLIDER_SCRIPT : ""}${hasPlayableMedia ? PRESERVED_MEDIA_SCRIPT : ""}${needsFontFallback ? PRESERVED_FONT_FALLBACK_SCRIPT : ""}${isBar ? ANNOUNCEMENT_HYDRATION_SCRIPT : ""}</div>`;
 }
 
-export function genericBlocksHtml(
+/** Build 48 (B1): the captured flow as ENTRIES — generic
+ *  captures and unflipped preserved sections, each carrying
+ *  its source region domIndex when the draft recorded one.
+ *  genericBlocksHtml (the legacy bucket) and the DOM-order
+ *  interleavers in buildPreviewParts / the Shopify exporter
+ *  are two assemblies over this one list. */
+export function genericFlowEntries(
   form: CloneForm,
   opts?: { includePreserved?: boolean },
-): string {
+): {
+  entries: { domIndex?: number; order: number; html: string }[];
+  prefixCss: string;
+  absorbedComment: string;
+} {
   const accent = normalizeHex(form.accentHex, UNKNOWN_ACCENT_HEX);
   const { kept, absorbed } = absorbGenericBlocks(form);
   let usedCarouselCss = false;
-  const genericRendered = kept
-    .map((g, i) => {
+  const entries: { domIndex?: number; order: number; html: string }[] = kept.map(
+    (g, i) => {
       const purified = purifyBundleHtml(g.html);
       const t = transformGenericCarousel(purified, accent);
       if (t.transformed) usedCarouselCss = true;
@@ -2092,27 +2140,60 @@ export function genericBlocksHtml(
       if (!t.transformed) {
         html = html.replace(/<img\b(?![^>]*\bloading=)/gi, '<img loading="lazy"');
       }
+      // Build 48 (B5): generic captures are source markup
+      // too — a CTA captured here (the stats region fell to
+      // generic capture on the vault path) gets the same
+      // buy-box wiring as a preserved section.
+      html = wireCapturedCtas(html);
       return {
+        domIndex: g.domIndex,
         order: g.order ?? i + 1,
         html: `<div class="csp-generic-scope" id="generic-${esc(g.id || `block-${i + 1}`)}" data-generic-block="${esc(g.id)}">${html}</div>`,
       };
-    });
-  const entries = [...genericRendered];
+    },
+  );
   if (opts?.includePreserved !== false) {
     for (const p of preservedSectionsFor(form)) {
       // Module-linked preserved sections render at their
       // module's slot via sectionHtml (Handoff 3B) — never
       // twice.
       if (p.moduleId) continue;
-      entries.push({ order: p.order ?? entries.length + 1, html: preservedSectionHtml(p) });
+      entries.push({
+        domIndex: p.domIndex,
+        order: p.order ?? entries.length + 1,
+        html: preservedSectionHtml(p),
+      });
     }
   }
-  entries.sort((a, b) => a.order - b.order);
-  const rendered = entries.map((e) => e.html).join("");
-  const declared = absorbed.length
+  const absorbedComment = absorbed.length
     ? `<!-- generic blocks absorbed — media already rendered by native modules (accounted, not dropped): ${absorbed.map((a) => `${a.id} (${a.mediaCount} media)`).join(", ")} -->`
     : "";
-  return `${usedCarouselCss ? GENERIC_CAROUSEL_CSS : ""}${rendered}${declared}`;
+  return {
+    entries,
+    prefixCss: usedCarouselCss ? GENERIC_CAROUSEL_CSS : "",
+    absorbedComment,
+  };
+}
+
+/** The smallest domIndex among the KEPT generic blocks —
+ *  the Shopify exporter's key for the generic custom-liquid
+ *  section when it interleaves the captured flow (B1). */
+export function genericBlocksMinDomIndex(form: CloneForm): number | undefined {
+  const { kept } = absorbGenericBlocks(form);
+  const ds = kept
+    .map((g) => g.domIndex)
+    .filter((d): d is number => d !== undefined);
+  return ds.length > 0 ? Math.min(...ds) : undefined;
+}
+
+export function genericBlocksHtml(
+  form: CloneForm,
+  opts?: { includePreserved?: boolean },
+): string {
+  const { entries, prefixCss, absorbedComment } = genericFlowEntries(form, opts);
+  const sorted = [...entries].sort((a, b) => a.order - b.order);
+  const rendered = sorted.map((e) => e.html).join("");
+  return `${prefixCss}${rendered}${absorbedComment}`;
 }
 
 // One ticker strip's HTML (Archetype wave 1): the strip renders the
@@ -3344,8 +3425,23 @@ function buildPreviewParts(
     (form.countdownPlacement ?? "") === "buy_box"
       ? sectionHtml("countdown", form, opts)
       : null;
+  // Build 48 (B1): DOM-order interleave of the captured
+  // flow. When the draft carries sectionDomOrder and at
+  // least one flow entry has a domIndex, the generic_block
+  // bucket dissolves: each preserved section / generic
+  // capture becomes its own part at its true DOM position
+  // (report 140: the bucket sat at the builder's slot and
+  // dragged Improve Posture behind See Why Experts).
+  // Drafts without the key map render byte-identically.
+  const domOrderMap = form.sectionDomOrder;
+  const flow = genericFlowEntries(form);
+  const interleaveFlow =
+    !!domOrderMap &&
+    Object.keys(domOrderMap).length > 0 &&
+    flow.entries.some((e) => e.domIndex !== undefined);
   for (const mod of modules) {
     if (!mod.enabled) continue;
+    if (mod.id === "generic_block" && interleaveFlow) continue;
     if (mod.id === "gallery" || mod.id === "product_details") {
       // The buy box renders ONCE, at the position of whichever of
       // the pair comes first: Gallery left (~52%), Product Details
@@ -3394,6 +3490,70 @@ function buildPreviewParts(
     if (html !== null) {
       parts.push(html);
       partIds.push(mod.id);
+    }
+  }
+  if (interleaveFlow) {
+    const dom = domOrderMap!;
+    const pairKey = Math.min(
+      dom["gallery"] ?? Number.MAX_SAFE_INTEGER,
+      dom["product_details"] ?? Number.MAX_SAFE_INTEGER,
+    );
+    const keyOfPart = (pid: string): number =>
+      pid === "buy_box"
+        ? pairKey
+        : (dom[pid] ?? Number.MAX_SAFE_INTEGER);
+    const keyed = flow.entries
+      .filter((e) => e.domIndex !== undefined)
+      .sort((a, b) => a.domIndex! - b.domIndex! || a.order - b.order);
+    const unkeyed = flow.entries.filter((e) => e.domIndex === undefined);
+    // A parallel key array: a flow part's own key is its
+    // domIndex, NOT the generic_block module key — keying
+    // inserted parts by module id made every later entry
+    // insert before all earlier ones (the stack came out
+    // reversed on the first fixture run).
+    const partKeys = partIds.map((pid) => keyOfPart(pid));
+    let firstFlowAt = -1;
+    for (const e of keyed) {
+      let at = parts.length;
+      for (let i = 0; i < parts.length; i++) {
+        if (partIds[i] === "footer" || partKeys[i]! > e.domIndex!) {
+          at = i;
+          break;
+        }
+      }
+      parts.splice(at, 0, e.html);
+      partIds.splice(at, 0, "generic_block");
+      partKeys.splice(at, 0, e.domIndex!);
+      if (firstFlowAt < 0) firstFlowAt = at;
+    }
+    if (unkeyed.length === 0 && flow.absorbedComment && keyed.length > 0) {
+      // The absorbed-media accounting comment rides the
+      // last flow part when no unkeyed tail exists.
+      let lastAt = -1;
+      for (let i = parts.length - 1; i >= 0; i--) {
+        if (partIds[i] === "generic_block") {
+          lastAt = i;
+          break;
+        }
+      }
+      if (lastAt >= 0) parts[lastAt] = parts[lastAt]! + flow.absorbedComment;
+    }
+    // Entries with no measured position keep the legacy
+    // bucket's home: together, just before the footer.
+    const tailHtml =
+      unkeyed
+        .sort((a, b) => a.order - b.order)
+        .map((e) => e.html)
+        .join("") + flow.absorbedComment;
+    if (tailHtml) {
+      const fi = partIds.indexOf("footer");
+      const at = fi >= 0 ? fi : parts.length;
+      parts.splice(at, 0, tailHtml);
+      partIds.splice(at, 0, "generic_block");
+      if (firstFlowAt < 0) firstFlowAt = at;
+    }
+    if (flow.prefixCss && firstFlowAt >= 0) {
+      parts[firstFlowAt] = flow.prefixCss + parts[firstFlowAt]!;
     }
   }
   // Repeated marquee strips at their anchored positions (every
@@ -3662,7 +3822,7 @@ function hoistFixedLayers(html: string): string {
 // bar, size-chart modal, gallery lightbox) are hoisted OUT of
 // the wrapper to the body's end, where no container can become
 // their containing block.
-export const CSP_PAGE_OPEN = `<div class="csp-page" style="container-type:inline-size;container-name:csp-page">`;
+export const CSP_PAGE_OPEN = `<div class="csp-page" style="container-type:inline-size;container-name:csp-page;overflow-x:clip">`;
 export function buildPreviewBodyHtml(
   form: CloneForm,
   modules: ModuleState[],

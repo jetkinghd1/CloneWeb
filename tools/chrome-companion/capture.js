@@ -22,7 +22,7 @@
   // the app can fail closed on a stale capture
   // (BLOCKED_STALE_COMPANION_CAPTURE). COMPANION_VERSION must
   // equal manifest.json's "version".
-  var COMPANION_VERSION = "2.0.3";
+  var COMPANION_VERSION = "2.0.4";
   var PROBE_CONTRACT_VERSION = "2.1";
 
   function sleep(ms) {
@@ -124,6 +124,7 @@
       clickChangesMedia: false,
       sticky: false,
       thumbnails: false,
+      countVia: "none",
     };
     try {
       var DOT_SEL =
@@ -147,18 +148,44 @@
       // mọi carousel của trang vào một con số (Stepprs: 297, gồm
       // cả rail review/UGC) mà gallery clone 12 slide không bao
       // giờ khớp; không tìm được phạm vi thì mới đếm toàn trang.
+      // Build 48 (B3): the scope is the BUY-BOX section,
+      // anchored structurally — the nearest ancestor of the
+      // main image that holds the cart form / add control,
+      // else a section-level ancestor holding >=2 candidate
+      // slides. The old climb stopped at the first ancestor
+      // with >=2 slide-classed descendants and otherwise
+      // counted the WHOLE DOCUMENT — on Stepprs that was
+      // every carousel on the page (294 "slides", loop
+      // clones included). No anchor -> NO count: countVia
+      // "none", and the parity layer reports the gallery
+      // unmeasured instead of inventing a number.
       var scope = null;
       if (main) {
         var up = main;
-        for (var i = 0; i < 6 && up; i++) {
+        for (var i = 0; i < 12 && up; i++) {
           up = up.parentElement;
+          if (!up) break;
           if (
-            up &&
-            (up.querySelectorAll(SLIDE_SEL).length >= 2 ||
-              up.querySelectorAll(DOT_SEL).length >= 2)
+            up.querySelector('form[action*="/cart/add"]') ||
+            up.querySelector('button[name="add"], [data-add-to-cart]')
           ) {
             scope = up;
             break;
+          }
+        }
+        if (!scope) {
+          var up3 = main;
+          for (var i3 = 0; i3 < 12 && up3; i3++) {
+            up3 = up3.parentElement;
+            if (!up3) break;
+            var isSection =
+              up3.tagName === "SECTION" ||
+              /section/i.test(String(up3.className || "")) ||
+              up3.hasAttribute("data-section-id");
+            if (isSection && up3.querySelectorAll(SLIDE_SEL).length >= 2) {
+              scope = up3;
+              break;
+            }
           }
         }
       }
@@ -180,10 +207,133 @@
           }
         }
       }
-      var root = scope || document;
-      var dots = Array.prototype.slice.call(root.querySelectorAll(DOT_SEL));
-      var slides = root.querySelectorAll(SLIDE_SEL);
-      result.slideCount = Math.max(dots.length, slides.length);
+      var root = scope;
+      var dots = [];
+      if (scope) {
+        var isLoopClone = function (el) {
+          var toks = String(
+            el.className && el.className.baseVal === undefined
+              ? el.className
+              : "",
+          ).split(/\s+/);
+          for (var ti = 0; ti < toks.length; ti++) {
+            var tk = toks[ti];
+            if (
+              tk === "swiper-slide-duplicate" ||
+              tk === "slick-cloned" ||
+              tk === "cloned" ||
+              /--clone$/.test(tk) ||
+              el.hasAttribute("data-clone")
+            )
+              return true;
+          }
+          return false;
+        };
+        var firstMediaUrl = function (el) {
+          var node =
+            el.tagName === "IMG" || el.tagName === "VIDEO"
+              ? el
+              : el.querySelector("img, video");
+          if (!node) return "";
+          return (
+            node.currentSrc ||
+            node.getAttribute("src") ||
+            node.getAttribute("poster") ||
+            ""
+          );
+        };
+        // Dots — the parity definition (parity-probes
+        // galleryCount): explicit dot markers, library
+        // pagination bullets, or buttons inside a
+        // pagination container. Hidden dots do not count.
+        var dotEls = Array.prototype.slice
+          .call(scope.querySelectorAll("*"))
+          .filter(function (el) {
+            if (isLoopClone(el)) return false;
+            var isDot =
+              el.hasAttribute("data-gallery-dot") ||
+              el.classList.contains("splide__pagination__page") ||
+              el.classList.contains("swiper-pagination-bullet") ||
+              (el.tagName === "BUTTON" &&
+                (function () {
+                  var n = el.parentElement;
+                  while (n && n !== scope) {
+                    if (/pagination/i.test(String(n.className || "")))
+                      return true;
+                    n = n.parentElement;
+                  }
+                  return false;
+                })());
+            if (!isDot) return false;
+            try {
+              return window.getComputedStyle(el).display !== "none";
+            } catch (e4) {
+              return true;
+            }
+          });
+        dots = dotEls;
+        if (dotEls.length >= 2) {
+          result.slideCount = dotEls.length;
+          result.countVia = "dots";
+        } else {
+          // Leaf-most slides, loop clones excluded, deduped
+          // by media URL — the parity definition again.
+          var slideEls = Array.prototype.slice
+            .call(scope.querySelectorAll(SLIDE_SEL))
+            .filter(function (el) {
+              return !isLoopClone(el);
+            });
+          var leaf = slideEls.filter(function (el) {
+            return !slideEls.some(function (other) {
+              return other !== el && el.contains(other);
+            });
+          });
+          var seen = {};
+          var nSlides = 0;
+          for (var si2 = 0; si2 < leaf.length; si2++) {
+            var key = firstMediaUrl(leaf[si2]) || "el:" + si2;
+            if (seen[key]) continue;
+            seen[key] = true;
+            nSlides++;
+          }
+          if (nSlides >= 2) {
+            result.slideCount = nSlides;
+            result.countVia = "slides";
+          } else {
+            // Media-column fallback: distinct media URLs in
+            // the column holding the largest image.
+            var col = main;
+            while (col && col.parentElement && col.parentElement !== scope)
+              col = col.parentElement;
+            var mediaScope =
+              col && col !== scope && col.tagName !== "IMG" && col.tagName !== "VIDEO"
+                ? col
+                : scope;
+            var seenM = {};
+            var nMedia = 0;
+            Array.prototype.slice
+              .call(mediaScope.querySelectorAll("img, video"))
+              .forEach(function (node) {
+                if (isLoopClone(node)) return;
+                var r = node.getBoundingClientRect();
+                if (r.width < 40 || r.height < 40) return;
+                var u =
+                  node.currentSrc ||
+                  node.getAttribute("src") ||
+                  node.getAttribute("poster") ||
+                  "";
+                if (u && !seenM[u]) {
+                  seenM[u] = true;
+                  nMedia++;
+                }
+              });
+            if (nMedia >= 2) {
+              result.slideCount = nMedia;
+              result.countVia = "media";
+            }
+          }
+        }
+      }
       result.present = result.slideCount > 1;
       // WS1 (Handoff 4B): thumbnail strip detection — the
       // source's DESKTOP gallery presentation on this page
@@ -1035,18 +1185,57 @@
   // plus bare-digit clusters joined from their parent.
   function observeCountdown() {
     var TIMER = /(\d{1,2}):(\d{2})(?::(\d{2}))?/;
+    // Build 48 (B4): the unit-pair form — (number + unit)
+    // groups in descending magnitude, prose allowed around
+    // them. The Stepprs announcement bar is ONE leaf:
+    // "CYBER WEEK SALE UP TO 60% OFF 10 HRS : 09 MIN : 47
+    // SEC" — its digits never touch a colon, so the TIMER
+    // pattern and the bare-digit cluster both missed it and
+    // the 2.0.3 manifest still recorded countdown absent.
+    var UNIT_PAIR = /(\d{1,3})\s*(hours?|hrs?|minutes?|mins?|seconds?|secs?|h|m|s)\b/gi;
+    function unitPairs(text) {
+      var pairs = [];
+      var m;
+      UNIT_PAIR.lastIndex = 0;
+      while ((m = UNIT_PAIR.exec(text || "")) !== null) {
+        var u = m[2].toLowerCase().charAt(0);
+        pairs.push({
+          v: parseInt(m[1], 10),
+          rank: u === "h" ? 3 : u === "m" ? 2 : 1,
+        });
+      }
+      if (pairs.length < 2) return null;
+      for (var i = 1; i < pairs.length; i++) {
+        if (pairs[i].rank >= pairs[i - 1].rank) return null;
+      }
+      return pairs;
+    }
     function secondsOf(text) {
       var m = TIMER.exec(text || "");
-      if (!m) return null;
-      var a = parseInt(m[1], 10);
-      var b = parseInt(m[2], 10);
-      var c = m[3] !== undefined ? parseInt(m[3], 10) : null;
-      return c === null ? a * 60 + b : a * 3600 + b * 60 + c;
+      if (m) {
+        var a = parseInt(m[1], 10);
+        var b = parseInt(m[2], 10);
+        var c = m[3] !== undefined ? parseInt(m[3], 10) : null;
+        return c === null ? a * 60 + b : a * 3600 + b * 60 + c;
+      }
+      var pairs = unitPairs(text);
+      if (!pairs) return null;
+      var total = 0;
+      for (var j = 0; j < pairs.length; j++) {
+        total += pairs[j].v * (pairs[j].rank === 3 ? 3600 : pairs[j].rank === 2 ? 60 : 1);
+      }
+      return total;
     }
     function formatOf(text) {
       var m = TIMER.exec(text || "");
-      if (!m) return null;
-      return m[3] !== undefined ? "HH:MM:SS" : "MM:SS";
+      if (m) return m[3] !== undefined ? "HH:MM:SS" : "MM:SS";
+      var pairs = unitPairs(text);
+      if (!pairs) return null;
+      if (pairs[0].rank === 3) return pairs.length >= 3 ? "HH:MM:SS" : "HH:MM";
+      return "MM:SS";
+    }
+    function hasTimer(text) {
+      return TIMER.test(text || "") || unitPairs(text) !== null;
     }
     function readText(el) {
       try {
@@ -1073,7 +1262,7 @@
         var el = all[i];
         var t = readText(el);
         if (!t || t.length > 300) continue;
-        if (TIMER.test(t)) {
+        if (hasTimer(t)) {
           // Leaf-most wins: skip ancestors whose text merely
           // CONTAINS a descendant candidate's timer.
           var hasChildTimer = false;
@@ -1081,7 +1270,7 @@
             var kids = el.querySelectorAll("*");
             for (var k = 0; k < kids.length; k++) {
               var kt = readText(kids[k]);
-              if (kt && TIMER.test(kt)) {
+              if (kt && hasTimer(kt)) {
                 hasChildTimer = true;
                 break;
               }

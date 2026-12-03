@@ -572,7 +572,99 @@ export function diffRoleBoxes(source: RoleBoxSection[], clone: RoleBoxSection[])
     }
   }
   const unpairedSource = source.filter((s) => !pairs.some((p) => p.s === s));
-  const unpairedClone = clone.filter((_, i) => !usedClone.has(i));
+  // Recomputed after the aggregation fold below (folded
+  // clones leave the leftover pool).
+  let unpairedClone = clone.filter((_, i) => !usedClone.has(i));
+  // Build 48 (B2): AGGREGATION — the comparison unit is the
+  // SOURCE section. The two sides segment the page
+  // differently by construction: the source role boxes group
+  // by Shopify section (Stepprs: 11) while the clone renders
+  // preservation fragments + archetype modules as separate
+  // [data-csp-module] sections (Stepprs: 22), so most source
+  // sections had NO counterpart and parity_geometry scored
+  // 0 PASS across reports 137/138/140. Clone sections that
+  // stay unpaired after hash + positional pairing fold into
+  // the nearest PRECEDING paired clone section (sections are
+  // heading-led: a fragment between anchor A and anchor B is
+  // A's tail far more often than B's head), and the pair is
+  // diffed against the merged box. Merging is honest about
+  // its one assumption — members stack vertically at full
+  // width, so the merged H/W is the sum of the members'
+  // H/W — and it can only fold sections of the same width
+  // class. A source section with no anchor stays unpaired
+  // (UNVERIFIED), and a folded group whose summed geometry
+  // is wrong still fails moduleBox.
+  const aggregateOf = new Map<RoleBoxSection, RoleBoxSection[]>();
+  const foldedClones = new Set<RoleBoxSection>();
+  if (pairs.length > 0) {
+    const pairByCloneIdx = new Map<number, { s: RoleBoxSection; c: RoleBoxSection; pairing: "hash" | "positional" }>();
+    for (const pr of pairs) pairByCloneIdx.set(clone.indexOf(pr.c), pr);
+    const anchorIdxs = [...pairByCloneIdx.keys()].sort((a, b) => a - b);
+    clone.forEach((c, ci) => {
+      if (usedClone.has(ci)) return;
+      let owner: number | undefined;
+      for (const ai of anchorIdxs) {
+        if (ai < ci) owner = ai;
+        else break;
+      }
+      if (owner === undefined) owner = anchorIdxs[0];
+      if (owner === undefined) return;
+      const ownerPair = pairByCloneIdx.get(owner)!;
+      if (widthClass(c.viewportWidth) !== widthClass(ownerPair.c.viewportWidth)) return;
+      const list = aggregateOf.get(ownerPair.c) ?? [];
+      list.push(c);
+      aggregateOf.set(ownerPair.c, list);
+      usedClone.add(ci);
+      foldedClones.add(c);
+    });
+  }
+  unpairedClone = clone.filter((_, i) => !usedClone.has(i));
+  const mergedCloneOf = (c: RoleBoxSection): RoleBoxSection => {
+    const members = aggregateOf.get(c);
+    if (!members || members.length === 0) return c;
+    const group = [c, ...members].sort(
+      (a, b) => clone.indexOf(a) - clone.indexOf(b),
+    );
+    const totalAR = group.reduce((sum, m) => sum + m.moduleAR, 0);
+    const rebaseY = (m: RoleBoxSection, y: number): number => {
+      if (totalAR <= 0) return y;
+      let before = 0;
+      for (const g of group) {
+        if (g === m) break;
+        before += g.moduleAR;
+      }
+      return (before + y * m.moduleAR) / totalAR;
+    };
+    const headingSrc = group.find((g) => g.heading);
+    const ctaSrc = group.find((g) => g.cta);
+    const itemHolders = group.filter((g) => g.items);
+    let items = itemHolders[0]?.items;
+    if (itemHolders.length >= 2 && items) {
+      const axis = items.axis;
+      if (itemHolders.every((g) => g.items!.axis === axis)) {
+        items = {
+          count: itemHolders.reduce((sum, g) => sum + g.items!.count, 0),
+          axis,
+          w: items.w,
+          h: items.h,
+        };
+      }
+    }
+    return {
+      ...c,
+      moduleAR: totalAR,
+      media: group.find((g) => g.media)?.media,
+      columns: group.find((g) => g.columns)?.columns,
+      nav: group.find((g) => g.nav)?.nav,
+      items,
+      heading: headingSrc?.heading
+        ? { ...headingSrc.heading, y: rebaseY(headingSrc, headingSrc.heading.y) }
+        : undefined,
+      cta: ctaSrc?.cta
+        ? { ...ctaSrc.cta, y: rebaseY(ctaSrc, ctaSrc.cta.y) }
+        : undefined,
+    };
+  };
   // Strict 1:1 identity pairing (Handoff 3A): positional
   // guessing is allowed ONLY when both sides have the same
   // section count — with 17 clone sections against 19 source
@@ -600,14 +692,18 @@ export function diffRoleBoxes(source: RoleBoxSection[], clone: RoleBoxSection[])
     if (!pairedSource.has(s)) entries.push({ key: s.key, pairing: "hash", role: "module", status: "unpaired", detail: "source section has no clone counterpart to diff against" });
   }
   for (const c of clone) {
-    if (!pairedClone.has(c)) entries.push({ key: c.key, pairing: "hash", role: "module", status: "unpaired", detail: "clone section has no source counterpart to diff against" });
+    // Folded clones are not unpaired — they were diffed as
+    // part of their anchor pair's merged box (B2).
+    if (!pairedClone.has(c) && !foldedClones.has(c)) entries.push({ key: c.key, pairing: "hash", role: "module", status: "unpaired", detail: "clone section has no source counterpart to diff against" });
   }
   const T = ROLEBOX_THRESHOLDS;
-  for (const { s, c, pairing } of pairs) {
+  for (const { s, c: cRaw, pairing } of pairs) {
+    const c = mergedCloneOf(cRaw);
+    const aggN = (aggregateOf.get(cRaw)?.length ?? 0) + 1;
     const key = s.key;
     const push = (role: string, status: RoleDiffStatus, detail: string) => entries.push({ key, pairing, role, status, detail });
     // module box
-    if (relDelta(s.moduleAR, c.moduleAR) > T.moduleARDriftRel) push("moduleBox", "fail", `module H/W drift ${(relDelta(s.moduleAR, c.moduleAR) * 100).toFixed(0)}% (source ${s.moduleAR.toFixed(2)} vs clone ${c.moduleAR.toFixed(2)})`);
+    if (relDelta(s.moduleAR, c.moduleAR) > T.moduleARDriftRel) push("moduleBox", "fail", `module H/W drift ${(relDelta(s.moduleAR, c.moduleAR) * 100).toFixed(0)}% (source ${s.moduleAR.toFixed(2)} vs clone ${c.moduleAR.toFixed(2)}${aggN > 1 ? `, aggregate of ${aggN} clone sections` : ""})`);
     // media
     if (s.media && !c.media) push("mediaFrame", "missing_clone", "source has media, clone section has none");
     else if (!s.media && c.media) push("mediaFrame", "clone_only", "clone has media the source section lacks");

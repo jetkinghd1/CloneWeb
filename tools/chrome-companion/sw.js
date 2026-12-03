@@ -410,6 +410,30 @@ function cspSyncCapture(payload) {
     failed.push(url);
     outcomes.push({ url: url, status: "failed", reason: reason });
   }
+  // Build 48 (B10a): an outcome is a per-URL GUARANTEE, not
+  // a side effect that most paths happen to produce. The
+  // Build 47 round still lost FeetyFirst's outcome entirely
+  // (second occurrence of the same loss): the capture had
+  // SUCCEEDED but the manifest was posted to the bridge
+  // store under the page's post-redirect URL, so the app —
+  // which looks the store up by the REQUESTED url and only
+  // records FAILED outcomes — found nothing and had no
+  // reason to show. Three structural guards now: (1) the
+  // manifest posts under the REQUESTED url; (2) every URL's
+  // chain step verifies an outcome exists and synthesizes
+  // capture_no_outcome otherwise; (3) a keepalive holds the
+  // MV3 service worker open for the whole sync.
+  function hasOutcome(url) {
+    for (var oi = 0; oi < outcomes.length; oi++) {
+      if (outcomes[oi].url === url) return true;
+    }
+    return false;
+  }
+  var keepalive = setInterval(function () {
+    try {
+      chrome.runtime.getPlatformInfo(function () {});
+    } catch (e) {}
+  }, 20000);
   function sleep(ms) {
     return new Promise(function (res) {
       setTimeout(res, ms);
@@ -494,14 +518,21 @@ function cspSyncCapture(payload) {
           return null;
         }
         return call("POST", "/manifest", {
-          url: manifest.url,
+          url: url,
           manifest: manifest,
         }).then(function (reply) {
           if (isSettled()) return;
           markSettled();
           if (reply && reply.ok && reply.body && reply.body.ok) {
             captured++;
-            outcomes.push({ url: url, status: "captured", reason: "" });
+            outcomes.push({
+              url: url,
+              status: "captured",
+              reason:
+                manifest.url && manifest.url !== url
+                  ? "captured_under_redirect: " + String(manifest.url).slice(0, 160)
+                  : "",
+            });
           } else {
             failWith(
               url,
@@ -526,10 +557,27 @@ function cspSyncCapture(payload) {
   var chain = Promise.resolve();
   urls.forEach(function (u, i) {
     chain = chain.then(function () {
-      return captureOne(u, i === 0);
+      return captureOne(u, i === 0).then(
+        function () {
+          if (!hasOutcome(u)) failWith(u, "capture_no_outcome");
+        },
+        function (err) {
+          if (!hasOutcome(u)) {
+            failWith(
+              u,
+              "capture_exception: " +
+                String((err && err.message) || err).slice(0, 160),
+            );
+          }
+        },
+      );
     });
   });
   return chain.then(function () {
+    for (var fi = 0; fi < urls.length; fi++) {
+      if (!hasOutcome(urls[fi])) failWith(urls[fi], "capture_no_outcome");
+    }
+    clearInterval(keepalive);
     var done = {
       ok: true,
       captured: captured,

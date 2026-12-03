@@ -51,7 +51,7 @@ export const PROBE_CONTRACT_VERSION = "2.1";
  *  raw sensor (CAPTURE_SCHEMA_V2); the parity derivations that
  *  used to live inside capture.js (semantic scan, role boxes,
  *  countdown cluster) are computed HERE from its geometry map. */
-export const CURRENT_COMPANION_VERSION = "2.0.3";
+export const CURRENT_COMPANION_VERSION = "2.0.4";
 
 // ---------------------------------------------------------------------
 // Timer text — pure string functions (identical on both sides;
@@ -1116,17 +1116,34 @@ export function paritySemanticScan(
       });
       if (members.length >= 2 && members.length > cards) {
         cards = members.length;
-        cardTexts = members
-          .slice(0, 24)
-          .map((mEl) =>
-            textHash(
-              String(mEl.textContent || "")
-                .toLowerCase()
-                .replace(/\s+/g, " ")
-                .trim()
-                .slice(0, 120),
-            ),
-          );
+        cardTexts = members.slice(0, 24).map((mEl) => {
+          const text = String(mEl.textContent || "")
+            .toLowerCase()
+            .replace(/\s+/g, " ")
+            .trim()
+            .slice(0, 120);
+          // Build 48 (B7): a card's identity is its text AND
+          // its media. Text-only fingerprinting hashed every
+          // text-less video card to the FNV offset basis
+          // (811c9dc5 — the hash of the empty string), so a
+          // healthy UGC rail read as >=3 identical cards and
+          // the CLONED_REPEATER_CARDS P0 fired on whichever
+          // region the heading match landed (reports
+          // 137/138/140, same fingerprint). A true
+          // mis-binding repeats text and media TOGETHER —
+          // that still fingerprints identically.
+          let mediaKey = "";
+          const selfUrl = bestMediaUrl(mEl);
+          if (selfUrl) mediaKey = mediaKeyOf(selfUrl);
+          else {
+            walk(mEl, (d) => {
+              if (mediaKey) return;
+              const u = bestMediaUrl(d);
+              if (u) mediaKey = mediaKeyOf(u);
+            });
+          }
+          return textHash(mediaKey ? `${text}\n${mediaKey}` : text);
+        });
         firstRow = 0;
         try {
           const top0 = members[0].getBoundingClientRect().top;

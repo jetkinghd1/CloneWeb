@@ -296,6 +296,146 @@
       "page": "cross",
       "status": "CODE_COMMITTED",
       "title": "Autopilot readiness badge reason text hard-coded 'Companion 2.0.0' while the floor had moved to 2.0.2"
+    },
+    {
+      "beforeFixtureProof": {
+        "metric": "Report 140 section_order_equality FAIL: source [massage > improve posture > built for all purposes > look at how others > see why experts > subscribe] vs clone [massage > built > see why experts > look > improve > subscribe]; analysisDiff order_diff on all 3 vault drafts (146/147/148)",
+        "source": "Main handoff 2026-12-03 14:09 (Build 48 scope) — Stage 3 report 140 (draft 146, Companion 2.0.3 manifest, blocked=null)"
+      },
+      "ciCrossStoreCheck": "tests/build48-vault-round2.test.ts",
+      "class": "section-order",
+      "id": "B48-B1",
+      "invariantId": "Assembly order = source DOM order on EVERY path: flip credit follows renders-here (preserved win or archetype override), every preserved section / generic block carries its region domIndex, renderers interleave the captured flow by domIndex when sectionDomOrder exists, and the order gate compares against DOM order when the key map exists",
+      "liveFreshDraftProof": null,
+      "page": "stepprs",
+      "status": "CODE_COMMITTED",
+      "title": "Vault/preservation section order still wrong after M3e: flip modules earned no domIndex on the preservation path and unflipped preserved sections rendered in one bucket at the generic_block slot"
+    },
+    {
+      "beforeFixtureProof": {
+        "metric": "Reports 137/138/140 parity_geometry 0 PASS (11 source vs 22 clone sections)",
+        "source": "Main handoff 2026-12-03 14:09 (Build 48 scope) — Stage 3 report 140 (draft 146, Companion 2.0.3 manifest, blocked=null)"
+      },
+      "ciCrossStoreCheck": "tests/build48-vault-round2.test.ts",
+      "class": "geometry-segmentation",
+      "id": "B48-B2",
+      "invariantId": "diffRoleBoxes aggregates unpaired clone sections into the nearest preceding anchor pair (same width class) and diffs the merged box (moduleAR = sum of members); a source section with no anchor stays unpaired (UNVERIFIED), a wrong aggregate still fails moduleBox naming the aggregate size",
+      "liveFreshDraftProof": null,
+      "page": "stepprs",
+      "status": "CODE_COMMITTED",
+      "title": "parity_geometry 0 PASS for the third report: source segments 11 Shopify sections, the clone renders 22 preservation/module regions — the comparison units never matched"
+    },
+    {
+      "beforeFixtureProof": {
+        "metric": "Report 140 parity_gallery evidence: 'nguồn 294 (qua ?)' — countVia empty on a fresh 2.0.3 manifest",
+        "source": "Main handoff 2026-12-03 14:09 (Build 48 scope) — Stage 3 report 140 (draft 146, Companion 2.0.3 manifest, blocked=null)"
+      },
+      "ciCrossStoreCheck": "tests/build48-vault-round2.test.ts",
+      "class": "sensor-gallery-scope",
+      "id": "B48-B3",
+      "invariantId": "captureGallery scopes to the buy box (cart form / add-to-cart ancestor, else a section-level ancestor) and counts by the parity definition (dots -> leaf-most slides deduped by media, loop clones excluded -> media column), always reporting countVia",
+      "liveFreshDraftProof": null,
+      "page": "stepprs",
+      "status": "CODE_COMMITTED",
+      "title": "Companion captureGallery counted 294 slides: its scope climb fell back to the whole document, counting every carousel + Splide loop clones; the manifest number never came from the DOM scan M4a fixed"
+    },
+    {
+      "beforeFixtureProof": {
+        "metric": "Fresh Companion 2.0.3 manifest in report 140 still recorded countdown present:false against the live 'CYBER WEEK SALE UP TO 60% OFF 10 HRS : 09 MIN : 47 SEC' bar",
+        "source": "Main handoff 2026-12-03 14:09 (Build 48 scope) — Stage 3 report 140 (draft 146, Companion 2.0.3 manifest, blocked=null)"
+      },
+      "ciCrossStoreCheck": "tests/build48-vault-round2.test.ts",
+      "class": "sensor-countdown-shape",
+      "id": "B48-B4",
+      "invariantId": "observeCountdown accepts a descending unit-pair sequence (>=2 pairs of number + HRS/MIN/SEC-class unit words, colons optional, sale prefix allowed) as a timer, with seconds/format derived from the pairs",
+      "liveFreshDraftProof": null,
+      "page": "stepprs",
+      "status": "CODE_COMMITTED",
+      "title": "observeCountdown missed the real Stepprs announcement bar: '10 HRS : 09 MIN : 47 SEC' carries digits with unit words, never digit:digit, so neither the TIMER regex nor the bare-digit cluster matched"
+    },
+    {
+      "beforeFixtureProof": {
+        "metric": "Report 140 DEAD_INTERACTIVE 1/48 on the stats region despite M3a (Build 47)",
+        "source": "Main handoff 2026-12-03 14:09 (Build 48 scope) — Stage 3 report 140 (draft 146, Companion 2.0.3 manifest, blocked=null)"
+      },
+      "ciCrossStoreCheck": "tests/build48-vault-round2.test.ts",
+      "class": "dead-interactive",
+      "id": "B48-B5",
+      "invariantId": "wireCapturedCtas (shared by preserved finalize and generic captures) rewires CTA-shaped anchors whose href leaves the clone (source product paths) to #csp-buy-box, keeping in-page anchors, mailto/tel and controller hooks untouched",
+      "liveFreshDraftProof": null,
+      "page": "stepprs",
+      "status": "CODE_COMMITTED",
+      "title": "CLAIM OFFER still DEAD_INTERACTIVE (1/48): the stats CTA is a preserved ANCHOR to the source's own product (/products/insole) — Build 47's finalize wired only <button>s, and generic captures had no CTA wiring at all"
+    },
+    {
+      "beforeFixtureProof": {
+        "metric": "Reports 137/138/140: RAW_TEMPLATE_LEAK = 1, detail = bare count in every report",
+        "source": "Main handoff 2026-12-03 14:09 (Build 48 scope) — Stage 3 report 140 (draft 146, Companion 2.0.3 manifest, blocked=null)"
+      },
+      "ciCrossStoreCheck": "tests/build48-vault-round2.test.ts",
+      "class": "raw-template-leak",
+      "id": "B48-B6",
+      "invariantId": "The probe records leakDetails (token + module + snippet, first 5) and the P0/static gates name the first offender; captured surfaces are neutralized fail-closed AFTER substitution (finalizePreservedHtml strips {{ / {% / [object Object]), while the Shopify Liquid exporter neutralizes setting VALUES at insertion (its own {{ }} are legitimate)",
+      "liveFreshDraftProof": null,
+      "page": "stepprs",
+      "status": "CODE_COMMITTED",
+      "title": "RAW_TEMPLATE_LEAK stayed at exactly 1 token across reports 137/138/140 and no report ever named the token or the region — a count is not evidence"
+    },
+    {
+      "beforeFixtureProof": {
+        "metric": "Reports 137/138/140 CLONED_REPEATER_CARDS fp 811c9dc5; Build 47's Splide prune changed the overflow culprit, excluding loop clones as the cause. Addendum eye pass (verify run verify-mx778s78-6emw, bản 146): 'Built for All Purposes' — Athlete/Long Shifts/Lifestyle/Social all show the mountain-climber photo; reviews rail — Gino's photo twice in a row + a crop of the same person third, names correct (Gino/Lynda/Erik/Ned/Shanice); report 140 region_content_identity 'built for all purposes' cards 23!=7, 'massage insoles' media 18!=10",
+        "source": "Main handoff 2026-12-03 14:09 (Build 48 scope) — Stage 3 report 140 (draft 146, Companion 2.0.3 manifest, blocked=null)"
+      },
+      "ciCrossStoreCheck": "tests/build48-vault-round2.test.ts (fingerprint composition + FNV offset-basis proof + shared-placeholder lazy promotion in sanitizeForPreservation, incl. the genuine-repeat counter-case)",
+      "class": "repeater-fingerprint",
+      "id": "B48-B7",
+      "invariantId": "Card fingerprints in paritySemanticScan compose text + media identity (best media URL key), so distinct-media text-less cards fingerprint distinctly on source and clone alike; AND preservation promotes a shared-placeholder lazy src to each item's own data-src before parameterization (signature: one src shared by >=2 imgs with distinct data-srcs) — a genuinely repeated photo (same/no data-src) is kept as the source has it",
+      "liveFreshDraftProof": null,
+      "page": "stepprs",
+      "status": "CODE_COMMITTED",
+      "title": "CLONED_REPEATER_CARDS fired on 'Massage Insoles' with fingerprint 811c9dc5 unchanged across 3 reports — 811c9dc5 is the FNV-1a offset basis, i.e. the hash of EMPTY text: text-less UGC video cards all fingerprint identically on both sides. The addendum eye pass also found the REAL media repetition behind the region: all 4 'Built for All Purposes' cards rendered the first card's photo and the reviews rail repeated the first reviewer's photo — on slider pages the live DOM resolves every offscreen slide's src to the active slide's image while data-src keeps each item's own"
+    },
+    {
+      "beforeFixtureProof": {
+        "metric": "Reports 137-140 overflowX 32px, widest = 'SPAN.' with no class",
+        "source": "Main handoff 2026-12-03 14:09 (Build 48 scope) — Stage 3 report 140 (draft 146, Companion 2.0.3 manifest, blocked=null)"
+      },
+      "ciCrossStoreCheck": "tests/build48-vault-round2.test.ts",
+      "class": "horizontal-overflow",
+      "id": "B48-B8",
+      "invariantId": "The probe's widest evidence carries tag + class + text snippet + rect numbers; the clone page root and every preserved scope clip horizontal overflow (overflow-x:clip) so inner tracks/nowrap rows cannot widen the document",
+      "liveFreshDraftProof": null,
+      "page": "stepprs",
+      "status": "CODE_COMMITTED",
+      "title": "32px horizontal overflow with the culprit recorded only as 'SPAN.' (no class, no text, no rect) for three reports — the widest-element heuristic also flags clipped marquee track spans, a red herring"
+    },
+    {
+      "beforeFixtureProof": {
+        "metric": "Owner test session 2026-12-03: sensor 2.0.3 data absent until manual capture; bản 147 (CloudSole, built under Build 47) still carried Build 46's SKIP_UNSUPPORTED",
+        "source": "Main handoff 2026-12-03 14:09 (Build 48 scope) — Stage 3 report 140 (draft 146, Companion 2.0.3 manifest, blocked=null)"
+      },
+      "ciCrossStoreCheck": "tests/build48-vault-round2.test.ts",
+      "class": "capture-lifecycle",
+      "id": "B48-B9",
+      "invariantId": "(a) The vault-fresh branch compares the capture's companionVersion against CURRENT_COMPANION_VERSION and re-captures when older; (b) VERDICT_CONTRACT bumped to canonical-5/v2 and buildDraftFromVault re-evaluates stale-contract rows from their payload (pure evaluator) and converges the row",
+      "liveFreshDraftProof": null,
+      "page": "stepprs",
+      "status": "CODE_COMMITTED",
+      "title": "Two lifecycle gaps: (a) Sync treated a stored capture as fresh regardless of its Companion version, so 2.0.3 sensor data never arrived until a manual capture; (b) drafts inherited verdicts stored under an older evaluator contract (bản 147 kept Build 46's SKIP_UNSUPPORTED after M2 changed the evaluator)"
+    },
+    {
+      "beforeFixtureProof": {
+        "metric": "Build 47 live Sync: FeetyFirst 'không báo lý do'; owner 2026-12-03 13:53 could not identify drafts from cards showing only date + score",
+        "source": "Main handoff 2026-12-03 14:09 (Build 48 scope) — Stage 3 report 140 (draft 146, Companion 2.0.3 manifest, blocked=null)"
+      },
+      "ciCrossStoreCheck": "tests/build48-vault-round2.test.ts",
+      "class": "sync-outcome-observability",
+      "id": "B48-B10",
+      "invariantId": "Every exit path of the sync loop records an outcome for the REQUESTED url (manifest posted under the requested url with captured_under_redirect noted; fulfilled/rejected/sweep guarantees + MV3 keepalive), the app distinguishes captured-but-manifest-missing, and dashboard cards lead with 'Bản <id> · <HH:MM>'",
+      "liveFreshDraftProof": null,
+      "page": "cross",
+      "status": "CODE_COMMITTED",
+      "title": "FeetyFirst's sync outcome vanished AGAIN (2nd occurrence): cspSyncCapture posted the manifest under the page's post-redirect URL while the app reads by the requested URL, and only failures recorded outcomes — a redirected capture left neither manifest nor reason. Dashboard cards also showed only date + score, so the owner could not tell drafts apart (asked 13:53)"
     }
   ],
   "headlineScoreRule": "The 0-100 headline score is RETIRED as a quality claim. Pages report SHIP_STATUS (BLOCKED | IN_PROGRESS | CLONE_READY), locked sections X/N, P0 hard blockers, and open ledger defects (docs/qa/scoreboard.md).",

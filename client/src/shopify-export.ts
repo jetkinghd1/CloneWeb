@@ -64,10 +64,11 @@ import {
   esc,
   generatedCodeForNode,
   genericBlocksHtml,
+  genericBlocksMinDomIndex,
   preservedSectionsFor,
   sectionHtml,
   type ExportOptions,
-  finalizePreservedHtml,
+  wireCapturedCtas,
 } from "./export";
 import { slotIconHtml } from "./icons";
 import { bundleCustomLiquid } from "./modules/bundle/exporter";
@@ -869,7 +870,15 @@ function preservedSectionLiquid(
     const s = byId.get(id);
     if (!s) return "";
     if (s.type === "image_picker") {
-      return `{% if section.settings.${id} %}{{ section.settings.${id} | image_url }}{% else %}${s.value}{% endif %}`;
+      // Build 48 (B6): the setting VALUE is inserted raw into
+      // the Liquid source here — a captured value carrying a
+      // template token would inject Liquid into the export.
+      // Strip the token openers from the value itself (the
+      // preview path's neutralizeTemplateTokens cannot run
+      // on this string: its {{ }} / {% %} are the exporter's
+      // OWN Liquid, generated one step above).
+      const safeValue = s.value.replace(/\{\{|\{%/g, "");
+      return `{% if section.settings.${id} %}{{ section.settings.${id} | image_url }}{% else %}${safeValue}{% endif %}`;
     }
     return `{{ section.settings.${id} }}`;
   };
@@ -893,7 +902,9 @@ function preservedSectionLiquid(
       blockOrder.push(key);
     });
   }
-  html = finalizePreservedHtml(html);
+  // CTA wiring only — NOT neutralizeTemplateTokens: this
+  // string's {{ }} / {% %} are the exporter's own Liquid.
+  html = wireCapturedCtas(html);
   const css = p.css.replace(/\[\[csp-set:([\w-]+)\]\]/g, (_m, id: string) =>
     byId.get(id)?.type === "color" ? `{{ section.settings.${id} }}` : "",
   );
@@ -1147,6 +1158,21 @@ export function buildShopifyProject(
 
   const built: BuiltSection[] = [];
   const order: string[] = [];
+  // Build 48 (B1): DOM-order interleave of the captured
+  // flow, mirroring buildPreviewParts — active only when
+  // the draft carries sectionDomOrder and at least one
+  // flow section has a measured domIndex. The generic_block
+  // branch collects into flowBuilt; the merge lands after
+  // the module loop, before the header splice.
+  const shopifyDomOrder = form.sectionDomOrder;
+  const shopifyInterleave =
+    !!shopifyDomOrder &&
+    Object.keys(shopifyDomOrder).length > 0 &&
+    (preservedSectionsFor(form).some(
+      (p) => !p.moduleId && p.domIndex !== undefined,
+    ) ||
+      genericBlocksMinDomIndex(form) !== undefined);
+  const flowBuilt: { domIndex?: number; s: BuiltSection }[] = [];
   const push = (s: BuiltSection | null) => {
     if (!s) return;
     built.push(s);
@@ -1190,28 +1216,33 @@ export function buildShopifyProject(
       // their module's position instead — skipped here.
       for (const p of preservedSectionsFor(form)) {
         if (p.moduleId) continue;
-        const built = preservedSectionLiquid(p);
-        push({
+        const builtP = preservedSectionLiquid(p);
+        const sec: BuiltSection = {
           key: `preserved_${p.id}`,
           type: `csp-${p.id}`,
           moduleId: mod.id,
-          liquid: built.liquid,
+          liquid: builtP.liquid,
           settings: {},
-          blocks: built.blocks,
-          blockOrder: built.blockOrder,
-        });
+          blocks: builtP.blocks,
+          blockOrder: builtP.blockOrder,
+        };
+        if (shopifyInterleave) flowBuilt.push({ domIndex: p.domIndex, s: sec });
+        else push(sec);
       }
       // Wave 0 generic capture: a custom-liquid section carrying
       // the scoped, purified HTML of every generic-fallback region.
       const html = genericBlocksHtml(form, { includePreserved: false });
       if (html.trim()) {
-        push({
+        const sec: BuiltSection = {
           key: sectionKeyFor(mod.id),
           type: "clone-custom-liquid",
           moduleId: mod.id,
           liquid: CUSTOM_LIQUID_SECTION_LIQUID,
           settings: { custom_liquid: toAssetRefs(html) },
-        });
+        };
+        if (shopifyInterleave)
+          flowBuilt.push({ domIndex: genericBlocksMinDomIndex(form), s: sec });
+        else push(sec);
       }
     } else {
       // Handoff 3B: a preserved section linked to this module
@@ -1255,6 +1286,45 @@ export function buildShopifyProject(
         }
       }
     }
+  }
+  if (shopifyInterleave && flowBuilt.length > 0) {
+    const dom = shopifyDomOrder!;
+    const pairKey = Math.min(
+      dom["gallery"] ?? Number.MAX_SAFE_INTEGER,
+      dom["product_details"] ?? Number.MAX_SAFE_INTEGER,
+    );
+    const keyOfBuilt = (sec: BuiltSection): number =>
+      sec.moduleId === "footer"
+        ? Number.MAX_SAFE_INTEGER
+        : sec.moduleId === "gallery" || sec.moduleId === "product_details"
+          ? pairKey
+          : (dom[sec.moduleId] ?? Number.MAX_SAFE_INTEGER);
+    const keyedFlow = flowBuilt
+      .filter((f) => f.domIndex !== undefined)
+      .sort((a, b) => a.domIndex! - b.domIndex!);
+    const unkeyedFlow = flowBuilt.filter((f) => f.domIndex === undefined);
+    // Parallel key array (same lesson as the preview
+    // interleaver): an inserted flow section's key is its
+    // own domIndex — keying by module id ("generic_block",
+    // unkeyed) reversed the stack on the first fixture run.
+    const builtKeys = built.map((sec) => keyOfBuilt(sec));
+    const insertFlow = (sec: BuiltSection, key: number | null) => {
+      let at = built.length;
+      for (let i = 0; i < built.length; i++) {
+        if (
+          built[i]!.moduleId === "footer" ||
+          (key !== null && builtKeys[i]! > key)
+        ) {
+          at = i;
+          break;
+        }
+      }
+      built.splice(at, 0, sec);
+      order.splice(at, 0, sec.key);
+      builtKeys.splice(at, 0, key ?? Number.MAX_SAFE_INTEGER);
+    };
+    for (const f of keyedFlow) insertFlow(f.s, f.domIndex!);
+    for (const f of unkeyedFlow) insertFlow(f.s, null);
   }
   // Header strip first (under the marquee when the marquee leads,
   // exactly like the other exporters).

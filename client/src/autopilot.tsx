@@ -359,6 +359,7 @@ export function AutopilotBar(props: { analysisId: number | null }) {
   // Vault yields its contract violation. Both land here so
   // the second pass can name the real cause on the row.
   const syncOutcomesRef = useRef<Record<string, string>>({});
+  const syncCapturedRef = useRef<Record<string, string>>({});
   const staleReasonsRef = useRef<Record<string, string>>({});
 
   const syncBenchmarks = async (secondPass = false) => {
@@ -369,12 +370,39 @@ export function AutopilotBar(props: { analysisId: number | null }) {
       try {
         const got = await api.getVaultCapture({ url: b.url });
         if (got.entry && !got.entry.expired) {
-          rows.push({
-            name: b.name,
-            url: b.url,
-            state: `✓ Vault tươi (capture ${got.entry.capturedAt.slice(0, 10)}, ${got.entry.capturedCurrency || "?"})`,
-          });
-          continue;
+          // Build 48 (B9a): freshness is versioned. A capture
+          // taken by an OLDER Companion than the current one
+          // lacks the current sensors' data (the 2.0.3
+          // countdown sensor had no Stepprs reading until the
+          // owner re-captured BY HAND, because Sync kept
+          // calling the 2.0.2 vault entry "fresh"). Such an
+          // entry is stale: remember why and fall through to
+          // the capture path instead of short-circuiting.
+          const entryVersion = got.entry.companionVersion || "";
+          const versionStale = (() => {
+            if (!entryVersion) return true;
+            const a = entryVersion
+              .split(".")
+              .map((x) => parseInt(x, 10) || 0);
+            const b2 = CURRENT_COMPANION_VERSION.split(".").map(
+              (x) => parseInt(x, 10) || 0,
+            );
+            for (let i = 0; i < Math.max(a.length, b2.length); i++) {
+              const d = (a[i] ?? 0) - (b2[i] ?? 0);
+              if (d !== 0) return d < 0;
+            }
+            return false;
+          })();
+          if (!versionStale) {
+            rows.push({
+              name: b.name,
+              url: b.url,
+              state: `✓ Vault tươi (capture ${got.entry.capturedAt.slice(0, 10)}, ${got.entry.capturedCurrency || "?"})`,
+            });
+            continue;
+          }
+          staleReasonsRef.current[b.url] =
+            `capture bởi Companion ${entryVersion || "(không rõ phiên bản)"} — cũ hơn bản hiện hành ${CURRENT_COMPANION_VERSION}, cần chụp lại để có dữ liệu sensor mới`;
         }
         const manifest = await fetchBridgeManifest(b.url).catch(() => null);
         if (manifest) {
@@ -440,6 +468,13 @@ export function AutopilotBar(props: { analysisId: number | null }) {
                 }
                 const stale = staleReasonsRef.current[b.url];
                 if (stale) return `⏳ Chưa có capture — ${stale}`;
+                // Build 48 (B10a): the SW said "captured" but
+                // no manifest for this URL reached the store —
+                // name the inconsistency, never silence.
+                const capturedNote = syncCapturedRef.current[b.url];
+                if (capturedNote) {
+                  return `⏳ Chưa có capture — capture_ok_but_manifest_missing: Companion báo đã chụp (${capturedNote}) nhưng bridge chưa có manifest cho URL này — thử Sync lại`;
+                }
                 return "⏳ Chưa có capture — Companion không báo lý do (kiểm tra cửa sổ capture + bridge).";
               })()
             : "⏳ Chưa có capture — đang mở cửa sổ capture 1440×900…",
@@ -474,6 +509,9 @@ export function AutopilotBar(props: { analysisId: number | null }) {
             for (const o of outcomes) {
               if (o.status !== "captured" && o.reason) {
                 syncOutcomesRef.current[o.url] = o.reason;
+              }
+              if (o.status === "captured") {
+                syncCapturedRef.current[o.url] = o.reason || "captured";
               }
             }
           }

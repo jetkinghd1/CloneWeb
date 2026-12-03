@@ -960,14 +960,25 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
               if (r.width > 0 && r.right > worst) {
                 worst = r.right;
                 if (r.right > limit) {
+                  // Build 48 (B8): the offender is NAMED
+                  // properly — tag + class + text + rect.
+                  // Reports 137-140 could only say "SPAN."
+                  // (no class, no text, no numbers), which
+                  // made the element unfindable for three
+                  // rounds.
+                  const cls =
+                    typeof all[i].className === "string"
+                      ? all[i].className.trim().split(/\s+/).slice(0, 2).join(".")
+                      : "";
+                  const txt = String(all[i].textContent || "")
+                    .replace(/\s+/g, " ")
+                    .trim()
+                    .slice(0, 40);
                   widest =
                     String(all[i].tagName || "") +
-                    "." +
-                    String(
-                      typeof all[i].className === "string"
-                        ? all[i].className
-                        : "",
-                    ).slice(0, 48);
+                    (cls ? "." + cls : "") +
+                    (txt ? ` "${txt}"` : "") +
+                    ` right=${Math.round(r.right)} w=${Math.round(r.width)}`;
                 }
               }
             }
@@ -990,6 +1001,39 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
             let leaks =
               (html.match(/\[\[csp-/g) || []).length +
               (html.match(/data-csp-blocks/g) || []).length;
+            // Build 48 (B6): a leak COUNT is not evidence —
+            // three reports in a row said "1" and nothing
+            // else, so the token was never identified. The
+            // first few leaks are recorded with the token,
+            // the module they sit in, and a text snippet.
+            const leakDetails: { token: string; module: string; snippet: string }[] = [];
+            const noteLeak = function (token: string, node: any) {
+              if (leakDetails.length >= 5) return;
+              let module = "";
+              try {
+                const host =
+                  node && node.closest
+                    ? node
+                    : node && node.parentElement;
+                const m = host && host.closest ? host.closest("[data-csp-module]") : null;
+                if (m) module = String(m.getAttribute("data-csp-module") || "");
+              } catch (e3) {}
+              let snippet = "";
+              try {
+                const holder =
+                  node && node.parentElement ? node.parentElement : node;
+                snippet = String((holder && holder.textContent) || "")
+                  .replace(/\s+/g, " ")
+                  .trim()
+                  .slice(0, 60);
+              } catch (e4) {}
+              leakDetails.push({ token, module, snippet });
+            };
+            try {
+              const marked = doc.querySelectorAll("[data-csp-blocks]");
+              for (let mi = 0; mi < marked.length; mi++)
+                noteLeak("data-csp-blocks", marked[mi]);
+            } catch (e5) {}
             let tofu = 0;
             if (doc.body) {
               const walker = doc.createTreeWalker(
@@ -1004,13 +1048,18 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
                 if (ptag === "SCRIPT" || ptag === "STYLE") continue;
                 const text = String(node.nodeValue || "");
                 if (!text) continue;
-                leaks += (text.match(/\{\{|\{%/g) || []).length;
+                const braceHits = text.match(/\{\{|\{%/g) || [];
+                leaks += braceHits.length;
+                if (braceHits.length > 0)
+                  noteLeak(text.indexOf("{{") >= 0 ? "{{" : "{%", node);
                 if (
                   text === "undefined" ||
                   text === "NaN" ||
                   text === "[object Object]"
-                )
+                ) {
                   leaks += 1;
+                  noteLeak(text, node);
+                }
                 // Tofu: PUA glyphs whose font failed to load
                 // (§12) — the glyph renders as a box. A PUA
                 // glyph under a font that DID load is a working
@@ -1037,7 +1086,50 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
                 }
               }
             }
+            // Build 48 (B6, addendum): the eye pass on bản
+            // 146's verify page saw NO token on any visible
+            // surface — the leak lives in a hidden element or
+            // an ATTRIBUTE value, which the text walker never
+            // sees. Scan attribute values too, and name the
+            // attribute in the detail.
+            try {
+              const els = doc.body ? doc.body.querySelectorAll("*") : [];
+              for (let ai = 0; ai < els.length; ai++) {
+                const elx = els[ai] as any;
+                if (!elx.attributes) continue;
+                for (let aj = 0; aj < elx.attributes.length; aj++) {
+                  const attr = elx.attributes[aj];
+                  const av = String(attr.value || "");
+                  const hit =
+                    av.indexOf("{{") >= 0
+                      ? "{{"
+                      : av.indexOf("{%") >= 0
+                        ? "{%"
+                        : av.indexOf("[object Object]") >= 0
+                          ? "[object Object]"
+                          : "";
+                  if (hit) {
+                    leaks += 1;
+                    if (leakDetails.length < 5) {
+                      let module = "";
+                      try {
+                        const m = elx.closest
+                          ? elx.closest("[data-csp-module]")
+                          : null;
+                        if (m) module = String(m.getAttribute("data-csp-module") || "");
+                      } catch (e7) {}
+                      leakDetails.push({
+                        token: `${hit} (attr ${attr.name})`,
+                        module,
+                        snippet: av.replace(/\s+/g, " ").slice(0, 60),
+                      });
+                    }
+                  }
+                }
+              }
+            } catch (e6) {}
             (telemetry as any).rawTokenLeaks = leaks;
+            (telemetry as any).leakDetails = leakDetails;
             (telemetry as any).tofuGlyphs = tofu;
           } catch (e) {
             (telemetry as any).rawTokenLeaks = null;

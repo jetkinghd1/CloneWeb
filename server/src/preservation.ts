@@ -226,6 +226,50 @@ export function sanitizeForPreservation(
   out = sanitizeSnippet(out, sourceOrigin);
   const root = parseHtml(out);
   pruneLoopClones(root);
+  // Build 48 (B7, addendum): shared-placeholder lazy
+  // promotion. On slider-driven pages the live DOM gives
+  // every offscreen slide the SAME resolved src (the active
+  // slide's image, swapped in by the slider's own JS) while
+  // each slide's data-src keeps its own real image — bản
+  // 146's eye pass: all four "Built for All Purposes" cards
+  // showed the first card's photo, and the reviews rail
+  // repeated the first reviewer's photo. The structural
+  // signature is exact: one src value shared by >=2 imgs
+  // whose data-src values are distinct and differ from it.
+  // Those data-srcs are the per-item truth and are promoted
+  // BEFORE parameterization reads src. A genuinely repeated
+  // photo (same data-src too, or no data-src at all) is
+  // untouched — the clone keeps the source's repetition.
+  {
+    const imgs: El[] = [];
+    walk(
+      root,
+      (el) => {
+        if (el.tag === "img") imgs.push(el);
+      },
+      root,
+    );
+    const lazyOf = (el: El): string =>
+      attrOf(el, "data-src") ||
+      attrOf(el, "data-lazy") ||
+      attrOf(el, "data-lazy-src") ||
+      attrOf(el, "data-original");
+    const bySrc = new Map<string, El[]>();
+    for (const im of imgs) {
+      const src = attrOf(im, "src");
+      if (src && lazyOf(im) && lazyOf(im) !== src) {
+        const list = bySrc.get(src) ?? [];
+        list.push(im);
+        bySrc.set(src, list);
+      }
+    }
+    for (const group of bySrc.values()) {
+      if (group.length < 2) continue;
+      const lazies = new Set(group.map((im) => lazyOf(im)));
+      if (lazies.size < 2) continue;
+      for (const im of group) setAttr(im, "src", lazyOf(im));
+    }
+  }
   walk(
     root,
     (el) => {

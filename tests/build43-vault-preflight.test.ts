@@ -203,7 +203,7 @@ describe("Build 43 WS3 — presence preflight", () => {
   const now = new Date("2026-12-03T02:00:00.000Z");
   const fresh = {
     updatedAt: new Date(now.getTime() - 5_000),
-    companionVersion: "2.0.3",
+    companionVersion: "2.0.4",
     bridgeReachable: 1,
   };
 
@@ -263,13 +263,13 @@ describe("Build 43 WS3 — presence preflight", () => {
         Actions.queueVerificationJob.request.parse({ analysisId }),
       ),
     ).rejects.toThrow("PREFLIGHT_NOT_READY: companion_outdated");
-    // Companion 2.0.2 (current floor) + bridge up → the job queues.
+    // Companion 2.0.4 (current floor) + bridge up → the job queues.
     await Actions.reportClientPresence.handler(
       fakeCtx(db),
       Actions.reportClientPresence.request.parse({
         machineLabel: "test-machine",
         appBuildId: "43 · test",
-        companionVersion: "2.0.3",
+        companionVersion: "2.0.4",
         bridgeReachable: true,
         bridgeBuildId: "2.3",
       }),
