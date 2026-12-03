@@ -93,6 +93,7 @@ async function saveFixture(db: Db, capturedAtIso?: string) {
     renderedHtml: FIXTURE_HTML,
     cssBundle: ["h1{font-size:32px}"],
     shopifyProductJson: FIXTURE_PRODUCT_JSON,
+    capturedViewport: { innerWidth: 1440, innerHeight: 900 },
     elementGeometryMap: [{ nid: 1, tag: "H1" }],
     tickDeltas: [],
   });
@@ -155,6 +156,35 @@ describe("Build 43 WS2 — Cloud Capture Vault", () => {
         Actions.buildDraftFromVault.request.parse({ url: URL_UNDER_TEST }),
       ),
     ).rejects.toThrow("VAULT_MISSING");
+  });
+});
+
+describe("Build 43 amendment (Q2) — capturedViewport gate", () => {
+  test("a capture narrower than 1024px (or without a viewport) is refused at Sync", async () => {
+    const db = provisionedDb();
+    const action = Actions.saveVaultCapture;
+    const base = {
+      url: URL_UNDER_TEST,
+      capturedCurrency: "USD",
+      companionVersion: "2.0.0",
+      renderedHtml: FIXTURE_HTML,
+      cssBundle: [],
+      shopifyProductJson: FIXTURE_PRODUCT_JSON,
+      elementGeometryMap: [],
+      tickDeltas: [],
+    };
+    await expect(
+      action.handler(
+        fakeCtx(db),
+        action.request.parse({
+          ...base,
+          capturedViewport: { innerWidth: 800, innerHeight: 900 },
+        }),
+      ),
+    ).rejects.toThrow("VAULT_VIEWPORT_TOO_NARROW");
+    await expect(
+      action.handler(fakeCtx(db), action.request.parse({ ...base })),
+    ).rejects.toThrow("VAULT_VIEWPORT_TOO_NARROW");
   });
 });
 
@@ -303,14 +333,15 @@ describe("Build 43 WS1 — parity derivations from the raw geometry map", () => 
     { nid: 5, parentNid: 1, tag: "SPAN", cls: "timer", sec: "s-buy", text: "04:59", rect: [500, 200, 120, 24] },
     { nid: 6, parentNid: 0, tag: "SECTION", cls: "", sec: "s-cards", secSelf: true, text: "", rect: [0, 700, 1200, 400], styles: { display: "block" } },
     { nid: 7, parentNid: 6, tag: "H2", cls: "", sec: "s-cards", text: "Loved by walkers", rect: [40, 720, 400, 36] },
-    { nid: 8, parentNid: 6, tag: "DIV", cls: "card", sec: "s-cards", text: "alpha review text here", rect: [40, 800, 300, 200], hm: true },
-    { nid: 9, parentNid: 6, tag: "DIV", cls: "card", sec: "s-cards", text: "bravo review text here", rect: [440, 800, 300, 200], hm: true },
-    { nid: 10, parentNid: 6, tag: "DIV", cls: "card", sec: "s-cards", text: "charlie review text ok", rect: [840, 800, 300, 200], hm: true },
+    { nid: 11, parentNid: 6, tag: "DIV", cls: "row", sec: "s-cards", text: "", rect: [40, 800, 1120, 200], styles: { display: "flex" } },
+    { nid: 8, parentNid: 11, tag: "DIV", cls: "card", sec: "s-cards", text: "alpha review text here", rect: [40, 800, 300, 200], hm: true },
+    { nid: 9, parentNid: 11, tag: "DIV", cls: "card", sec: "s-cards", text: "bravo review text here", rect: [440, 800, 300, 200], hm: true },
+    { nid: 10, parentNid: 11, tag: "DIV", cls: "card", sec: "s-cards", text: "charlie review text ok", rect: [840, 800, 300, 200], hm: true },
   ] as never;
 
   test("semantic scan: regions, media stems, card group, buy box", async () => {
     const { deriveSemanticScanFromGeometry } = await import(
-      "../client/src/parity-probes"
+      "../client/src/geometry-adapter"
     );
     const scan = deriveSemanticScanFromGeometry(map);
     expect(scan.order).toEqual(["s-buy", "s-cards"]);
@@ -328,12 +359,12 @@ describe("Build 43 WS1 — parity derivations from the raw geometry map", () => 
 
   test("role boxes: module AR, media frame, heading, CTA roles", async () => {
     const { deriveRoleBoxesFromGeometry } = await import(
-      "../client/src/parity-probes"
+      "../client/src/geometry-adapter"
     );
     const boxes = deriveRoleBoxesFromGeometry(map, 1440);
     expect(boxes.length).toBe(2);
     const buy = boxes[0]!;
-    expect(buy.key).toBe("s-buy");
+    expect(buy.moduleId).toBe("s-buy");
     expect(buy.moduleAR).toBeCloseTo(0.5, 5);
     expect(buy.media?.frameAR).toBeCloseTo(1, 5);
     expect(buy.heading?.w).toBeCloseTo(500 / 1200, 3);
@@ -346,7 +377,7 @@ describe("Build 43 WS1 — parity derivations from the raw geometry map", () => 
 
   test("countdown: a decreasing timer delta reads as a ticking countdown", async () => {
     const { deriveCountdownFromTickDeltas } = await import(
-      "../client/src/parity-probes"
+      "../client/src/geometry-adapter"
     );
     const cd = deriveCountdownFromTickDeltas([
       { nid: 5, t0: "04:59", t1: "04:58" },
@@ -441,5 +472,123 @@ describe("Build 43 WS4 — static Gate-3 half (server-side)", () => {
     expect(
       noSource.checks.filter((c) => c.state === "UNVERIFIED").length,
     ).toBe(3);
+  });
+});
+
+describe("Build 43 amendment (Q5) — canonical-5 verdict on the vault", () => {
+  const RICH_MAP = [
+    { nid: 1, parentNid: 0, tag: "MAIN", cls: "", rect: [0, 0, 1200, 900] },
+    { nid: 2, parentNid: 1, tag: "SECTION", cls: "", sec: "buy", secSelf: true, text: "Widget Pro $42.00 ADD TO CART", rect: [0, 0, 1200, 600] },
+    { nid: 3, parentNid: 2, tag: "BUTTON", cls: "", sec: "buy", text: "ADD TO CART", rect: [40, 300, 300, 50] },
+    { nid: 4, parentNid: 2, tag: "P", cls: "", sec: "buy", text: "Feather light build with real readable product copy for walkers who want comfort every single day at work and at home again", rect: [40, 100, 500, 60] },
+  ] as never;
+
+  async function saveWith(db: Db, map: unknown, html = FIXTURE_HTML, productJson = FIXTURE_PRODUCT_JSON) {
+    const action = Actions.saveVaultCapture;
+    const args = action.request.parse({
+      url: URL_UNDER_TEST,
+      capturedCurrency: "USD",
+      companionVersion: "2.0.0",
+      renderedHtml: html,
+      cssBundle: [],
+      shopifyProductJson: productJson,
+      capturedViewport: { innerWidth: 1440, innerHeight: 900 },
+      elementGeometryMap: map,
+      tickDeltas: [],
+    });
+    return action.handler(fakeCtx(db), args) as Promise<{
+      id: number;
+      cloneabilityVerdict: string;
+      cloneabilityTriggers: string[];
+    }>;
+  }
+
+  test("a clean snapshot stores CLONEABLE and the draft inherits it", async () => {
+    const db = provisionedDb();
+    const saved = await saveWith(db, RICH_MAP);
+    expect(saved.cloneabilityVerdict).toBe("CLONEABLE");
+    expect(saved.cloneabilityTriggers).toEqual([]);
+    const built = (await Actions.buildDraftFromVault.handler(
+      fakeCtx(db),
+      Actions.buildDraftFromVault.request.parse({ url: URL_UNDER_TEST }),
+    )) as { draft: { cloneabilityVerdict: string } };
+    expect(built.draft.cloneabilityVerdict).toBe("CLONEABLE");
+  });
+
+  test("a cross-origin iframe covering the buy box → SKIP_UNSUPPORTED (cross_origin_iframe_core)", async () => {
+    const db = provisionedDb();
+    const map = [
+      ...(RICH_MAP as unknown as Record<string, unknown>[]),
+      { nid: 9, parentNid: 2, tag: "IFRAME", cls: "", sec: "buy", src: "https://widgets.other-vendor.example/embed", rect: [40, 40, 800, 500] },
+    ] as never;
+    const saved = await saveWith(db, map);
+    expect(saved.cloneabilityVerdict).toBe("SKIP_UNSUPPORTED");
+    expect(saved.cloneabilityTriggers).toContain("cross_origin_iframe_core");
+  });
+
+  test("a re-sync never overwrites a stored current-contract verdict", async () => {
+    const db = provisionedDb();
+    const first = await saveWith(db, RICH_MAP);
+    expect(first.cloneabilityVerdict).toBe("CLONEABLE");
+    // Re-save the same URL with an iframe-poisoned map: the
+    // payload updates, the verdict does NOT (recompute only
+    // on a trigger-contract bump).
+    const map = [
+      ...(RICH_MAP as unknown as Record<string, unknown>[]),
+      { nid: 9, parentNid: 2, tag: "IFRAME", cls: "", sec: "buy", src: "https://widgets.other-vendor.example/embed", rect: [40, 40, 800, 500] },
+    ] as never;
+    const second = await saveWith(db, map);
+    expect(second.cloneabilityVerdict).toBe("CLONEABLE");
+    expect(second.cloneabilityTriggers).toEqual([]);
+  });
+
+  test("no product JSON and no readable anchors → no_commerce_anchor", async () => {
+    const db = provisionedDb();
+    // A blog-shaped DOM: a main with prose, no buy section,
+    // no ATC, no price — and no product JSON payload.
+    const bareMap = [
+      { nid: 1, parentNid: 0, tag: "MAIN", cls: "", rect: [0, 0, 1200, 900] },
+      { nid: 2, parentNid: 1, tag: "P", cls: "", text: "a long blog post about walking routes and scenic trails in the alps for summer hikers who enjoy quiet mountain paths and lakes", rect: [40, 40, 800, 200] },
+    ] as never;
+    const saved = await saveWith(db, bareMap, "<html><body><main><p>blog post</p></main></body></html>", "");
+    expect(saved.cloneabilityVerdict).toBe("SKIP_UNSUPPORTED");
+    expect(saved.cloneabilityTriggers).toContain("no_commerce_anchor");
+  });
+});
+
+describe("Build 43 amendment (Q4 i) — N4 proof at vault scale", () => {
+  test("a multi-megabyte vault payload round-trips byte-intact", async () => {
+    const db = provisionedDb();
+    // ~2.2MB of rendered HTML — far past the retired 500K
+    // manifest cap that caused N4; the vault row must store
+    // and return it byte-for-byte.
+    const bigHtml =
+      FIXTURE_HTML + "<!--" + "x".repeat(2_200_000) + "-->";
+    const action = Actions.saveVaultCapture;
+    const saved = (await action.handler(
+      fakeCtx(db),
+      action.request.parse({
+        url: URL_UNDER_TEST,
+        capturedCurrency: "USD",
+        companionVersion: "2.0.0",
+        renderedHtml: bigHtml,
+        cssBundle: [],
+        shopifyProductJson: FIXTURE_PRODUCT_JSON,
+        capturedViewport: { innerWidth: 1440, innerHeight: 900 },
+        elementGeometryMap: [{ nid: 1, tag: "H1" }],
+        tickDeltas: [],
+      }),
+    )) as { id: number };
+    expect(saved.id).toBeGreaterThan(0);
+    const got = (await Actions.getVaultCapture.handler(
+      fakeCtx(db),
+      Actions.getVaultCapture.request.parse({ url: URL_UNDER_TEST }),
+    )) as { payloadJson: string | null };
+    expect(got.payloadJson).not.toBeNull();
+    const payload = JSON.parse(got.payloadJson!) as {
+      renderedHtml: string;
+    };
+    expect(payload.renderedHtml.length).toBe(bigHtml.length);
+    expect(payload.renderedHtml).toBe(bigHtml);
   });
 });

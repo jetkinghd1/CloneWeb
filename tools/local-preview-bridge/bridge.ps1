@@ -33,6 +33,16 @@
 #   GET  /verify/ , /verify/<path> -> phuc vu file trong verify\
 #
 # v2.3 (2026-12-02) Cache-Control: no-store tren moi response (Reset Directive 1/4).
+# v2.4 (2026-12-03, Build 43 amendment Q2) Stage-3 harness:
+#   GET /__stage3-harness/<draftId>?vw=<W>&vh=<H> -> trang
+#                     harness cung origin, nhung iframe
+#                     /draft/<draftId> o dung kich thuoc
+#                     viewport da ghi trong Vault (khong scale
+#                     toan hoc — iframe dung W x H that).
+#   GET /draft/<draftId>[/<path>] -> phuc vu goi verify hien
+#                     tai (VerifyRoot) duoi ten draft — runner
+#                     cua Companion do truc tiep trong iframe
+#                     (cung origin, khong CORS/CSP).
 # v2.2 (2026-11-30) them CANVAS (Loi A — canvas song tren trang
 # cau noi, app chi la control plane):
 #   POST /canvas   -> nhu /preview nhung ghi vao canvas\ va mo
@@ -270,7 +280,7 @@ try {
     exit 1
 }
 
-Write-Host "Cau noi Local Preview v2.3 dang chay o http://127.0.0.1:4173 — de nguyen cua so nay khi dung. Dong cua so de tat."
+Write-Host "Cau noi Local Preview v2.4 dang chay o http://127.0.0.1:4173 — de nguyen cua so nay khi dung. Dong cua so de tat."
 Write-Host "Thu muc luu ban xem: $Root"
 Write-Host "Thu muc luu ban kiem chung: $VerifyRoot"
 Write-Host "Thu muc luu canvas: $CanvasRoot"
@@ -295,7 +305,7 @@ while ($listener.IsListening) {
         }
 
         if ($method -eq 'GET' -and $path -eq '/health') {
-            Send-Json $res $req 200 '{"ok":true,"app":"clone-studio-preview-bridge","version":2,"release":"2.3","capabilities":["preview","verify","telemetry","manifest","canvas"]}'
+            Send-Json $res $req 200 '{"ok":true,"app":"clone-studio-preview-bridge","version":2,"release":"2.4","capabilities":["preview","verify","telemetry","manifest","canvas"]}'
             continue
         }
 
@@ -686,6 +696,32 @@ while ($listener.IsListening) {
             }
 
             Send-Json $res $req 404 '{"ok":false,"error":"unknown_session_action"}'
+            continue
+        }
+
+        if ($method -eq 'GET' -and $path -like '/__stage3-harness/*') {
+            $draftId = [Uri]::UnescapeDataString($path.Substring('/__stage3-harness/'.Length))
+            if ($draftId -notmatch '^[A-Za-z0-9_-]+$') {
+                Send-Json $res $req 400 '{"ok":false,"error":"bad_draft_id"}'
+                continue
+            }
+            $vw = 1440; $vh = 900
+            $qs = $req.Url.Query
+            if ($qs -match '[?&]vw=(\d+)') { $vw = [int]$Matches[1] }
+            if ($qs -match '[?&]vh=(\d+)') { $vh = [int]$Matches[1] }
+            if ($vw -lt 320) { $vw = 320 }; if ($vw -gt 3840) { $vw = 3840 }
+            if ($vh -lt 320) { $vh = 320 }; if ($vh -gt 2160) { $vh = 2160 }
+            $harness = '<!doctype html><html><head><meta charset="utf-8"><title>Stage-3 harness</title><style>html,body{margin:0;padding:0;background:#fff}iframe{border:0;display:block}</style></head><body><iframe id="csp-stage3-frame" src="/draft/' + $draftId + '" width="' + $vw + '" height="' + $vh + '"></iframe></body></html>'
+            Send-Bytes $res $req 200 'text/html; charset=utf-8' ([Text.Encoding]::UTF8.GetBytes($harness))
+            continue
+        }
+
+        if ($method -eq 'GET' -and $path -like '/draft/*') {
+            $rest = [Uri]::UnescapeDataString($path.Substring('/draft/'.Length))
+            $slash = $rest.IndexOf('/')
+            $rel = ''
+            if ($slash -ge 0) { $rel = $rest.Substring($slash + 1) -replace '/', '\' }
+            Send-StaticFile $res $req $VerifyRoot $rel
             continue
         }
 

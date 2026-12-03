@@ -428,7 +428,15 @@ describe("WS4 — ratchet locks: drift is caught, stability passes", () => {
 // WS5 — CLONEABILITY_VERDICT pre-flight
 // ---------------------------------------------------------------------
 
-describe("WS5 — CLONEABILITY_VERDICT: the 5 measurable triggers", () => {
+describe("WS5 — CLONEABILITY_VERDICT: canonical-5 contract (Build 43 amendment, Carbon Q5)", () => {
+  // SUPERSEDES the Handoff 4B trigger set: the canonical 5
+  // triggers evaluate ONLY on the post-JS browser DOM (the
+  // vault snapshot — evaluateVaultCloneability, covered in
+  // tests/build43-vault-preflight.test.ts). The server-fetch
+  // path below is PROVISIONAL: fetch failures and unseen
+  // anchors resolve to NEEDS_COMPANION_SYNC, never
+  // SKIP_UNSUPPORTED; deterrent_lockdown and
+  // hydration_shell_only no longer exist as triggers.
   const clean: CloneabilitySignals = {
     htmlChars: 500_000,
     hasPayload: false,
@@ -448,7 +456,7 @@ describe("WS5 — CLONEABILITY_VERDICT: the 5 measurable triggers", () => {
     });
   });
 
-  test("nothing arrived → SKIP_UNSUPPORTED (no_html)", () => {
+  test("nothing arrived → NEEDS_COMPANION_SYNC (no_html), never SKIP_UNSUPPORTED", () => {
     const v = computeCloneabilityVerdict({
       ...clean,
       htmlChars: 0,
@@ -456,46 +464,50 @@ describe("WS5 — CLONEABILITY_VERDICT: the 5 measurable triggers", () => {
       hasProductJson: false,
       priceSampleCount: 0,
     });
-    expect(v.verdict).toBe("SKIP_UNSUPPORTED");
+    expect(v.verdict).toBe("NEEDS_COMPANION_SYNC");
     expect(v.triggers).toContain("no_html");
   });
 
-  test("a JS shell without a payload → SKIP_UNSUPPORTED (hydration_shell_only); with a payload → PARTIAL", () => {
+  test("a JS shell on the fetch path → NEEDS_COMPANION_SYNC when anchors are unseen; a payload decides on DOM signals", () => {
     const shell: CloneabilitySignals = {
       ...clean,
       bodyTextChars: 60,
       hasProductJson: false,
+      hasCartForm: false,
+      priceSampleCount: 0,
     };
     expect(computeCloneabilityVerdict(shell).verdict).toBe(
-      "SKIP_UNSUPPORTED",
+      "NEEDS_COMPANION_SYNC",
     );
+    // The same shell AS a browser snapshot: no anchors in the
+    // DOM itself → the canonical no_commerce_anchor trigger.
     const withPayload = computeCloneabilityVerdict({
       ...shell,
       hasPayload: true,
     });
-    expect(withPayload.verdict).toBe("PARTIAL");
-    expect(withPayload.triggers).toContain(
-      "bypassed:hydration_shell_only",
-    );
+    expect(withPayload.verdict).toBe("SKIP_UNSUPPORTED");
+    expect(withPayload.triggers).toContain("no_commerce_anchor");
   });
 
-  test("deterrent lockdown without a payload → SKIP_UNSUPPORTED; the payload bypasses it → PARTIAL", () => {
+  test("deterrent lockdown is NOT a trigger anymore (Carbon Q5 rejection)", () => {
     const locked: CloneabilitySignals = { ...clean, deterrent: true };
-    expect(computeCloneabilityVerdict(locked).verdict).toBe(
-      "SKIP_UNSUPPORTED",
-    );
+    expect(computeCloneabilityVerdict(locked).verdict).toBe("CLONEABLE");
     expect(
       computeCloneabilityVerdict({ ...locked, hasPayload: true }).verdict,
-    ).toBe("PARTIAL");
+    ).toBe("CLONEABLE");
   });
 
-  test("no commerce anchor at all → SKIP_UNSUPPORTED (no_commerce_anchor)", () => {
-    const v = computeCloneabilityVerdict({
+  test("no commerce anchor on the fetch path → NEEDS_COMPANION_SYNC; on a snapshot → SKIP_UNSUPPORTED", () => {
+    const bare: CloneabilitySignals = {
       ...clean,
       hasCartForm: false,
       hasProductJson: false,
       priceSampleCount: 0,
-    });
+    };
+    expect(computeCloneabilityVerdict(bare).verdict).toBe(
+      "NEEDS_COMPANION_SYNC",
+    );
+    const v = computeCloneabilityVerdict({ ...bare, hasPayload: true });
     expect(v.verdict).toBe("SKIP_UNSUPPORTED");
     expect(v.triggers).toContain("no_commerce_anchor");
   });

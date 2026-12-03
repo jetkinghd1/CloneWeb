@@ -250,6 +250,42 @@ try {
   await page.waitForLoadState("networkidle");
   await page.screenshot({ path: join(OUT, "01-dashboard.png") });
 
+  // Build 43 exit-manifest proof (Carbon Q4 ii): home-screen
+  // draft-card thumbnails must actually decode — every card
+  // <img> with a source must reach naturalWidth > 0. This is
+  // the D5 thumbnail defect class asserted where it renders.
+  {
+    const thumbs = await page.evaluate(async () => {
+      const imgs = Array.from(document.querySelectorAll("img")).filter(
+        (im) => (im.getAttribute("src") ?? "") !== "",
+      );
+      await Promise.all(
+        imgs.map(
+          (im) =>
+            new Promise((res) => {
+              if (im.complete) return res(null);
+              const done = () => res(null);
+              im.addEventListener("load", done, { once: true });
+              im.addEventListener("error", done, { once: true });
+              setTimeout(done, 4000);
+            }),
+        ),
+      );
+      return imgs.map((im) => ({
+        src: (im.getAttribute("src") ?? "").slice(0, 60),
+        naturalWidth: im.naturalWidth,
+      }));
+    });
+    const broken = thumbs.filter((t) => !(t.naturalWidth > 0));
+    check(
+      "home draft-card thumbnails decode (naturalWidth > 0)",
+      broken.length === 0,
+      broken.length > 0
+        ? `broken: ${broken.map((t) => t.src).join(", ")}`
+        : `${thumbs.length} thumbnail(s) decoded`,
+    );
+  }
+
   // The saved Stepprs project: reopen it if the dashboard lists it
   // (the app may also auto-open the newest analysis on load).
   const reopen = page.getByRole("button", { name: /Mở bản clone .* trong editor/ });

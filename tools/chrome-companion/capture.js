@@ -23,7 +23,7 @@
   // (BLOCKED_STALE_COMPANION_CAPTURE). COMPANION_VERSION must
   // equal manifest.json's "version".
   var COMPANION_VERSION = "2.0.0";
-  var PROBE_CONTRACT_VERSION = "2.0";
+  var PROBE_CONTRACT_VERSION = "2.1";
 
   function sleep(ms) {
     return new Promise(function (res) {
@@ -883,6 +883,15 @@
               flexDirection: cs.flexDirection || "",
               gridCols: (cs.gridTemplateColumns || "").slice(0, 80),
               objectFit: cs.objectFit || "",
+              // Build 43 amendment (Q3): the app-side Role-Box
+              // adapter's frame rule reads background / border
+              // / overflow — stamped here as raw sensor data.
+              backgroundColor: cs.backgroundColor || "",
+              borderTopWidth: cs.borderTopWidth || "",
+              borderLeftWidth: cs.borderLeftWidth || "",
+              overflow: cs.overflow || "",
+              overflowX: cs.overflowX || "",
+              visibility: cs.visibility || "",
             },
           };
           if (el === state.secSelfOf[entry.sec]) entry.secSelf = true;
@@ -892,6 +901,9 @@
           } else if (el.tagName === "VIDEO") {
             entry.src = el.getAttribute("poster") || el.currentSrc || "";
             entry.natural = [el.videoWidth || 0, el.videoHeight || 0];
+          } else if (el.tagName === "FORM") {
+            // The buy-box rule keys on the /cart/add action.
+            entry.act = el.getAttribute("action") || "";
           }
           if (el.querySelector && el.querySelector("img, video")) {
             entry.hm = true;
@@ -1023,6 +1035,7 @@
               schemaVersion: "2.0",
               companionVersion: COMPANION_VERSION,
               probeContractVersion: PROBE_CONTRACT_VERSION,
+              transportVersion: "2.0",
               // CAPTURE_SCHEMA_V2 raw payload (Companion 2.0):
               // the parity fields are derived from it app-side.
               rawV2: rawV2,
@@ -1074,6 +1087,7 @@
           schemaVersion: "2.0",
           companionVersion: COMPANION_VERSION,
           probeContractVersion: PROBE_CONTRACT_VERSION,
+        transportVersion: "2.0",
           rawV2: null,
           sourceMass: null,
           videos: [],

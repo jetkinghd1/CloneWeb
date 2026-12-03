@@ -1781,6 +1781,15 @@ export function EditorView({
   }, [canvasId]);
   // --- Shopify .zip export ------------------------------------------
   const [zipBusy, setZipBusy] = useState(false);
+  // Build 43 amendment (Carbon Q7): export-staleness prompt —
+  // non-blocking by design (the exporter never hard-blocks).
+  // hard=true when the snapshot is past its 14-day life: the
+  // primary action flips to Sync, export stays as the
+  // secondary "archived draft" link.
+  const [zipStalePrompt, setZipStalePrompt] = useState<{
+    ageDays: number;
+    hard: boolean;
+  } | null>(null);
   const [mediaBusy, setMediaBusy] = useState(false);
   const [localBusy, setLocalBusy] = useState(false);
   const [singleBusy, setSingleBusy] = useState(false);
@@ -2451,6 +2460,36 @@ export function EditorView({
   // validator, fetch every asset's bytes, and only then download.
   // Any failure lists the exact problems and downloads nothing.
   async function exportZip() {
+    if (zipBusy) return;
+    // Q7 staleness gate: a vault-built draft older than 24h
+    // whose source copy/prices are unedited (Replace All not
+    // run this session) gets the warning prompt first. Age
+    // past the 14-day vault life flips the prompt's primary
+    // action to Sync. No vault provenance → no gate at all.
+    const capturedAt = form.vaultCapturedAt
+      ? Date.parse(form.vaultCapturedAt)
+      : NaN;
+    if (!Number.isNaN(capturedAt) && (form.vaultCaptureId ?? 0) > 0) {
+      const ageMs = Date.now() - capturedAt;
+      const DAY = 24 * 3600 * 1000;
+      let replacerRun = false;
+      try {
+        replacerRun =
+          window.sessionStorage.getItem("csp-replacer-run") === "1";
+      } catch {
+        replacerRun = false;
+      }
+      if (ageMs > DAY && !replacerRun) {
+        setZipStalePrompt({
+          ageDays: Math.floor(ageMs / DAY),
+          hard: ageMs > 14 * DAY,
+        });
+        return;
+      }
+    }
+    await doExportZip();
+  }
+  async function doExportZip() {
     if (zipBusy) return;
     setZipBusy(true);
     setZipReport(null);
@@ -3163,6 +3202,14 @@ export function EditorView({
   const [brandMsg, setBrandMsg] = useState("");
   function runReplaceAll() {
     const res = applyBrandReplacement(form);
+    // Q7: the export-staleness gate treats a completed
+    // Replace All as "the owner already re-branded this
+    // draft" — a stale vault snapshot then exports clean.
+    try {
+      window.sessionStorage.setItem("csp-replacer-run", "1");
+    } catch {
+      // Storage unavailable — the gate just warns as usual.
+    }
     if (res.replaced === 0 && res.unresolved.length === 0) {
       setBrandMsg("Không còn brand/email nguồn nào bị gắn cờ trong nội dung.");
       return;
@@ -7542,6 +7589,109 @@ export function EditorView({
           )}
         </div>
       </header>
+      {zipStalePrompt && (
+        <div
+          role="alertdialog"
+          aria-label="Cảnh báo bản chụp cũ"
+          className="relative z-[94] shrink-0 border-b border-[#f0d48a] bg-[#fdf6e0] px-4 py-3 text-[13px] leading-relaxed text-[#6b5410]"
+        >
+          <p className="font-semibold">
+            Bản chụp nguồn đã {zipStalePrompt.ageDays} ngày tuổi
+            {zipStalePrompt.hard
+              ? " — đã quá hạn Vault 14 ngày."
+              : "."}
+          </p>
+          <p className="mt-0.5">
+            Nội dung/giá trong bản nháp vẫn là của bản chụp cũ
+            (chưa chạy Replace All). Xuất bản bây giờ vẫn được —
+            file .zip sẽ kèm capture-provenance.json ghi rõ thời
+            điểm chụp.
+          </p>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            {zipStalePrompt.hard ? (
+              <>
+                <button
+                  type="button"
+                  className="rounded-md bg-[#202223] px-3 py-1.5 font-semibold text-white"
+                  onClick={() => {
+                    try {
+                      window.sessionStorage.setItem(
+                        "csp-sync-requested",
+                        "1",
+                      );
+                    } catch {
+                      // The note below still tells the owner
+                      // where Sync lives.
+                    }
+                    setZipStalePrompt(null);
+                    setZipReport({
+                      ok: true,
+                      lines: [
+                        "Hãy quay lại trang chính (Dashboard) — Autopilot sẽ tự chạy [Sync 4 Benchmarks] khi mở lại, rồi xuất .zip từ bản chụp mới.",
+                      ],
+                    });
+                  }}
+                >
+                  Sync bản mới trước
+                </button>
+                <button
+                  type="button"
+                  className="underline"
+                  onClick={() => {
+                    setZipStalePrompt(null);
+                    void doExportZip();
+                  }}
+                >
+                  Vẫn xuất bản lưu trữ này
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="rounded-md bg-[#202223] px-3 py-1.5 font-semibold text-white"
+                  onClick={() => {
+                    setZipStalePrompt(null);
+                    void doExportZip();
+                  }}
+                >
+                  Xuất .zip như hiện tại
+                </button>
+                <button
+                  type="button"
+                  className="underline"
+                  onClick={() => {
+                    try {
+                      window.sessionStorage.setItem(
+                        "csp-sync-requested",
+                        "1",
+                      );
+                    } catch {
+                      // See the hard branch note.
+                    }
+                    setZipStalePrompt(null);
+                    setZipReport({
+                      ok: true,
+                      lines: [
+                        "Hãy quay lại trang chính (Dashboard) — Autopilot sẽ tự chạy [Sync 4 Benchmarks] khi mở lại, rồi xuất .zip từ bản chụp mới.",
+                      ],
+                    });
+                  }}
+                >
+                  Sync bản mới trước
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              className="underline"
+              onClick={() => setZipStalePrompt(null)}
+            >
+              Để sau
+            </button>
+          </div>
+        </div>
+      )}
       {zipReport && (
         <div
           role="status"

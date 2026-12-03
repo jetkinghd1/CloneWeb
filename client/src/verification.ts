@@ -38,13 +38,15 @@ import {
 import { diffRoleBoxes } from "./rolebox";
 import {
   CURRENT_COMPANION_VERSION,
-  deriveCountdownFromTickDeltas,
-  deriveRoleBoxesFromGeometry,
-  deriveSemanticScanFromGeometry,
   type ParityScanRegion,
   type SemanticScan,
   mediaKeysMatch,
 } from "./parity-probes";
+import {
+  deriveCountdownFromTickDeltas,
+  deriveRoleBoxesFromGeometry,
+  deriveSemanticScanFromGeometry,
+} from "./geometry-adapter";
 
 // ---------------------------------------------------------------------
 // Telemetry — những gì đầu dò trong trang clone đo được.
@@ -411,6 +413,10 @@ export interface SourceBehaviorManifest {
   companionVersion?: string;
   /** Shared probe-semantics contract (parity-probes.ts). */
   probeContractVersion?: string;
+  /** Transport that delivered the capture (Build 43
+   *  amendment, Carbon Q3): "2.0" for Frozen Companion 2.0
+   *  raw-geometry captures; absent on 1.x transports. */
+  transportVersion?: string;
   videos: {
     playing: boolean;
     muted: boolean;
@@ -730,6 +736,7 @@ export interface VerificationReport {
   captureInfo?: {
     companionVersion: string | null;
     probeContractVersion: string | null;
+    transportVersion: string | null;
     capturedAt: string | null;
     buildId: string | null;
   } | null;
@@ -1114,6 +1121,9 @@ export function computeVerificationReport(input: {
       ? {
           companionVersion: input.manifest.companionVersion ?? null,
           probeContractVersion: input.manifest.probeContractVersion ?? null,
+          transportVersion:
+            input.manifest.transportVersion ??
+            (input.manifest.rawV2 ? "2.0" : null),
           capturedAt: input.manifest.capturedAt ?? null,
           buildId: input.appBuildId ?? null,
         }

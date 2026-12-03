@@ -48,6 +48,9 @@ var HANDLERS = {
   "bridge:stage3_run": function (p) {
     return cspRunStage3(p || {});
   },
+  "bridge:sync_capture": function (p) {
+    return cspSyncCapture(p || {});
+  },
   "bridge:health": function () {
     return call("GET", "/health");
   },
@@ -278,6 +281,16 @@ function cspCaptureTiles(sender, max) {
 // broken images, and click targets whose activation mutates
 // the DOM (accordion/gallery mechanics), all raw.
 function cspStage3Probe() {
+  // Build 43 amendment (Q2): on the Stage-3 harness page the
+  // subject is the iframe's document, not the harness shell.
+  var frame = document.getElementById("csp-stage3-frame");
+  if (frame && frame.contentDocument) {
+    return cspStage3ProbeIn(frame.contentDocument, frame.contentWindow);
+  }
+  return cspStage3ProbeIn(document, window);
+}
+
+function cspStage3ProbeIn(document, window) {
   function visible(el) {
     var r = el.getBoundingClientRect();
     var cs = window.getComputedStyle(el);
@@ -316,12 +329,21 @@ function cspStage3Probe() {
 function cspRunStage3(payload) {
   var draftId = safeId(payload && payload.draftId);
   if (!draftId) return Promise.resolve({ ok: false, error: "bad_draft_id" });
-  var url = BRIDGE + "/draft/" + draftId;
+  // Carbon Q2/Q6: background tab only (active: false, never
+  // windows.create / focus). With a recorded vault viewport
+  // the runner opens the bridge HARNESS — the clone measured
+  // inside an iframe at exactly the capture's size.
+  var vw = payload && payload.vw ? Math.round(payload.vw) : 0;
+  var vh = payload && payload.vh ? Math.round(payload.vh) : 0;
+  var url =
+    vw >= 320 && vh >= 320
+      ? BRIDGE + "/__stage3-harness/" + draftId + "?vw=" + vw + "&vh=" + vh
+      : BRIDGE + "/draft/" + draftId;
   return chrome.tabs
     .create({ url: url, active: false })
     .then(function (tab) {
       return new Promise(function (resolve) {
-        setTimeout(resolve, 2500);
+        setTimeout(resolve, 3500);
       }).then(function () {
         return chrome.scripting
           .executeScript({ target: { tabId: tab.id }, func: cspStage3Probe })
@@ -339,6 +361,96 @@ function cspRunStage3(payload) {
     .catch(function () {
       return { ok: false, error: "runner_failed" };
     });
+}
+
+
+// bridge:sync_capture — the manual [Sync 4 Benchmarks]
+// capture pass (Build 43 amendment, Q2 + Q6): ONE dedicated
+// window (requested inner 1440x900 — the page's ACHIEVED
+// inner size is what capture.js records), the SAME tab
+// navigates the URLs sequentially, each capture posts its
+// manifest to the bridge, and the window closes at the end.
+// Region tiles ride the normal capture path — this is an
+// explicit manual click, which Q6 allows.
+function cspSyncCapture(payload) {
+  var urls = ((payload && payload.urls) || []).filter(function (u) {
+    return typeof u === "string" && /^https?:\/\//.test(u);
+  });
+  if (urls.length === 0)
+    return Promise.resolve({ ok: false, error: "no_urls" });
+  var captured = 0;
+  var failed = [];
+  var winId = null;
+  var tabId = null;
+  function sleep(ms) {
+    return new Promise(function (res) {
+      setTimeout(res, ms);
+    });
+  }
+  function waitComplete(id, tries) {
+    return chrome.tabs.get(id).then(function (tab) {
+      if (tab.status === "complete" || tries <= 0) return null;
+      return sleep(400).then(function () {
+        return waitComplete(id, tries - 1);
+      });
+    });
+  }
+  function captureOne(url, first) {
+    var open = first
+      ? chrome.windows
+          .create({ url: url, width: 1470, height: 950, focused: true })
+          .then(function (w) {
+            winId = w.id;
+            tabId = w.tabs && w.tabs[0] ? w.tabs[0].id : null;
+          })
+      : chrome.tabs.update(tabId, { url: url });
+    return open
+      .then(function () {
+        return waitComplete(tabId, 40);
+      })
+      .then(function () {
+        return sleep(2500);
+      })
+      .then(function () {
+        return chrome.tabs.sendMessage(tabId, {
+          type: "csp-capture-behavior",
+        });
+      })
+      .then(function (resp) {
+        if (!resp || !resp.ok || !resp.manifest) {
+          failed.push(url);
+          return null;
+        }
+        return call("POST", "/manifest", {
+          url: resp.manifest.url,
+          manifest: resp.manifest,
+        }).then(function (reply) {
+          if (reply && reply.ok && reply.body && reply.body.ok) captured++;
+          else failed.push(url);
+        });
+      })
+      .catch(function () {
+        failed.push(url);
+      });
+  }
+  var chain = Promise.resolve();
+  urls.forEach(function (u, i) {
+    chain = chain.then(function () {
+      return captureOne(u, i === 0);
+    });
+  });
+  return chain.then(function () {
+    var done = { ok: true, captured: captured, failed: failed };
+    if (winId !== null) {
+      return chrome.windows
+        .remove(winId)
+        .catch(function () {})
+        .then(function () {
+          return done;
+        });
+    }
+    return done;
+  });
 }
 
 chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {

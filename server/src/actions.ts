@@ -26,10 +26,10 @@ import type { BundleModel } from "../../client/src/modules/bundle/schema";
 import type { PriceFormat } from "../../client/src/price-format";
 import { classifyFrameMode, type RoleBoxSection } from "../../client/src/rolebox";
 import {
-  deriveSemanticScanFromGeometry,
   type GeometryEntry,
   type SemanticScan,
 } from "../../client/src/parity-probes";
+import { deriveSemanticScanFromGeometry } from "../../client/src/geometry-adapter";
 import {
   buildPreservedSection,
   type PreservedSectionData,
@@ -10566,28 +10566,35 @@ function emptyDeterministicBase(): FormDraft {
   });
 }
 
-/** CLONEABILITY_VERDICT pre-flight (Handoff 4B WS5 — the
- *  Ratchet's SKIP_UNSUPPORTED stop rule). Five measurable
- *  triggers, evaluated from the analysis inputs in well under
- *  5s (regex scans over the fetched/payload HTML), recorded on
- *  every draft:
- *    1. no_html              — no HTML arrived and no payload.
- *    2. hydration_shell_only — a JS shell (scripts, almost no
- *       visible text, no product JSON) and no payload: the
- *       server fetch cannot see the page.
- *    3. no_commerce_anchor   — no /cart/add form, no product
- *       JSON, no price samples: not a product page.
- *    4. access_wall          — login/age-gate markers and no
- *       payload to see past them.
- *    5. deterrent_lockdown   — anti-copy/DevTools traps
- *       (oncontextmenu / onkeydown handlers, devtools-key
- *       sniffing) and no payload.
- *  A Companion payload (browser_snapshot) resolves 2/4/5 —
- *  they are then recorded as "bypassed:<trigger>" and the
- *  verdict is PARTIAL (cloneable, reduced confidence). Any
- *  ACTIVE trigger → SKIP_UNSUPPORTED; none at all →
- *  CLONEABLE. Definitions declared for Carbon ratification in
- *  the Handoff 4B fix report. */
+/** CLONEABILITY_VERDICT — canonical-5 contract (Build 43
+ *  amendment, Carbon Q5 ruling, REPLACING the Handoff 4B
+ *  trigger set). The five triggers are evaluated ONLY on the
+ *  post-JS browser DOM — in practice on the vault snapshot at
+ *  [Sync] (evaluateVaultCloneability), stored on the
+ *  capture_vault row; drafts inherit the stored verdict.
+ *    1. access_wall — login / age-gate markers on the DOM.
+ *    2. no_commerce_anchor — no /products/<handle>.js payload
+ *       AND no readable buy-box price/ATC, OR more than 3
+ *       bespoke customizer / upload gates.
+ *    3. opaque_dom_deficit — the page renders tall
+ *       (<main> height ≥ 1500px) or as an app shell, yet
+ *       exposes < 80 readable words (content locked in
+ *       closed shadow roots / canvas / images).
+ *    4. cross_origin_iframe_core — non-payment cross-origin
+ *       iframes cover ≥ 20% of the buy-box area or ≥ 30% of
+ *       <main>'s height.
+ *    5. canvas_or_webgl_core — canvas covers ≥ 25% of the
+ *       buy-box or of <main>'s media area.
+ *  deterrent_lockdown is REJECTED as a trigger: right-click /
+ *  DevTools / user-select listeners are in scope (the
+ *  sanitizer strips them), never a verdict.
+ *  PATH RULE: a server-fetch failure (no_html / 403 / socket
+ *  hang-up) yields NEEDS_COMPANION_SYNC — a transient
+ *  ingestion state, NEVER SKIP_UNSUPPORTED — and a stored
+ *  vault verdict is never overwritten by a later path
+ *  (recompute only on a trigger-contract version bump). */
+export const VERDICT_CONTRACT = "canonical-5/v1";
+
 export interface CloneabilitySignals {
   htmlChars: number;
   hasPayload: boolean;
@@ -10600,38 +10607,169 @@ export interface CloneabilitySignals {
   deterrent: boolean;
 }
 
+export type CloneabilityVerdictValue =
+  | "CLONEABLE"
+  | "PARTIAL"
+  | "SKIP_UNSUPPORTED"
+  | "NEEDS_COMPANION_SYNC";
+
+/** The server-fetch path's provisional verdict. Under the
+ *  canonical-5 contract this path may only conclude
+ *  NEEDS_COMPANION_SYNC (the browser DOM decides at [Sync])
+ *  or a provisional CLONEABLE when the fetched HTML carries
+ *  readable commerce anchors; the DOM triggers themselves
+ *  are never evaluated here. */
 export function computeCloneabilityVerdict(sig: CloneabilitySignals): {
-  verdict: "CLONEABLE" | "PARTIAL" | "SKIP_UNSUPPORTED";
+  verdict: CloneabilityVerdictValue;
   triggers: string[];
 } {
-  const active: string[] = [];
-  const bypassed: string[] = [];
-  if (sig.htmlChars === 0 && !sig.hasPayload) active.push("no_html");
-  if (!sig.hasProductJson && sig.bodyTextChars < 200 && sig.scriptTags >= 5) {
-    if (sig.hasPayload) bypassed.push("hydration_shell_only");
-    else active.push("hydration_shell_only");
+  if (sig.hasPayload) {
+    // A browser snapshot IS post-JS DOM at the HTML level:
+    // the two HTML-readable canonical triggers apply; the
+    // geometry triggers (opaque deficit / iframe / canvas)
+    // are evaluated on the geometry map at [Sync].
+    const triggers: string[] = [];
+    if (sig.accessWall) triggers.push("access_wall");
+    if (!sig.hasCartForm && !sig.hasProductJson && sig.priceSampleCount === 0)
+      triggers.push("no_commerce_anchor");
+    if (triggers.length > 0)
+      return { verdict: "SKIP_UNSUPPORTED", triggers };
+    return { verdict: "CLONEABLE", triggers: [] };
   }
+  if (sig.htmlChars === 0)
+    return { verdict: "NEEDS_COMPANION_SYNC", triggers: ["no_html"] };
+  if (sig.accessWall)
+    return { verdict: "NEEDS_COMPANION_SYNC", triggers: ["access_wall"] };
   if (!sig.hasCartForm && !sig.hasProductJson && sig.priceSampleCount === 0)
-    active.push("no_commerce_anchor");
-  if (sig.accessWall) {
-    if (sig.hasPayload) bypassed.push("access_wall");
-    else active.push("access_wall");
-  }
-  if (sig.deterrent) {
-    if (sig.hasPayload) bypassed.push("deterrent_lockdown");
-    else active.push("deterrent_lockdown");
-  }
-  if (active.length > 0)
-    return {
-      verdict: "SKIP_UNSUPPORTED",
-      triggers: [...active, ...bypassed.map((t) => `bypassed:${t}`)],
-    };
-  if (bypassed.length > 0)
-    return {
-      verdict: "PARTIAL",
-      triggers: bypassed.map((t) => `bypassed:${t}`),
-    };
+    return { verdict: "NEEDS_COMPANION_SYNC", triggers: ["no_commerce_anchor"] };
   return { verdict: "CLONEABLE", triggers: [] };
+}
+
+/** The canonical-5 evaluation on a vault snapshot (post-JS
+ *  browser DOM + geometry map). Runs ONCE at [Sync]; the
+ *  result is stored on the capture_vault row under
+ *  VERDICT_CONTRACT and inherited by drafts. */
+export function evaluateVaultCloneability(payload: {
+  url: string;
+  renderedHtml: string;
+  shopifyProductJson: string;
+  elementGeometryMap: GeometryEntry[];
+}): { verdict: CloneabilityVerdictValue; triggers: string[] } {
+  const triggers: string[] = [];
+  const html = payload.renderedHtml ?? "";
+  const map = payload.elementGeometryMap ?? [];
+  const sig = cloneabilitySignalsOf(html, {
+    productJsonRaw: payload.shopifyProductJson || undefined,
+    inputSource: "browser_snapshot",
+  });
+  // 1. access_wall.
+  if (sig.accessWall) triggers.push("access_wall");
+  // Geometry aggregates. Entries are sensor records — a
+  // missing or malformed rect reads as a zero box, never a
+  // throw (the verdict must always land).
+  const rectOf = (e: GeometryEntry): [number, number, number, number] =>
+    Array.isArray(e.rect) && e.rect.length === 4
+      ? e.rect
+      : [0, 0, 0, 0];
+  const area = (e: GeometryEntry) =>
+    Math.max(0, rectOf(e)[2]) * Math.max(0, rectOf(e)[3]);
+  let pageOrigin = "";
+  try {
+    pageOrigin = new URL(payload.url).origin;
+  } catch {
+    pageOrigin = "";
+  }
+  const scan = (() => {
+    try {
+      return deriveSemanticScanFromGeometry(map);
+    } catch {
+      return null;
+    }
+  })();
+  const buyKey = scan?.buyBoxKey ?? "";
+  const buyEntries = buyKey ? map.filter((e) => e.sec === buyKey) : [];
+  const buyArea = buyEntries
+    .filter((e) => e.secSelf)
+    .reduce((s, e) => s + area(e), 0);
+  const mainEntry = map.find((e) => e.tag === "MAIN");
+  const mainHeight = mainEntry
+    ? rectOf(mainEntry)[3]
+    : map.reduce((m, e) => Math.max(m, rectOf(e)[1] + rectOf(e)[3]), 0);
+  // 2. no_commerce_anchor.
+  const buyText = buyEntries.map((e) => e.text ?? "").join(" ");
+  const readableAtc = buyEntries.some(
+    (e) =>
+      (e.tag === "BUTTON" || e.tag === "A") &&
+      /add|buy|cart|checkout/i.test(e.text ?? ""),
+  );
+  const readablePrice =
+    /[$€£¥₫]\s?\d[\d.,]*|\d[\d.,]*\s?[$€£¥₫]/.test(buyText);
+  const fileInputs = (html.match(/type\s*=\s*["']file["']/gi) ?? []).length;
+  const uploadGates =
+    fileInputs +
+    map.filter(
+      (e) =>
+        (e.tag === "BUTTON" || e.tag === "A") &&
+        /upload|customi[sz]e|personali[sz]e/i.test(e.text ?? ""),
+    ).length;
+  if (
+    (!payload.shopifyProductJson && !readableAtc && !readablePrice) ||
+    uploadGates > 3
+  )
+    triggers.push("no_commerce_anchor");
+  // 3. opaque_dom_deficit: readable words counted on leaf
+  // entries (an entry no other entry names as parent), so
+  // subtree text is never double-counted.
+  const parentNids = new Set(map.map((e) => e.parentNid).filter((n) => n > 0));
+  const readableWords = map
+    .filter((e) => !parentNids.has(e.nid))
+    .reduce(
+      (s, e) => s + (e.text ? e.text.trim().split(/\s+/).filter(Boolean).length : 0),
+      0,
+    );
+  const appShell =
+    sig.scriptTags >= 5 && sig.bodyTextChars < 200 && sig.htmlChars > 0;
+  if (readableWords < 80 && (mainHeight >= 1500 || appShell))
+    triggers.push("opaque_dom_deficit");
+  // 4. cross_origin_iframe_core (payment iframes exempt).
+  const PAYMENT_HOSTS =
+    /paypal|stripe|checkout|shop\.app|klarna|afterpay|affirm|apple\.com\/pay/i;
+  let iframeBuyArea = 0;
+  let iframeMainHeight = 0;
+  for (const e of map) {
+    if (e.tag !== "IFRAME" || !e.src) continue;
+    let origin = "";
+    try {
+      origin = new URL(e.src, payload.url).origin;
+    } catch {
+      continue;
+    }
+    if (origin === pageOrigin || PAYMENT_HOSTS.test(e.src)) continue;
+    if (buyKey && e.sec === buyKey) iframeBuyArea += area(e);
+    iframeMainHeight += rectOf(e)[3];
+  }
+  if (
+    (buyArea > 0 && iframeBuyArea / buyArea >= 0.2) ||
+    (mainHeight > 0 && iframeMainHeight / mainHeight >= 0.3)
+  )
+    triggers.push("cross_origin_iframe_core");
+  // 5. canvas_or_webgl_core.
+  const canvasArea = map
+    .filter((e) => e.tag === "CANVAS")
+    .reduce((s, e) => s + area(e), 0);
+  const mediaArea = map
+    .filter((e) => e.tag === "IMG" || e.tag === "VIDEO" || e.tag === "CANVAS")
+    .reduce((s, e) => s + area(e), 0);
+  if (
+    canvasArea > 0 &&
+    ((buyArea > 0 && canvasArea / buyArea >= 0.25) ||
+      (mediaArea > 0 && canvasArea / mediaArea >= 0.25))
+  )
+    triggers.push("canvas_or_webgl_core");
+  return {
+    verdict: triggers.length > 0 ? "SKIP_UNSUPPORTED" : "CLONEABLE",
+    triggers,
+  };
 }
 
 /** Measure the cloneability signals from raw analysis inputs. */
@@ -12373,6 +12511,11 @@ export interface VaultPayload {
   shopifyProductJson: string;
   elementGeometryMap: unknown[];
   tickDeltas: unknown[];
+  /** The capture window's ACHIEVED inner viewport (Build 43
+   *  amendment, Carbon Q2 — no mathematical rescaling: Gate 4
+   *  measures the clone in a harness iframe at exactly this
+   *  size). */
+  capturedViewport?: { innerWidth: number; innerHeight: number };
   mirror?: { mirrored: number; failed: number; at: string };
 }
 
@@ -12397,6 +12540,11 @@ export function parseVaultPayload(json: string): VaultPayload | null {
         ? p.elementGeometryMap
         : [],
       tickDeltas: Array.isArray(p.tickDeltas) ? p.tickDeltas : [],
+      capturedViewport:
+        p.capturedViewport &&
+        typeof p.capturedViewport.innerWidth === "number"
+          ? p.capturedViewport
+          : undefined,
       mirror: p.mirror,
     };
   } catch {
@@ -12858,7 +13006,12 @@ export const Actions = {
       // fetch below stays a single optional attempt, and the
       // rotating-price / GeoIP-currency noise of a live page
       // can no longer leak into the draft or its parity pair.
-      let vaultStamp: { id: number; capturedAt: string } | null = null;
+      let vaultStamp: {
+        id: number;
+        capturedAt: string;
+        verdict: string;
+        triggers: string[];
+      } | null = null;
       try {
         const vrows = await ctx
           .db<typeof schema>()
@@ -12875,9 +13028,17 @@ export const Actions = {
               sameOriginProductJs: vp.shopifyProductJson,
               resolvedStylesheets: vp.cssBundle,
             };
+            let vTriggers: string[] = [];
+            try {
+              vTriggers = JSON.parse(vrow.cloneabilityTriggers) as string[];
+            } catch {
+              vTriggers = [];
+            }
             vaultStamp = {
               id: vrow.id,
               capturedAt: vrow.capturedAt.toISOString(),
+              verdict: vrow.cloneabilityVerdict,
+              triggers: vTriggers,
             };
           }
         }
@@ -13179,6 +13340,10 @@ export const Actions = {
       }
       if (vaultStamp) {
         draft.vaultCaptureId = vaultStamp.id;
+        if (vaultStamp.verdict) {
+          draft.cloneabilityVerdict = vaultStamp.verdict;
+          draft.cloneabilityTriggers = vaultStamp.triggers;
+        }
         draft.vaultCapturedAt = vaultStamp.capturedAt;
       }
       const inferenceStart = Date.now();
@@ -16730,6 +16895,12 @@ export const Actions = {
       renderedHtml: z.string().min(1).max(6_000_000),
       cssBundle: z.array(z.string().max(600_000)).max(12).default([]),
       shopifyProductJson: z.string().max(2_000_000).default(""),
+      capturedViewport: z
+        .object({
+          innerWidth: z.number().int().positive(),
+          innerHeight: z.number().int().positive(),
+        })
+        .optional(),
       elementGeometryMap: z
         .array(z.record(z.string(), z.unknown()))
         .max(30_000)
@@ -16744,9 +16915,20 @@ export const Actions = {
       expiresAt: z.string(),
       mirrored: z.number(),
       mirrorFailed: z.number(),
+      cloneabilityVerdict: z.string(),
+      cloneabilityTriggers: z.array(z.string()),
     }),
     privileged: [privileged.fetchHttp],
     async handler(ctx, args) {
+      // Carbon Q2: the capture must record the ACHIEVED
+      // viewport and it must be desktop-class — a narrow
+      // capture window silently changes every breakpoint the
+      // parity pair will compare.
+      if (!args.capturedViewport || args.capturedViewport.innerWidth < 1024) {
+        throw new Error(
+          `VAULT_VIEWPORT_TOO_NARROW: capture thiếu viewport hoặc hẹp hơn 1024px (đạt ${args.capturedViewport?.innerWidth ?? 0}px) — hãy Sync lại bằng cửa sổ capture 1440×900.`,
+        );
+      }
       const now = new Date();
       let capturedAt = now;
       if (args.capturedAtIso) {
@@ -16831,11 +17013,17 @@ export const Actions = {
         shopifyProductJson: args.shopifyProductJson,
         elementGeometryMap: args.elementGeometryMap,
         tickDeltas: args.tickDeltas,
+        capturedViewport: args.capturedViewport,
         mirror: { mirrored, failed: mirrorFailed, at: now.toISOString() },
       };
       const db = ctx.db<typeof schema>();
       const existing = await db
-        .select({ id: schema.captureVault.id })
+        .select({
+          id: schema.captureVault.id,
+          cloneabilityVerdict: schema.captureVault.cloneabilityVerdict,
+          cloneabilityTriggers: schema.captureVault.cloneabilityTriggers,
+          verdictContract: schema.captureVault.verdictContract,
+        })
         .from(schema.captureVault)
         .where(eq(schema.captureVault.url, args.url))
         .limit(1);
@@ -16867,7 +17055,46 @@ export const Actions = {
           .returning({ id: schema.captureVault.id });
         id = inserted[0]?.id ?? 0;
       }
-      return { id, expiresAt: expiresAt.toISOString(), mirrored, mirrorFailed };
+      // Canonical-5 verdict (Carbon Q5): evaluated ONCE on
+      // this snapshot and stored on the row. A stored verdict
+      // under the CURRENT contract is never overwritten by a
+      // re-sync — recompute happens only when the trigger
+      // contract version bumps.
+      let verdict = existing[0]?.cloneabilityVerdict ?? "";
+      let verdictTriggers: string[] = [];
+      try {
+        verdictTriggers = JSON.parse(
+          existing[0]?.cloneabilityTriggers ?? "[]",
+        ) as string[];
+      } catch {
+        verdictTriggers = [];
+      }
+      if ((existing[0]?.verdictContract ?? "") !== VERDICT_CONTRACT) {
+        const v = evaluateVaultCloneability({
+          url: args.url,
+          renderedHtml: args.renderedHtml,
+          shopifyProductJson: args.shopifyProductJson,
+          elementGeometryMap: args.elementGeometryMap as unknown as GeometryEntry[],
+        });
+        verdict = v.verdict;
+        verdictTriggers = v.triggers;
+        await db
+          .update(schema.captureVault)
+          .set({
+            cloneabilityVerdict: verdict,
+            cloneabilityTriggers: JSON.stringify(verdictTriggers),
+            verdictContract: VERDICT_CONTRACT,
+          })
+          .where(eq(schema.captureVault.id, id));
+      }
+      return {
+        id,
+        expiresAt: expiresAt.toISOString(),
+        mirrored,
+        mirrorFailed,
+        cloneabilityVerdict: verdict,
+        cloneabilityTriggers: verdictTriggers,
+      };
     },
   }),
 
@@ -16990,6 +17217,18 @@ export const Actions = {
       const { draft, pageTitle } = draftFromVaultPayload(payload, args.url);
       draft.vaultCaptureId = row.id;
       draft.vaultCapturedAt = row.capturedAt.toISOString();
+      // Drafts inherit the vault snapshot's stored verdict
+      // (Carbon Q5) — never a fresh path evaluation.
+      if (row.cloneabilityVerdict) {
+        draft.cloneabilityVerdict = row.cloneabilityVerdict;
+        try {
+          draft.cloneabilityTriggers = JSON.parse(
+            row.cloneabilityTriggers,
+          ) as string[];
+        } catch {
+          draft.cloneabilityTriggers = [];
+        }
+      }
       const inserted = await db
         .insert(schema.analyses)
         .values({
@@ -17023,6 +17262,9 @@ export const Actions = {
       checks: z.array(
         z.object({ id: z.string(), state: z.string(), detail: z.string() }),
       ),
+      capturedViewport: z
+        .object({ innerWidth: z.number(), innerHeight: z.number() })
+        .nullable(),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
@@ -17043,6 +17285,8 @@ export const Actions = {
       // against (a vault-built draft names its capture; any
       // other draft pairs against the fresh entry for its URL).
       let source: SemanticScan | null = null;
+      let capturedViewport: { innerWidth: number; innerHeight: number } | null =
+        null;
       const vrows = await db
         .select()
         .from(schema.captureVault)
@@ -17051,14 +17295,18 @@ export const Actions = {
       const vrow = vrows[0];
       if (vrow && vrow.expiresAt.getTime() > Date.now()) {
         const payload = parseVaultPayload(vrow.payloadJson);
-        if (payload && payload.elementGeometryMap.length > 0) {
-          source = deriveSemanticScanFromGeometry(
-            payload.elementGeometryMap as GeometryEntry[],
-          );
+        if (payload) {
+          capturedViewport = payload.capturedViewport ?? null;
+          if (payload.elementGeometryMap.length > 0) {
+            source = deriveSemanticScanFromGeometry(
+              payload.elementGeometryMap as GeometryEntry[],
+            );
+          }
         }
       }
       const gate = staticGate3(draft, source);
       return {
+        capturedViewport,
         ready: gate.blockers.length === 0 && source !== null,
         reason:
           source === null

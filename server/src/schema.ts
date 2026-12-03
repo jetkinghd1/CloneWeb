@@ -88,6 +88,13 @@ export const captureVault = sqliteTable(
     companionVersion: text("companion_version").notNull().default(""),
     capturedAt: integer("captured_at", { mode: "timestamp_ms" }).notNull(),
     expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+    // Build 43 amendment (Carbon Q5): the canonical-5 verdict
+    // evaluated once on this snapshot at [Sync]; drafts
+    // inherit it. verdictContract stamps the trigger
+    // contract version that produced the verdict.
+    cloneabilityVerdict: text("cloneability_verdict").notNull().default(""),
+    cloneabilityTriggers: text("cloneability_triggers").notNull().default("[]"),
+    verdictContract: text("verdict_contract").notNull().default(""),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .notNull()
       .$defaultFn(() => new Date()),

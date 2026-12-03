@@ -55,6 +55,7 @@
     // opens the bridge-served draft tab itself, so this
     // command has no bridge HTTP route behind it.
     "bridge:stage3_run": true,
+    "bridge:sync_capture": true,
   };
 
   // --- Sổ đăng ký instance + bắt tay teardown -----------------

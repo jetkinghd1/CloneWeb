@@ -104,9 +104,10 @@ describe("bridge.ps1 — preflight + CORS/PNA contract", () => {
     expect(ps1).toContain(
       '"capabilities":["preview","verify","telemetry","manifest","canvas"]',
     );
-    // Bridge release 2.3 (Reset 1B): Cache-Control: no-store
-    // on every response + the bumped health release.
-    expect(ps1).toContain('"release":"2.3"');
+    // Bridge release 2.4 (Build 43 amendment Q2; was 2.3 in
+    // Reset 1B): Cache-Control: no-store on every response +
+    // the bumped health release.
+    expect(ps1).toContain('"release":"2.4"');
     expect(ps1).toContain("Cache-Control");
     expect(ps1).toContain("no-store");
     // Canvas channel (Lối A, bridge 2.2): package slot + event

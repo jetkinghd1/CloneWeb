@@ -171,7 +171,13 @@ export function AutopilotBar(props: {
     }
     const reply = await windowCompanionChannel.request(
       "bridge:stage3_run",
-      { draftId: String(analysisId) },
+      {
+        draftId: String(analysisId),
+        // Carbon Q2: measure the clone in the harness iframe
+        // at exactly the capture's recorded viewport.
+        vw: gate.capturedViewport?.innerWidth ?? 0,
+        vh: gate.capturedViewport?.innerHeight ?? 0,
+      },
       60_000,
     );
     if (!reply.ok) {
@@ -200,9 +206,31 @@ export function AutopilotBar(props: {
     })();
   }, [autoRun, readiness?.ready, props.analysisId]);
 
-  const syncBenchmarks = async () => {
+  // Q7: the export staleness prompt's [Sync Fresh Store
+  // First] choice lands here as a session flag — when the
+  // bar mounts with the flag set, Sync runs once on its own.
+  const syncRequestedRef = useRef(false);
+  useEffect(() => {
+    if (syncRequestedRef.current) return;
+    let wanted = false;
+    try {
+      wanted = window.sessionStorage.getItem("csp-sync-requested") === "1";
+      if (wanted) window.sessionStorage.removeItem("csp-sync-requested");
+    } catch {
+      wanted = false;
+    }
+    if (!wanted) return;
+    syncRequestedRef.current = true;
+    void syncBenchmarks();
+    // syncBenchmarks is re-created per render; this mount-only
+    // effect intentionally runs it once.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const syncBenchmarks = async (secondPass = false) => {
     setSyncing(true);
     const rows: SyncRow[] = [];
+    const missing: { name: string; url: string }[] = [];
     for (const b of BENCHMARK_URLS) {
       try {
         const got = await api.getVaultCapture({ url: b.url });
@@ -240,6 +268,14 @@ export function AutopilotBar(props: {
               (manifest as { sameOriginProductJs?: string })
                 .sameOriginProductJs ??
               "",
+            capturedViewport: (() => {
+              const vp = raw?.viewport as
+                | { w?: number; h?: number }
+                | undefined;
+              return vp && typeof vp.w === "number" && typeof vp.h === "number"
+                ? { innerWidth: vp.w, innerHeight: vp.h }
+                : undefined;
+            })(),
             elementGeometryMap:
               (raw?.elementGeometryMap as Record<string, unknown>[]) ?? [],
             tickDeltas:
@@ -252,10 +288,13 @@ export function AutopilotBar(props: {
           });
           continue;
         }
+        missing.push({ name: b.name, url: b.url });
         rows.push({
           name: b.name,
           url: b.url,
-          state: "⏳ Chưa có capture — mở trang này trong Chrome rồi bấm Ghi trên Companion 2.0, xong bấm Sync lại.",
+          state: secondPass
+            ? "⏳ Vẫn chưa có capture — trang có thể chặn hoặc Companion chưa sẵn sàng."
+            : "⏳ Chưa có capture — đang mở cửa sổ capture 1440×900…",
         });
       } catch (e) {
         rows.push({
@@ -266,6 +305,27 @@ export function AutopilotBar(props: {
       }
     }
     setSyncRows(rows);
+    // Carbon Q2/Q6: the missing captures are taken by ONE
+    // dedicated capture window (owner-initiated — this click),
+    // sequentially in a single tab; then the pass re-runs for
+    // those URLs and locks the fresh manifests into the Vault.
+    if (missing.length > 0 && !secondPass) {
+      try {
+        const reply = await windowCompanionChannel.request(
+          "bridge:sync_capture",
+          { urls: missing.map((m) => m.url) },
+          300_000,
+        );
+        if (reply.ok) {
+          setSyncing(false);
+          await syncBenchmarks(true);
+          return;
+        }
+      } catch {
+        // Companion unreachable — the rows already say what
+        // is missing; the manual popup path still works.
+      }
+    }
     setSyncing(false);
   };
 

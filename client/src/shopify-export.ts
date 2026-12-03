@@ -2803,6 +2803,29 @@ export async function exportShopifyZip(
     }
   }
   if (fetchErrors.length > 0) return { ok: false, errors: fetchErrors };
+  // Build 43 amendment (Carbon Q7): a vault-built draft's zip
+  // carries its capture provenance — when the snapshot was
+  // taken and in which currency — so a store launched from
+  // an old snapshot is auditable after the fact. The export
+  // itself NEVER hard-blocks on staleness (the editor's
+  // warning modal owns that decision).
+  if ((form.vaultCaptureId ?? 0) > 0) {
+    entries.push({
+      path: "capture-provenance.json",
+      data: enc.encode(
+        JSON.stringify(
+          {
+            vaultCaptureId: form.vaultCaptureId,
+            capturedAt: form.vaultCapturedAt ?? "",
+            currency: form.currency ?? "",
+            sourceUrl: form.sourceUrl ?? "",
+          },
+          null,
+          2,
+        ),
+      ),
+    });
+  }
   const zip = buildZipBytes(entries);
   const fileName = `clone-${productHandle(form)}-shopify.zip`;
   onDownload(fileName, zip);
