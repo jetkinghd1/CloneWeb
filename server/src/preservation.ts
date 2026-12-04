@@ -66,7 +66,7 @@ export interface PreservedSectionData {
 const APP_WIDGET_SIGNATURES: [RegExp, string][] = [
   // ROOT markers only — a star badge inside a product card
   // (jdgm-preview-badge) must never collapse a buy box.
-  [/jdgm-review-widget|jdgm-reviews-grid|judgeme_product_reviews|jdgm-all-reviews/i, "Judge.me"],
+  [/jdgm-review-widget|jdgm-reviews-grid|jdgm-review-snippet|judgeme_product_reviews|jdgm-all-reviews/i, "Judge.me"],
   [/loox-reviews|id="looxReviews"/i, "Loox"],
   [/data-oke-reviews|okeReviews/i, "Okendo"],
   [/stamped-main-widget/i, "Stamped"],
@@ -1599,6 +1599,30 @@ export function buildPreservedSection(args: {
   }
 
   const finalHtml = serializeHtml(root);
+  // Build 51 (B4): the carrier-less shell. A section whose
+  // final fragment holds NO paintable carrier — no img/video
+  // and under 4 visible characters once entities decode —
+  // and which has no repeater blocks to bind content at
+  // render is a runtime-managed app mount: its static body
+  // can never paint (the probe's section_paint carrier test
+  // fails it on every run — Steppillow's Judge.me snippet
+  // strip, region-38 in draft 156 / region-37 in the local
+  // rebuild, visible text "&nbsp; &nbsp;" only). It joins
+  // the app-owned family: the name comes from a signature
+  // scan over html + distilled CSS (the mount's own markup
+  // may be empty while its CSS names the widget), else the
+  // generic shell label.
+  const shellText = visibleTextOf(finalHtml)
+    .replace(/&nbsp;/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const isCarrierLessShell =
+    blocks.length === 0 &&
+    !/<(?:img|video)\b/i.test(finalHtml) &&
+    shellText.length < 4;
+  const shellWidget = isCarrierLessShell
+    ? (appWidgetOf(`${finalHtml}\n${css}`) ?? "App widget")
+    : null;
   return {
     html: finalHtml,
     css,
@@ -1613,6 +1637,6 @@ export function buildPreservedSection(args: {
     // reserved by the app's CSS until its JS runs; measured
     // on FeetyFirst region-39). The clone keeps the SLOT;
     // the rating summary survives as slot text at render.
-    appWidget: appWidgetOf(finalHtml) ?? undefined,
+    appWidget: appWidgetOf(finalHtml) ?? shellWidget ?? undefined,
   };
 }

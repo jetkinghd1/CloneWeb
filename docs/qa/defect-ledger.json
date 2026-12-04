@@ -1113,8 +1113,8 @@
    "id": "B50-C6",
    "class": "B",
    "page": "cloudsole",
-   "status": "OPEN",
-   "title": "CLONED_REPEATER_CARDS on draft 154 'Frequently Bought With': clone cards 12->18 with media 6->6 — repeater inflation in the upsell region, measured on the Build 49 render; the local Build 50 preview renders the heading once. Needs re-measurement on the fresh post-publish round before a mechanism is chosen. CARRIED to Build 51",
+   "status": "CLOSED_INVALID",
+   "title": "CLONED_REPEATER_CARDS on draft 154 'Frequently Bought With': clone cards 12->18 with media 6->6 — repeater inflation in the upsell region, measured on the Build 49 render; the local Build 50 preview renders the heading once. Needs re-measurement on the fresh post-publish round before a mechanism is chosen. CARRIED to Build 51 — CLOSED in Build 51: report 148 (Build 50 code) measures the FBW topology at 12 = source 12; the 12→18 inflation was a Build 49 render artifact and does not reproduce. The remaining FBW defect is the image paint (B51-B6).",
    "invariantId": "(pending re-measurement) a preserved repeater's rendered card count must equal its bound item count",
    "beforeFixtureProof": {
     "metric": "Report 147 P0 CLONED_REPEATER_CARDS: cards 12->18, media 6->6 in 'Frequently Bought With'",
@@ -1169,8 +1169,8 @@
    "id": "B50-C2c",
    "class": "B",
    "page": "cloudsole",
-   "status": "OPEN",
-   "title": "Countdown duplication (Amendment 2 C2, second half): the announcement banner renders top AND bottom with the same time, and the countdown module (mountZone announcement_bar, evergreen 59,045s from static digits) is a second clock that can drift from the bar's. Needs the B49-14-style placement rule: the source places the banner once; one model must drive every displayed instance. CARRIED to Build 51",
+   "status": "CODE_COMMITTED",
+   "title": "Countdown duplication (Amendment 2 C2, second half): the announcement banner renders top AND bottom with the same time, and the countdown module (mountZone announcement_bar, evergreen 59,045s from static digits) is a second clock that can drift from the bar's. Needs the B49-14-style placement rule: the source places the banner once; one model must drive every displayed instance. CARRIED to Build 51 — CLOSED by Build 51 B2: the duplication half is fixed (bar dedupe — the bar renders once); the drift half is moot on the bar path because the countdown module is suppressed when the bar carries the clock, and the bar now ticks from its own captured digits (Playwright-verified on CloudSole + Stepprs).",
    "invariantId": "(proposed) exactly one countdown instance per placement the source shows; all instances read the model's deadline, never their own captured digits",
    "beforeFixtureProof": {
     "metric": "Eye pass: banner duplicated top + bottom, identical frozen time",
@@ -1184,7 +1184,7 @@
    "class": "B",
    "page": "cloudsole",
    "status": "OPEN",
-   "title": "Testimonials layout collapse on draft 154 (Amendment 2 C3): author photos render >1 screen tall and cropped, quote text tiny, the heading 'I'm totally blown away.' repeats 3x, and one testimonial (Maya L.) has a name with NO quote text anywhere — content missing at extraction, not just layout. Note draft 154's testimonials array is EMPTY: the section renders from a preserved twin whose repeater binding lost the quote leaf for at least one item. CARRIED to Build 51",
+   "title": "Testimonials layout collapse on draft 154 (Amendment 2 C3): author photos render >1 screen tall and cropped, quote text tiny, the heading 'I'm totally blown away.' repeats 3x, and one testimonial (Maya L.) has a name with NO quote text anywhere — content missing at extraction, not just layout. Note draft 154's testimonials array is EMPTY: the section renders from a preserved twin whose repeater binding lost the quote leaf for at least one item. CARRIED to Build 51 — Build 51 re-measure: report 148's eye pass confirms all three testimonials now carry quotes (the missing-quote half is FIXED under Build 50 code); the LAYOUT half (giant cropped author photos, heading repeated 3x) remains OPEN for the geometry front (B51-B8).",
    "invariantId": "(proposed) a testimonial item with an author but an empty quote is an extraction failure the draft gate must flag, never a renderable item",
    "beforeFixtureProof": {
     "metric": "Eye pass on run verify-mx7s6ti9-iz1o",
@@ -1282,7 +1282,7 @@
    "class": "B",
    "page": "cloudsole",
    "status": "OPEN",
-   "title": "Video candidates never play on CloudSole (Amendment 2 C10; reports 144 + 147 agree): frames static over 10s of observation. The stats region's video is an autoplay <video src=[[csp-set:link_1]]> whose setting value is a real cdn.shopify.com mp4 — candidates: the bridge Range gap (fixed for the verify render by B50-C1), the b-lazy class set confusing the media script, or the verify env's media policy. Re-measure on the post-publish round with bridge 2.7 before choosing a mechanism. CARRIED to Build 51",
+   "title": "Video candidates never play on CloudSole (Amendment 2 C10; reports 144 + 147 agree): frames static over 10s of observation. The stats region's video is an autoplay <video src=[[csp-set:link_1]]> whose setting value is a real cdn.shopify.com mp4 — candidates: the bridge Range gap (fixed for the verify render by B50-C1), the b-lazy class set confusing the media script, or the verify env's media policy. Re-measure on the post-publish round with bridge 2.7 before choosing a mechanism. CARRIED to Build 51 — Build 51 re-measure: report 148 still fails 1 autoplay video not advancing WITH bridge 2.7 (Range support) live — the Range hypothesis is FALSIFIED. Remaining candidates: the b-lazy class set on the source video, or the verify environment's media policy. Needs the next round's per-video telemetry before a mechanism is chosen; stays OPEN.",
    "invariantId": "(pending re-measurement) an autoplay-marked source video plays in the clone render",
    "beforeFixtureProof": {
     "metric": "Reports 144 + 147 videos VERIFIED_FAIL on this page; eye pass: frames static over 10s",
@@ -1290,6 +1290,97 @@
    },
    "ciCrossStoreCheck": "",
    "liveFreshDraftProof": null
+  },
+  {
+   "id": "B51-A1",
+   "class": "A",
+   "page": "verification-plane",
+   "status": "CODE_COMMITTED",
+   "title": "editor_busy was a TERMINAL job failure (jobs 48 + 61 died 2026-12-04). A claimed job whose editor is busy now returns to the queue via requeueVerificationJob (fresh queue window, identity kept) and pickClaimableJob holds it for VERIFICATION_JOB_REQUEUE_BACKOFF_MS (90s) so the busy editor gets its window. Mechanism fix for a twice-recurring failure, per the second-occurrence rule."
+  },
+  {
+   "id": "B51-A2",
+   "class": "A",
+   "page": "verification-plane",
+   "status": "CODE_COMMITTED",
+   "title": "Expired-unsaved reports x3 (jobs 51, 52, 62): the Build 50 outbox recovery only fired on editor MOUNT. The flush is now a shared module (client/src/report-outbox.ts) running on editor mount, every App claim-loop poll tick (30s), and visibilitychange; and the server sweep auto-links a claimed job past its deadline to its run's report (created at/after the claim) as recovered_after_expiry instead of expiring it."
+  },
+  {
+   "id": "B51-A3",
+   "class": "A",
+   "page": "verification-plane",
+   "status": "CODE_COMMITTED",
+   "title": "Reconciliation false flag on EVERY Build 50 report: the registry's 'parity' id never appears among ran ids (the report emits parity_* axes). reconcileChecks now treats the parity FAMILY as covered by any parity_* axis; an exact-id miss on clone checks still flags, and zero parity axes still flags the family."
+  },
+  {
+   "id": "B51-A4",
+   "class": "A",
+   "page": "verification-plane",
+   "status": "CODE_COMMITTED",
+   "title": "Manifest freshness: saveVaultCapture now also upserts source_manifests from the SAME capture (behaviorManifestJson rides the Sync save; upsertSourceManifest is shared with saveSourceBehaviorManifest), so a report can no longer cite a manifest older than the capture its draft was built from (report 157 cited Companion 2.0.3 for a 2.0.6-built draft). Sync refuses a bridge manifest BY NAME when it is below the current Companion floor or older than the newest vault capture for the URL (the 1.14.0 Stepprs manifest served all morning 2026-12-04)."
+  },
+  {
+   "id": "B51-B1",
+   "class": "B",
+   "page": "cloudsole+stepprs",
+   "status": "CODE_COMMITTED",
+   "title": "Sticky-bar price coherence: the sticky privately re-derived price through selectedTierTotal's per-unit guard (CloudSole sticky $29.99 vs tier $26.99; Stepprs $27.00 vs $22.95 — the ONLY failing axis while pressed/selected/total/size agreed). New shared selectedTierPrice (the tier's displayed price, no guard — the same value the bundle surface prints as its total); the sticky consumes it for price + compare. The main price block keeps selectedTierTotal (its totals semantics are a different, measured surface)."
+  },
+  {
+   "id": "B51-B2",
+   "class": "B",
+   "page": "cloudsole+stepprs",
+   "status": "CODE_COMMITTED",
+   "title": "Countdown root cause (the whole frozen-bar family): ANNOUNCEMENT_HYDRATION_SCRIPT's regexes were written with SINGLE backslashes inside a template literal — JS evaluates \\d to 'd', \\s to 's', \\b to backspace — so the hydration script NEVER matched anything on any page, in any build. Build 50's C2 extended a dead script (its test asserted the comment text, not the ticking). The script's regexes are now backslash-free character classes ([0-9]); the same disease in PRESERVED_FONT_FALLBACK_SCRIPT's @font-face regex is fixed the same way. Plus: the announcement bar rendered TWICE (announcementBarHtml + the generic_block module slot / flow) — flow and Tier B substitution now exclude announcement_bar sections; and the bar is stamped data-countdown when the draft's model mounts there, so the probe can find the clock (Stepprs report 157: model present, no clock in render). Playwright-verified: both bars tick, one bar each."
+  },
+  {
+   "id": "B51-B3",
+   "class": "B",
+   "page": "stepprs+steppillow",
+   "status": "CODE_COMMITTED",
+   "title": "Leak stragglers: (a) Stepprs' upsell badge extracted as 'Loading...' (the source widget's not-yet-loaded state) and rendered by the ARCHETYPE upsell — extractUpsell now drops a loading-placeholder badge at extraction and the render belt (isLoadingPlaceholderText) skips it for stored drafts; (b) Steppillow's 'health_and_safety' ligature painted through the generic_block path — genericBlocksHtml now runs replaceMaterialLigatures (Build 50's S7 covered only preserved sections)."
+  },
+  {
+   "id": "B51-B4",
+   "class": "B",
+   "page": "steppillow+stepprs",
+   "status": "CODE_COMMITTED",
+   "title": "Section paint stragglers share one family: runtime-managed app mounts whose static fragment holds NO paintable carrier (no img/video, <4 visible chars) — the probe's carrier test can never pass them. buildPreservedSection now stamps carrier-less, block-less sections as app widgets (name from a signature scan over html + distilled CSS — Steppillow's Judge.me snippet strip, region-38/156, is 'Judge.me') and they render as slots, which paint. The Judge.me signature also gained the snippet-widget root. Stepprs' related-products section (report 157) is the same shape (UUID app section); it re-measures on the fresh round."
+  },
+  {
+   "id": "B51-B5",
+   "class": "B",
+   "page": "feetyfirst+steppillow",
+   "status": "CODE_COMMITTED",
+   "title": "Gallery variant scope, both directions, one rule: the draft gallery was the product JSON's media array verbatim — FeetyFirst 10 vs the source's displayed 8 (report 156), Steppillow 8 vs 9 (report 149). galleryClusterFiles derives the DISPLAYED file set from the capture's geometry map (same scope rules as the verify-time gallery-scope/v1 count: form-section scope, widest-media cluster) and draftFromVaultPayload scopes the gallery to it (in-cluster files in cluster order; out-of-cluster gallery files demoted to page graphics; JSON fallback when no cluster is provable). Locally verified: FeetyFirst 10->8, Steppillow 8->9 (the missing Stepillow_2 slide promoted)."
+  },
+  {
+   "id": "B51-B6",
+   "class": "B",
+   "page": "cloudsole",
+   "status": "CODE_COMMITTED",
+   "title": "FBW product images painted as solid blocks: Dawn cards size media through global theme CSS the distillation cannot carry — measured card 360x360, media 0x360, img 0x0. A Dawn media belt in preservedSectionHtml injects the canonical primitive (ratio box via --ratio-percent with a square default + absolutely-filled img + a boxed card__media) when the section carries Dawn card media and its CSS has no sizing .media rule. Locally verified: FBW imgs 0x0 -> 242x242."
+  },
+  {
+   "id": "B51-B7",
+   "class": "B",
+   "page": "cloudsole",
+   "status": "OPEN",
+   "title": "Stats block occupies the left ~50% (eye x2, reports agree numbers/labels correct). Local measurement: the section is full-width (1440) but its inner content container carries no distilled grid/max-width rule (the source's column rule is global theme CSS). Same family as the B6 belt but the stats container's source construct is not yet identified — OWNER_DEFERRED to the geometry front (B51-B8) with this measurement."
+  },
+  {
+   "id": "B51-B8",
+   "class": "B",
+   "page": "all",
+   "status": "OPEN",
+   "title": "Role-box geometry: 0 modules PASS on all four Build 50 reports (148/149/156/157) — two-column sources rendering single-column, heading/CTA positions off. TIMEBOXED per the handoff: this build landed the geometry-adjacent belts (B6 Dawn media, B4 shells) and defers the systematic geometry work with the reports' deltas recorded in Main's synthesis. OWNER_DEFERRED — an architecture question (geometry parity vs cropped-image diff for preserved sections) is with ChatGPT in parallel; if its answer changes the target, Main amends."
+  },
+  {
+   "id": "B51-D1",
+   "class": "B",
+   "page": "steppillow",
+   "status": "OPEN",
+   "title": "Draft 174 (08:42 pipeline run) scored 77 PARTIAL 'missing intro module': the phantom-intro drop (B50-S6) removes the intro MODULE while the hero lives on as a preserved section, and the analysisDiff module-inventory comparison does not credit the subsuming preserved section (the B49-8 subsumption credit exists for sections, not for the inventory diff). The draft is more correct than the score reads. Fix direction: the inventory diff credits a module whose stamped section is preserved. Recorded OPEN — no local draft 174 to verify a fix against this round."
   }
  ],
  "headlineScoreRule": "The 0-100 headline score is RETIRED as a quality claim. Pages report SHIP_STATUS (BLOCKED | IN_PROGRESS | CLONE_READY), locked sections X/N, P0 hard blockers, and open ledger defects (docs/qa/scoreboard.md).",

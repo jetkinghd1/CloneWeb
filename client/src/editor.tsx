@@ -3138,7 +3138,10 @@ export function EditorView({
     setAutoJobNote("Đang chạy việc kiểm chứng tự động…");
     // If a manual run is in flight, wait for it instead of
     // letting runVerification's busy guard swallow the job:
-    // retry for up to ~60s, then settle honestly as editor_busy.
+    // retry for up to ~60s. Build 51 (A1): editor_busy is NOT
+    // a terminal failure — the job returns to the queue with
+    // a backoff and runs when the editor frees up (jobs 48 +
+    // 61 died terminally on this on 2026-12-04).
     let tries = 0;
     const tryRun = () => {
       if (verifyBusyRef.current) {
@@ -3148,10 +3151,10 @@ export function EditorView({
           return;
         }
         void api
-          .failVerificationJob({ jobId, reason: "editor_busy" })
+          .requeueVerificationJob({ jobId, reason: "editor_busy" })
           .catch(() => {});
         setAutoJobNote(
-          "Việc kiểm chứng tự động không chạy được vì editor đang bận đo lượt khác — đã báo thất bại trung thực (editor_busy).",
+          "Editor đang bận đo lượt khác — việc kiểm chứng đã quay lại hàng chờ (editor_busy), sẽ tự chạy khi editor rảnh.",
         );
         return;
       }

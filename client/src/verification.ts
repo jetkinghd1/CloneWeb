@@ -1238,7 +1238,17 @@ export function reconcileChecks(input: {
     ...input.checks.map((c) => c.id),
     ...input.parityChecks.map((c) => c.id),
   ];
-  const missing = expected.filter((id) => !ran.includes(id));
+  // Build 51 (A3): the registry's "parity" entry names the
+  // parity FAMILY — the report emits per-axis ids
+  // (parity_gallery, parity_countdown, …), never a bare
+  // "parity". The exact-id comparison flagged systemFailure
+  // on EVERY Build 50 report (148/149/156/157). Coverage: an
+  // expected id is covered by an exact ran id, and "parity"
+  // is covered by any parity_* axis that ran.
+  const covered = (id: string): boolean =>
+    ran.includes(id) ||
+    (id === "parity" && ran.some((r) => r.startsWith("parity_")));
+  const missing = expected.filter((id) => !covered(id));
   return { expected, ran, missing, systemFailure: missing.length > 0 };
 }
 

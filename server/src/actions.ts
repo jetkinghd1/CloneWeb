@@ -5094,7 +5094,7 @@ export function extractUpsell(
   const badgeEl = region.match(
     /<[^>]*class=["'][^"']*badge[^"']*["'][^>]*>([\s\S]*?)<\//i,
   );
-  const badge = (
+  const badgeRaw = (
     badgeEl?.[1]
       ? htmlToText(badgeEl[1]).replace(/\s+/g, " ").trim()
       : (lines
@@ -5102,6 +5102,12 @@ export function extractUpsell(
           .filter((l) => l.length <= 40 && /[A-Za-z]{2,}/.test(l))
           .pop() ?? "")
   ).slice(0, 80);
+  // Build 51 (B3): a badge whose whole text is a LOADING
+  // placeholder is the widget's not-yet-loaded state, not
+  // content (Stepprs' cross-sell badge extracted as
+  // "Loading..." — report 157). Drop it at extraction; the
+  // render belt covers drafts already stored.
+  const badge = /^loading[.\u2026]*$/i.test(badgeRaw.trim()) ? "" : badgeRaw;
   return {
     title: title.slice(0, 200),
     text: text.slice(0, 400),
@@ -12866,7 +12872,16 @@ export interface VerificationJobLike {
   createdAt: Date;
   claimedAt: Date | null;
   expiresAt: Date;
+  failReason?: string;
+  updatedAt?: Date;
 }
+
+/** Build 51 (A1): a job returned to the queue because the
+ *  editor was busy is not claimable again until this backoff
+ *  elapses — the busy editor must get its window to finish
+ *  instead of the same job bouncing claim → busy → claim. */
+export const VERIFICATION_JOB_REQUEUE_BACKOFF_MS = 90_000;
+export const EDITOR_BUSY_REQUEUE_REASON = "editor_busy";
 
 /** The state a job is effectively in at `now`: queued past its
  *  expiry and claimed past its run deadline both read expired. */
@@ -12887,13 +12902,23 @@ export function effectiveVerificationJobState(
   return job.state;
 }
 
-/** The job a claim may take: the OLDEST effectively-queued one. */
+/** The job a claim may take: the OLDEST effectively-queued one
+ *  whose requeue backoff (Build 51 A1) has elapsed. */
 export function pickClaimableJob<T extends VerificationJobLike & { id: number }>(
   jobs: readonly T[],
   now: Date,
 ): T | null {
   const claimable = jobs
     .filter((j) => effectiveVerificationJobState(j, now) === "queued")
+    .filter(
+      (j) =>
+        !(
+          j.failReason === EDITOR_BUSY_REQUEUE_REASON &&
+          j.updatedAt &&
+          now.getTime() - j.updatedAt.getTime() <
+            VERIFICATION_JOB_REQUEUE_BACKOFF_MS
+        ),
+    )
     .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
   return claimable[0] ?? null;
 }
@@ -13008,7 +13033,13 @@ export function verificationJobToView(
 }
 
 /** Persist lazy expiry: rows whose effective state has become
- *  "expired" are written back so every reader sees one truth. */
+ *  "expired" are written back so every reader sees one truth.
+ *  Build 51 (A2): a CLAIMED job past its run deadline first
+ *  checks for its run's report — when a report for the job's
+ *  analysis exists and postdates the claim, the job is linked
+ *  as "reported" (recovered_after_expiry) instead of expiring:
+ *  a finished run must not read as lost merely because the
+ *  client settle never arrived. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function sweepVerificationJobs(db: any, now: Date): Promise<void> {
   const rows = (await db
@@ -13019,6 +13050,32 @@ export async function sweepVerificationJobs(db: any, now: Date): Promise<void> {
       (row.state === "queued" || row.state === "claimed") &&
       effectiveVerificationJobState(row, now) === "expired"
     ) {
+      if (row.state === "claimed" && row.claimedAt) {
+        const reports = (await db
+          .select({
+            id: schema.verificationReports.id,
+            createdAt: schema.verificationReports.createdAt,
+          })
+          .from(schema.verificationReports)
+          .where(
+            eq(schema.verificationReports.analysisId, row.analysisId),
+          )) as { id: number; createdAt: Date }[];
+        const own = reports
+          .filter((r) => r.createdAt.getTime() >= row.claimedAt!.getTime())
+          .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
+        if (own) {
+          await db
+            .update(schema.verificationJobs)
+            .set({
+              state: "reported",
+              reportId: own.id,
+              failReason: "recovered_after_expiry",
+              updatedAt: now,
+            })
+            .where(eq(schema.verificationJobs.id, row.id));
+          continue;
+        }
+      }
       await db
         .update(schema.verificationJobs)
         .set({ state: "expired", updatedAt: now })
@@ -13170,6 +13227,96 @@ export function parseVaultPayload(json: string): VaultPayload | null {
  *  store: the deterministic pipeline over the captured snapshot,
  *  exactly the analyzeSnapshot recipe. The caller stamps the
  *  vault provenance onto the returned draft. */
+/** Build 51 (B5): the buy-box gallery cluster's FILE SET,
+ *  derived from the capture's geometry map with the same
+ *  scope rules the verify-time source count uses
+ *  (client geometry-adapter's gallery-scope/v1, mirrored
+ *  here because the adapter is client-side): scope = the
+ *  product form's section + its shopify-section wrapper;
+ *  cluster = the highest ancestor of the widest in-scope
+ *  media entry that does not contain the form; files =
+ *  distinct media file keys under that cluster, in document
+ *  order. Returns null when no scope/cluster is provable —
+ *  the product-JSON gallery then stands.
+ *
+ *  Why: the draft gallery was the product JSON's media
+ *  array verbatim, which is NOT the displayed set in either
+ *  direction — FeetyFirst's JSON carries 10 files while the
+ *  source slider shows 8 (report 156); Steppillow's slider
+ *  shows 9 while the JSON names 8 (report 149). The
+ *  displayed set is a property of the rendered page, so it
+ *  is measured from the capture's geometry, once, here. */
+interface GalleryGeomEntry {
+  nid: number;
+  parentNid: number;
+  tag: string;
+  cls?: string;
+  sec?: string;
+  secSelf?: boolean;
+  src?: string;
+  rect?: [number, number, number, number];
+}
+export function galleryClusterFiles(
+  map: GalleryGeomEntry[] | undefined,
+): string[] | null {
+  if (!Array.isArray(map) || map.length === 0) return null;
+  const byNid = new Map<number, GalleryGeomEntry>();
+  for (const e of map) byNid.set(e.nid, e);
+  const ancestorsOf = (e: GalleryGeomEntry): GalleryGeomEntry[] => {
+    const chain: GalleryGeomEntry[] = [];
+    let cur: GalleryGeomEntry | undefined = e;
+    const guard = new Set<number>();
+    while (cur && !guard.has(cur.nid)) {
+      guard.add(cur.nid);
+      chain.push(cur);
+      cur = cur.parentNid ? byNid.get(cur.parentNid) : undefined;
+    }
+    return chain;
+  };
+  const form = map.find(
+    (e) => e.tag === "FORM" && !/localization|newsletter/i.test(e.cls || ""),
+  );
+  if (!form) return null;
+  const scopeSecs = new Set<string>();
+  if (form.sec) scopeSecs.add(form.sec);
+  for (const a of ancestorsOf(form)) {
+    if (a.secSelf && /shopify-section/.test(a.cls || "")) {
+      if (a.sec) scopeSecs.add(a.sec);
+      break;
+    }
+  }
+  const media = map.filter(
+    (e) =>
+      (e.tag === "IMG" || e.tag === "VIDEO") &&
+      !!e.src &&
+      !!e.sec &&
+      scopeSecs.has(e.sec),
+  );
+  if (media.length === 0) return null;
+  const width = (e: GalleryGeomEntry): number =>
+    Array.isArray(e.rect) ? Number(e.rect[2] ?? 0) : 0;
+  const widest = media.reduce((a, b) => (width(b) > width(a) ? b : a), media[0]!);
+  const formAncestors = new Set(ancestorsOf(form).map((a) => a.nid));
+  let root: GalleryGeomEntry | null = null;
+  for (const anc of ancestorsOf(widest)) {
+    if (anc.nid === widest.nid) continue;
+    if (formAncestors.has(anc.nid)) break;
+    root = anc;
+  }
+  if (!root) return null;
+  const rootNid = root.nid;
+  const files: string[] = [];
+  const seen = new Set<string>();
+  for (const m of media) {
+    if (!ancestorsOf(m).some((a) => a.nid === rootNid)) continue;
+    const key = fileKeyOf(m.src!);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    files.push(key);
+  }
+  return files.length >= 2 ? files : null;
+}
+
 export function draftFromVaultPayload(
   payload: VaultPayload,
   url: string,
@@ -13184,6 +13331,42 @@ export function draftFromVaultPayload(
     inputSource: "browser_snapshot",
   });
   const draft = built.draft;
+  // Build 51 (B5): scope the gallery to the buy-box
+  // cluster's displayed file set (see galleryClusterFiles):
+  // in-cluster files become the gallery in cluster order,
+  // gallery files outside the cluster are demoted to page
+  // graphics (they stay available to the page body), and
+  // the JSON-only fallback stands when no cluster is
+  // provable.
+  const clusterFiles = galleryClusterFiles(
+    payload.elementGeometryMap as unknown as GalleryGeomEntry[],
+  );
+  if (clusterFiles) {
+    const inCluster = new Set(clusterFiles);
+    const byFile = new Map<string, DraftImage>();
+    for (const im of draft.images) {
+      const k = fileKeyOf(im.url);
+      if (!byFile.has(k)) byFile.set(k, im);
+    }
+    const gallery: DraftImage[] = [];
+    for (const f of clusterFiles) {
+      const im = byFile.get(f);
+      if (im) gallery.push({ ...im, origin: "gallery" as const });
+    }
+    const rest = draft.images.filter((im) => {
+      const k = fileKeyOf(im.url);
+      if (inCluster.has(k)) return false;
+      return true;
+    });
+    draft.images = [
+      ...gallery,
+      ...rest.map((im) =>
+        im.origin === "gallery"
+          ? { ...im, origin: "page" as const }
+          : im,
+      ),
+    ];
+  }
   if (
     payload.countdown?.present &&
     draft.countdownGateStatus === "flag_ambiguous"
@@ -13445,6 +13628,63 @@ export function evaluatePreflight(
   if (!presence.bridgeReachable)
     return { ready: false, reason: "bridge_unreachable" };
   return { ready: true, reason: "" };
+}
+
+
+/** Build 51 (A4): the source-manifest upsert, shared by
+ *  saveSourceBehaviorManifest and saveVaultCapture — a vault
+ *  save refreshes the behavior manifest from the SAME capture,
+ *  so the report path can never cite a manifest older than
+ *  the capture the draft was built from (report 157 cited a
+ *  Companion 2.0.3 manifest for a draft built from a 2.0.6
+ *  vault capture). Returns the row, or null when the JSON
+ *  fails the shape checks. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function upsertSourceManifest(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  db: any,
+  url: string,
+  manifestJson: string,
+): Promise<{ id: number; updatedAt: Date } | null> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(manifestJson);
+  } catch {
+    return null;
+  }
+  const m = parsed as { url?: unknown; videos?: unknown };
+  if (
+    !m ||
+    typeof m !== "object" ||
+    typeof m.url !== "string" ||
+    !Array.isArray(m.videos)
+  ) {
+    return null;
+  }
+  const existing = await db
+    .select({ id: schema.sourceManifests.id })
+    .from(schema.sourceManifests)
+    .where(eq(schema.sourceManifests.url, url))
+    .limit(1);
+  if (existing[0]) {
+    const updated = await db
+      .update(schema.sourceManifests)
+      .set({ manifestJson, updatedAt: new Date() })
+      .where(eq(schema.sourceManifests.id, existing[0].id))
+      .returning({
+        id: schema.sourceManifests.id,
+        updatedAt: schema.sourceManifests.updatedAt,
+      });
+    return updated[0] ?? null;
+  }
+  const inserted = await db
+    .insert(schema.sourceManifests)
+    .values({ url, manifestJson })
+    .returning({
+      id: schema.sourceManifests.id,
+      updatedAt: schema.sourceManifests.updatedAt,
+    });
+  return inserted[0] ?? null;
 }
 
 export const Actions = {
@@ -17374,6 +17614,38 @@ export const Actions = {
     },
   }),
 
+  requeueVerificationJob: defineAction({
+    description:
+      "Build 51 (A1): returns a CLAIMED job to the queue instead of failing it — used when the run could not start because the editor was busy with another run (editor_busy occurred twice as a terminal failure on 2026-12-04, jobs 48 + 61). The job keeps its identity, gets a fresh queue window, and is claimable again only after the requeue backoff.",
+    request: z.object({
+      jobId: z.number().int().positive(),
+      reason: z.string().trim().min(1).max(120),
+    }),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const now = new Date();
+      await sweepVerificationJobs(db, now);
+      const updated = await db
+        .update(schema.verificationJobs)
+        .set({
+          state: "queued",
+          claimedAt: null,
+          failReason: args.reason,
+          expiresAt: new Date(now.getTime() + VERIFICATION_JOB_QUEUE_TTL_MS),
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(schema.verificationJobs.id, args.jobId),
+            eq(schema.verificationJobs.state, "claimed"),
+          ),
+        )
+        .returning({ id: schema.verificationJobs.id });
+      return { ok: !!updated[0] };
+    },
+  }),
+
   getVerificationJob: defineAction({
     description:
       "Returns one auto-verification job with its effective state (lazy expiry applied), or null.",
@@ -17663,6 +17935,12 @@ export const Actions = {
       // Build 48 (B11): capture provenance — the manual
       // popup path and the automated Sync share this upsert.
       captureMethod: z.enum(["automated_sync", "manual_popup"]).optional(),
+      // Build 51 (A4): the full behavior manifest captured
+      // alongside this vault payload (same capture event) —
+      // when present, the handler refreshes source_manifests
+      // from it in the same call, so the two stores can no
+      // longer diverge.
+      behaviorManifestJson: z.string().optional(),
       // Build 47 (M4b): the sensor's countdown observation.
       countdown: z
         .object({
@@ -17833,6 +18111,19 @@ export const Actions = {
         mirror: { mirrored, failed: mirrorFailed, at: now.toISOString() },
       };
       const db = ctx.db<typeof schema>();
+      // Build 51 (A4): refresh the behavior manifest from
+      // THIS capture in the same call (best-effort: a bad or
+      // oversize manifest payload never fails the vault save
+      // itself — the vault entry is the primary record).
+      if (args.behaviorManifestJson) {
+        try {
+          if (args.behaviorManifestJson.length <= MANIFEST_JSON_MAX_CHARS) {
+            await upsertSourceManifest(db, args.url, args.behaviorManifestJson);
+          }
+        } catch {
+          // Manifest refresh is best-effort beside the vault.
+        }
+      }
       const existing = await db
         .select({
           id: schema.captureVault.id,

@@ -407,6 +407,44 @@ export function AutopilotBar(props: { analysisId: number | null }) {
         }
         const manifest = await fetchBridgeManifest(b.url).catch(() => null);
         if (manifest) {
+          // Build 51 (A4): freshness floor for bridge
+          // manifests. The bridge store is last-write-wins
+          // with no semantics — all morning on 2026-12-04 it
+          // served a Companion 1.14.0 manifest for Stepprs
+          // while 2.0.6 was installed, because the automated
+          // capture never re-fired. A manifest below the
+          // current Companion floor, or OLDER than the newest
+          // vault capture for the URL (e.g. a manual popup
+          // capture), is refused BY NAME and the URL falls
+          // through to the fresh-capture path.
+          const mVer = (manifest as { companionVersion?: string })
+            .companionVersion ?? "";
+          const mAt = (manifest as { capturedAt?: string }).capturedAt ?? "";
+          const belowFloor = (() => {
+            if (!mVer) return true;
+            const a = mVer.split(".").map((x) => parseInt(x, 10) || 0);
+            const b2 = CURRENT_COMPANION_VERSION.split(".").map(
+              (x) => parseInt(x, 10) || 0,
+            );
+            for (let i = 0; i < Math.max(a.length, b2.length); i++) {
+              const d = (a[i] ?? 0) - (b2[i] ?? 0);
+              if (d !== 0) return d < 0;
+            }
+            return false;
+          })();
+          const vaultAt = got.entry?.capturedAt ?? "";
+          if (belowFloor || (vaultAt && mAt && mAt < vaultAt)) {
+            staleReasonsRef.current[b.url] = belowFloor
+              ? `bridge manifest bởi Companion ${mVer || "(không rõ)"} — dưới floor ${CURRENT_COMPANION_VERSION}, từ chối dùng, cần capture mới`
+              : `bridge manifest (${mAt.slice(0, 16)}) cũ hơn capture trong Vault (${vaultAt.slice(0, 16)}) — từ chối dùng bản cũ`;
+            missing.push({ name: b.name, url: b.url });
+            rows.push({
+              name: b.name,
+              url: b.url,
+              state: `⏳ Manifest cầu nối đã cũ — ${staleReasonsRef.current[b.url]}`,
+            });
+            continue;
+          }
           // A manifest in hand is a measured Companion
           // version — seed the stash the heartbeat falls
           // back to (the per-beat probe stays authoritative).
@@ -438,7 +476,12 @@ export function AutopilotBar(props: { analysisId: number | null }) {
           if ("violation" in converted) {
             staleReasonsRef.current[b.url] = converted.violation.reason;
           } else {
-            const saved = await api.saveVaultCapture(converted.args);
+            const saved = await api.saveVaultCapture({
+              ...converted.args,
+              // Build 51 (A4): the same capture refreshes
+              // source_manifests server-side in the same call.
+              behaviorManifestJson: JSON.stringify(manifest),
+            });
             if (!saved.ok) {
               rows.push({
                 name: b.name,

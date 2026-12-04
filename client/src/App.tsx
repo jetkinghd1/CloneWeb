@@ -12,6 +12,7 @@ import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
 import { api } from "./api";
 import { AutopilotBar } from "./autopilot";
+import { flushReportOutbox } from "./report-outbox";
 import {
 MODULES,
 addItem,
@@ -1634,12 +1635,32 @@ export function App() {
       }
     };
     void poll();
-    const t = setInterval(() => void poll(), 30_000);
+    const t = setInterval(() => {
+      void poll();
+      // Build 51 (A2): the report outbox flush rides the
+      // claim-loop tick — recovery no longer waits for an
+      // editor mount (jobs 51/52/62 expired unsaved).
+      void flushReportOutbox();
+    }, 30_000);
     return () => {
       stopped = true;
       clearInterval(t);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // Build 51 (A2): flush the report outbox whenever the tab
+  // becomes visible again, and once on mount — a finished
+  // run's report should reach the server within one poll tick
+  // of any tab activity, not only when an editor opens.
+  useEffect(() => {
+    void flushReportOutbox();
+    const onVis = () => {
+      if (document.visibilityState === "visible") {
+        void flushReportOutbox();
+      }
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
   }, []);
   // Supervisor: every 30s, reconcile the watched claimed job.
   // Terminal state → stop watching. Past a deadline → fail the

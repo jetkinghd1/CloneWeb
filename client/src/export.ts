@@ -148,6 +148,31 @@ export function selectedTierTotal(form: CloneForm): { price: string; compareAtPr
   }
 }
 
+/** Build 51 (B1): the selected tier's DISPLAYED price — the
+ *  one runtime source of truth every price surface reads.
+ *  The bundle section prints the tier card's price as its
+ *  total; the sticky bar must print the same value. The
+ *  sticky previously read selectedTierTotal(), whose
+ *  per-unit guard privately re-derived a different answer
+ *  (CloudSole sticky $29.99 vs tier $26.99; Stepprs $27.00
+ *  vs $22.95 — the ONLY failing axis on both pages while
+ *  pressed/selected/total/size agreed). No guard here: the
+ *  tier's displayed price IS the price, by the same rule
+ *  the bundle surface itself renders by. */
+export function selectedTierPrice(
+  form: CloneForm,
+): { price: string; compareAtPrice: string } | null {
+  try {
+    const data = bundleDataFromForm(form);
+    if (data.tiers.length === 0) return null;
+    const tier = data.tiers[selectedTierIndex(data.tiers)];
+    if (!tier || !tier.price) return null;
+    return { price: tier.price, compareAtPrice: tier.compareAtPrice || "" };
+  } catch {
+    return null;
+  }
+}
+
 /** Build 49 (B49-10): the size the selected tier's nested
  *  variants name ("#1 — Color: Orange · Size: XS") — the
  *  picker's initial selection, so the buy box opens in the
@@ -1108,11 +1133,23 @@ function testimonialsInnerHtml(
 // FAQ), so when the module sits in the buy-box cluster,
 // buildPreviewHtml nests this markup in the buy column instead of
 // emitting a separate section — the same splice as the FAQ.
+/** Build 51 (B3): a captured LOADING placeholder is a
+ *  non-content state, never a badge/label — the source
+ *  widget's JS would have replaced it with real content.
+ *  The preservation path prunes these at capture (B49-4);
+ *  archetype fields extracted from the same capture need
+ *  the same law at extraction AND at render (stored drafts
+ *  already carry "Loading..." as an upsell badge — Stepprs
+ *  report 157's visible LOADING... on the cross-sell card). */
+export function isLoadingPlaceholderText(text: string): boolean {
+  return /^loading[.\u2026]*$/i.test(text.trim());
+}
+
 function upsellInnerHtml(form: CloneForm, accent: string): string | null {
   if (!form.upsellTitle?.trim()) return null;
   // The card is the module's content; its Content eye hides it.
   if (blockHidden(form, "upsell:content")) return null;
-  return `<a href="#" style="display:flex;gap:16px;align-items:center;background:#fff5ee;border:1px solid #ffd9bd;border-radius:12px;padding:12px;text-decoration:none;color:inherit">${form.upsellImage?.trim() ? `<img src="${esc(form.upsellImage)}" alt="${esc(form.upsellTitle)}" loading="lazy" style="width:96px;aspect-ratio:2/3;object-fit:cover;border-radius:8px;flex:none">` : ""}<span>${form.upsellBadge?.trim() ? `<span data-upsell-badge style="display:inline-block;background:${accent};color:#fff;font-size:10px;font-weight:700;letter-spacing:.8px;text-transform:uppercase;padding:5px 10px;border-radius:100px;line-height:1;margin-bottom:4px">${esc(form.upsellBadge.trim())}</span>` : ""}<strong data-csp-block="upsell:title" style="display:block;font-size:17px;margin-top:2px">${esc(form.upsellTitle)}</strong>${form.upsellText?.trim() ? `<span data-csp-block="upsell:text" style="display:block;color:#5b6672;margin-top:2px">${esc(form.upsellText)}</span>` : ""}${form.upsellCta?.trim() ? `<span style="display:block;color:${accent};font-weight:700;margin-top:6px">${esc(form.upsellCta)}</span>` : ""}</span></a>`;
+  return `<a href="#" style="display:flex;gap:16px;align-items:center;background:#fff5ee;border:1px solid #ffd9bd;border-radius:12px;padding:12px;text-decoration:none;color:inherit">${form.upsellImage?.trim() ? `<img src="${esc(form.upsellImage)}" alt="${esc(form.upsellTitle)}" loading="lazy" style="width:96px;aspect-ratio:2/3;object-fit:cover;border-radius:8px;flex:none">` : ""}<span>${form.upsellBadge?.trim() && !isLoadingPlaceholderText(form.upsellBadge) ? `<span data-upsell-badge style="display:inline-block;background:${accent};color:#fff;font-size:10px;font-weight:700;letter-spacing:.8px;text-transform:uppercase;padding:5px 10px;border-radius:100px;line-height:1;margin-bottom:4px">${esc(form.upsellBadge.trim())}</span>` : ""}<strong data-csp-block="upsell:title" style="display:block;font-size:17px;margin-top:2px">${esc(form.upsellTitle)}</strong>${form.upsellText?.trim() ? `<span data-csp-block="upsell:text" style="display:block;color:#5b6672;margin-top:2px">${esc(form.upsellText)}</span>` : ""}${form.upsellCta?.trim() ? `<span style="display:block;color:${accent};font-weight:700;margin-top:6px">${esc(form.upsellCta)}</span>` : ""}</span></a>`;
 }
 
 // NO description-bullet block is emitted on any export surface
@@ -2053,7 +2090,7 @@ export const preservedOverflowGuardCss = (scopeId: string) =>
  *  any family that failed its check has its PUA glyphs inside
  *  star/rating elements replaced with a plain ★. Plain page
  *  APIs only. */
-const PRESERVED_FONT_FALLBACK_SCRIPT = `<script>(function(){var s=document.currentScript;var root=s&&s.parentElement;if(!root||!document.fonts||!document.fonts.check)return;var styleText="";var styles=root.querySelectorAll("style");for(var i=0;i<styles.length;i++)styleText+=styles[i].textContent||"";var fams=[];var re=/@font-face\s*\{[^}]*font-family\s*:\s*([^;}]+)/gi;var m;while((m=re.exec(styleText))){var f=m[1].trim().replace(/["']/g,"");if(f&&fams.indexOf(f)<0)fams.push(f);}if(!fams.length)return;document.fonts.ready.then(function(){var failed=false;for(var i=0;i<fams.length;i++){try{if(!document.fonts.check('16px "'+fams[i]+'"'))failed=true;}catch(e){}}if(!failed)return;var els=root.querySelectorAll('[class*="star" i],[class*="rating" i],[class*="jdgm" i]');for(var j=0;j<els.length;j++){var el=els[j];var walker=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);var nodes=[];var n;while((n=walker.nextNode()))nodes.push(n);for(var k=0;k<nodes.length;k++){if(/[\uE000-\uF8FF]/.test(nodes[k].nodeValue||""))nodes[k].nodeValue=(nodes[k].nodeValue||"").replace(/[\uE000-\uF8FF]/g,"\u2605");}}});})();</script>`;
+const PRESERVED_FONT_FALLBACK_SCRIPT = `<script>(function(){var s=document.currentScript;var root=s&&s.parentElement;if(!root||!document.fonts||!document.fonts.check)return;var styleText="";var styles=root.querySelectorAll("style");for(var i=0;i<styles.length;i++)styleText+=styles[i].textContent||"";var fams=[];var re=/@font-face *\{[^}]*font-family *: *([^;}]+)/gi;}]+)/gi;var m;while((m=re.exec(styleText))){var f=m[1].trim().replace(/["']/g,"");if(f&&fams.indexOf(f)<0)fams.push(f);}if(!fams.length)return;document.fonts.ready.then(function(){var failed=false;for(var i=0;i<fams.length;i++){try{if(!document.fonts.check('16px "'+fams[i]+'"'))failed=true;}catch(e){}}if(!failed)return;var els=root.querySelectorAll('[class*="star" i],[class*="rating" i],[class*="jdgm" i]');for(var j=0;j<els.length;j++){var el=els[j];var walker=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);var nodes=[];var n;while((n=walker.nextNode()))nodes.push(n);for(var k=0;k<nodes.length;k++){if(/[\uE000-\uF8FF]/.test(nodes[k].nodeValue||""))nodes[k].nodeValue=(nodes[k].nodeValue||"").replace(/[\uE000-\uF8FF]/g,"\u2605");}}});})();</script>`;
 
 /** Announcement-bar countdown hydration (WS3-V4, Handoff 4A):
  *  a preserved announcement bar carries the source's static
@@ -2061,14 +2098,14 @@ const PRESERVED_FONT_FALLBACK_SCRIPT = `<script>(function(){var s=document.curre
  *  three bare digit text nodes — HH MM SS, or the last two —
  *  MM SS) inside the bar and ticks it down once per second,
  *  preserving each node's zero-padded width. Plain page APIs. */
-const ANNOUNCEMENT_HYDRATION_SCRIPT = `<script>(function(){var s=document.currentScript;var root=s&&s.parentElement;if(!root)return;var walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);var digits=[];var n;while((n=walker.nextNode())){var t=(n.nodeValue||"").trim();if(/^\d{1,3}$/.test(t))digits.push({node:n,text:t});}if(digits.length>=2){var groups=digits.slice(-3);var vals=groups.map(function(g){return parseInt(g.text,10);});var total=vals.length===3?vals[0]*3600+vals[1]*60+vals[2]:vals[0]*60+vals[1];if(!(total>0))return;setInterval(function(){total=total>0?total-1:0;var v=vals.length===3?[Math.floor(total/3600),Math.floor(total%3600/60),total%60]:[Math.floor(total/60),total%60];for(var i=0;i<groups.length;i++){var str=String(v[i]);while(str.length<groups[i].text.length)str="0"+str;groups[i].node.nodeValue=str;groups[i].text=str;}},1000);return;}
+const ANNOUNCEMENT_HYDRATION_SCRIPT = `<script>(function(){var s=document.currentScript;var root=s&&s.parentElement;if(!root)return;var walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);var digits=[];var n;while((n=walker.nextNode())){var t=(n.nodeValue||"").trim();if(/^[0-9]{1,3}$/.test(t))digits.push({node:n,text:t});}if(digits.length>=2){var groups=digits.slice(-3);var vals=groups.map(function(g){return parseInt(g.text,10);});var total=vals.length===3?vals[0]*3600+vals[1]*60+vals[2]:vals[0]*60+vals[1];if(!(total>0))return;setInterval(function(){total=total>0?total-1:0;var v=vals.length===3?[Math.floor(total/3600),Math.floor(total%3600/60),total%60]:[Math.floor(total/60),total%60];for(var i=0;i<groups.length;i++){var str=String(v[i]);while(str.length<groups[i].text.length)str="0"+str;groups[i].node.nodeValue=str;groups[i].text=str;}},1000);return;}
 // Build 50 (unit-labelled bars): unit-labelled timers — the digits
 // ride inside mixed text ("00 Days 16 Hrs 24 Mins 05 Secs"),
 // so the bare-digit walk above finds nothing and the bar
 // froze at its captured text. Collect the labelled groups
 // in order, tick the same total, rewrite each number in
 // place keeping its label and zero-padding.
-var labelled=[];var walker2=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);var m;var unitRe=/(\d{1,3})\s*(days?|hrs?|hours?|mins?|minutes?|secs?|seconds?)\b/gi;
+var labelled=[];var walker2=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);var m;var unitRe=/([0-9]{1,3}) *(days?|hrs?|hours?|mins?|minutes?|secs?|seconds?)/gi;
 while((m=walker2.nextNode())){var tv=m.nodeValue||"";var mm;unitRe.lastIndex=0;while((mm=unitRe.exec(tv))){var u=mm[2].toLowerCase();var mult=u.indexOf("day")===0?86400:(u.indexOf("hr")===0||u.indexOf("hour")===0)?3600:(u.indexOf("min")===0)?60:1;labelled.push({node:m,index:mm.index,len:mm[1].length,val:parseInt(mm[1],10),mult:mult,pad:mm[1].length});}}
 if(labelled.length<2)return;var total2=0;for(var li=0;li<labelled.length;li++)total2+=labelled[li].val*labelled[li].mult;if(!(total2>0))return;
 setInterval(function(){total2=total2>0?total2-1:0;var byNode={};for(var li=0;li<labelled.length;li++){var g=labelled[li];var v=Math.floor(total2/g.mult)%(g.mult===86400?100000:(g.mult===3600||g.mult===60)?60:60);if(g.mult===86400)v=Math.floor(total2/86400);var str=String(v);while(str.length<g.pad)str="0"+str;(byNode[g.node.nodeValue]=byNode[g.node.nodeValue]||[]);}
@@ -2080,7 +2117,21 @@ export function announcementBarHtml(form: CloneForm): string {
   const bar = preservedSectionsFor(form).find(
     (p) => p.zone === "announcement_bar",
   );
-  return bar ? preservedSectionHtml(bar) : "";
+  if (!bar) return "";
+  const html = preservedSectionHtml(bar);
+  // Build 51 (B2): when the draft's countdown model mounts
+  // in the announcement bar, the bar IS the page's clock —
+  // stamp it so behavior probes (and the eye) can find the
+  // countdown on this path. Without the marker the probe's
+  // countdown search found no clock on Stepprs although the
+  // (hydrated) bar carried the digits (report 157).
+  if (form.hasCountdown && form.countdownMountZone === "announcement_bar") {
+    return html.replace(
+      'data-preserved-section=',
+      'data-countdown data-csp-countdown-bar data-preserved-section=',
+    );
+  }
+  return html;
 }
 
 /** Build 48 (B6): fail-closed template-token neutralization
@@ -2384,7 +2435,23 @@ export function preservedSectionHtml(
     hasButtonAnchors && !cssHasButtonFace
       ? `<style>#${scopeId} .button{display:inline-flex;align-items:center;justify-content:center;background:${beltColor};color:#fff;padding:13px 30px;border-radius:8px;font-weight:600;letter-spacing:.02em;text-decoration:none;border:1px solid transparent;cursor:pointer}#${scopeId} .button--full-width{width:100%}</style>`
       : "";
-  return `<div class="csp-preserved-scope" id="${scopeId}" data-preserved-section="${esc(p.id)}" data-csp-module="${esc(moduleAttr)}"${srcSecAttr}>${css.trim() ? `<style>${css}</style>` : ""}${buttonBelt}${multicolumnBelt}<style>${preservedOverflowGuardCss(scopeId)}</style>${isLibrarySlider ? `<style>${PRESERVED_SLIDER_CSS(scopeId)}</style>` : ""}${isGenericSlider ? `<style>${PRESERVED_GENERIC_SLIDER_CSS(scopeId)}</style>` : ""}${html}${isLibrarySlider ? PRESERVED_SLIDER_SCRIPT : ""}${isGenericSlider ? PRESERVED_GENERIC_SLIDER_SCRIPT : ""}${hasPlayableMedia ? PRESERVED_MEDIA_SCRIPT : ""}${needsFontFallback ? PRESERVED_FONT_FALLBACK_SCRIPT : ""}${isBar ? ANNOUNCEMENT_HYDRATION_SCRIPT : ""}</div>`;
+  // Build 51 (B6): the Dawn media belt. Dawn cards size
+  // their product media through GLOBAL theme CSS (.media
+  // ratio box + absolutely-filled img) that the section
+  // distillation cannot carry — CloudSole's Frequently
+  // Bought With cards measured card 360x360 but media 0x360
+  // and img 0x0, painting as solid blocks (report 148 eye).
+  // When the section carries Dawn card media and its own
+  // CSS has no .media rule, inject the canonical primitive
+  // scoped: a square-by-default ratio box (a --ratio-percent
+  // custom property on the element wins when present) with
+  // the img filling it.
+  const dawnMediaBelt =
+    /card__media|class="[^"]*\bmedia\b/.test(html) &&
+    !/\.media\s*\{[^}]*(?:padding-bottom|aspect-ratio)/.test(css)
+      ? `<style>#${scopeId} .card__media{position:relative;width:100%}#${scopeId} .media{position:relative;overflow:hidden;width:100%;padding-bottom:var(--ratio-percent,100%)}#${scopeId} .media>img,#${scopeId} .media>picture{position:absolute;inset:0;width:100%;height:100%}#${scopeId} .media>img,#${scopeId} .media>picture>img{width:100%;height:100%;object-fit:cover;display:block}</style>`
+      : "";
+  return `<div class="csp-preserved-scope" id="${scopeId}" data-preserved-section="${esc(p.id)}" data-csp-module="${esc(moduleAttr)}"${srcSecAttr}>${css.trim() ? `<style>${css}</style>` : ""}${buttonBelt}${multicolumnBelt}${dawnMediaBelt}<style>${preservedOverflowGuardCss(scopeId)}</style>${isLibrarySlider ? `<style>${PRESERVED_SLIDER_CSS(scopeId)}</style>` : ""}${isGenericSlider ? `<style>${PRESERVED_GENERIC_SLIDER_CSS(scopeId)}</style>` : ""}${html}${isLibrarySlider ? PRESERVED_SLIDER_SCRIPT : ""}${isGenericSlider ? PRESERVED_GENERIC_SLIDER_SCRIPT : ""}${hasPlayableMedia ? PRESERVED_MEDIA_SCRIPT : ""}${needsFontFallback ? PRESERVED_FONT_FALLBACK_SCRIPT : ""}${isBar ? ANNOUNCEMENT_HYDRATION_SCRIPT : ""}</div>`;
 }
 
 /** Build 48 (B1): the captured flow as ENTRIES — generic
@@ -2473,7 +2540,9 @@ export function genericFlowEntries(
     for (const p of preservedSectionsFor(form)) {
       // Module-linked preserved sections render at their
       // module's slot via sectionHtml (Handoff 3B) — never
-      // twice.
+      // twice. Build 51 (B2): the announcement bar likewise
+      // renders only via announcementBarHtml.
+      if (p.zone === "announcement_bar") continue;
       if (p.moduleId) continue;
       if (p.sourceSectionId && moduleSectionIds.has(p.sourceSectionId)) continue;
       if (p.sourceSectionId) {
@@ -2514,7 +2583,12 @@ export function genericBlocksHtml(
 ): string {
   const { entries, prefixCss, absorbedComment } = genericFlowEntries(form, opts);
   const sorted = [...entries].sort((a, b) => a.order - b.order);
-  const rendered = sorted.map((e) => e.html).join("");
+  // Build 51 (B3): Material ligature words in generic-block
+  // HTML become recreated SVG icons — Build 50's S7 wired
+  // this into preservedSectionHtml only, and Steppillow's
+  // "health_and_safety" still painted as text through THIS
+  // path (report 149).
+  const rendered = sorted.map((e) => replaceMaterialLigatures(e.html)).join("");
   return `${prefixCss}${rendered}${absorbedComment}`;
 }
 
@@ -2741,8 +2815,13 @@ export function sectionHtml(
   // scoped HTML/CSS is the higher-fidelity construct. (The
   // code-override path above still wins: an explicit user
   // override beats the router's choice.)
+  // Build 51 (B2): an announcement-bar section never renders
+  // at a module slot — announcementBarHtml owns it at the top
+  // of the page. Before this exclusion the bar rendered TWICE
+  // (top + the generic_block slot; CloudSole + Stepprs eye
+  // passes, reports 148/157: "countdown duplicated").
   const linkedPreserved = preservedSectionsFor(form).find(
-    (p) => p.moduleId === id,
+    (p) => p.moduleId === id && p.zone !== "announcement_bar",
   );
   if (linkedPreserved)
     return preservedSectionHtml(
@@ -2878,9 +2957,12 @@ export function sectionHtml(
       // Build 50 (B50-B2): the sticky compare-at follows the
       // selected tier too (B49-10 wired the sale price only;
       // draft 155's sticky showed tier 1's compare against
-      // tier 2's price).
+      // tier 2's price). Build 51 (B1): both values now come
+      // from selectedTierPrice — the shared selected-tier
+      // state — not selectedTierTotal's guarded derivation.
+      const stickyTier = selectedTierPrice(form);
       const compare = (
-        selectedTierTotal(form)?.compareAtPrice ||
+        stickyTier?.compareAtPrice ||
         form.compareAtPrice ||
         ""
       ).trim();
@@ -2888,7 +2970,7 @@ export function sectionHtml(
       return sectionWrap(
         form,
         "sticky_bar",
-        `<div data-sticky-bar data-sticky-atc style="position:fixed;left:0;right:0;bottom:0;z-index:80;background:rgba(255,255,255,.98);border-top:1px solid #d5dbe1;box-shadow:0 -6px 24px rgba(0,0,0,.14);padding:10px 16px;transform:translateY(110%);transition:transform .3s ease">${SMOOTH_SCROLL_STYLE}<div style="max-width:1100px;margin:0 auto;display:flex;align-items:center;gap:12px">${thumb ? `<img src="${esc(thumb.url)}" alt="" loading="lazy" style="width:44px;height:44px;border-radius:8px;object-fit:cover;flex:none">` : ""}<div style="flex:1;min-width:0"><div style="font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(form.productName)}</div><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span data-sticky-price style="color:${accent};font-weight:800">${esc(money(form, selectedTierTotal(form)?.price || form.price))}</span>${compare ? `<span data-sticky-compare style="color:#8a94a0;text-decoration:line-through;font-size:13px">${esc(money(form, compare))}</span>` : ""}${badge ? `<span style="background:${accent};color:#fff;font-size:11px;font-weight:800;padding:2px 8px;border-radius:999px">${esc(badge)}</span>` : ""}</div></div><a data-sticky-atc-button href="${esc(href)}" style="background:${accent};color:#fff;padding:11px 20px;border-radius:999px;font-weight:700;text-decoration:none;flex:none">${esc(btnLabel)}</a></div></div><script>(function(){var bar=document.querySelector('[data-sticky-atc]');if(!bar)return;var main=document.querySelector('[data-atc-button]');function show(v){bar.style.transform=v?'translateY(0)':'translateY(110%)';}if(main&&'IntersectionObserver' in window){var io=new IntersectionObserver(function(es){es.forEach(function(e){show(!e.isIntersecting&&window.scrollY>120);});},{threshold:0});io.observe(main);}else{window.addEventListener('scroll',function(){show(window.scrollY>600);},{passive:true});}if(${JSON.stringify((form.bundlePriceSyncTargets ?? []).includes("sticky"))}){var sp=bar.querySelector('[data-sticky-price]');var sc=bar.querySelector('[data-sticky-compare]');document.addEventListener('csp:bundle-tier-change',function(e){var d=e&&e.detail;if(!d)return;if(sp&&d.priceText)sp.textContent=d.priceText;if(sc)sc.textContent=d.compareText||'';});}})();</script>`,
+        `<div data-sticky-bar data-sticky-atc style="position:fixed;left:0;right:0;bottom:0;z-index:80;background:rgba(255,255,255,.98);border-top:1px solid #d5dbe1;box-shadow:0 -6px 24px rgba(0,0,0,.14);padding:10px 16px;transform:translateY(110%);transition:transform .3s ease">${SMOOTH_SCROLL_STYLE}<div style="max-width:1100px;margin:0 auto;display:flex;align-items:center;gap:12px">${thumb ? `<img src="${esc(thumb.url)}" alt="" loading="lazy" style="width:44px;height:44px;border-radius:8px;object-fit:cover;flex:none">` : ""}<div style="flex:1;min-width:0"><div style="font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(form.productName)}</div><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span data-sticky-price style="color:${accent};font-weight:800">${esc(money(form, stickyTier?.price || form.price))}</span>${compare ? `<span data-sticky-compare style="color:#8a94a0;text-decoration:line-through;font-size:13px">${esc(money(form, compare))}</span>` : ""}${badge ? `<span style="background:${accent};color:#fff;font-size:11px;font-weight:800;padding:2px 8px;border-radius:999px">${esc(badge)}</span>` : ""}</div></div><a data-sticky-atc-button href="${esc(href)}" style="background:${accent};color:#fff;padding:11px 20px;border-radius:999px;font-weight:700;text-decoration:none;flex:none">${esc(btnLabel)}</a></div></div><script>(function(){var bar=document.querySelector('[data-sticky-atc]');if(!bar)return;var main=document.querySelector('[data-atc-button]');function show(v){bar.style.transform=v?'translateY(0)':'translateY(110%)';}if(main&&'IntersectionObserver' in window){var io=new IntersectionObserver(function(es){es.forEach(function(e){show(!e.isIntersecting&&window.scrollY>120);});},{threshold:0});io.observe(main);}else{window.addEventListener('scroll',function(){show(window.scrollY>600);},{passive:true});}if(${JSON.stringify((form.bundlePriceSyncTargets ?? []).includes("sticky"))}){var sp=bar.querySelector('[data-sticky-price]');var sc=bar.querySelector('[data-sticky-compare]');document.addEventListener('csp:bundle-tier-change',function(e){var d=e&&e.detail;if(!d)return;if(sp&&d.priceText)sp.textContent=d.priceText;if(sc)sc.textContent=d.compareText||'';});}})();</script>`,
         { container: false },
       );
     }
