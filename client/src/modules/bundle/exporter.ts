@@ -150,6 +150,14 @@ export function bundleCustomLiquid(
       ? formatBundleMoney(t.compareAtPrice, data.currency, data.priceFormat)
       : "",
   }));
+  // Build 51 (Step 3): the per-tier nested size, from the
+  // same card evidence the verification probe reads
+  // ("Size: XL" in the tier's title/subtitle/variant lines).
+  const sizeTable = data.tiers.map((t) => {
+    const text = [t.title, t.subtitle ?? "", ...t.nestedVariants].join(" ");
+    const m = /Size:\s*([A-Za-z0-9]+)/i.exec(text);
+    return m ? m[1] : "";
+  });
   const totalHtml = data.showTotal
     ? `<div class="csp-bundle-total" data-bundle-total><span>${esc(data.totalLabel || "Total")}</span><strong data-bundle-total-price>${esc(priceTable[sel]?.p ?? "")}</strong></div>`
     : "";
@@ -161,7 +169,22 @@ export function bundleCustomLiquid(
     data.pricingAuthority === "app_discount_priced"
       ? `<!-- pricing-authority: app_discount_priced — on the source store an app computed this bundle's prices/totals; verify the totals in the bundle app after import. -->`
       : "";
-  const script = `<script>(function(){var r=document.currentScript.parentElement;if(!r)return;var prices=${JSON.stringify(priceTable)};var ts=r.querySelectorAll('[data-bundle-tier]');ts.forEach(function(b,bi){b.addEventListener('click',function(){ts.forEach(function(x){x.classList.remove('is-selected');x.setAttribute('aria-pressed','false');});b.classList.add('is-selected');b.setAttribute('aria-pressed','true');r.setAttribute('data-csp-selected-tier',String(bi));var pr=prices[bi];if(pr&&pr.p){document.dispatchEvent(new CustomEvent('csp:bundle-tier-change',{detail:{priceText:pr.p,compareText:pr.c}}));var tp=r.querySelector('[data-bundle-total-price]');if(tp)tp.textContent=pr.p;}});});document.addEventListener('csp:color-change',function(e){var d=e&&e.detail;if(!d||!d.name||!d.label)return;var needle=(String(d.label)+':').toLowerCase();r.querySelectorAll('.csp-bundle-variants span').forEach(function(s){var t=s.textContent;var i=t.toLowerCase().indexOf(needle);if(i<0)return;var v=i+needle.length;var end=t.indexOf('\\u00B7',v);if(end<0)end=t.length;var seg=t.slice(v,end);var trimmed=seg.trim();if(!trimmed)return;s.textContent=t.slice(0,v)+seg.replace(trimmed,String(d.name))+t.slice(end);});});})();</script>`;
+  // Build 51 (Step 3): the purchase-state controller. This
+  // script is the ONE owner of the purchase selection
+  // (tier + nested size): it holds the state, derives the
+  // ONE projection (priceText / compareText / sizeText /
+  // revision), paints the bundle's own surfaces, and
+  // broadcasts the projection. Every other surface (main
+  // price, sticky bar, size picker) is a pure projection:
+  // it initializes from the owner when it mounts late
+  // (subscribe fires immediately with the CURRENT
+  // projection) and ignores stale revisions, so a late or
+  // replayed update can never overwrite a newer selection.
+  // Before this, each surface kept its own listener + the
+  // bundle script wrote the total directly, the size picker
+  // never followed tier changes, and a remounted sticky
+  // showed the initial selection forever.
+  const script = `<script>(function(){var r=document.currentScript.parentElement;if(!r)return;var prices=${JSON.stringify(priceTable)};var sizes=${JSON.stringify(sizeTable)};var ts=r.querySelectorAll('[data-bundle-tier]');var state={tier:${sel},size:sizes[${sel}]||"",revision:0};var subs=[];function projection(){var pr=prices[state.tier]||{p:"",c:""};return{tier:state.tier,priceText:pr.p,compareText:pr.c,sizeText:state.size,revision:state.revision};}function paint(){ts.forEach(function(x,xi){var on=xi===state.tier;x.classList.toggle('is-selected',on);x.setAttribute('aria-pressed',on?'true':'false');});r.setAttribute('data-csp-selected-tier',String(state.tier));var tp=r.querySelector('[data-bundle-total-price]');var pr=prices[state.tier];if(tp&&pr&&pr.p)tp.textContent=pr.p;}function emit(){var p=projection();for(var i=0;i<subs.length;i++){try{subs[i](p);}catch(e){}}document.dispatchEvent(new CustomEvent('csp:bundle-tier-change',{detail:p}));}function select(tier,size){if(typeof tier==='number')state.tier=tier;if(typeof size==='string'&&size)state.size=size;if(typeof tier==='number'&&sizes[tier])state.size=sizes[tier];state.revision++;paint();emit();}window.__cspPurchase={selectTier:function(i){select(i);},selectSize:function(sz){select(undefined,sz);},current:projection,subscribe:function(fn){subs.push(fn);fn(projection());},revision:function(){return state.revision;}};ts.forEach(function(b,bi){b.addEventListener('click',function(){window.__cspPurchase.selectTier(bi);});});document.addEventListener('csp:color-change',function(e){var d=e&&e.detail;if(!d||!d.name||!d.label)return;var needle=(String(d.label)+':').toLowerCase();r.querySelectorAll('.csp-bundle-variants span').forEach(function(s){var t=s.textContent;var i=t.toLowerCase().indexOf(needle);if(i<0)return;var v=i+needle.length;var end=t.indexOf('\\u00B7',v);if(end<0)end=t.length;var seg=t.slice(v,end);var trimmed=seg.trim();if(!trimmed)return;s.textContent=t.slice(0,v)+seg.replace(trimmed,String(d.name))+t.slice(end);});});emit();})();</script>`;
   return `${authorityNotice}<div id="${esc(scope)}" class="csp-bundle" data-csp-bundle data-csp-selected-tier="${sel}"><style>${css}</style>${headerHtml}<div class="csp-bundle-tiers${anyFloating ? " has-floating" : ""}">${tiersHtml}</div>${totalHtml}${script}</div>`;
 }
 

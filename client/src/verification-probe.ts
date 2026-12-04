@@ -1375,6 +1375,12 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
               present: true,
               coherent: problems.length === 0,
               detail: problems.join("; ").slice(0, 200),
+              // Build 51 (CAL-1): the visible amounts, for
+              // the report's expected-quote comparison.
+              tierPriceText: norm(tierPrice || ""),
+              totalPriceText: norm(totalPrice || ""),
+              stickyPriceText: norm(stickyPrice || ""),
+              stickyCompareText: norm(stickyCompare || ""),
             };
           } catch (e) {
             (telemetry as any).bundleCoherence = null;

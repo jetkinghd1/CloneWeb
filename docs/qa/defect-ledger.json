@@ -1310,7 +1310,7 @@
    "class": "A",
    "page": "verification-plane",
    "status": "CODE_COMMITTED",
-   "title": "Reconciliation false flag on EVERY Build 50 report: the registry's 'parity' id never appears among ran ids (the report emits parity_* axes). reconcileChecks now treats the parity FAMILY as covered by any parity_* axis; an exact-id miss on clone checks still flags, and zero parity axes still flags the family."
+   "title": "Reconciliation parity identity — EXACT (amended Step 2 per the ChatGPT consult, which rejected the draft's first form): the draft's family-coverage rule (any parity_* axis covers 'parity') was a prefix wildcard that could accept a report missing a required child. PARITY_AGGREGATE (parity-aggregate/v1) names the exact 9 child ids; reconcileChecks accounts for the aggregate only when EVERY child ran, listing missing children by their own ids. Replay evidence: real Build 50 reports 148 + 157 reconcile clean; report 147 correctly flags bundle_coherence (it predates that check). Registry docs/qa/checks.json carries the aggregate."
   },
   {
    "id": "B51-A4",
@@ -1324,14 +1324,14 @@
    "class": "B",
    "page": "cloudsole+stepprs",
    "status": "CODE_COMMITTED",
-   "title": "Sticky-bar price coherence: the sticky privately re-derived price through selectedTierTotal's per-unit guard (CloudSole sticky $29.99 vs tier $26.99; Stepprs $27.00 vs $22.95 — the ONLY failing axis while pressed/selected/total/size agreed). New shared selectedTierPrice (the tier's displayed price, no guard — the same value the bundle surface prints as its total); the sticky consumes it for price + compare. The main price block keeps selectedTierTotal (its totals semantics are a different, measured surface)."
+   "title": "Sticky-bar price coherence: the sticky privately re-derived price through selectedTierTotal's per-unit guard (CloudSole sticky $29.99 vs tier $26.99; Stepprs $27.00 vs $22.95 — the ONLY failing axis while pressed/selected/total/size agreed). New shared selectedTierPrice (the tier's displayed price, no guard — the same value the bundle surface prints as its total); the sticky consumes it for price + compare. The main price block keeps selectedTierTotal (its totals semantics are a different, measured surface). AMENDED by Step 3 (ChatGPT consult): runtime coherence is now owned by the purchase-state controller in the bundle fragment (window.__cspPurchase — one selection state, one projection, revision-guarded subscribers); main price / sticky / size picker are pure projections and late mounts initialize from the current projection. CAL-4 in scripts/verify-calibrations.mjs proves tier change, late-mount init, and stale-revision rejection on the real package."
   },
   {
    "id": "B51-B2",
    "class": "B",
    "page": "cloudsole+stepprs",
    "status": "CODE_COMMITTED",
-   "title": "Countdown root cause (the whole frozen-bar family): ANNOUNCEMENT_HYDRATION_SCRIPT's regexes were written with SINGLE backslashes inside a template literal — JS evaluates \\d to 'd', \\s to 's', \\b to backspace — so the hydration script NEVER matched anything on any page, in any build. Build 50's C2 extended a dead script (its test asserted the comment text, not the ticking). The script's regexes are now backslash-free character classes ([0-9]); the same disease in PRESERVED_FONT_FALLBACK_SCRIPT's @font-face regex is fixed the same way. Plus: the announcement bar rendered TWICE (announcementBarHtml + the generic_block module slot / flow) — flow and Tier B substitution now exclude announcement_bar sections; and the bar is stamped data-countdown when the draft's model mounts there, so the probe can find the clock (Stepprs report 157: model present, no clock in render). Playwright-verified: both bars tick, one bar each."
+   "title": "Countdown root cause (the whole frozen-bar family): ANNOUNCEMENT_HYDRATION_SCRIPT's regexes were written with SINGLE backslashes inside a template literal — JS evaluates \\d to 'd', \\s to 's', \\b to backspace — so the hydration script NEVER matched anything on any page, in any build. Build 50's C2 extended a dead script (its test asserted the comment text, not the ticking). The script's regexes are now backslash-free character classes ([0-9]); the same disease in PRESERVED_FONT_FALLBACK_SCRIPT's @font-face regex is fixed the same way. Plus: the announcement bar rendered TWICE (announcementBarHtml + the generic_block module slot / flow) — flow and Tier B substitution now exclude announcement_bar sections; and the bar is stamped data-countdown when the draft's model mounts there, so the probe can find the clock (Stepprs report 157: model present, no clock in render). Playwright-verified: both bars tick, one bar each. EVIDENCE CORRECTION (Step 4): the round's Playwright proof asserted only that the seconds digits CHANGE — it did not assert the full value was correct; CAL-5 later showed the minutes/hours were wrong (see B51-B2b). The ticking claim stands; the value-correctness claim is superseded by B51-B2b's fix + CAL-5's full-value assertions."
   },
   {
    "id": "B51-B3",
@@ -1381,6 +1381,48 @@
    "page": "steppillow",
    "status": "OPEN",
    "title": "Draft 174 (08:42 pipeline run) scored 77 PARTIAL 'missing intro module': the phantom-intro drop (B50-S6) removes the intro MODULE while the hero lives on as a preserved section, and the analysisDiff module-inventory comparison does not credit the subsuming preserved section (the B49-8 subsumption credit exists for sections, not for the inventory diff). The draft is more correct than the score reads. Fix direction: the inventory diff credits a module whose stamped section is preserved. Recorded OPEN — no local draft 174 to verify a fix against this round."
+  },
+  {
+   "id": "B51-CAL",
+   "class": "A",
+   "page": "verification-plane",
+   "status": "CODE_COMMITTED",
+   "title": "Calibration of blocking checks (ChatGPT consult Round 2 step 2): scripts/verify-calibrations.mjs runs three deliberate-break cases through the REAL generated artifact + production probe path, wired into npm run verify as verify:calibrations and linked from docs/qa/checks.json. CAL-1 price correctness: the pre-existing price checks verified FORMAT only — a well-formatted wrong amount passed; bundle_coherence now also compares the probe's VISIBLE tier/total/sticky amounts against the expectation's independent quote (the draft's selected-tier total, quoteMismatch) — healthy draft-77 package PASSes, the same package with all quote surfaces mutated to $99.99 FAILs naming the quote. CAL-2 countdown presence: model retained + rendered instance removed → countdown VERIFIED_FAIL (the check already failed this shape; now proven through the artifact). CAL-3 geometry: controlled preserved-section fixture through measureRoleBoxes + diffRoleBoxes — identical pair passes; CTA displaced 240px/600px fails primaryCta with the displacement reported (thresholds untouched)."
+  },
+  {
+   "id": "B51-B2b",
+   "class": "A",
+   "page": "all (announcement-bar countdowns)",
+   "status": "CODE_COMMITTED",
+   "title": "Announcement hydration walkers scanned SCRIPT text (found by the CAL-5 calibration, Step 4): both TreeWalkers in ANNOUNCEMENT_HYDRATION_SCRIPT collected text nodes inside <script> elements — including the script's OWN source, whose Build 50 comment quotes an example timer ('00 Days 16 Hrs 24 Mins 05 Secs'). The labelled walker added those phantom groups to the bar's total (a 09:58 bar rendered 34:01) and the per-node rewrite key (String(node) = '[object Text]' for every text node) merged the groups across nodes. Latent in Build 50's C2 extension (masked while the regexes were dead); would have shipped in Build 51. Fix: both walkers skip text nodes whose parent is SCRIPT/STYLE/TEMPLATE. CAL-5 asserts full remaining-time VALUES now (bar == module == 598s), not just digit movement."
+  },
+  {
+   "id": "B51-S4",
+   "class": "A",
+   "page": "all (countdown)",
+   "status": "CODE_COMMITTED",
+   "title": "Step 4 — countdown through the existing model: (a) required mounts — the bar path is stamped data-countdown (B2) and the module root carries data-countdown + its model in data-* by construction, so an expected model reaches a findable instance in its zone; CAL-2 proves absence fails. (b) Shared identity — the countdown module publishes its computed deadline (window.__cspCountdownEnd, init + evergreen restart); the bar hydration ADOPTS it when the bar's own remaining is within 120s (the same clock, capture skew), so two instances of one model share ONE deadline; a bar clock further away keeps its own (CAL-5 both directions). The Build 50 C2c differing-deadlines observation closes on this evidence: the era's drift was the dead script + the phantom-total defect (B51-B2b), not two clocks; no current benchmark renders two distinct live instances."
+  },
+  {
+   "id": "B51-A5",
+   "class": "A",
+   "page": "editor (canvas panel)",
+   "status": "CODE_COMMITTED",
+   "title": "Canvas-open failure is named, never silent (addendum 2026-12-04 09:47, draft 171 on Windows B): the push succeeded ('Đã đẩy v1-1fa36md') but no canvas tab opened and the panel only said 'Chưa thấy tab canvas'. The editor now arms a 6s check after any openTab push: if no canvas ready/heartbeat arrived, a named alert states the tab did not open (the browser may have blocked the bridge-opened tab) and offers the canvas URL (the bridge's own returned URL) as a clickable link whose text is the copyable address; the notice clears when the canvas tab checks in. The open mechanism itself (bridge/Companion) is untouched per the consult's bound — the failure PATH is what was repaired."
+  },
+  {
+   "id": "B51-S5",
+   "class": "A",
+   "page": "verification-plane",
+   "status": "CODE_COMMITTED",
+   "title": "Step 5 — the serialized verification workflow is app-enforced (bridge-runner migration DEFERRED per the consult): client/src/work-arbiter.ts holds the tab's single work slot; verification acquires BEFORE claiming (the job stays queued while the pipeline runs — deadlines measure the run, not the wait); the pipeline acquires before building/queueing and WAITS behind a verification run (the button names the wait); grant order gives waiting verification priority over later pipeline requests (anti-starvation); the supervisor releases the gate when the handled job terminates. Tab-vanish before the editor opens (editor_not_open) now REQUEUES the job (retryable, reason recorded) instead of a terminal fail; settle_timeout stays terminal (a started run that hangs is surfaced, not silently retried). Report delivery is idempotent: saveVerificationReport returns the existing row for (analysisId, runId), so an outbox retry after a lost ack cannot duplicate the report. The pin: job = analysisId + build (BUILD_ID in the report) + capture (captureInfo) + check contract (checkReconciliation.parityContractVersion, Step 2)."
+  },
+  {
+   "id": "B51-S6",
+   "class": "A",
+   "page": "verification-plane",
+   "status": "CODE_COMMITTED",
+   "title": "Step 6 preflight — freeze golden rebaselined for exactly two EXPLAINED changes (capture + two check runs, deterministic): (1) sticky_bar prices $22.00 → $17.60 on all 5 surfaces — the Step 3 controller makes the sticky a projection of the draft's SELECTED tier (draft fixture selects tier 1 = $17.60); the old golden had frozen the B1 defect itself (sticky showing an unselected tier's price). (2) product_details gallery slides 8–12 (indices 7–11) measure PAINTED now (aspect 1, full width) where the 2026-12-02 golden recorded 0x0 — stable across the capture and two subsequent check runs. NO protected golden module moved (Before/After, UGC, marquee, eBook split, Intro all byte-identical fingerprints). Full chain: every gate green except verify:unit's build-stamp freshness, which is red only because the round is uncommitted (the Step-0 checkpoint sits after the stamp SHA) and clears when Main commits + stamps."
   }
  ],
  "headlineScoreRule": "The 0-100 headline score is RETIRED as a quality claim. Pages report SHIP_STATUS (BLOCKED | IN_PROGRESS | CLONE_READY), locked sections X/N, P0 hard blockers, and open ledger defects (docs/qa/scoreboard.md).",

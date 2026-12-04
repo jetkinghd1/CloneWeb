@@ -99,7 +99,7 @@ import {
   codeFileForNode,
   type CodePageFile,
 } from "./code-editor";
-import { buildTemplate, downloadFile, formatLiquidCode, generatedCodeForNode, type ExportOptions } from "./export";
+import { buildTemplate, downloadFile, formatLiquidCode, generatedCodeForNode, selectedTierPrice, selectedTierTotal, type ExportOptions } from "./export";
 import {
   buildCanvasFiles,
   canvasIdForAnalysis,
@@ -1629,6 +1629,17 @@ export function EditorView({
     version: string;
     at: number;
   } | null>(null);
+  // Build 51 (A5): a push that ASKED for a tab but no canvas
+  // tab ever checked in must not fail silently — after a
+  // grace period the panel names the block and offers the
+  // canvas URL as a clickable/copyable address (production
+  // 2026-12-04 09:47: push OK, no tab, panel only said
+  // "Chưa thấy tab canvas").
+  const [canvasOpenNotice, setCanvasOpenNotice] = useState<{
+    url: string;
+    at: number;
+  } | null>(null);
+  const canvasSeenRef = useRef(false);
   const canvasCounterRef = useRef(0);
   const canvasVersionRef = useRef<string | null>(null);
   const canvasSeqRef = useRef(0);
@@ -1683,6 +1694,14 @@ export function EditorView({
         }
         canvasVersionRef.current = version;
         setCanvasPush({ status: "ok", version, at: Date.now() });
+        if (openTab) {
+          const url = pushed.url;
+          setTimeout(() => {
+            if (!canvasSeenRef.current) {
+              setCanvasOpenNotice({ url, at: Date.now() });
+            }
+          }, 6000);
+        }
         await postCanvasState(canvasId, {
           version,
           device: deviceRef.current,
@@ -1751,6 +1770,8 @@ export function EditorView({
         if (!ev) continue;
         if (ev.type === "ready" || ev.type === "heartbeat") {
           if (typeof ev.version === "string") {
+            canvasSeenRef.current = true;
+            setCanvasOpenNotice(null);
             setCanvasSeen({ version: ev.version, at: Date.now() });
           }
         } else if (ev.type === "select") {
@@ -2947,6 +2968,18 @@ export function EditorView({
       countdownStaticProvenance:
         parseEvidence(form)?.countdown?.provenance ?? null,
       bundleShowTotal: form.bundleShowTotal === true,
+      // Build 51 (CAL-1): the independent expected quote —
+      // the draft's selected-tier total (the same derivation
+      // the bundle surface prints as its total), read from
+      // the DRAFT, never from the rendered page.
+      expectedSelectedTierTotal:
+        selectedTierTotal(form)?.price ??
+        selectedTierPrice(form)?.price ??
+        null,
+      expectedSelectedTierCompareAt:
+        selectedTierTotal(form)?.compareAtPrice ??
+        selectedTierPrice(form)?.compareAtPrice ??
+        null,
     };
     try {
       // App-document diagnostics (đợt 2 vòng 3): measured HERE,
@@ -8579,6 +8612,27 @@ export function EditorView({
                 {canvasPush.error} Kiểm tra cầu nối đang chạy và
                 Companion đã nối.
               </p>
+            )}
+            {canvasOpenNotice && !canvasSeen && (
+              <div
+                role="alert"
+                className="mt-2 rounded-lg border border-[#f5c36b] bg-[#fffaf0] px-3 py-2 text-[12.5px] leading-relaxed text-[#7a4a00]"
+              >
+                Đã đẩy bản mới nhất lên cầu nối nhưng{" "}
+                <strong>tab canvas chưa mở</strong> — trình duyệt
+                có thể đã chặn tab do cầu nối mở tự động. Mở
+                thủ công tại:{" "}
+                <a
+                  href={canvasOpenNotice.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-semibold underline break-all"
+                >
+                  {canvasOpenNotice.url}
+                </a>{" "}
+                (bấm để mở, hoặc copy địa chỉ này dán vào tab
+                mới).
+              </div>
             )}
             <div className="mt-3 flex flex-wrap gap-2">
               <button

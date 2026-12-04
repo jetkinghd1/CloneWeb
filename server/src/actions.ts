@@ -17301,6 +17301,32 @@ export const Actions = {
         .where(eq(schema.analyses.id, args.analysisId))
         .limit(1);
       if (!parent[0]) throw new Error("Không tìm thấy dự án của báo cáo kiểm chứng.");
+      // Build 51 (Step 5): delivery is idempotent on
+      // (analysisId, runId). A report whose first save
+      // succeeded server-side but whose acknowledgment was
+      // lost is re-sent by the outbox flush — the retry must
+      // return the SAME report, never a duplicate row with a
+      // conflicting id (the serialized workflow's delivery
+      // condition).
+      const existing = await db
+        .select({
+          id: schema.verificationReports.id,
+          createdAt: schema.verificationReports.createdAt,
+        })
+        .from(schema.verificationReports)
+        .where(
+          and(
+            eq(schema.verificationReports.analysisId, args.analysisId),
+            eq(schema.verificationReports.runId, args.runId),
+          ),
+        )
+        .limit(1);
+      if (existing[0]) {
+        return {
+          id: existing[0].id,
+          createdAt: existing[0].createdAt.toISOString(),
+        };
+      }
       // Conservation spanY enforcement (Reset P1.4 tail, wired
       // in 1B): the analysis-time gate cannot know the clone's
       // rendered height; the Stage-3 report carries it

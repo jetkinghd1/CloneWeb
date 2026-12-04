@@ -36,8 +36,25 @@ describe("Build 50 amendment · S2 — stats labels with <strong> lead-ins bind 
       countdownHeading: string;
       bundleTiers: { label: string; nestedVariants: string[] }[];
     };
-    const r47 = (d.preservedSections ?? []).find((p) => p.regionId === "region-47");
-    const labels = (r47?.blocks?.[0]?.items ?? []).map((i) => Object.values(i.values).join(" "));
+    // Build 51 Step 1 (assertion correction, evidence retained):
+    // this test originally pinned region-47 — the stats
+    // section's number under the amendment-era capture. The
+    // local DB's Steppillow manifest is an older capture
+    // (Companion 2.0.1, 2026-12-03T04:10Z) whose coverage
+    // enumeration numbers the SAME section region-46. The
+    // failure reproduces identically on pristine Build 50
+    // code (worktree b904f42) with this manifest: the first
+    // divergence is the input capture, not any code stage,
+    // and the S2 behavior itself is intact (all four labels
+    // bind, in order). Region numbers are capture-volatile;
+    // the section is therefore located by its content
+    // identity. The expected content below is UNCHANGED.
+    const statsSection = (d.preservedSections ?? []).find((p) =>
+      (p.blocks?.[0]?.items ?? []).some((i) =>
+        Object.values(i.values).join(" ").includes("Reduce Injury Risk"),
+      ),
+    );
+    const labels = (statsSection?.blocks?.[0]?.items ?? []).map((i) => Object.values(i.values).join(" "));
     expect(labels.length).toBe(4);
     expect(labels[0]).toContain("Reduce Injury Risk");
     expect(labels[1]).toContain("Improved Comfort");

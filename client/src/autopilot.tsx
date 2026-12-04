@@ -23,6 +23,7 @@
 //   Companion's generic Stage-3 runner automatically.
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
+import { acquireWork } from "./work-arbiter";
 import { BUILD_ID } from "./build-info";
 import {
   bridgeCall,
@@ -602,9 +603,26 @@ export function AutopilotBar(props: { analysisId: number | null }) {
     { name: string; state: string }[] | null
   >(null);
   const [pipelineRunning, setPipelineRunning] = useState(false);
+  const [pipelineWaiting, setPipelineWaiting] = useState(false);
   const runFullPipeline = async () => {
     setPipelineRunning(true);
     setPipelineRows(null);
+    // Build 51 (Step 5): the serialized workflow — a
+    // pipeline request during a verification run WAITS for
+    // the work gate (it must not rebuild or re-queue work
+    // against the draft under test); the wait is shown, not
+    // silent, and never a terminal failure.
+    setPipelineWaiting(true);
+    const releasePipeline = await acquireWork("pipeline");
+    setPipelineWaiting(false);
+    try {
+      await runFullPipelineGated();
+    } finally {
+      releasePipeline();
+      setPipelineRunning(false);
+    }
+  };
+  const runFullPipelineGated = async () => {
     const lines: { name: string; state: string }[] = [];
     const rows = (await syncBenchmarks().catch(() => null)) ?? syncRowsRef.current;
     for (const b of BENCHMARK_URLS) {
@@ -641,7 +659,6 @@ export function AutopilotBar(props: { analysisId: number | null }) {
       }
     }
     setPipelineRows(lines);
-    setPipelineRunning(false);
   };
 
   // Build 50 (A3): the queue watchdog — a job queued >2 min
@@ -743,7 +760,11 @@ export function AutopilotBar(props: { analysisId: number | null }) {
           onClick={() => void runFullPipeline()}
           style={{ padding: "6px 12px", borderRadius: 8, fontWeight: 600 }}
         >
-          {pipelineRunning ? "Đang chạy pipeline…" : "▶▶ Chạy toàn trình (Sync → Dựng nháp → Stage 3)"}
+          {pipelineWaiting
+            ? "Đang chờ kiểm chứng kết thúc…"
+            : pipelineRunning
+              ? "Đang chạy pipeline…"
+              : "▶▶ Chạy toàn trình (Sync → Dựng nháp → Stage 3)"}
         </button>
         <button
           type="button"

@@ -49,10 +49,11 @@ function dailyDeadline(){var hh=(r.getAttribute("data-daily-hhmm")||"23:59").spl
 function storedDeadline(){try{var v=key?parseInt(localStorage.getItem(key)||"",10):0;if(v&&v>Date.now())return v;var d=Date.now()+dur*1000;if(key)localStorage.setItem(key,String(d));return d;}catch(e){return Date.now()+dur*1000;}}
 function deadline(){if(mode==="fixed_datetime"){var t=Date.parse(r.getAttribute("data-end-iso")||"");return isNaN(t)?0:t;}if(mode==="daily_reset")return dailyDeadline();if(dur>0)return storedDeadline();return 0;}
 var end=deadline();var done=false;
+try{if(end>0)window.__cspCountdownEnd=end;}catch(e){}
 function pad(n){return (n<10?"0":"")+n;}
 function split(sec){var per={days:86400,hours:3600,minutes:60,seconds:1};var out={};var els=r.querySelectorAll("[data-unit]");for(var i=0;i<els.length;i++){var u=els[i].getAttribute("data-unit");var v=Math.floor(sec/per[u]);sec-=v*per[u];out[u]=v;}return out;}
 function paint(sec){var vals=split(sec);var els=r.querySelectorAll("[data-unit]");for(var i=0;i<els.length;i++){var d=els[i].querySelector("[data-digit]");if(d)d.textContent=pad(vals[els[i].getAttribute("data-unit")]||0);}}
-function expire(){if(action==="hide"){r.style.display="none";return true;}if(action==="show_message"){var m=r.querySelector("[data-expiry-message]");if(m){m.style.display="";}paint(0);return true;}if(action==="restart"&&dur>0){try{if(key)localStorage.removeItem(key);}catch(e){}end=storedDeadline();return false;}paint(0);return true;}
+function expire(){if(action==="hide"){r.style.display="none";return true;}if(action==="show_message"){var m=r.querySelector("[data-expiry-message]");if(m){m.style.display="";}paint(0);return true;}if(action==="restart"&&dur>0){try{if(key)localStorage.removeItem(key);}catch(e){}end=storedDeadline();try{window.__cspCountdownEnd=end;}catch(e){}return false;}paint(0);return true;}
 function tick(){var left=Math.max(0,Math.round((end-Date.now())/1000));if(left<=0&&end>0){if(expire()){done=true;clearInterval(iv);}return;}paint(left);}
 var iv=setInterval(function(){if(!done)tick();},250);tick();
 })();</script>`;

@@ -86,7 +86,22 @@ describe("Build 50 · learning layer — expected-vs-ran reconciliation", () => 
     const complete = reconcileChecks({
       manifest,
       checks: allChecks,
-      parityChecks: [{ id: "parity" } as never],
+      // Build 51 (Step 2) fixture correction: reconciliation
+      // identity is now EXACT (parity-aggregate/v1) — a
+      // complete run carries the aggregate's nine child ids,
+      // never the bare "parity" id this fixture used under
+      // the old registry fiction. Expectations unchanged.
+      parityChecks: [
+        "parity_accordion",
+        "parity_bundle_total",
+        "parity_countdown",
+        "parity_gallery",
+        "parity_geometry",
+        "parity_marquee",
+        "parity_prices",
+        "parity_videos",
+        "parity_visual_semantics",
+      ].map((id) => ({ id }) as never),
     });
     expect(complete.systemFailure).toBe(false);
     expect(complete.missing).toEqual([]);
@@ -94,7 +109,22 @@ describe("Build 50 · learning layer — expected-vs-ran reconciliation", () => 
     const dropped = reconcileChecks({
       manifest,
       checks: allChecks.filter((c) => (c as { id: string }).id !== "countdown"),
-      parityChecks: [{ id: "parity" } as never],
+      // Build 51 (Step 2) fixture correction: reconciliation
+      // identity is now EXACT (parity-aggregate/v1) — a
+      // complete run carries the aggregate's nine child ids,
+      // never the bare "parity" id this fixture used under
+      // the old registry fiction. Expectations unchanged.
+      parityChecks: [
+        "parity_accordion",
+        "parity_bundle_total",
+        "parity_countdown",
+        "parity_gallery",
+        "parity_geometry",
+        "parity_marquee",
+        "parity_prices",
+        "parity_videos",
+        "parity_visual_semantics",
+      ].map((id) => ({ id }) as never),
     });
     expect(dropped.systemFailure).toBe(true);
     expect(dropped.missing).toEqual(["countdown"]);

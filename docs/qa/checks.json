@@ -1,19 +1,147 @@
 {
-  "version": 1,
-  "note": "Self-learning layer registry (Build 50, ChatGPT's settled design, user-approved 2026-12-03). Each verification check maps to its policy and its applicability condition. Applicability is derived from SOURCE evidence (the Source Behavior Manifest / expectation) — NEVER from whether the clone generated the module: a check the source evidence calls for that did not run is a verification-system failure, not a PASS. This file is the registry; client/src/verification.ts expectedChecksFor() is its executable mirror, and tests/build50-learning-layer.test.ts pins the two together.",
-  "checks": [
-    { "id": "images", "label": "Ảnh nạp được (mọi <img> complete, naturalWidth > 0)", "policy": "Clone health: every rendered image must actually load. Always applicable — a page with no images passes vacuously only when the probe measured the clone.", "applicability": { "kind": "always" } },
-    { "id": "videos", "label": "Video ambient chạy (muted + playsInline, currentTime tiến)", "policy": "Applicable when the SOURCE evidence shows at least one video; the clone's videos must play ambient-style like the source's.", "applicability": { "kind": "manifest", "field": "videosScoped.total", "op": ">", "value": 0, "fallbackField": "videos.length" } },
-    { "id": "countdown", "label": "Countdown đếm thật (text đổi sau ~1,2s)", "policy": "Applicable when the source capture proves a countdown (element, text-cluster or marker). A clone countdown that does not tick is a FAIL; no source countdown = not applicable.", "applicability": { "kind": "manifest", "field": "countdown.present", "op": "==", "value": true } },
-    { "id": "gallery", "label": "Gallery: bấm chấm phân trang đổi slide", "policy": "Applicable when the source buy-box gallery exists. Clone gallery pagination must change the media; counts compare under ONE definition on both sides (parity scan).", "applicability": { "kind": "manifest", "field": "gallery.slideCount", "op": ">", "value": 0 } },
-    { "id": "accordion", "label": "Accordion: bấm mục đầu đổi trạng thái mở", "policy": "Applicable when the source has accordion items. The clone's initial open state must equal the captured source state per item (Build 50 B3), and clicking must toggle.", "applicability": { "kind": "manifest", "field": "accordions.itemCount", "op": ">", "value": 0 } },
-    { "id": "interaction_sweep", "label": "Quét tương tác toàn trang (deadInteractiveCount = 0)", "policy": "Clone health: every clickable control must do something. Always applicable.", "applicability": { "kind": "always" } },
-    { "id": "console", "label": "Không lỗi console", "policy": "Clone health. Always applicable.", "applicability": { "kind": "always" } },
-    { "id": "requests", "label": "Không request media hỏng", "policy": "Clone health. Always applicable.", "applicability": { "kind": "always" } },
-    { "id": "prices", "label": "Giá đã render đúng ký hiệu + định dạng nguồn", "policy": "Applicable when the source capture carries price samples; clone prices must render in the source's symbol + format.", "applicability": { "kind": "manifest", "field": "priceSamples.length", "op": ">", "value": 0 } },
-    { "id": "markup_hygiene", "label": "Vết template trong markup/attribute (báo riêng, không chặn)", "policy": "Non-blocking hygiene: template traces in markup/attributes are reported separately from visible-text leaks (P0). Always applicable.", "applicability": { "kind": "always" } },
-    { "id": "section_paint", "label": "Mọi section đều sơn nội dung (không section trắng/mờ)", "policy": "Every rendered section must paint content (text, media, or background) — a section that renders as a dead zone is a P0-class failure (SECTION_NOT_PAINTED). Always applicable.", "applicability": { "kind": "always" } },
-    { "id": "bundle_coherence", "label": "Bundle nhất quán: tier nhấn = tier dữ liệu = giá/tổng/sticky/size", "policy": "Applicable when the source evidence shows a bundle construct (bundleBehavior measured). One coherence invariant at render: pressed tier == data-selected tier == price/compare-at source == painted size (Build 50 B2). When the source has no bundle the check reports UNVERIFIED no_bundle_on_page and is not expected.", "applicability": { "kind": "manifest", "field": "bundleBehavior", "op": "!=", "value": null } },
-    { "id": "parity", "label": "Đối chiếu hành vi với trang nguồn (Source Behavior Manifest)", "policy": "The parity family compares clone behaviour against the captured source manifest under identical algorithms on both sides. Applicable whenever a manifest exists; without one it is UNVERIFIED, never skipped silently.", "applicability": { "kind": "manifest_present" } }
-  ]
+ "version": 1,
+ "note": "Self-learning layer registry (Build 50, ChatGPT's settled design, user-approved 2026-12-03). Each verification check maps to its policy and its applicability condition. Applicability is derived from SOURCE evidence (the Source Behavior Manifest / expectation) — NEVER from whether the clone generated the module: a check the source evidence calls for that did not run is a verification-system failure, not a PASS. This file is the registry; client/src/verification.ts expectedChecksFor() is its executable mirror, and tests/build50-learning-layer.test.ts pins the two together.",
+ "checks": [
+  {
+   "id": "images",
+   "label": "Ảnh nạp được (mọi <img> complete, naturalWidth > 0)",
+   "policy": "Clone health: every rendered image must actually load. Always applicable — a page with no images passes vacuously only when the probe measured the clone.",
+   "applicability": {
+    "kind": "always"
+   }
+  },
+  {
+   "id": "videos",
+   "label": "Video ambient chạy (muted + playsInline, currentTime tiến)",
+   "policy": "Applicable when the SOURCE evidence shows at least one video; the clone's videos must play ambient-style like the source's.",
+   "applicability": {
+    "kind": "manifest",
+    "field": "videosScoped.total",
+    "op": ">",
+    "value": 0,
+    "fallbackField": "videos.length"
+   }
+  },
+  {
+   "id": "countdown",
+   "label": "Countdown đếm thật (text đổi sau ~1,2s)",
+   "policy": "Applicable when the source capture proves a countdown (element, text-cluster or marker). A clone countdown that does not tick is a FAIL; no source countdown = not applicable.",
+   "applicability": {
+    "kind": "manifest",
+    "field": "countdown.present",
+    "op": "==",
+    "value": true
+   },
+   "calibration": "CAL-2 (scripts/verify-calibrations.mjs): healthy package passes; the package with the rendered countdown instance removed (model retained) fails countdown — zero found is not a pass."
+  },
+  {
+   "id": "gallery",
+   "label": "Gallery: bấm chấm phân trang đổi slide",
+   "policy": "Applicable when the source buy-box gallery exists. Clone gallery pagination must change the media; counts compare under ONE definition on both sides (parity scan).",
+   "applicability": {
+    "kind": "manifest",
+    "field": "gallery.slideCount",
+    "op": ">",
+    "value": 0
+   }
+  },
+  {
+   "id": "accordion",
+   "label": "Accordion: bấm mục đầu đổi trạng thái mở",
+   "policy": "Applicable when the source has accordion items. The clone's initial open state must equal the captured source state per item (Build 50 B3), and clicking must toggle.",
+   "applicability": {
+    "kind": "manifest",
+    "field": "accordions.itemCount",
+    "op": ">",
+    "value": 0
+   }
+  },
+  {
+   "id": "interaction_sweep",
+   "label": "Quét tương tác toàn trang (deadInteractiveCount = 0)",
+   "policy": "Clone health: every clickable control must do something. Always applicable.",
+   "applicability": {
+    "kind": "always"
+   }
+  },
+  {
+   "id": "console",
+   "label": "Không lỗi console",
+   "policy": "Clone health. Always applicable.",
+   "applicability": {
+    "kind": "always"
+   }
+  },
+  {
+   "id": "requests",
+   "label": "Không request media hỏng",
+   "policy": "Clone health. Always applicable.",
+   "applicability": {
+    "kind": "always"
+   }
+  },
+  {
+   "id": "prices",
+   "label": "Giá đã render đúng ký hiệu + định dạng nguồn",
+   "policy": "Applicable when the source capture carries price samples; clone prices must render in the source's symbol + format.",
+   "applicability": {
+    "kind": "manifest",
+    "field": "priceSamples.length",
+    "op": ">",
+    "value": 0
+   }
+  },
+  {
+   "id": "markup_hygiene",
+   "label": "Vết template trong markup/attribute (báo riêng, không chặn)",
+   "policy": "Non-blocking hygiene: template traces in markup/attributes are reported separately from visible-text leaks (P0). Always applicable.",
+   "applicability": {
+    "kind": "always"
+   }
+  },
+  {
+   "id": "section_paint",
+   "label": "Mọi section đều sơn nội dung (không section trắng/mờ)",
+   "policy": "Every rendered section must paint content (text, media, or background) — a section that renders as a dead zone is a P0-class failure (SECTION_NOT_PAINTED). Always applicable.",
+   "applicability": {
+    "kind": "always"
+   }
+  },
+  {
+   "id": "bundle_coherence",
+   "label": "Bundle nhất quán: tier nhấn = tier dữ liệu = giá/tổng/sticky/size",
+   "policy": "Applicable when the source evidence shows a bundle construct (bundleBehavior measured). One coherence invariant at render: pressed tier == data-selected tier == price/compare-at source == painted size (Build 50 B2). When the source has no bundle the check reports UNVERIFIED no_bundle_on_page and is not expected.",
+   "applicability": {
+    "kind": "manifest",
+    "field": "bundleBehavior",
+    "op": "!=",
+    "value": null
+   },
+   "calibration": "CAL-1 (scripts/verify-calibrations.mjs): healthy draft-77 package passes; the same package with tier/total/sticky texts mutated to one wrong amount fails bundle_coherence on the expected-quote axis."
+  },
+  {
+   "id": "parity",
+   "label": "Đối chiếu hành vi với trang nguồn (Source Behavior Manifest)",
+   "policy": "The parity family compares clone behaviour against the captured source manifest under identical algorithms on both sides. Applicable whenever a manifest exists; without one it is UNVERIFIED, never skipped silently.",
+   "applicability": {
+    "kind": "manifest_present"
+   },
+   "aggregate": {
+    "version": "parity-aggregate/v1",
+    "children": [
+     "parity_accordion",
+     "parity_bundle_total",
+     "parity_countdown",
+     "parity_gallery",
+     "parity_geometry",
+     "parity_marquee",
+     "parity_prices",
+     "parity_videos",
+     "parity_visual_semantics"
+    ],
+    "rule": "Reconciliation (Build 51 Step 2): the aggregate is accounted for only when EVERY child id ran (exact identity, no prefix matching). A missing child is a report-contract defect listed by its own id."
+   },
+   "calibration": "CAL-3 (scripts/verify-calibrations.mjs): controlled preserved-section fixture through measureRoleBoxes + diffRoleBoxes — identical pair passes; CTA displaced 240px in a 600px module fails primaryCta with the displacement reported. Thresholds unchanged."
+  }
+ ]
 }

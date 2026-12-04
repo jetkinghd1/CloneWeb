@@ -96,6 +96,9 @@ describe("Build 50 · A3 — queue watchdog (pure)", () => {
   test("the claim loop self-recovers in source (unmark on throw, cooldown release, repeatable adoption)", () => {
     const app = readFileSync("client/src/App.tsx", "utf8");
     expect(app).toContain("autoJobHandledRef.current = null;");
+    // Build 51 (Step 5): adoption still runs only while
+    // nothing is handled — now inside the work gate, after
+    // the authoritative claim returns no job.
     expect(app).toContain("if (!autoJobHandledRef.current) {");
     const auto = readFileSync("client/src/autopilot.tsx", "utf8");
     expect(auto).toContain("queueWatchdog({");

@@ -13,6 +13,7 @@ import type { Actions } from "../../server/src/actions";
 import { api } from "./api";
 import { AutopilotBar } from "./autopilot";
 import { flushReportOutbox } from "./report-outbox";
+import { acquireWork } from "./work-arbiter";
 import {
 MODULES,
 addItem,
@@ -1547,6 +1548,23 @@ export function App() {
     claimedAtMs: number;
     started: boolean;
   } | null>(null);
+  // Build 51 (Step 5): the serialized-work gate. A claim is
+  // only attempted after acquireWork("verification") grants
+  // this tab's single work slot — while the pipeline holds
+  // it, verification WAITS (the job stays queued server-side,
+  // never claimed into a doomed editor deadline); while a
+  // verification run holds it, the pipeline waits. The gate
+  // is released by the supervisor when the handled job
+  // reaches a terminal state.
+  const claimGateRef = useRef(false);
+  const claimGateJobIdRef = useRef<number | null>(null);
+  const claimReleaseRef = useRef<(() => void) | null>(null);
+  const releaseClaimGate = () => {
+    claimReleaseRef.current?.();
+    claimReleaseRef.current = null;
+    claimGateRef.current = false;
+    claimGateJobIdRef.current = null;
+  };
   useEffect(() => {
     let stopped = false;
     const handleJob = (job: AutoVerificationJobRef) => {
@@ -1555,6 +1573,7 @@ export function App() {
       }
       if (autoJobHandledRef.current === job.id) return;
       autoJobHandledRef.current = job.id;
+      claimGateJobIdRef.current = job.id;
       autoJobWatchRef.current = {
         jobId: job.id,
         claimedAtMs: Date.now(),
@@ -1575,63 +1594,73 @@ export function App() {
         autoJobHandledRef.current = null;
         autoJobWatchRef.current = null;
         nextClaimAfterRef.current = 0;
+        releaseClaimGate();
         setAutoVerifyJob((cur) => (cur?.id === job.id ? null : cur));
       }
     };
     const poll = async () => {
       if (stopped || Date.now() < nextClaimAfterRef.current) return;
+      // Build 51 (Step 5): while an acquisition or a run holds
+      // the work gate, polls stand down — the gate's
+      // continuation and the supervisor drive the lifecycle.
+      if (claimGateRef.current) return;
+      // The serialized workflow: acquire the gate FIRST (a
+      // purely local wait), then claim. While the pipeline
+      // holds the gate, the claim waits — the job stays
+      // queued server-side, so its editor deadlines measure
+      // the run, not the wait, and a claim never lands in a
+      // tab the pipeline is driving. A grant with no job
+      // available releases immediately; the claim itself
+      // stays the authoritative pick (with its editor-busy
+      // backoff), exactly as before.
+      claimGateRef.current = true;
       try {
+        const release = await acquireWork("verification");
+        if (stopped) {
+          release();
+          claimGateRef.current = false;
+          return;
+        }
+        claimReleaseRef.current = release;
         const r = await api.claimVerificationJobFromPage({});
         if (stopped) return;
         if (r.job) {
           handleJob(r.job);
           return;
         }
-        // Orphan adoption: a job claimed by a previous page
-        // instance (reload after claiming, a second tab) is
-        // invisible to this instance's claim poll — the
-        // server never re-offers a claimed job. Adopt a fresh
-        // orphan so its editor run can start; an old orphan
-        // is only watched, so the supervisor fails it
-        // honestly instead of expiring silently. Build 50
-        // (A3): this used to run ONCE per mount — after job
-        // 44's wedged settle the loop never looked again and
-        // jobs 45/46 starved. It now runs on every idle tick
-        // (no job currently handled by this page).
+        // Orphan adoption (Build 50 A3, unchanged semantics):
+        // a job claimed by a previous page instance is
+        // invisible to the claim call — adopt a fresh one so
+        // its run can start; an old one is only watched.
         if (!autoJobHandledRef.current) {
-          try {
-            const l = await api.listVerificationJobs({ limit: 5 });
-            const orphan = l.jobs.find((j) => j.state === "claimed");
-            if (
-              orphan &&
-              orphan.id !== autoJobHandledRef.current &&
-              orphan.claimedAt
-            ) {
-              const claimedAtMs = Date.parse(orphan.claimedAt);
-              const age = Date.now() - claimedAtMs;
-              if (Number.isFinite(claimedAtMs) && age < 7 * 60_000) {
-                handleJob({ id: orphan.id, analysisId: orphan.analysisId });
-                // handleJob stamped the local time; correct the
-                // watch to the real (server) claim time so the
-                // supervision deadlines measure the true age.
-                const w = autoJobWatchRef.current;
-                if (w && w.jobId === orphan.id) w.claimedAtMs = claimedAtMs;
-              } else if (Number.isFinite(claimedAtMs)) {
-                autoJobWatchRef.current = {
-                  jobId: orphan.id,
-                  claimedAtMs,
-                  started: false,
-                };
-              }
+          const l = await api
+            .listVerificationJobs({ limit: 5 })
+            .catch(() => null);
+          const orphan = l?.jobs.find((j) => j.state === "claimed");
+          if (orphan && orphan.claimedAt) {
+            const claimedAtMs = Date.parse(orphan.claimedAt);
+            const age = Date.now() - claimedAtMs;
+            if (Number.isFinite(claimedAtMs) && age < 7 * 60_000) {
+              handleJob({ id: orphan.id, analysisId: orphan.analysisId });
+              const w = autoJobWatchRef.current;
+              if (w && w.jobId === orphan.id) w.claimedAtMs = claimedAtMs;
+              return;
             }
-          } catch {
-            // Adoption is best-effort; the supervisor still
-            // guards any job this page claimed itself.
+            if (Number.isFinite(claimedAtMs)) {
+              autoJobWatchRef.current = {
+                jobId: orphan.id,
+                claimedAtMs,
+                started: false,
+              };
+            }
           }
         }
+        // Nothing was handed to a run — free the gate.
+        releaseClaimGate();
       } catch {
         // Not paired yet, or the session hiccuped — the next
         // tick retries; nothing is claimed speculatively.
+        releaseClaimGate();
       }
     };
     void poll();
@@ -1678,6 +1707,7 @@ export function App() {
         );
         if (decision === "done") {
           autoJobWatchRef.current = null;
+          if (claimGateJobIdRef.current === watch.jobId) releaseClaimGate();
           // Build 50 (A3): the run is over — the next queued
           // job may be claimed on the next tick instead of
           // waiting out the 3-minute anti-yank cooldown,
@@ -1687,16 +1717,29 @@ export function App() {
           return;
         }
         if (decision === "fail_editor_not_open" || decision === "fail_settle_timeout") {
-          await api
-            .failVerificationJob({
-              jobId: watch.jobId,
-              reason:
-                decision === "fail_editor_not_open"
-                  ? "editor_not_open"
-                  : "settle_timeout",
-            })
-            .catch(() => {});
+          if (decision === "fail_editor_not_open") {
+            // Build 51 (Step 5): the editor never opened —
+            // the controlling tab vanished or never took the
+            // job. That is an interrupted attempt, not a
+            // product failure: the job returns to the queue
+            // (retryable by any tab) with the reason
+            // recorded, instead of a terminal fail.
+            await api
+              .requeueVerificationJob({
+                jobId: watch.jobId,
+                reason: "editor_not_open",
+              })
+              .catch(() => {});
+          } else {
+            await api
+              .failVerificationJob({
+                jobId: watch.jobId,
+                reason: "settle_timeout",
+              })
+              .catch(() => {});
+          }
           autoJobWatchRef.current = null;
+          if (claimGateJobIdRef.current === watch.jobId) releaseClaimGate();
           nextClaimAfterRef.current = 0;
           setAutoVerifyJob((cur) => (cur?.id === watch.jobId ? null : cur));
         }

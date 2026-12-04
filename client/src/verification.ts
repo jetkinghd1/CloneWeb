@@ -22,6 +22,7 @@ import { bytesToBase64 } from "@hatch/space-sdk/client";
 import type { CloneForm } from "./clone-shared";
 import {
   currencySymbol,
+  parseStoredPrice,
   type PriceFormat,
 } from "./price-format";
 import {
@@ -136,7 +137,19 @@ export interface CloneProbeTelemetry {
    *  a stamped section in the DOM with no effectively
    *  visible content descendant is a non-painting section. */
   sectionPaint?: { id: string; painted: boolean }[] | null;
-  bundleCoherence?: { present: boolean; coherent: boolean; detail: string } | null;
+  bundleCoherence?: {
+    present: boolean;
+    coherent: boolean;
+    detail: string;
+    /** Build 51 (CAL-1): the visible amounts the probe read
+     *  (pressed tier card, total row, sticky bar) — the
+     *  report compares them against the expectation's
+     *  independent quote. */
+    tierPriceText?: string;
+    totalPriceText?: string;
+    stickyPriceText?: string;
+    stickyCompareText?: string;
+  } | null;
   /** PUA glyphs rendered under a font that failed to load
    *  (tofu boxes, AGENTS.md §12). */
   tofuGlyphs?: number | null;
@@ -896,6 +909,16 @@ export interface VerificationExpectation {
   /** The draft's bundle IR says a Total row must render
    *  (Reset 2B bundleShowTotal, provenance-observed). */
   bundleShowTotal?: boolean;
+  /** Build 51 (Step 2, CAL-1): the independent expected
+   *  quote for the current selection — the DRAFT's selected
+   *  tier total + compare-at, taken from the draft data
+   *  (never from the rendered page). The bundle_coherence
+   *  check compares the VISIBLE tier/total/sticky amounts
+   *  against it: surfaces that agree with each other on a
+   *  WRONG amount no longer pass (the Build 50 false-pass
+   *  class — internal coherence is not correctness). */
+  expectedSelectedTierTotal?: string | null;
+  expectedSelectedTierCompareAt?: string | null;
 }
 
 export const CLONE_CHECK_DEFS: { id: string; label: string }[] = [
@@ -1202,6 +1225,31 @@ export function evaluateP0Blockers(input: {
  *  manifest) — never from what the clone generated. Mirrors
  *  docs/qa/checks.json; tests/build50-learning-layer.test.ts
  *  pins the two together. */
+/** The parity aggregate (Build 51, Step 2 — exact identity,
+ *  ChatGPT consult Round 2): "parity" in the check registry
+ *  names this EXACT, versioned set of child check ids. A
+ *  report accounts for the aggregate only when every child
+ *  ran — no prefix matching (a startsWith rule could accept
+ *  a report missing a required child). Every real Build 50
+ *  report (147/148/149/156/157/160/164) carries all nine
+ *  axes; the set is the emission contract of
+ *  computeParityChecks when a manifest exists. */
+export const PARITY_AGGREGATE = {
+  id: "parity",
+  version: "parity-aggregate/v1",
+  children: [
+    "parity_accordion",
+    "parity_bundle_total",
+    "parity_countdown",
+    "parity_gallery",
+    "parity_geometry",
+    "parity_marquee",
+    "parity_prices",
+    "parity_videos",
+    "parity_visual_semantics",
+  ],
+} as const;
+
 export function expectedChecksFor(
   manifest: SourceBehaviorManifest | null,
 ): string[] {
@@ -1232,24 +1280,47 @@ export function reconcileChecks(input: {
   manifest: SourceBehaviorManifest | null;
   checks: VerificationCheck[];
   parityChecks: VerificationCheck[];
-}): { expected: string[]; ran: string[]; missing: string[]; systemFailure: boolean } {
+}): {
+  expected: string[];
+  ran: string[];
+  missing: string[];
+  systemFailure: boolean;
+  parityContractVersion: string;
+} {
   const expected = expectedChecksFor(input.manifest);
   const ran = [
     ...input.checks.map((c) => c.id),
     ...input.parityChecks.map((c) => c.id),
   ];
-  // Build 51 (A3): the registry's "parity" entry names the
-  // parity FAMILY — the report emits per-axis ids
-  // (parity_gallery, parity_countdown, …), never a bare
-  // "parity". The exact-id comparison flagged systemFailure
-  // on EVERY Build 50 report (148/149/156/157). Coverage: an
-  // expected id is covered by an exact ran id, and "parity"
-  // is covered by any parity_* axis that ran.
-  const covered = (id: string): boolean =>
-    ran.includes(id) ||
-    (id === "parity" && ran.some((r) => r.startsWith("parity_")));
-  const missing = expected.filter((id) => !covered(id));
-  return { expected, ran, missing, systemFailure: missing.length > 0 };
+  // Build 51 (A3, amended Step 2): exact identities only.
+  // Clone checks cover by their own id. The "parity" expected
+  // id names the PARITY_AGGREGATE: it is covered only when
+  // EVERY child id in the versioned aggregate ran; the
+  // missing children are listed by their own ids so the gap
+  // is actionable. (The draft's first form — covered by ANY
+  // parity_* axis — was a prefix wildcard and could accept a
+  // report missing a required child; the consult rejected
+  // it. The pre-Build-51 exact compare against a bare
+  // "parity" id flagged systemFailure on EVERY Build 50
+  // report, because reports emit per-axis ids, never the
+  // aggregate id.)
+  const missing: string[] = [];
+  for (const id of expected) {
+    if (id === PARITY_AGGREGATE.id) {
+      for (const child of PARITY_AGGREGATE.children) {
+        if (!ran.includes(child)) missing.push(child);
+      }
+    } else if (!ran.includes(id)) {
+      missing.push(id);
+    }
+  }
+  return {
+    expected,
+    ran,
+    missing,
+    systemFailure: missing.length > 0,
+    parityContractVersion: PARITY_AGGREGATE.version,
+  };
 }
 
 export function shipStatusOf(input: {
@@ -1262,6 +1333,47 @@ export function shipStatusOf(input: {
   if (all.length > 0 && all.every((c) => c.state === "VERIFIED_PASS"))
     return "CLONE_READY";
   return "IN_PROGRESS";
+}
+
+/** Build 51 (CAL-1): compare the probe's VISIBLE purchase
+ *  amounts against the expectation's independent quote (the
+ *  draft's selected-tier total). Returns a short mismatch
+ *  description, or null when every measured surface agrees
+ *  with the quote (or no quote/surfaces are available — the
+ *  axis then stays silent and coherence alone decides).
+ *  Amounts compare as parsed numbers so formatting
+ *  differences (grouping, decimals) never false-fail. */
+export function quoteMismatch(
+  exp: VerificationExpectation,
+  bc: {
+    tierPriceText?: string;
+    totalPriceText?: string;
+    stickyPriceText?: string;
+    stickyCompareText?: string;
+  },
+): string | null {
+  const want = parseStoredPrice(exp.expectedSelectedTierTotal ?? "");
+  if (want === null) return null;
+  const surfaces: [string, string | undefined][] = [
+    ["tier", bc.tierPriceText],
+    ["total", bc.totalPriceText],
+    ["sticky", bc.stickyPriceText],
+  ];
+  for (const [name, text] of surfaces) {
+    if (!text) continue;
+    const got = parseStoredPrice(text);
+    if (got !== null && Math.abs(got - want) > 0.005) {
+      return `${name} "${text}" ≠ kỳ vọng ${exp.expectedSelectedTierTotal}`;
+    }
+  }
+  const wantCompare = parseStoredPrice(exp.expectedSelectedTierCompareAt ?? "");
+  if (wantCompare !== null && bc.stickyCompareText) {
+    const got = parseStoredPrice(bc.stickyCompareText);
+    if (got !== null && Math.abs(got - wantCompare) > 0.005) {
+      return `sticky compare "${bc.stickyCompareText}" ≠ kỳ vọng ${exp.expectedSelectedTierCompareAt}`;
+    }
+  }
+  return null;
 }
 
 export function computeVerificationReport(input: {
@@ -1681,11 +1793,18 @@ export function computeVerificationReport(input: {
     const bc = t.bundleCoherence;
     if (!bc.present) {
       push({ ...def("bundle_coherence"), state: "UNVERIFIED", reason: "no_bundle_on_page" });
-    } else if (bc.coherent) {
+    } else if (bc.coherent && quoteMismatch(exp, bc) === null) {
       push({
         ...def("bundle_coherence"),
         state: "VERIFIED_PASS",
         evidence: "tier nhấn, data-selected, giá tổng, sticky và size sơn cùng một tier",
+      });
+    } else if (bc.coherent && quoteMismatch(exp, bc) !== null) {
+      push({
+        ...def("bundle_coherence"),
+        state: "VERIFIED_FAIL",
+        evidence: `giá hiển thị lệch báo giá kỳ vọng của bản nháp: ${quoteMismatch(exp, bc)}`,
+        needsCodeFix: true,
       });
     } else {
       push({
