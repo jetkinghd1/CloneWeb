@@ -1347,15 +1347,32 @@ export function detailsBlockHtml(
         : "";
       const saleFirst =
         libraryValuesFor(form, "details:price").show_sale_price_first !== false;
-      // Bundle price sync (Reset 2B item 6): only when the
-      // Companion MEASURED the source's main price following
-      // tier clicks does this price follow the bundle here.
-      const syncMain = (form.bundlePriceSyncTargets ?? []).includes("main");
-      // Build 49 (B49-10): initial display = the selected
-      // tier's total when the bundle prices by total.
+      // Bundle price sync. Build 52 (A1): the Reset 2B
+      // opt-in gate (bundlePriceSyncTargets) is REMOVED —
+      // the gate rested on the Companion's follows-measurement,
+      // which clicked the RESTING selection and so measured
+      // "does not follow" by construction on the benchmarks
+      // (drafts 175–178 all carried targets=[] while their
+      // surfaces diverged three ways after a user click).
+      // When a bundle exists, the main price is a projection
+      // of the purchase controller like every other surface —
+      // but its RESTING state follows B49-10, not the
+      // controller's resting projection: a TOTAL-priced
+      // selected tier initializes the block (selectedTierTotal
+      // encodes that rule); a per-unit bundle opens on the
+      // product price, because its tier prices are per-pair
+      // rates the source never shows as the main price at
+      // rest. The sync script therefore ignores the
+      // controller's revision-0 projection and repaints from
+      // the first real tier change onward — post-click, every
+      // surface shows the clicked tier's displayed price
+      // (the A1 coherence contract the checker asserts).
+      const tierPrice = selectedTierPrice(form);
+      const syncMain = tierPrice !== null;
       const tierTotal = selectedTierTotal(form);
       const initPrice = tierTotal?.price || form.price;
-      const initCompare = tierTotal ? tierTotal.compareAtPrice : form.compareAtPrice;
+      const initCompare =
+        tierTotal?.compareAtPrice || form.compareAtPrice;
       const saleHtml = syncMain
         ? `<span data-sync-price>${esc(money(form, initPrice))}</span>`
         : esc(money(form, initPrice));
@@ -1368,7 +1385,7 @@ export function detailsBlockHtml(
         ? `${saleHtml} ${compareHtml}`
         : `${compareHtml} ${saleHtml}`;
       const syncScript = syncMain
-        ? `<script>(function(){var w=document.currentScript.parentElement;if(!w)return;var p=w.querySelector('[data-sync-price]');var c=w.querySelector('[data-sync-compare]');var lastRev=-1;function apply(d){if(!d||typeof d.revision!=='number'||d.revision<lastRev)return;lastRev=d.revision;if(p&&d.priceText)p.textContent=d.priceText;if(c)c.textContent=d.compareText||'';}if(window.__cspPurchase)window.__cspPurchase.subscribe(apply);document.addEventListener('csp:bundle-tier-change',function(e){apply(e&&e.detail);});})();</script>`
+        ? `<script>(function(){var w=document.currentScript.parentElement;if(!w)return;var p=w.querySelector('[data-sync-price]');var c=w.querySelector('[data-sync-compare]');var lastRev=0;function apply(d){if(!d||typeof d.revision!=='number'||d.revision<=lastRev)return;lastRev=d.revision;if(p&&d.priceText)p.textContent=d.priceText;if(c)c.textContent=d.compareText||'';}if(window.__cspPurchase)window.__cspPurchase.subscribe(apply);document.addEventListener('csp:bundle-tier-change',function(e){apply(e&&e.detail);});})();</script>`
         : "";
       return `<p style="font-size:22px;font-weight:800;margin:6px 0;text-align:${pc.textAlign}${pc.color ? `;color:${pc.color}` : ""}${pc.paddingTop ? `;padding-top:${pc.paddingTop}px` : ""}${pc.paddingBottom ? `;padding-bottom:${pc.paddingBottom}px` : ""}">${ordered}${badgeHtml}</p>${syncScript}`;
     }
@@ -2260,13 +2277,37 @@ export function materialIconSvg(name: string): string {
 }
 
 /** Replace Material ligature text inside icon elements with
- *  the recreated SVG. Matches elements carrying a material
- *  icon class whose whole text is one ligature name. */
+ *  the recreated SVG. Two shapes, one mechanism:
+ *  (1) elements carrying a material icon class whose whole
+ *      text is one ligature name (Build 50 S7);
+ *  (2) Build 52 (A4 — the 2nd recurrence): a LEAF element of
+ *      ANY tag whose whole text is one snake_case token. The
+ *      Steppillow escape route was a theme icon-bar cell
+ *      (<div class="icon-bar-card__icon">health_and_safety
+ *      </div>) — no material class, not a span — so shape (1)
+ *      never matched and the bare word painted as text
+ *      (report 168). A leaf element holding exactly one
+ *      snake_case word is an icon ligature by shape: prose
+ *      never consists of a lone snake_case token in its own
+ *      element. The class rule keeps covering single-word
+ *      names ("star"); the leaf rule requires the underscore
+ *      so ordinary one-word labels stay text. */
 export function replaceMaterialLigatures(html: string): string {
-  return html.replace(
+  const withClassRule = html.replace(
     /<(span|i)(\s[^>]*class="[^"]*(?:material-symbols|material-icons)[^"]*"[^>]*)>\s*([a-z][a-z0-9_]*)\s*<\/\1>/gi,
     (_m, _tag: string, attrs: string, name: string) =>
       `<span${attrs}>${materialIconSvg(name.toLowerCase())}</span>`,
+  );
+  return withClassRule.replace(
+    /<([a-z][a-z0-9]*)(\s[^>]*)?>\s*([a-z][a-z0-9]*_[a-z0-9_]+)\s*<\/\1>/gi,
+    (m, tag: string, attrs: string | undefined, name: string) => {
+      // Never rewrite inside script/style (their text is code)
+      // and never an element whose attributes already carry
+      // the recreated icon.
+      if (tag === "script" || tag === "style") return m;
+      if (attrs && attrs.includes("data-csp-icon")) return m;
+      return `<${tag}${attrs ?? ""}>${materialIconSvg(name.toLowerCase())}</${tag}>`;
+    },
   );
 }
 
@@ -2452,7 +2493,17 @@ export function preservedSectionHtml(
     !/\.media\s*\{[^}]*(?:padding-bottom|aspect-ratio)/.test(css)
       ? `<style>#${scopeId} .card__media{position:relative;width:100%}#${scopeId} .media{position:relative;overflow:hidden;width:100%;padding-bottom:var(--ratio-percent,100%)}#${scopeId} .media>img,#${scopeId} .media>picture{position:absolute;inset:0;width:100%;height:100%}#${scopeId} .media>img,#${scopeId} .media>picture>img{width:100%;height:100%;object-fit:cover;display:block}</style>`
       : "";
-  return `<div class="csp-preserved-scope" id="${scopeId}" data-preserved-section="${esc(p.id)}" data-csp-module="${esc(moduleAttr)}"${srcSecAttr}>${css.trim() ? `<style>${css}</style>` : ""}${buttonBelt}${multicolumnBelt}${dawnMediaBelt}<style>${preservedOverflowGuardCss(scopeId)}</style>${isLibrarySlider ? `<style>${PRESERVED_SLIDER_CSS(scopeId)}</style>` : ""}${isGenericSlider ? `<style>${PRESERVED_GENERIC_SLIDER_CSS(scopeId)}</style>` : ""}${html}${isLibrarySlider ? PRESERVED_SLIDER_SCRIPT : ""}${isGenericSlider ? PRESERVED_GENERIC_SLIDER_SCRIPT : ""}${hasPlayableMedia ? PRESERVED_MEDIA_SCRIPT : ""}${needsFontFallback ? PRESERVED_FONT_FALLBACK_SCRIPT : ""}${isBar ? ANNOUNCEMENT_HYDRATION_SCRIPT : ""}</div>`;
+  // Build 52 (A2): the section's effective source surface,
+  // measured from the capture geometry (surfaceBg). A
+  // fragment whose surface lived on a cut-away ancestor
+  // (the announcement timer widget on its black bar) paints
+  // that surface as the scope's base background — unless
+  // the distilled CSS already paints the scope itself.
+  const surfaceBelt =
+    p.surfaceBg && !new RegExp(`#${scopeId}\\s*\\{[^}]*background`).test(css)
+      ? `<style>#${scopeId}{background:${p.surfaceBg}}</style>`
+      : "";
+  return `<div class="csp-preserved-scope" id="${scopeId}" data-preserved-section="${esc(p.id)}" data-csp-module="${esc(moduleAttr)}"${srcSecAttr}>${css.trim() ? `<style>${css}</style>` : ""}${surfaceBelt}${buttonBelt}${multicolumnBelt}${dawnMediaBelt}<style>${preservedOverflowGuardCss(scopeId)}</style>${isLibrarySlider ? `<style>${PRESERVED_SLIDER_CSS(scopeId)}</style>` : ""}${isGenericSlider ? `<style>${PRESERVED_GENERIC_SLIDER_CSS(scopeId)}</style>` : ""}${html}${isLibrarySlider ? PRESERVED_SLIDER_SCRIPT : ""}${isGenericSlider ? PRESERVED_GENERIC_SLIDER_SCRIPT : ""}${hasPlayableMedia ? PRESERVED_MEDIA_SCRIPT : ""}${needsFontFallback ? PRESERVED_FONT_FALLBACK_SCRIPT : ""}${isBar ? ANNOUNCEMENT_HYDRATION_SCRIPT : ""}</div>`;
 }
 
 /** Build 48 (B1): the captured flow as ENTRIES — generic
@@ -2971,7 +3022,7 @@ export function sectionHtml(
       return sectionWrap(
         form,
         "sticky_bar",
-        `<div data-sticky-bar data-sticky-atc style="position:fixed;left:0;right:0;bottom:0;z-index:80;background:rgba(255,255,255,.98);border-top:1px solid #d5dbe1;box-shadow:0 -6px 24px rgba(0,0,0,.14);padding:10px 16px;transform:translateY(110%);transition:transform .3s ease">${SMOOTH_SCROLL_STYLE}<div style="max-width:1100px;margin:0 auto;display:flex;align-items:center;gap:12px">${thumb ? `<img src="${esc(thumb.url)}" alt="" loading="lazy" style="width:44px;height:44px;border-radius:8px;object-fit:cover;flex:none">` : ""}<div style="flex:1;min-width:0"><div style="font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(form.productName)}</div><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span data-sticky-price style="color:${accent};font-weight:800">${esc(money(form, stickyTier?.price || form.price))}</span>${compare ? `<span data-sticky-compare style="color:#8a94a0;text-decoration:line-through;font-size:13px">${esc(money(form, compare))}</span>` : ""}${badge ? `<span style="background:${accent};color:#fff;font-size:11px;font-weight:800;padding:2px 8px;border-radius:999px">${esc(badge)}</span>` : ""}</div></div><a data-sticky-atc-button href="${esc(href)}" style="background:${accent};color:#fff;padding:11px 20px;border-radius:999px;font-weight:700;text-decoration:none;flex:none">${esc(btnLabel)}</a></div></div><script>(function(){var bar=document.querySelector('[data-sticky-atc]');if(!bar)return;var main=document.querySelector('[data-atc-button]');function show(v){bar.style.transform=v?'translateY(0)':'translateY(110%)';}if(main&&'IntersectionObserver' in window){var io=new IntersectionObserver(function(es){es.forEach(function(e){show(!e.isIntersecting&&window.scrollY>120);});},{threshold:0});io.observe(main);}else{window.addEventListener('scroll',function(){show(window.scrollY>600);},{passive:true});}if(${JSON.stringify((form.bundlePriceSyncTargets ?? []).includes("sticky"))}){var sp=bar.querySelector('[data-sticky-price]');var sc=bar.querySelector('[data-sticky-compare]');var lastRev=-1;var applyS=function(d){if(!d||typeof d.revision!=='number'||d.revision<lastRev)return;lastRev=d.revision;if(sp&&d.priceText)sp.textContent=d.priceText;if(sc)sc.textContent=d.compareText||'';};if(window.__cspPurchase)window.__cspPurchase.subscribe(applyS);document.addEventListener('csp:bundle-tier-change',function(e){applyS(e&&e.detail);});}})();</script>`,
+        `<div data-sticky-bar data-sticky-atc style="position:fixed;left:0;right:0;bottom:0;z-index:80;background:rgba(255,255,255,.98);border-top:1px solid #d5dbe1;box-shadow:0 -6px 24px rgba(0,0,0,.14);padding:10px 16px;transform:translateY(110%);transition:transform .3s ease">${SMOOTH_SCROLL_STYLE}<div style="max-width:1100px;margin:0 auto;display:flex;align-items:center;gap:12px">${thumb ? `<img src="${esc(thumb.url)}" alt="" loading="lazy" style="width:44px;height:44px;border-radius:8px;object-fit:cover;flex:none">` : ""}<div style="flex:1;min-width:0"><div style="font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(form.productName)}</div><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span data-sticky-price style="color:${accent};font-weight:800">${esc(money(form, stickyTier?.price || form.price))}</span>${compare ? `<span data-sticky-compare style="color:#8a94a0;text-decoration:line-through;font-size:13px">${esc(money(form, compare))}</span>` : ""}${badge ? `<span style="background:${accent};color:#fff;font-size:11px;font-weight:800;padding:2px 8px;border-radius:999px">${esc(badge)}</span>` : ""}</div></div><a data-sticky-atc-button href="${esc(href)}" style="background:${accent};color:#fff;padding:11px 20px;border-radius:999px;font-weight:700;text-decoration:none;flex:none">${esc(btnLabel)}</a></div></div><script>(function(){var bar=document.querySelector('[data-sticky-atc]');if(!bar)return;var main=document.querySelector('[data-atc-button]');function show(v){bar.style.transform=v?'translateY(0)':'translateY(110%)';}if(main&&'IntersectionObserver' in window){var io=new IntersectionObserver(function(es){es.forEach(function(e){show(!e.isIntersecting&&window.scrollY>120);});},{threshold:0});io.observe(main);}else{window.addEventListener('scroll',function(){show(window.scrollY>600);},{passive:true});}{var sp=bar.querySelector('[data-sticky-price]');var sc=bar.querySelector('[data-sticky-compare]');var lastRev=-1;var applyS=function(d){if(!d||typeof d.revision!=='number'||d.revision<lastRev)return;lastRev=d.revision;if(sp&&d.priceText)sp.textContent=d.priceText;if(sc)sc.textContent=d.compareText||'';};if(window.__cspPurchase)window.__cspPurchase.subscribe(applyS);document.addEventListener('csp:bundle-tier-change',function(e){applyS(e&&e.detail);});}})();</script>`,
         { container: false },
       );
     }

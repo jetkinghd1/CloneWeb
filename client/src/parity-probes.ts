@@ -51,7 +51,7 @@ export const PROBE_CONTRACT_VERSION = "2.1";
  *  raw sensor (CAPTURE_SCHEMA_V2); the parity derivations that
  *  used to live inside capture.js (semantic scan, role boxes,
  *  countdown cluster) are computed HERE from its geometry map. */
-export const CURRENT_COMPANION_VERSION = "2.0.6";
+export const CURRENT_COMPANION_VERSION = "2.0.7";
 
 // ---------------------------------------------------------------------
 // Timer text — pure string functions (identical on both sides;
@@ -351,6 +351,13 @@ export interface ParityScanRegion {
   region: string;
   kind: string;
   count: number;
+  /** Accordion regions only (Build 52, B52-B7): the region's
+   *  own heading marks it as an FAQ region ("Frequently Asked
+   *  Questions") even when its section id carries no "faq"
+   *  substring (Dawn's collapsible_content sections) — the
+   *  zone classifier needs the heading evidence, not just the
+   *  id text. */
+  headingFaq?: boolean;
 }
 export interface ParityScan {
   buyBoxFound: boolean;
@@ -750,7 +757,12 @@ export function parityProbeScan(root: any, win: any, mode: string): ParityScan {
       for (const kind of ["faq", "disclosure"] as const) {
         const count = pattern[kind];
         if (count === 0) continue;
-        regions.push({ region: key, kind, count });
+        regions.push({
+          region: key,
+          kind,
+          count,
+          ...(rec.headingFaq === true ? { headingFaq: true } : {}),
+        });
         total += count;
       }
     }
@@ -822,6 +834,17 @@ export interface SemanticRegion {
   firstMediaKey: string;
   cards: number;
   firstRow: number;
+  /** Build 52 (B52-B8): DISTINCT-content card counts — the
+   *  winning group's members deduped by their text+media
+   *  fingerprint. Carousel/marquee rails clone their cards in
+   *  the DOM for looping (the source's 23 "Built for All
+   *  Purposes" cards are ~7 unique activities), so the raw
+   *  group size compares DOM duplication, not content; the
+   *  identity/topology assertions compare these instead.
+   *  cardTexts stays raw — the CLONED_REPEATER_CARDS P0 reads
+   *  its duplicates. */
+  cardsDistinct?: number;
+  firstRowDistinct?: number;
   /** FNV hashes of the winning card group's members' text
    *  (title+body fingerprint) — the CLONED_REPEATER_CARDS P0
    *  compares clone duplication against source distinctness
@@ -1082,6 +1105,26 @@ export function paritySemanticScan(
       const tag = String(d.tagName || "");
       if (tag !== "IMG" && tag !== "VIDEO") return;
       if (isBuyBox && !vis(d)) return;
+      // Build 52 (B52-B8): the source buy-box gallery keeps
+      // EVERY variant's slides in one track (display:block,
+      // translated offscreen), while the clone's gallery
+      // carries only the displayed variant's set (B51-B5) —
+      // DOM counting read 18 vs the displayed 12 (report 165).
+      // A buy-box medium fully outside the viewport
+      // horizontally is not part of the displayed set on
+      // either side; count the displayed set, like
+      // gallery_variant_scope does.
+      if (isBuyBox) {
+        try {
+          const vw = Number(win && win.innerWidth) || 0;
+          if (vw > 0 && d.getBoundingClientRect) {
+            const r = d.getBoundingClientRect();
+            if (r.right <= 0 || r.left >= vw) return;
+          }
+        } catch (e) {
+          /* no layout — keep the medium */
+        }
+      }
       const u = bestMediaUrl(d);
       if (!u) return;
       const k = mediaKeyOf(u);
@@ -1100,6 +1143,8 @@ export function paritySemanticScan(
     });
     let cards = 0;
     let firstRow = 0;
+    let cardsDistinct = 0;
+    let firstRowDistinct = 0;
     let cardTexts: string[] = [];
     for (const gk of Object.keys(groups)) {
       let members = groups[gk]!;
@@ -1166,6 +1211,34 @@ export function paritySemanticScan(
         } catch (e) {
           firstRow = 0;
         }
+        // Distinct-content counts (B52-B8): cardTexts covers
+        // the first 24 members — a first row always sits well
+        // inside that window.
+        {
+          const seenFp = new Set<string>();
+          const distinctIdx: number[] = [];
+          cardTexts.forEach((fp, ix) => {
+            if (!seenFp.has(fp)) {
+              seenFp.add(fp);
+              distinctIdx.push(ix);
+            }
+          });
+          cardsDistinct = distinctIdx.length;
+          try {
+            const d0 =
+              members[distinctIdx[0]!]!.getBoundingClientRect().top;
+            let fr = 0;
+            for (const ix of distinctIdx) {
+              if (
+                Math.abs(members[ix]!.getBoundingClientRect().top - d0) <= 8
+              )
+                fr++;
+            }
+            firstRowDistinct = fr;
+          } catch (e) {
+            firstRowDistinct = 0;
+          }
+        }
       }
     }
     regions.push({
@@ -1176,6 +1249,8 @@ export function paritySemanticScan(
       firstMediaKey: keys[0] || "",
       cards,
       firstRow,
+      cardsDistinct,
+      firstRowDistinct,
       cardTexts,
     });
   }

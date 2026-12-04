@@ -22,6 +22,7 @@ import { bytesToBase64 } from "@hatch/space-sdk/client";
 import type { CloneForm } from "./clone-shared";
 import {
   currencySymbol,
+  parsePriceCandidates,
   parseStoredPrice,
   type PriceFormat,
 } from "./price-format";
@@ -39,6 +40,7 @@ import {
 import { diffRoleBoxes } from "./rolebox";
 import {
   type ParityScanRegion,
+  type SemanticRegion,
   type SemanticScan,
   mediaKeysMatch,
 } from "./parity-probes";
@@ -76,6 +78,10 @@ export interface ProbeVideo {
   t0: number;
   t1: number;
   isPlaying: boolean;
+  /** Build 52 (A5d): the video advanced only after the
+   *  probe scrolled it into view (visibility-gated
+   *  autoplay — the source's own lazy-loader behavior). */
+  advancedInView?: boolean;
 }
 
 export interface CloneProbeTelemetry {
@@ -92,6 +98,11 @@ export interface CloneProbeTelemetry {
     textAt0: string | null;
     textAt1200: string | null;
     ticking: boolean;
+    /** Build 52 (A2): the clock is actually VISIBLE (real
+     *  box + perceivable contrast against its effective
+     *  background). Null = the probe could not measure it. */
+    visible?: boolean | null;
+    visibilityDetail?: string;
   };
   gallery: {
     present: boolean;
@@ -149,6 +160,19 @@ export interface CloneProbeTelemetry {
     totalPriceText?: string;
     stickyPriceText?: string;
     stickyCompareText?: string;
+    /** Build 52 (A1): the buy-box main price surface. */
+    mainPriceText?: string;
+    /** Build 52 (A1): surfaces re-read after the probe's
+     *  uncontrolled-path click on a non-pressed tier card. */
+    postClick?: {
+      tierIndex: number;
+      pressedIndex: number;
+      tierPriceText?: string;
+      totalPriceText?: string;
+      stickyPriceText?: string;
+      stickyCompareText?: string;
+      mainPriceText?: string;
+    } | null;
   } | null;
   /** PUA glyphs rendered under a font that failed to load
    *  (tofu boxes, AGENTS.md §12). */
@@ -919,6 +943,26 @@ export interface VerificationExpectation {
    *  class — internal coherence is not correctness). */
   expectedSelectedTierTotal?: string | null;
   expectedSelectedTierCompareAt?: string | null;
+  /** Build 52 (A7): the MAIN surface's own resting
+   *  expectation. The single-quote expectation conflated two
+   *  draft facts: tier/total/sticky rest on the selected
+   *  tier's displayed price, but the main price rests on the
+   *  B49-10 value — the selected tier's TOTAL when the bundle
+   *  is total-priced, else the product price (a per-unit
+   *  tier's rate is never the resting main price). While the
+   *  main surface carried no [data-sync-price] element the
+   *  probe never captured it and the conflation stayed
+   *  invisible (Build 51 CAL-1 passed main vacuously); A1
+   *  made main a real surface and the disagreement surfaced.
+   *  Absent → falls back to the single quote (old harnesses). */
+  expectedMainPrice?: string | null;
+  /** Build 52 (A1): every tier's expected quote (raw draft
+   *  strings, index-aligned with the rendered tier cards) —
+   *  the post-click coherence assertion compares the
+   *  surfaces after an uncontrolled-path click against the
+   *  CLICKED tier's entry. */
+  expectedTierPrices?: (string | null)[] | null;
+  expectedTierCompares?: (string | null)[] | null;
 }
 
 export const CLONE_CHECK_DEFS: { id: string; label: string }[] = [
@@ -1350,27 +1394,95 @@ export function quoteMismatch(
     totalPriceText?: string;
     stickyPriceText?: string;
     stickyCompareText?: string;
+    mainPriceText?: string;
   },
 ): string | null {
   const want = parseStoredPrice(exp.expectedSelectedTierTotal ?? "");
   if (want === null) return null;
+  const wantMain = parseStoredPrice(
+    exp.expectedMainPrice ?? exp.expectedSelectedTierTotal ?? "",
+  );
   const surfaces: [string, string | undefined][] = [
     ["tier", bc.tierPriceText],
     ["total", bc.totalPriceText],
     ["sticky", bc.stickyPriceText],
   ];
+  // A surface agrees when ANY plausible reading of it equals
+  // the expectation (parsePriceCandidates — the grouped and
+  // plain readings of an ambiguous shape are both legitimate
+  // until the expectation disambiguates them).
+  const agrees = (text: string, wantN: number): boolean => {
+    const cands = parsePriceCandidates(text);
+    return (
+      cands.length === 0 || cands.some((g) => Math.abs(g - wantN) <= 0.005)
+    );
+  };
   for (const [name, text] of surfaces) {
     if (!text) continue;
-    const got = parseStoredPrice(text);
-    if (got !== null && Math.abs(got - want) > 0.005) {
+    if (!agrees(text, want)) {
       return `${name} "${text}" ≠ kỳ vọng ${exp.expectedSelectedTierTotal}`;
     }
   }
+  if (bc.mainPriceText && wantMain !== null && !agrees(bc.mainPriceText, wantMain)) {
+    return `main "${bc.mainPriceText}" ≠ kỳ vọng ${exp.expectedMainPrice ?? exp.expectedSelectedTierTotal}`;
+  }
   const wantCompare = parseStoredPrice(exp.expectedSelectedTierCompareAt ?? "");
   if (wantCompare !== null && bc.stickyCompareText) {
-    const got = parseStoredPrice(bc.stickyCompareText);
-    if (got !== null && Math.abs(got - wantCompare) > 0.005) {
+    if (!agrees(bc.stickyCompareText, wantCompare)) {
       return `sticky compare "${bc.stickyCompareText}" ≠ kỳ vọng ${exp.expectedSelectedTierCompareAt}`;
+    }
+  }
+  return null;
+}
+
+/** Build 52 (A1): the post-click coherence assertion. After
+ *  the probe's uncontrolled-path click, every surface must
+ *  show the CLICKED tier's expected quote (numeric compare,
+ *  locale-normalized by parseStoredPrice). Returns a
+ *  description of the first divergence, or null. */
+export function postClickMismatch(
+  exp: VerificationExpectation,
+  bc: {
+    postClick?: {
+      tierIndex: number;
+      pressedIndex: number;
+      tierPriceText?: string;
+      totalPriceText?: string;
+      stickyPriceText?: string;
+      stickyCompareText?: string;
+      mainPriceText?: string;
+    } | null;
+  },
+): string | null {
+  const pc = bc.postClick;
+  if (!pc) return null;
+  if (pc.pressedIndex !== pc.tierIndex) {
+    return `click vào tier ${pc.tierIndex} nhưng trạng thái nhấn dừng ở ${pc.pressedIndex}`;
+  }
+  const want = parseStoredPrice(exp.expectedTierPrices?.[pc.tierIndex] ?? "");
+  if (want === null) return null;
+  const surfaces: [string, string | undefined][] = [
+    ["tier", pc.tierPriceText],
+    ["total", pc.totalPriceText],
+    ["sticky", pc.stickyPriceText],
+    ["main", pc.mainPriceText],
+  ];
+  const agrees = (text: string, wantN: number): boolean => {
+    const cands = parsePriceCandidates(text);
+    return (
+      cands.length === 0 || cands.some((g) => Math.abs(g - wantN) <= 0.005)
+    );
+  };
+  for (const [name, text] of surfaces) {
+    if (!text) continue;
+    if (!agrees(text, want)) {
+      return `sau click tier ${pc.tierIndex}: ${name} "${text}" ≠ kỳ vọng ${exp.expectedTierPrices?.[pc.tierIndex]}`;
+    }
+  }
+  const wantCompare = parseStoredPrice(exp.expectedTierCompares?.[pc.tierIndex] ?? "");
+  if (wantCompare !== null && pc.stickyCompareText) {
+    if (!agrees(pc.stickyCompareText, wantCompare)) {
+      return `sau click tier ${pc.tierIndex}: sticky compare "${pc.stickyCompareText}" ≠ kỳ vọng ${exp.expectedTierCompares?.[pc.tierIndex]}`;
     }
   }
   return null;
@@ -1554,6 +1666,16 @@ export function computeVerificationReport(input: {
   // only matters when no real timer was found.
   if (stepErr("countdown")) {
     pushProbeError("countdown", "countdown");
+  } else if (t.countdown.present && t.countdown.ticking && t.countdown.visible === false) {
+    // Build 52 (A2): ticking but invisible is a FAIL, not a
+    // pass — the Build 51 batch's Stepprs clock ticked in
+    // the DOM on a surface that made it unseeable.
+    push({
+      ...def("countdown"),
+      state: "VERIFIED_FAIL",
+      evidence: `Đồng hồ chạy nhưng KHÔNG nhìn thấy được (${t.countdown.visibilityDetail ?? "không đo được độ tương phản"})`,
+      needsCodeFix: true,
+    });
   } else if (t.countdown.present && t.countdown.ticking) {
     push({
       ...def("countdown"),
@@ -1793,6 +1915,13 @@ export function computeVerificationReport(input: {
     const bc = t.bundleCoherence;
     if (!bc.present) {
       push({ ...def("bundle_coherence"), state: "UNVERIFIED", reason: "no_bundle_on_page" });
+    } else if (bc.coherent && quoteMismatch(exp, bc) === null && postClickMismatch(exp, bc) !== null) {
+      push({
+        ...def("bundle_coherence"),
+        state: "VERIFIED_FAIL",
+        evidence: `bề mặt lệch nhau SAU click ngoài luồng kiểm soát: ${postClickMismatch(exp, bc)}`,
+        needsCodeFix: true,
+      });
     } else if (bc.coherent && quoteMismatch(exp, bc) === null) {
       push({
         ...def("bundle_coherence"),
@@ -2467,27 +2596,34 @@ function computeParityChecks(
             detail: "thiếu accordion regions một phía",
           });
         } else {
-          const zoneSrc = (key: string): string =>
-            key === srcSem.buyBoxKey
+          // Build 52 (B52-B7): a source region also zones as
+          // "faq" when its own heading says so (headingFaq from
+          // the accordion scan) — Dawn names its FAQ section
+          // "collapsible_content", so the id-text test alone
+          // zoned every FeetyFirst FAQ item "other" while the
+          // clone's faq module zoned "faq" (report 167:
+          // faq|faq source 0 != clone 6 on identical content).
+          const zoneSrc = (r: ParityScanRegion): string =>
+            r.region === srcSem.buyBoxKey
               ? "buybox"
-              : /faq/i.test(key)
+              : r.headingFaq === true || /faq/i.test(r.region)
                 ? "faq"
                 : "other";
-          const zoneClone = (key: string): string =>
-            key === "faq"
+          const zoneClone = (r: ParityScanRegion): string =>
+            r.region === "faq"
               ? "faq"
-              : key === cloneSem.buyBoxKey ||
-                  key === "gallery" ||
-                  key === "product_details"
+              : r.region === cloneSem.buyBoxKey ||
+                  r.region === "gallery" ||
+                  r.region === "product_details"
                 ? "buybox"
                 : "other";
           const dist = (
             rs: ParityScanRegion[],
-            zone: (k: string) => string,
+            zone: (r: ParityScanRegion) => string,
           ): Record<string, number> => {
             const d: Record<string, number> = {};
             for (const r of rs) {
-              const k = zone(r.region) + "|" + r.kind;
+              const k = zone(r) + "|" + r.kind;
               d[k] = (d[k] ?? 0) + r.count;
             }
             return d;
@@ -2556,14 +2692,22 @@ function computeParityChecks(
             detail: "không có vùng nào khớp tiêu đề",
           });
         } else {
+          // Build 52 (B52-B8): card identity compares
+          // DISTINCT content (loop clones deduped by
+          // fingerprint) — raw DOM group sizes measure each
+          // side's looping machinery, not its content.
+          const cardsOf = (r: SemanticRegion): number =>
+            r.cardsDistinct ? r.cardsDistinct : r.cards;
           const bad: string[] = [];
           for (const h of matchedHeads) {
             const a = srcByHead.get(h)!;
             const b = cloneByHead.get(h)!;
             if (Math.abs(a.media - b.media) > 1)
               bad.push(`"${h.slice(0, 24)}" media ${a.media}≠${b.media}`);
-            else if (a.cards >= 2 && a.cards !== b.cards)
-              bad.push(`"${h.slice(0, 24)}" thẻ ${a.cards}≠${b.cards}`);
+            else if (cardsOf(a) >= 2 && cardsOf(a) !== cardsOf(b))
+              bad.push(
+                `"${h.slice(0, 24)}" thẻ ${cardsOf(a)}≠${cardsOf(b)}`,
+              );
           }
           subs.push({
             id: "region_content_identity",
@@ -2615,8 +2759,12 @@ function computeParityChecks(
       // keep the same card count AND the same first-row count
       // (the Tier-B collapse signature: cards stacking 1-wide).
       {
+        const cardsOf = (r: SemanticRegion): number =>
+          r.cardsDistinct ? r.cardsDistinct : r.cards;
+        const firstRowOf = (r: SemanticRegion): number =>
+          r.firstRowDistinct ? r.firstRowDistinct : r.firstRow;
         const rails = matchedHeads.filter(
-          (h) => (srcByHead.get(h)?.cards ?? 0) >= 2,
+          (h) => cardsOf(srcByHead.get(h)!) >= 2,
         );
         if (rails.length === 0) {
           subs.push({
@@ -2628,7 +2776,9 @@ function computeParityChecks(
           const bad = rails.filter((h) => {
             const a = srcByHead.get(h)!;
             const b = cloneByHead.get(h)!;
-            return a.cards !== b.cards || a.firstRow !== b.firstRow;
+            return (
+              cardsOf(a) !== cardsOf(b) || firstRowOf(a) !== firstRowOf(b)
+            );
           });
           subs.push({
             id: "card_visual_topology",
@@ -2641,7 +2791,7 @@ function computeParityChecks(
                     .map((h) => {
                       const a = srcByHead.get(h)!;
                       const b = cloneByHead.get(h)!;
-                      return `"${h.slice(0, 24)}" thẻ ${a.cards}→${b.cards}, hàng đầu ${a.firstRow}→${b.firstRow}`;
+                      return `"${h.slice(0, 24)}" thẻ ${cardsOf(a)}→${cardsOf(b)}, hàng đầu ${firstRowOf(a)}→${firstRowOf(b)}`;
                     })
                     .join("; "),
           });

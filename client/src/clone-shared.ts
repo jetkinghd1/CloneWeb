@@ -131,6 +131,13 @@ export interface PreservedSectionForm {
   /** Build 50 (B50-B5): app-widget shell — render the slot,
    *  not the empty shell. */
   appWidget?: string;
+  /** Build 52 (A2): the section's effective surface color
+   *  on the source (nearest non-transparent ancestor
+   *  background, measured from the capture geometry). The
+   *  renderer paints it as the scope's base background so
+   *  light-on-dark content stays visible when the surface
+   *  element itself was cut away by segmentation. */
+  surfaceBg?: string;
 }
 
 export interface MediaProvenanceEntry {

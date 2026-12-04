@@ -22,7 +22,7 @@
   // the app can fail closed on a stale capture
   // (BLOCKED_STALE_COMPANION_CAPTURE). COMPANION_VERSION must
   // equal manifest.json's "version".
-  var COMPANION_VERSION = "2.0.6";
+  var COMPANION_VERSION = "2.0.7";
   var PROBE_CONTRACT_VERSION = "2.1";
 
   function sleep(ms) {
@@ -770,6 +770,7 @@
           'input[type="radio"][name*="bundle" i], input[type="radio"][name*="quantity" i], [data-bundle-cents]',
         );
         var clickables = [];
+        var clickNodes = [];
         var seenEls = [];
         for (var i = 0; i < nodes.length; i++) {
           var n = nodes[i];
@@ -781,6 +782,7 @@
           if (seenEls.indexOf(click) === -1) {
             seenEls.push(click);
             clickables.push(click);
+            clickNodes.push(n);
           }
         }
         if (clickables.length < 2) {
@@ -839,10 +841,44 @@
             break;
           }
         }
-        clickables[1].click();
+        // Build 52 (A1): click a tier that is NOT the resting
+        // selection. The pre-fix code clicked clickables[1]
+        // unconditionally — on pages whose resting selection
+        // IS index 1 (e.g. a "most popular" middle tier) the
+        // click changed nothing and the measurement reported
+        // mainFollows/stickyFollows = false BY CONSTRUCTION,
+        // which the clone then obeyed as an opt-out of price
+        // sync (drafts 175–178). The resting selection is
+        // detected from the control itself (checked radio,
+        // aria-pressed, selected/active class); the target is
+        // the LAST other clickable (price differs most). The
+        // original selection is restored afterward, and the
+        // before/after texts are recorded so the verdict is
+        // auditable from the manifest, not just two booleans.
+        var isSelected = function (el, node) {
+          if (node && node.tagName === "INPUT" && node.checked) return true;
+          if (el.getAttribute && el.getAttribute("aria-pressed") === "true") return true;
+          var cls = String(el.className || "");
+          return /(^|\s)(is-)?selected(\s|$)|(^|\s)active(\s|$)/.test(cls);
+        };
+        var restingIdx = -1;
+        for (var si = 0; si < clickables.length; si++) {
+          if (isSelected(clickables[si], clickNodes[si])) { restingIdx = si; break; }
+        }
+        var targetIdx = -1;
+        for (var ti = clickables.length - 1; ti >= 0; ti--) {
+          if (ti !== restingIdx) { targetIdx = ti; break; }
+        }
+        if (targetIdx < 0) targetIdx = clickables.length - 1;
+        clickables[targetIdx].click();
         setTimeout(function () {
           var after = { main: priceTextOf(mainEl), sticky: priceTextOf(stickyEl) };
-          clickables[0].click();
+          // Restore the visitor-visible state we found.
+          if (restingIdx >= 0 && restingIdx !== targetIdx) {
+            clickables[restingIdx].click();
+          } else if (targetIdx !== 0) {
+            clickables[0].click();
+          }
           resolve({
             measured: true,
             themeOwned: !appOwned,
@@ -851,6 +887,10 @@
             mainFollows: !!before.main && !!after.main && before.main !== after.main,
             stickyFollows: !!before.sticky && !!after.sticky && before.sticky !== after.sticky,
             showsTotal: totalBefore === "yes",
+            mainBefore: before.main || "",
+            mainAfter: after.main || "",
+            stickyBefore: before.sticky || "",
+            stickyAfter: after.sticky || "",
           });
         }, 600);
       } catch (e) {

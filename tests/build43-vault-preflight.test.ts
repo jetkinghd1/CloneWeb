@@ -203,7 +203,7 @@ describe("Build 43 WS3 — presence preflight", () => {
   const now = new Date("2026-12-03T02:00:00.000Z");
   const fresh = {
     updatedAt: new Date(now.getTime() - 5_000),
-    companionVersion: "2.0.6",
+    companionVersion: "2.0.7",
     bridgeReachable: 1,
   };
 
@@ -269,7 +269,7 @@ describe("Build 43 WS3 — presence preflight", () => {
       Actions.reportClientPresence.request.parse({
         machineLabel: "test-machine",
         appBuildId: "43 · test",
-        companionVersion: "2.0.6",
+        companionVersion: "2.0.7",
         bridgeReachable: true,
         bridgeBuildId: "2.3",
       }),

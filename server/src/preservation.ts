@@ -790,6 +790,67 @@ export function selectorBalanced(selector: string): boolean {
   return depth === 0 && !quote;
 }
 
+/** Build 52 (A2): the section's EFFECTIVE surface on the
+ *  source page. A preserved fragment's own root is often
+ *  transparent — its visible surface comes from an ANCESTOR
+ *  the segmentation cut away (the Stepprs announcement
+ *  fragment is only the timer widget; its black surface
+ *  lives on the widget's .sbf-bar ancestor). The capture's
+ *  geometry map records every element's computed background
+ *  plus the parent chain, so the surface is recoverable by
+ *  measurement: match the fragment's root element (tag +
+ *  class set) to a geometry entry, then walk its parentNid
+ *  chain to the first non-transparent background. Returns
+ *  null when nothing provable exists (no geometry, no
+ *  match, or the whole chain is transparent) — the renderer
+ *  then behaves exactly as before. */
+export function effectiveSurfaceBg(
+  rootHtml: string,
+  geometry: {
+    nid: number;
+    parentNid: number;
+    tag: string;
+    cls: string;
+    styles?: { backgroundColor?: string };
+  }[],
+): string | null {
+  if (!rootHtml || geometry.length === 0) return null;
+  let rootEl: El | null = null;
+  try {
+    const tree = parseHtml(rootHtml);
+    const find = (el: El): El | null => {
+      for (const c of el.children) {
+        if (typeof c !== "string") return c;
+      }
+      return null;
+    };
+    rootEl = find(tree);
+  } catch {
+    return null;
+  }
+  if (!rootEl) return null;
+  const rootClasses = attrOf(rootEl, "class").split(/\s+/).filter(Boolean);
+  if (rootClasses.length === 0) return null;
+  const byNid = new Map(geometry.map((e) => [e.nid, e]));
+  const transparent = (bg?: string): boolean =>
+    !bg || bg === "transparent" || bg === "rgba(0, 0, 0, 0)";
+  for (const cand of geometry) {
+    if (cand.tag.toLowerCase() !== rootEl.tag.toLowerCase()) continue;
+    const candClasses = new Set((cand.cls || "").split(/\s+/).filter(Boolean));
+    if (!rootClasses.every((c) => candClasses.has(c))) continue;
+    let cur: typeof cand | undefined = cand;
+    const seen = new Set<number>();
+    while (cur && !seen.has(cur.nid)) {
+      seen.add(cur.nid);
+      const bg = cur.styles?.backgroundColor;
+      if (!transparent(bg)) return bg!;
+      cur = byNid.get(cur.parentNid);
+    }
+    return null; // matched the root; its chain is transparent
+  }
+  return null;
+}
+
 export function distillSectionCss(
   cssTexts: (string | { url: string; css: string })[],
   root: El,

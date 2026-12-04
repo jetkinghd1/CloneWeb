@@ -245,6 +245,15 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
       .slice(0, 48);
     let mutations = 0;
     let intent = "";
+    // Build 52 (A5b): the intent signal must be an EDGE, not
+    // a level. testOne compares intent before/after its own
+    // click — once the first navigation anchor set the shared
+    // string, every later navigation anchor produced "no new
+    // intent" and read as dead (Stepprs "NEED HELP?" and
+    // CloudSole "learn more", both ordinary page links). A
+    // monotonically increasing sequence makes each click's
+    // intent attributable to that click alone.
+    let intentSeq = 0;
     const mo = new w.MutationObserver(function () {
       mutations++;
     });
@@ -256,6 +265,7 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
         // navigate the probe page away if let through).
         if (href && !href.startsWith("#")) {
           intent = "VALID_NAV_INTENT";
+          intentSeq++;
           e.preventDefault();
         }
       }
@@ -265,6 +275,7 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
       const action = f && f.getAttribute ? String(f.getAttribute("action") || "") : "";
       if (/\/cart\/add/i.test(action) || /cart/i.test(action)) {
         intent = "VALID_CART_SUBMIT";
+        intentSeq++;
         e.preventDefault();
       }
     };
@@ -318,6 +329,7 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
         scroll: w.scrollY,
         dlg: dialogOpen(),
         intent: intent,
+        intentSeq: intentSeq,
       };
       const vids = Array.prototype.slice.call(doc.querySelectorAll("video"));
       const times = vids.map(function (v: any) {
@@ -333,7 +345,7 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
         if (mutations > before.mut) effects.push("dom-mutation");
         if (Math.abs(w.scrollY - before.scroll) > 10) effects.push("scroll");
         if (dialogOpen() !== before.dlg) effects.push("dialog");
-        if (intent && intent !== before.intent) effects.push(intent);
+        if (intentSeq > before.intentSeq) effects.push(intent);
         for (let vi = 0; vi < vids.length; vi++) {
           if ((vids[vi].currentTime || 0) > times[vi] + 0.05) {
             effects.push("media-playback");
@@ -490,6 +502,71 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
             markedCountdown = cd;
             telemetry.countdown.present = true;
             telemetry.countdown.textAt0 = visibleText(cd);
+            // Build 52 (A2): VISIBILITY — a clock that ticks
+            // in the DOM but paints invisibly (white digits
+            // on a transparent/white surface, zero box,
+            // display:none) passed this check until now
+            // (Stepprs report 165: PASS while the eye found
+            // no clock). Measure the clock's box, its text
+            // color, and the effective background (first
+            // non-transparent ancestor) and record whether a
+            // viewer could actually see it.
+            try {
+              const rect = cd.getBoundingClientRect();
+              const cs = doc.defaultView.getComputedStyle(cd);
+              let digitEl: any = cd;
+              const walker = doc.createTreeWalker(cd, 4, {
+                acceptNode: function (n: any) {
+                  const pn = n.parentElement;
+                  if (!pn || /^(SCRIPT|STYLE)$/.test(pn.tagName)) return 2;
+                  return /[0-9]/.test(String(n.textContent || "")) ? 1 : 2;
+                },
+              });
+              const dn = walker.nextNode();
+              if (dn && dn.parentElement) digitEl = dn.parentElement;
+              const dcs = doc.defaultView.getComputedStyle(digitEl);
+              // The surface UNDER the digits: walk from the
+              // DIGIT element upward (not from the container —
+              // the painted surface can be an intermediate
+              // wrapper) and take the first SUBSTANTIALLY
+              // OPAQUE background: translucent layers (the
+              // Stepprs chips are rgba(255,255,255,.13) over a
+              // black bar) let the surface beneath show
+              // through, so they are not the surface.
+              let effBg = "";
+              let anc: any = digitEl;
+              while (anc) {
+                const bg = doc.defaultView.getComputedStyle(anc).backgroundColor || "";
+                const am = /rgba\(\d+,\s*\d+,\s*\d+,\s*([0-9.]+)\)/.exec(bg);
+                const alpha = !bg || bg === "transparent"
+                  ? 0
+                  : am
+                    ? Number(am[1])
+                    : 1;
+                if (alpha >= 0.5) { effBg = bg; break; }
+                anc = anc.parentElement;
+              }
+              if (!effBg) effBg = "rgb(255, 255, 255)";
+              const parseRgb = (v: string): number[] | null => {
+                const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([0-9.]+))?\)/.exec(v || "");
+                if (!m) return null;
+                const a = m[4] === undefined ? 1 : Number(m[4]);
+                // Composite over white when translucent.
+                return [1, 2, 3].map((i) => Math.round(Number(m[i]) * a + 255 * (1 - a)));
+              };
+              const lum = (rgb: number[]): number =>
+                (0.2126 * rgb[0]! + 0.7152 * rgb[1]! + 0.0722 * rgb[2]!) / 255;
+              const fg = parseRgb(dcs.color || "");
+              const bgv = parseRgb(effBg);
+              const contrastOk = fg && bgv ? Math.abs(lum(fg) - lum(bgv)) >= 0.12 : false;
+              const boxOk = rect.width > 0 && rect.height > 0;
+              const styleOk = cs.display !== "none" && cs.visibility !== "hidden" && Number(cs.opacity || "1") > 0;
+              (telemetry.countdown as any).visible = boxOk && styleOk && contrastOk;
+              (telemetry.countdown as any).visibilityDetail =
+                `box ${Math.round(rect.width)}x${Math.round(rect.height)}, color ${dcs.color}, effective bg ${effBg}, contrast ${contrastOk ? "ok" : "FAIL"}`;
+            } catch {
+              (telemetry.countdown as any).visible = null;
+            }
           }
           telemetry.countdown.slotOnly = !!doc.querySelector(
             "[data-countdown-slot]",
@@ -791,25 +868,70 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
       })
       .then(function () {
         // videos t1
-        step("videos", function () {
-          telemetry.videos = telemetry.videos.map(function (rec: any) {
-          let v = markedVideos[rec.index] || null;
-          if (!v || !v.isConnected) {
-            // The element was replaced between passes — fall back
-            // to the video at the same document index.
-            v = doc.querySelectorAll("video")[rec.index] || null;
-          }
-          if (!v) return rec;
-          const t1 = Number((v.currentTime || 0).toFixed(2));
-          const advanced = t1 > rec.t0;
-          const wrapped = !v.paused && rec.t0 > 0.5 && t1 < rec.t0;
-          return {
-            ...rec,
-            t1: t1,
-            paused: !!v.paused,
-            readyState: v.readyState || 0,
-            isPlaying: !v.paused && (v.readyState || 0) >= 2 && (advanced || wrapped),
+        // Build 52 (A5d — C10b resolved by telemetry): a
+        // below-fold autoplay video may legitimately not
+        // have started yet — Chromium gates offscreen
+        // autoplay and the source's own lazy loader also
+        // plays on visibility (CloudSole's b-lazy video:
+        // readyState 4, paused at t=0 offscreen, advancing
+        // once scrolled into view — reproduced locally).
+        // Before judging, give every non-advancing autoplay
+        // video its visibility chance: scroll it into view,
+        // wait, then sample. The per-video record carries
+        // the detail (advancedInView, paused, readyState)
+        // so a still-stuck video is decidable from the
+        // report instead of a bare count.
+        // NOT a return: this block's remaining steps
+        // (countdown t1, gallery) must still run — a return
+        // here makes them unreachable and the transpiler
+        // drops them from the serialized probe entirely
+        // (Build 52 A5d regression, caught by the probe
+        // injection test). The step's promise is chained
+        // into the gallery step below instead.
+        const videosT1 = step("videos", function () {
+          const sample = function () {
+            telemetry.videos = telemetry.videos.map(function (rec: any) {
+              let v = markedVideos[rec.index] || null;
+              if (!v || !v.isConnected) {
+                v = doc.querySelectorAll("video")[rec.index] || null;
+              }
+              if (!v) return rec;
+              const t1 = Number((v.currentTime || 0).toFixed(2));
+              const advanced = t1 > rec.t0;
+              const wrapped = !v.paused && rec.t0 > 0.5 && t1 < rec.t0;
+              return {
+                ...rec,
+                t1: t1,
+                paused: !!v.paused,
+                readyState: v.readyState || 0,
+                isPlaying: !v.paused && (v.readyState || 0) >= 2 && (advanced || wrapped),
+              };
+            });
           };
+          sample();
+          const stuck = telemetry.videos.filter(
+            (rec: any) => rec.autoplay && !rec.isPlaying,
+          );
+          if (stuck.length === 0) return null;
+          const first = markedVideos[stuck[0].index];
+          if (first && first.isConnected) {
+            try { first.scrollIntoView({ block: "center" }); } catch { /* best effort */ }
+          }
+          return sleep(900).then(function () {
+            const before = new Map(
+              telemetry.videos.map((rec: any) => [rec.index, rec.t1]),
+            );
+            sample();
+            telemetry.videos = telemetry.videos.map(function (rec: any) {
+              if (!rec.autoplay || rec.isPlaying) return rec;
+              const advancedInView = (rec.t1 ?? 0) > (before.get(rec.index) ?? 0);
+              return {
+                ...rec,
+                advancedInView,
+                isPlaying: rec.isPlaying || advancedInView,
+              };
+            });
+            return null;
           });
         });
         // countdown t1
@@ -833,7 +955,8 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
         // could never see a working gallery change. Measure what
         // the gallery itself changes: the active control and the
         // track transform. Pagination may be dots or thumbnails.
-        return step("gallery", function () {
+        return Promise.resolve(videosT1).then(function () {
+          return step("gallery", function () {
           const dots = Array.prototype.slice.call(
             doc.querySelectorAll("[data-gallery-dot]"),
           );
@@ -895,6 +1018,7 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
               telemetry.gallery.mediaAfter !== telemetry.gallery.mediaBefore ||
               telemetry.gallery.activeAfter !== telemetry.gallery.activeBefore ||
               transformOf() !== transformBefore;
+          });
           });
         });
       })
@@ -1371,7 +1495,7 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
                 problems.push("size_painted_" + (paintedText || "none") + "_vs_tier_" + sizeMatch[1]);
               }
             }
-            (telemetry as any).bundleCoherence = {
+            const bcObj: any = {
               present: true,
               coherent: problems.length === 0,
               detail: problems.join("; ").slice(0, 200),
@@ -1381,7 +1505,58 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
               totalPriceText: norm(totalPrice || ""),
               stickyPriceText: norm(stickyPrice || ""),
               stickyCompareText: norm(stickyCompare || ""),
+              // Build 52 (A1): the buy-box main price joins
+              // the compared surfaces.
+              mainPriceText: norm(doc.querySelector("[data-sync-price]")?.textContent ?? ""),
             };
+            (telemetry as any).bundleCoherence = bcObj;
+            // Build 52 (A1): the post-click assertion — the
+            // Build 51 batch passed this check at rest while
+            // the post-probe page diverged three ways, because
+            // nothing asserted state AFTER a click that did
+            // not travel the controlled path. Click a
+            // NON-pressed tier card with a raw element click
+            // (exactly what a user's tap dispatches), wait,
+            // and re-read every surface into postClick; the
+            // checker compares them against the CLICKED
+            // tier's expected quote.
+            if (tiers.length >= 2) {
+              const targetIdx = tiers.findIndex(
+                (_b: any, i: number) => i !== pressedIdx,
+              );
+              const target = targetIdx >= 0 ? tiers[targetIdx] : null;
+              if (target) {
+                return new Promise((resolve) => {
+                  try {
+                    target.click();
+                  } catch {
+                    resolve(null);
+                    return;
+                  }
+                  setTimeout(() => {
+                    try {
+                      const pressed2 = tiers.findIndex(
+                        (b: any) => b.getAttribute("aria-pressed") === "true" || b.classList.contains("is-selected"),
+                      );
+                      const tier2 = pressed2 >= 0 ? tiers[pressed2] : null;
+                      bcObj.postClick = {
+                        tierIndex: targetIdx,
+                        pressedIndex: pressed2,
+                        tierPriceText: norm(tier2?.querySelector('[data-bundle-part="price"] strong')?.textContent ?? ""),
+                        totalPriceText: norm(doc.querySelector("[data-bundle-total-price]")?.textContent ?? ""),
+                        stickyPriceText: norm(doc.querySelector("[data-sticky-price]")?.textContent ?? ""),
+                        stickyCompareText: norm(doc.querySelector("[data-sticky-compare]")?.textContent ?? ""),
+                        mainPriceText: norm(doc.querySelector("[data-sync-price]")?.textContent ?? ""),
+                      };
+                    } catch {
+                      // postClick stays absent — the at-rest
+                      // assertion still stands on its own.
+                    }
+                    resolve(null);
+                  }, 450);
+                });
+              }
+            }
           } catch (e) {
             (telemetry as any).bundleCoherence = null;
           }

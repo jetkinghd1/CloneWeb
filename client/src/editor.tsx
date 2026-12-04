@@ -2976,10 +2976,22 @@ export function EditorView({
         selectedTierTotal(form)?.price ??
         selectedTierPrice(form)?.price ??
         null,
+      // Build 52 (A7): the main surface's resting expectation
+      // (B49-10 value — tier total when total-priced, else
+      // the product price).
+      expectedMainPrice:
+        selectedTierTotal(form)?.price ?? (form.price || null),
       expectedSelectedTierCompareAt:
         selectedTierTotal(form)?.compareAtPrice ??
         selectedTierPrice(form)?.compareAtPrice ??
         null,
+      // Build 52 (A1): per-tier expected quotes for the
+      // post-click assertion — the draft's own tier prices,
+      // index-aligned with the rendered cards.
+      expectedTierPrices: (form.bundleTiers ?? []).map((t) => t.price ?? null),
+      expectedTierCompares: (form.bundleTiers ?? []).map(
+        (t) => t.compareAtPrice ?? null,
+      ),
     };
     try {
       // App-document diagnostics (đợt 2 vòng 3): measured HERE,

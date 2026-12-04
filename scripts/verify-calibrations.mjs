@@ -116,10 +116,14 @@ const expected = {
   bundleShowTotal: form.bundleShowTotal === true,
   expectedSelectedTierTotal:
     selectedTierTotal(form)?.price ?? selectedTierPrice(form)?.price ?? null,
+  expectedMainPrice:
+    selectedTierTotal(form)?.price ?? (form.price || null),
   expectedSelectedTierCompareAt:
     selectedTierTotal(form)?.compareAtPrice ??
     selectedTierPrice(form)?.compareAtPrice ??
     null,
+  expectedTierPrices: (form.bundleTiers ?? []).map((t) => t.price ?? null),
+  expectedTierCompares: (form.bundleTiers ?? []).map((t) => t.compareAtPrice ?? null),
 };
 
 async function runProbe(byPath, runId) {
@@ -166,7 +170,7 @@ async function runProbe(byPath, runId) {
   return telemetryBody?.telemetry ?? null;
 }
 
-function reportFor(telemetry, runId) {
+function reportFor(telemetry, runId, expectedOverride) {
   return computeVerificationReport({
     runId,
     analysisId: 77,
@@ -174,7 +178,7 @@ function reportFor(telemetry, runId) {
     bridgeOnline: true,
     telemetry,
     manifest,
-    expected,
+    expected: expectedOverride ? { ...expected, ...expectedOverride } : expected,
   });
 }
 const checkState = (report, id) => report.checks.find((c) => c.id === id);
@@ -201,18 +205,19 @@ check(
 
 // ---------- CAL-1: same wrong amount on every quote surface ------------
 const bc = tH?.bundleCoherence ?? {};
-const wrongOf = (text, wrong) =>
-  text ? text.replace(/[0-9][0-9.,]*/, wrong) : null;
+// Build 52: the mutation replaces the amount EVERYWHERE it
+// appears in the document — static text nodes AND the
+// controller's price-table JSON. Since A1 the sticky/main
+// surfaces repaint from the controller at load, so a
+// text-node-only mutation self-heals (correct product
+// behavior) and no longer simulates a wrong quote.
 const mutations = [
-  [bc.tierPriceText, wrongOf(bc.tierPriceText, "99.99")],
-  [bc.totalPriceText, wrongOf(bc.totalPriceText, "99.99")],
-  [bc.stickyPriceText, wrongOf(bc.stickyPriceText, "99.99")],
-  [bc.stickyCompareText, wrongOf(bc.stickyCompareText, "88.88")],
+  [bc.tierPriceText, bc.tierPriceText ? "$99.99" : null],
+  [bc.stickyCompareText, bc.stickyCompareText ? "$88.88" : null],
 ].filter(([a, b]) => a && b && a !== b);
 let mutatedHtml = healthyHtml;
 for (const [from, to] of mutations) {
-  const esc = from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  mutatedHtml = mutatedHtml.replace(new RegExp(`>\\s*${esc}\\s*<`, "g"), `>${to}<`);
+  mutatedHtml = mutatedHtml.split(from).join(to);
 }
 check(
   "CAL-1 setup: the mutation changed the served HTML",
@@ -229,6 +234,73 @@ check(
   bcM?.state === "VERIFIED_FAIL" && /kỳ vọng|expected/i.test(bcM?.evidence ?? ""),
   `${bcM?.state} — ${bcM?.evidence ?? ""} | observed tier=${tM?.bundleCoherence?.tierPriceText} sticky=${tM?.bundleCoherence?.stickyPriceText}`,
 );
+
+// ---------- CAL-6: currency normalization (Build 52 A3) ------------------
+// The FeetyFirst false-fail shape: visible "984.400₫" vs the
+// draft's expected 984400 — numerically equal once locale
+// grouping is normalized. Same package, VND-formatted quote
+// surfaces: the correct amount must PASS, a wrong one FAIL.
+{
+  const vndMutations = [
+    [bc.tierPriceText, bc.tierPriceText ? "984.400₫" : null],
+  ].filter(([a, b]) => a && b && a !== b);
+  let vndHtml = healthyHtml;
+  for (const [from, to] of vndMutations) {
+    vndHtml = vndHtml.split(from).join(to);
+  }
+  check("CAL-6 setup: VND mutation changed the served HTML", vndHtml !== healthyHtml, `${vndMutations.length} surfaces`);
+  const vndMap = new Map(healthyMap);
+  vndMap.set("index.html", new TextEncoder().encode(vndHtml));
+  const vndExpected = { expectedSelectedTierTotal: "984400", expectedSelectedTierCompareAt: "" };
+  const tV = await runProbe(vndMap, "cal-vnd-ok");
+  const bcV = checkState(reportFor(tV, "cal-vnd-ok", vndExpected), "bundle_coherence");
+  check(
+    "CAL-6: visible 984.400₫ vs expected 984400 → bundle_coherence PASSES (grouping normalized)",
+    bcV?.state === "VERIFIED_PASS",
+    `${bcV?.state} — ${bcV?.evidence ?? ""} | tier=${tV?.bundleCoherence?.tierPriceText}`,
+  );
+  let vndWrongHtml = vndHtml;
+  vndWrongHtml = vndWrongHtml.replace(/984\.400₫/g, "1.364.250₫");
+  const vndWrongMap = new Map(healthyMap);
+  vndWrongMap.set("index.html", new TextEncoder().encode(vndWrongHtml));
+  const tW = await runProbe(vndWrongMap, "cal-vnd-wrong");
+  const bcW = checkState(reportFor(tW, "cal-vnd-wrong", vndExpected), "bundle_coherence");
+  check(
+    "CAL-6: visible 1.364.250₫ vs expected 984400 → bundle_coherence FAILS (a wrong VND amount still fails)",
+    bcW?.state === "VERIFIED_FAIL",
+    `${bcW?.state} — ${bcW?.evidence ?? ""} | tier=${tW?.bundleCoherence?.tierPriceText}`,
+  );
+}
+
+// ---------- CAL-7: post-click coherence (Build 52 A1) --------------------
+// The probe clicks a non-pressed tier card through the raw
+// DOM path and re-reads every surface. Healthy: all surfaces
+// land on the clicked tier's quote. Sabotaged (the sticky's
+// projection script blanked — the Build 51 production
+// shape): the sticky stays at its at-rest snapshot and the
+// check must FAIL on the post-click assertion.
+{
+  const pcH = tH?.bundleCoherence?.postClick;
+  check(
+    "CAL-7 control: the probe performed the uncontrolled-path click and the healthy package stays coherent",
+    !!pcH && bcH?.state === "VERIFIED_PASS",
+    `postClick=${JSON.stringify(pcH)} state=${bcH?.state}`,
+  );
+  const sabotaged = healthyHtml.replace(
+    /<script>(?:(?!<\/script>)[\s\S])*?data-sticky-atc(?:(?!<\/script>)[\s\S])*?<\/script>/,
+    "<script>/* sticky wiring removed (CAL-7 sabotage) */</script>",
+  );
+  check("CAL-7 setup: the sticky projection script was blanked", sabotaged !== healthyHtml, "");
+  const sabMap = new Map(healthyMap);
+  sabMap.set("index.html", new TextEncoder().encode(sabotaged));
+  const tS = await runProbe(sabMap, "cal-postclick-broken");
+  const bcS = checkState(reportFor(tS, "cal-postclick-broken"), "bundle_coherence");
+  check(
+    "CAL-7: a surface frozen at its at-rest snapshot FAILS the post-click assertion",
+    bcS?.state === "VERIFIED_FAIL" && /SAU click|post/i.test(bcS?.evidence ?? ""),
+    `${bcS?.state} — ${bcS?.evidence ?? ""} | postClick=${JSON.stringify(tS?.bundleCoherence?.postClick)}`,
+  );
+}
 
 // ---------- CAL-2: rendered countdown instance removed ------------------
 function removeCountdownElements(html) {

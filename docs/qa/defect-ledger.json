@@ -1281,8 +1281,8 @@
    "id": "B50-C10b",
    "class": "B",
    "page": "cloudsole",
-   "status": "OPEN",
-   "title": "Video candidates never play on CloudSole (Amendment 2 C10; reports 144 + 147 agree): frames static over 10s of observation. The stats region's video is an autoplay <video src=[[csp-set:link_1]]> whose setting value is a real cdn.shopify.com mp4 — candidates: the bridge Range gap (fixed for the verify render by B50-C1), the b-lazy class set confusing the media script, or the verify env's media policy. Re-measure on the post-publish round with bridge 2.7 before choosing a mechanism. CARRIED to Build 51 — Build 51 re-measure: report 148 still fails 1 autoplay video not advancing WITH bridge 2.7 (Range support) live — the Range hypothesis is FALSIFIED. Remaining candidates: the b-lazy class set on the source video, or the verify environment's media policy. Needs the next round's per-video telemetry before a mechanism is chosen; stays OPEN.",
+   "status": "CODE_COMMITTED",
+   "title": "Video candidates never play on CloudSole (Amendment 2 C10; reports 144 + 147 agree): frames static over 10s of observation. The stats region's video is an autoplay <video src=[[csp-set:link_1]]> whose setting value is a real cdn.shopify.com mp4 — candidates: the bridge Range gap (fixed for the verify render by B50-C1), the b-lazy class set confusing the media script, or the verify env's media policy. Re-measure on the post-publish round with bridge 2.7 before choosing a mechanism. CARRIED to Build 51 — Build 51 re-measure: report 148 still fails 1 autoplay video not advancing WITH bridge 2.7 (Range support) live — the Range hypothesis is FALSIFIED. Remaining candidates: the b-lazy class set on the source video, or the verify environment's media policy. Needs the next round's per-video telemetry before a mechanism is chosen; stays OPEN. | Build 52 (A5d) RESOLVED: visibility-gated autoplay — see B52-A5(d).",
    "invariantId": "(pending re-measurement) an autoplay-marked source video plays in the clone render",
    "beforeFixtureProof": {
     "metric": "Reports 144 + 147 videos VERIFIED_FAIL on this page; eye pass: frames static over 10s",
@@ -1423,6 +1423,107 @@
    "page": "verification-plane",
    "status": "CODE_COMMITTED",
    "title": "Step 6 preflight — freeze golden rebaselined for exactly two EXPLAINED changes (capture + two check runs, deterministic): (1) sticky_bar prices $22.00 → $17.60 on all 5 surfaces — the Step 3 controller makes the sticky a projection of the draft's SELECTED tier (draft fixture selects tier 1 = $17.60); the old golden had frozen the B1 defect itself (sticky showing an unselected tier's price). (2) product_details gallery slides 8–12 (indices 7–11) measure PAINTED now (aspect 1, full width) where the 2026-12-02 golden recorded 0x0 — stable across the capture and two subsequent check runs. NO protected golden module moved (Before/After, UGC, marquee, eBook split, Intro all byte-identical fingerprints). Full chain: every gate green except verify:unit's build-stamp freshness, which is red only because the round is uncommitted (the Step-0 checkpoint sits after the stamp SHA) and clears when Main commits + stamps."
+  },
+  {
+   "id": "B52-A1",
+   "class": "A",
+   "page": "all-four",
+   "status": "CODE_COMMITTED",
+   "title": "Post-click coherence gap: main/sticky projections were gated by bundlePriceSyncTargets, which rested on a Companion measurement that clicked the RESTING tier (Stepprs index 1) and so measured follows=false by construction — all four drafts carried targets=[]. Fix: projections ungated + main snapshot = the controller's projection; probe asserts post-click state after an uncontrolled-path click vs the clicked tier's expected quote (CAL-7); Companion 2.0.7 clicks a non-resting tier and records before/after texts."
+  },
+  {
+   "id": "B52-A2",
+   "class": "A",
+   "page": "stepprs",
+   "status": "CODE_COMMITTED",
+   "title": "Countdown invisible: the preserved announcement fragment is only the timer widget; its dark surface lived on a cut-away ancestor. effectiveSurfaceBg recovers the nearest non-transparent ancestor background from the capture geometry parent chain (bar = rgb(0,0,0), from existing manifests); the renderer paints it as the scope base background; the countdown check now FAILs a ticking-but-invisible clock (probe measures box + effective contrast)."
+  },
+  {
+   "id": "B52-A3",
+   "class": "A",
+   "page": "feetyfirst",
+   "status": "CODE_COMMITTED",
+   "title": "Price checker false-fail on locale grouping: parseStoredPrice now mirrors the comma rule for dot-grouped integers (984.400₫ = 984400); CAL-6 proves correct VND passes and wrong VND fails."
+  },
+  {
+   "id": "B52-A4",
+   "class": "A",
+   "page": "steppillow",
+   "status": "CODE_COMMITTED",
+   "title": "Ligature leak 2nd recurrence CLOSED at mechanism level: the escape route was a leaf DIV with a theme class (icon-bar-card__icon) — S7's rule required span/i + a material class. The rule now covers ANY leaf element whose whole text is one snake_case token (class rule kept for single-word names)."
+  },
+  {
+   "id": "B52-A5",
+   "class": "A",
+   "page": "stepprs+cloudsole",
+   "status": "CODE_COMMITTED",
+   "title": "Named small defects: (a) related-products shell rendered nothing → labeled slot frame per the app-owned-parts rule; (b) both dead controls (NEED HELP?, learn more) were a sweep misclassification — the navigation-intent signal was a shared level, now a per-click sequence edge; (c) CloudSole 255_*.png is 404 at the ORIGIN (source product JSON references a deleted file) — the package builder reverts skipped/omitted media refs to their original URLs so the failure attributes to the source; (d) C10b RESOLVED: visibility-gated autoplay (readyState 4, advances in view, like the source's lazy loader) — the probe gives autoplay videos a visibility chance + per-video detail."
+  },
+  {
+   "id": "B52-B6",
+   "class": "B",
+   "page": "feetyfirst",
+   "status": "CODE_COMMITTED",
+   "title": "Footer newsletter heading duplicated as a link column: extractFooter swept the newsletter block's segment links into a column with the same heading, and the footer renderer printed it twice (report 167 eye pass). Fix: a footer column whose normalized heading equals the extracted newsletter heading is the newsletter block and never joins footerColumns (it renders once from footerNewsletter). Regression: tests/build52-geometry-round.test.ts (dedupe + counterfactual where the heading is not the newsletter).",
+   "proofs": [
+    "unit test (dedupe + counterfactual)",
+    "typecheck 0"
+   ]
+  },
+  {
+   "id": "B52-B7",
+   "class": "B",
+   "page": "feetyfirst",
+   "status": "CODE_COMMITTED",
+   "title": "FAQ zone misclassification: zoneSrc zoned source accordion regions by section-id text only; Dawn's FAQ section id (collapsible_content) contains no 'faq', so all 6 source FAQ items zoned 'other' while the clone's faq module zoned 'faq' (report 167 zone_placement faq|faq 0 vs 6 on identical content). Fix: the accordion scan emits the region's headingFaq evidence (its own heading says FAQ) and zoneSrc zones by it. The 'all 6 FAQ items render open' eye note is NOT a render defect: the archetype renders all-closed for draft 178 (faqInitialOpen/faqOpenFirst unset) and no preserved details exist in the draft — the verify page the eye pass read was post-probe state (the sweep opens summaries). Regression: zoning test + counterfactual (no heading evidence -> still FAILs). Needs a fresh Companion capture to take effect on stored manifests (headingFaq is emitted at capture/scan time).",
+   "proofs": [
+    "unit test (zoning + counterfactual)",
+    "typecheck 0"
+   ]
+  },
+  {
+   "id": "B52-B8",
+   "class": "B",
+   "page": "all-four",
+   "status": "CODE_COMMITTED",
+   "title": "Region identity/topology counted DOM machinery, not content: (1) buy-box media counted every variant's track slides on the source (18) vs the clone's displayed set (12) — the semantic scan now excludes buy-box media fully outside the viewport horizontally, the same displayed-set definition gallery_variant_scope uses; (2) card counts compared raw same-(tag,class) group sizes, which count carousel loop clones (source 'Built for All Purposes' 23 DOM cards ~ 7 unique) — SemanticRegion gains cardsDistinct/firstRowDistinct (fingerprint-deduped) and region_content_identity + card_visual_topology compare those; cardTexts stays raw for the CLONED_REPEATER_CARDS P0. Regression: geometry-adapter tests (6 looped cards -> cards 6 / distinct 3; off-viewport variant slide excluded).",
+   "proofs": [
+    "unit tests (adapter, both halves)",
+    "typecheck 0"
+   ]
+  },
+  {
+   "id": "B52-A6",
+   "class": "A",
+   "page": "all-four",
+   "status": "CODE_COMMITTED",
+   "title": "A5d side effect caught in preflight: the videos-t1 step's new 'return step(...)' made the SAME .then block's countdown-t1 and gallery steps unreachable, and the transpiler dropped them from the serialized probe — the production probe would have lost gallery + countdown-t1 measurement in Stage 3. Fix: the step's promise is held in a variable and the gallery step chains off it; no early return in a multi-step block. The probe-injection unit test (which asserts the serialized probe carries the gallery step) is the regression guard. Lesson recorded: inside verificationProbeMain, never return mid-block.",
+   "proofs": [
+    "tests/verification.test.ts probe injection test passes",
+    "typecheck 0"
+   ]
+  },
+  {
+   "id": "B52-A7",
+   "class": "A",
+   "page": "all-four",
+   "status": "CODE_COMMITTED",
+   "title": "Single-quote expectation conflated the main surface's resting value: quoteMismatch compared every surface to the selected tier's displayed price, but a per-unit bundle's main price legitimately rests on the product price (B49-10). Build 51 never saw it — the main surface carried no [data-sync-price] element, the probe never captured it, and CAL-1 passed main vacuously. A1 made main a real surface and the calibrations gate caught the disagreement. Fix: VerificationExpectation.expectedMainPrice (tier total when total-priced, else the product price), populated in editor.tsx + the calibrations gate; quoteMismatch judges main against it, other surfaces against the tier quote; absent field falls back to the single quote.",
+   "proofs": [
+    "tests/build52-geometry-round.test.ts A7 test",
+    "scripts/verify-calibrations.mjs CAL-1/6/7"
+   ]
+  },
+  {
+   "id": "B52-A8",
+   "class": "A",
+   "page": "gate-infrastructure",
+   "status": "CODE_COMMITTED",
+   "title": "verify:canvasbridge seed starvation (second seed-strategy failure: pinned ids in 2026-12-02, then the newest-40 token scan): vault-era drafts carry no inline ./blobs/ tokens, so no stored analysis in the table could seed the gate. Fix (gate script only, checks unchanged): fall back to a stored manifest through the production vault path, map the draft's media to local blob tokens by filename (existing store), fetch and store the true bytes for media the store lacks (gate-seed keys), and tokenize URLs embedded in preserved-section HTML as well as whole-value fields — the token-era form in both places. Same acceptance bar (ebook+ugc, >=10 resolvable tokens). Gate: 34/34 PASS.",
+   "proofs": [
+    "scripts/verify-canvasbridge.mjs seed fallback",
+    "verify:canvasbridge 34/34 PASS standalone"
+   ]
   }
  ],
  "headlineScoreRule": "The 0-100 headline score is RETIRED as a quality claim. Pages report SHIP_STATUS (BLOCKED | IN_PROGRESS | CLONE_READY), locked sections X/N, P0 hard blockers, and open ledger defects (docs/qa/scoreboard.md).",

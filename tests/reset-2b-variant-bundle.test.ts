@@ -121,7 +121,7 @@ describe("Reset 2B item 2: option label readout", () => {
   });
 });
 
-describe("Reset 2B item 6: bundle price propagation is measurement-gated", () => {
+describe("Reset 2B item 6: bundle price propagation (measurement-gated until Build 52 A1 retired the render gate; applyManifestDefaults still writes the fields from measurements only)", () => {
   test("applyManifestDefaults writes sync fields ONLY from a measurement", () => {
     const { draft } = buildDeterministicDraft(
       "<html><body><main><h1>X</h1></main></body></html>",
@@ -148,7 +148,7 @@ describe("Reset 2B item 6: bundle price propagation is measurement-gated", () =>
     expect(draft.bundleShowTotal).toBe(true);
   });
 
-  test("the price block syncs only when 'main' was measured; the bundle broadcasts + totals", () => {
+  test("the price block syncs WITHOUT a measurement (Build 52 A1: the gate rested on a measurement that was false by construction — the Companion clicked the already-selected tier, so drafts 175–178 all carried [] while their surfaces diverged after a click); the bundle broadcasts + totals", () => {
     const base: CloneForm = {
       ...blankForm(),
       price: "29",
@@ -162,7 +162,10 @@ describe("Reset 2B item 6: bundle price propagation is measurement-gated", () =>
       showImageFrames: false,
       showVideoFrame: false,
     });
-    expect(plain).not.toContain("data-sync-price");
+    // A1: no measurement gate — when a bundle exists, the
+    // main price is a controller projection, measured or not.
+    expect(plain).toContain("data-sync-price");
+    expect(plain).toContain("csp:bundle-tier-change");
     const synced = sectionHtml(
       "product_details",
       { ...base, bundlePriceSyncTargets: ["main"] },

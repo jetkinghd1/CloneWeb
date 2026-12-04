@@ -2332,6 +2332,24 @@ export async function buildLocalPreviewFiles(
     }
   }
 
+  // Build 52 (A5c): references the renderers emitted in
+  // LOCAL path form for files that were skipped (fetch
+  // failed) or omitted (size cap) would dangle — the file
+  // is not in the bundle. The skip-and-report contract says
+  // the original URL stays; enforce it for the local form
+  // too, so a dead-at-origin image (CloudSole's 255_*.png
+  // returns 404 at the source CDN) fails as the SOURCE's
+  // dead media, attributable in the manifest, not as a
+  // clone-side missing asset.
+  for (const sk of skipped) {
+    html = html.split(`./${sk.path}`).join(sk.originalUrl);
+    html = html.split(sk.path).join(sk.originalUrl);
+  }
+  for (const om of omitted) {
+    html = html.split(`./${om.path}`).join(om.url);
+    html = html.split(om.path).join(om.url);
+  }
+
   // Rescan reconciliation (item 2): the FINAL html is the single
   // source of truth. Every external media URL it still references
   // must be accounted for by exactly one of: bundled (fetched),

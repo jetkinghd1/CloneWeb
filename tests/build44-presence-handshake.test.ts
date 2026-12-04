@@ -62,7 +62,7 @@ describe("Build 44 Defect 1 — companion version is measured, not remembered", 
       {
         machineLabel: "Win32-test",
         appBuildId: "44 · deadbee",
-        companionVersion: "2.0.6", // exactly what the probe returns
+        companionVersion: "2.0.7", // exactly what the probe returns (the current release)
         bridgeReachable: 1,
         bridgeBuildId: "2.4",
         updatedAt: new Date(now.getTime() - 5_000),

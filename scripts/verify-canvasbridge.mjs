@@ -109,6 +109,165 @@ async function main() {
       break;
     }
   }
+  if (!row) {
+    // Vault-era fallback (Build 52 preflight): stored
+    // analyses no longer carry inline ./blobs/ tokens — the
+    // Vault path materializes them at draft-build time — so
+    // the newest-40 scan above starves on current data (every
+    // ebook+ugc candidate in the window scores 0 tokens).
+    // Seed instead from a stored manifest through the
+    // PRODUCTION vault path: the same draft Stage 3 verifies,
+    // held to the same bar (ebook+ugc sections, >=10 locally
+    // resolvable blob tokens).
+    const { vaultArgsFromManifest } = await import(
+      "../client/src/vault-contract.ts"
+    );
+    const { parseVaultPayload, draftFromVaultPayload } = await import(
+      "../server/src/actions.ts"
+    );
+    const manifestRows = db
+      .query("SELECT url, manifest_json FROM source_manifests")
+      .all();
+    for (const mrow of manifestRows) {
+      let manifest = null;
+      try {
+        manifest = JSON.parse(mrow.manifest_json);
+      } catch {
+        continue;
+      }
+      const conv = vaultArgsFromManifest(manifest, mrow.url);
+      if (!("args" in conv) || !conv.args) continue;
+      const payload = parseVaultPayload(JSON.stringify(conv.args));
+      if (!payload) continue;
+      let built = null;
+      try {
+        built = draftFromVaultPayload(payload, mrow.url);
+      } catch {
+        continue;
+      }
+      const builtDraft = built?.draft;
+      if (!builtDraft) continue;
+      const secs = builtDraft.detectedSections ?? [];
+      if (!secs.includes("ebook") || !secs.includes("ugc")) continue;
+      // The vault draft references media by source URL; the
+      // token-era drafts this gate was seeded with carried
+      // ./blobs/<token> fields. Rewrite each media URL whose
+      // filename the local blob store holds to that store's
+      // token — the same form the analyze path produced —
+      // then hold the rewritten draft to the same bar.
+      const blobsDbSeed = new Database(
+        join(root, "blobs", "index.sqlite"),
+        { readonly: true },
+      );
+      const tokenByBasename = new Map();
+      for (const brow of blobsDbSeed
+        .query("SELECT key FROM blobs")
+        .all()) {
+        const base = String(brow.key).split("/").pop();
+        if (!base || tokenByBasename.has(base)) continue;
+        const token = Buffer.from(String(brow.key), "utf8").toString(
+          "base64url",
+        );
+        if (existsSync(blobFileForToken(token)))
+          tokenByBasename.set(base, token);
+      }
+      blobsDbSeed.close();
+      // Media the local store does not hold at all (the
+      // manifest capture's own mirror lives on the machine
+      // that captured it): fetch the true bytes from the
+      // source URL and store them under a gate-seed key, so
+      // the seed carries the page's real media — the same
+      // bytes a token-era draft of this page would carry.
+      // Fetch failures and oversize files simply stay
+      // unrewritten; the >=10 bar below still applies.
+      const collectUrls = (v, out) => {
+        if (typeof v === "string") {
+          // Whole-value URLs AND URLs embedded in preserved
+          // sections' HTML strings (src/srcset/CSS) — the
+          // token-era drafts carried tokens in both places.
+          for (const m of v.matchAll(/https?:\/\/[^"'\s<>]+/g))
+            out.add(m[0]);
+        } else if (Array.isArray(v)) v.forEach((x) => collectUrls(x, out));
+        else if (v && typeof v === "object")
+          Object.values(v).forEach((x) => collectUrls(x, out));
+        return out;
+      };
+      const draftUrls = collectUrls(builtDraft, new Set());
+      const blobsDbWrite = new Database(
+        join(root, "blobs", "index.sqlite"),
+      );
+      for (const u of draftUrls) {
+        let base = "";
+        try {
+          base = new URL(u).pathname.split("/").pop() ?? "";
+        } catch {
+          continue;
+        }
+        if (!base || tokenByBasename.has(base)) continue;
+        if (!/\.(png|jpe?g|webp|gif|svg|mp4|webm|mov)$/i.test(base)) continue;
+        try {
+          const res = await fetch(u);
+          if (!res.ok) continue;
+          const buf = new Uint8Array(await res.arrayBuffer());
+          if (buf.length === 0 || buf.length > 26_214_400) continue;
+          const key = `analysis-media/gate-seed/${base}`;
+          const oid = createHash("sha256").update(key).digest("hex");
+          const dir = join(root, "blobs", "objects", oid.slice(0, 2));
+          const { mkdirSync, writeFileSync } = await import("node:fs");
+          mkdirSync(dir, { recursive: true });
+          writeFileSync(join(dir, oid), buf);
+          const ct =
+            res.headers.get("content-type") ?? "application/octet-stream";
+          const now = Date.now();
+          blobsDbWrite
+            .query(
+              "INSERT OR REPLACE INTO blobs (key, content_type, size_bytes, etag, visibility, created_at_ms, updated_at_ms) VALUES (?, ?, ?, '', 'private', ?, ?)",
+            )
+            .run(key, ct, buf.length, now, now);
+          tokenByBasename.set(
+            base,
+            Buffer.from(key, "utf8").toString("base64url"),
+          );
+        } catch {
+          continue;
+        }
+      }
+      blobsDbWrite.close();
+      const escRe = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const baseRes = [...tokenByBasename.entries()].map(([base, token]) => ({
+        re: new RegExp(
+          `https?:\\/\\/[^"'\\s<>]*?\\/${escRe(base)}(\\?[^"'\\s<>]*)?`,
+          "g",
+        ),
+        path: `./blobs/${token}`,
+      }));
+      const rewrite = (v) => {
+        if (typeof v === "string") {
+          if (!v.includes("http")) return v;
+          let out = v;
+          for (const { re, path } of baseRes) out = out.replace(re, path);
+          return out;
+        }
+        if (Array.isArray(v)) return v.map(rewrite);
+        if (v && typeof v === "object") {
+          for (const k of Object.keys(v)) v[k] = rewrite(v[k]);
+          return v;
+        }
+        return v;
+      };
+      const formJson = JSON.stringify(rewrite(builtDraft));
+      const tokens = [...formJson.matchAll(/\.\/blobs\/([A-Za-z0-9_-]+)/g)].map(
+        (m) => m[1],
+      );
+      if (tokens.length < 10) continue;
+      let resolvable = 0;
+      for (const t of tokens) if (existsSync(blobFileForToken(t))) resolvable++;
+      if (resolvable >= 10) {
+        row = { id: 0, url: mrow.url, form_json: formJson };
+        break;
+      }
+    }
+  }
   if (!row)
     throw new Error(
       "no stored analysis with ebook+ugc sections and >=10 locally resolvable blob tokens in the newest 40 rows — gate cannot run",

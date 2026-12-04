@@ -39,6 +39,7 @@ import {
 } from "../../client/src/vault-contract";
 import {
   buildPreservedSection,
+  effectiveSurfaceBg,
   type PreservedSectionData,
 } from "./preservation";
 import {
@@ -869,6 +870,9 @@ export const formDraftSchema = z.object({
         // captured from the source section.
         detailsOpenFlags: z.array(z.boolean()).optional(),
         appWidget: z.string().optional(),
+        // Build 52 (A2): effective source surface (see
+        // PreservedSectionForm.surfaceBg).
+        surfaceBg: z.string().optional(),
         html: z.string(),
         css: z.string(),
         settings: z
@@ -6096,7 +6100,21 @@ export function extractFooter(html: string): {
       columns.push({ heading: heading.slice(0, 80), links });
     }
   });
-  return { newsletter, columns: columns.slice(0, 5) };
+  // Build 52 (B52-B6): the newsletter block is not a link
+  // column. When the footer's newsletter heading also heads a
+  // "column" (its segment swept up social/payment links after
+  // the signup form), the footer renderer printed the heading
+  // TWICE — once as the newsletter block, once as the column
+  // (FeetyFirst report 167 eye pass: duplicated "Subscribe to
+  // unlock your exclusive discount"). The newsletter renders
+  // from footerNewsletter; a column repeating its heading is
+  // the same block, so it never joins the columns.
+  const normHead = (s: string) =>
+    s.toLowerCase().replace(/\s+/g, " ").trim();
+  const kept = newsletter
+    ? columns.filter((c) => normHead(c.heading) !== normHead(newsletter))
+    : columns;
+  return { newsletter, columns: kept.slice(0, 5) };
 }
 
 // Assemble the final detected-section order: the inference pass's
@@ -8598,6 +8616,15 @@ export function applyCoverageToDraft(
      *  that actually targets the section). */
     stylesheets?: HeadingStylesheetInput[];
     stylesheetComplete?: boolean;
+    /** Build 52 (A2): capture geometry for effective-surface
+     *  recovery on preserved sections. */
+    geometry?: {
+      nid: number;
+      parentNid: number;
+      tag: string;
+      cls: string;
+      styles?: { backgroundColor?: string };
+    }[];
   },
 ): CoverageAccounting {
   const empty: CoverageAccounting = {
@@ -9071,7 +9098,14 @@ export function applyCoverageToDraft(
         (heading
           ? `<h2>${heading.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</h2>`
           : "") +
-        `<div class="product-recommendations" data-recommendations-shell></div></section>`,
+        // Build 52 (A5a): the shell rendered NOTHING at
+        // all (empty grid, no heading on Stepprs) and failed
+        // section_paint on every run — a dynamic slot must
+        // still render a placeholder good enough to judge
+        // layout (the app-owned-parts rule, same as the B4
+        // app-widget slot). The future app replaces the
+        // frame; data-recommendations-shell stays its hook.
+        `<div class="product-recommendations" data-recommendations-shell><div style="border:1.5px dashed #b6bec7;border-radius:12px;padding:22px 16px;text-align:center;color:#5b6672;font-size:14px;background:#fafbfc">KHUNG APP — Sản phẩm liên quan: vùng này do Shopify tự gợi ý sản phẩm trên trang thật, bản clone giữ đúng vị trí của nó.</div></div></section>`,
       provenance: "source",
       order: captureOrder,
     });
@@ -9211,6 +9245,16 @@ export function applyCoverageToDraft(
   });
   draft.coverageJson = coverageJson;
   draft.genericBlocks = genericBlocks;
+  // Build 52 (A2): recover each preserved section's
+  // effective source surface (nearest non-transparent
+  // ancestor background in the capture geometry) so
+  // light-on-dark fragments stay visible in the clone.
+  if (opts?.geometry && opts.geometry.length > 0) {
+    for (const p of preservedSections) {
+      const bg = effectiveSurfaceBg(p.html, opts.geometry);
+      if (bg) p.surfaceBg = bg;
+    }
+  }
   draft.preservedSections = preservedSections;
   draft.animations = preservedSections.flatMap((p) =>
     p.animations.map((an) => ({
@@ -11408,6 +11452,15 @@ export function buildDeterministicDraft(
      *  prove the fallback flows as `unknown`, not as a hidden
      *  measurement. */
     splitFallbackPct?: number;
+    /** Build 52 (A2): capture geometry (vault path) for
+     *  effective-surface recovery. */
+    geometry?: {
+      nid: number;
+      parentNid: number;
+      tag: string;
+      cls: string;
+      styles?: { backgroundColor?: string };
+    }[];
   },
 ): DeterministicBuildResult {
   const inputSource = opts?.inputSource ?? "pasted_html";
@@ -11974,6 +12027,7 @@ export function buildDeterministicDraft(
     hydrationRequired: draft.hydrationRequired,
     stylesheets: opts?.stylesheets,
     stylesheetComplete: opts?.stylesheetComplete,
+    geometry: opts?.geometry,
   });
   if (
     (coverage.genericBlocks.length > 0 ||
@@ -13153,7 +13207,7 @@ export const VAULT_TTL_MS = 14 * 24 * 3600 * 1000;
 /** A presence heartbeat older than this is not presence. */
 export const PRESENCE_STALE_MS = 30_000;
 /** The Companion floor the preflight enforces (Frozen Companion 2.0). */
-export const PREFLIGHT_COMPANION_FLOOR = "2.0.6";
+export const PREFLIGHT_COMPANION_FLOOR = "2.0.7";
 
 export interface VaultPayload {
   schema: string;
@@ -13329,6 +13383,13 @@ export function draftFromVaultPayload(
     stylesheets,
     stylesheetComplete: stylesheets.length > 0,
     inputSource: "browser_snapshot",
+    geometry: payload.elementGeometryMap as unknown as {
+      nid: number;
+      parentNid: number;
+      tag: string;
+      cls: string;
+      styles?: { backgroundColor?: string };
+    }[],
   });
   const draft = built.draft;
   // Build 51 (B5): scope the gallery to the buy-box

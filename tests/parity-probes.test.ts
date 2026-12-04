@@ -182,6 +182,7 @@ describe("parity probes — accordions by region", () => {
       region: "template--1__faq",
       kind: "faq",
       count: 3,
+      headingFaq: true,
     });
   });
 });
@@ -279,7 +280,7 @@ function manifest(
     capturedAt: new Date().toISOString(),
     source: "chrome-companion",
     schemaVersion: "2.0",
-    companionVersion: "2.0.6", // current capture (was 1.15.0 in 4B; Build 43 Frozen Companion 2.0 raises the floor; 2.0.1 in Build 44/45; 2.0.2 in Build 46)
+    companionVersion: "2.0.7", // current capture (was 1.15.0 in 4B; Build 43 Frozen Companion 2.0 raises the floor; 2.0.1 in Build 44/45; 2.0.2 in Build 46; 2.0.7 in Build 52)
     probeContractVersion: PROBE_CONTRACT_VERSION,
     videos: [],
     countdown: { present: true, textAt0: "14:59", textAt1200: "14:58", format: "MM:SS" },
@@ -569,7 +570,7 @@ describe("single implementation — the contract after Frozen Companion 2.0 (Bui
     expect(captureSrc).toContain(
       `var PROBE_CONTRACT_VERSION = "${PROBE_CONTRACT_VERSION}"`,
     );
-    expect(CURRENT_COMPANION_VERSION).toBe("2.0.6");
+    expect(CURRENT_COMPANION_VERSION).toBe("2.0.7");
   });
 
   test("rolebox.ts keeps the shared pick markers; capture.js carries NO mirror implementations", () => {
@@ -672,7 +673,7 @@ describe("parity probes — Handoff 3B scan semantics (Việc 4a/4c)", () => {
     // footer 2; the chrome 4 must not inflate the total.
     expect(scan.accordions.total).toBe(2);
     expect(scan.accordions.regions).toEqual([
-      { region: "template--1__main", kind: "faq", count: 2 },
+      { region: "template--1__main", kind: "faq", count: 2, headingFaq: true },
     ]);
   });
 

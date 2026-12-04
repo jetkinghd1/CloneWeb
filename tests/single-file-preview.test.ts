@@ -136,7 +136,12 @@ describe("Single-file preview (.html)", () => {
     // + bundle price sync), so more images are budget-skipped
     // and the embedded skip report in the meta tail grows with
     // them. The invariant — skip, never truncate — is unchanged.]
-    expect(built.totalBytes).toBeLessThanOrEqual(200_000 + 8_000);
+    // [Raised 8_000 -> 9_000, Build 52 A1 2026-12-04: the price
+    // block now ALWAYS carries its purchase-controller sync
+    // script when a bundle exists (the measurement gate is
+    // retired) — +560 measured bytes on this fixture's base
+    // HTML (117_509 -> 118_069). Same invariant.]
+    expect(built.totalBytes).toBeLessThanOrEqual(200_000 + 9_000);
     expect(built.inlinedCount).toBeGreaterThan(0);
   });
 
