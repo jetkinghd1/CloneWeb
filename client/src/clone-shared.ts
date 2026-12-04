@@ -128,6 +128,15 @@ export interface PreservedSectionForm {
   /** Build 50 (B50-B3): per-item <details> open state from
    *  the source section, enforced at render. */
   detailsOpenFlags?: boolean[];
+  /** Build 53 (Carbon C): the source root font size this
+   *  section's rem tokens were resolved against at
+   *  distillation; renderers stamp data-source-rem on the
+   *  wrapper. Absent = resolution did not run. */
+  sourceRemPx?: number;
+  rootVars?: Record<string, string>;
+  rootVarHits?: number;
+  /** Build 53: rem tokens resolved in this section. */
+  remHits?: number;
   /** Build 50 (B50-B5): app-widget shell — render the slot,
    *  not the empty shell. */
   appWidget?: string;
@@ -723,6 +732,19 @@ export interface CloneForm {
   buyBoxDisclosures?: { q: string; a: string }[];
   countdownMountZone?: string;
   marqueeMountZone?: string;
+  // Build 53 (Carbon C): the source document's context —
+  // an extensible slot; Build 53 carries ONLY
+  // rootFontSizePx (the derived source root size the
+  // preserved sections' rem tokens were resolved against
+  // at distillation time). A second member is added only
+  // when a post-rem trace proves another loss. null =
+  // a root rule existed but was unresolvable (fail-closed:
+  // sections shipped unresolved). Absent = pre-Build-53
+  // draft.
+  documentContext?: {
+    rootFontSizePx: number | null;
+    rootVars?: Record<string, string>;
+  };
   // The USE-CASES section's measured vertical padding
   // (Handoff 3B, Việc 2), stamped as --sec-pt / --sec-pb on
   // the module wrapper. 0 = unmeasured.
@@ -3792,6 +3814,7 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
     buyBoxDisclosures: draft.buyBoxDisclosures ?? base.buyBoxDisclosures,
     countdownMountZone: draft.countdownMountZone ?? base.countdownMountZone,
     marqueeMountZone: draft.marqueeMountZone ?? base.marqueeMountZone,
+    documentContext: draft.documentContext ?? base.documentContext,
     differenceMediaPct: draft.differenceMediaPct ?? base.differenceMediaPct,
     differenceMediaSide: draft.differenceMediaSide ?? base.differenceMediaSide,
     differenceTextVAlign:
