@@ -24,7 +24,11 @@ import {
 } from "../../client/src/modules/bundle/detect";
 import type { BundleModel } from "../../client/src/modules/bundle/schema";
 import type { PriceFormat } from "../../client/src/price-format";
-import { classifyFrameMode, type RoleBoxSection } from "../../client/src/rolebox";
+import {
+  classifyFrameMode,
+  type RoleBoxSection,
+  validateReportAccounting,
+} from "../../client/src/rolebox";
 import {
   type GeometryEntry,
   type SemanticScan,
@@ -39,6 +43,8 @@ import {
 } from "../../client/src/vault-contract";
 import {
   buildPreservedSection,
+  deriveSourceRootFontSizePx,
+  deriveSourceRootVars,
   effectiveSurfaceBg,
   type PreservedSectionData,
 } from "./preservation";
@@ -579,6 +585,12 @@ export const formDraftSchema = z.object({
     .array(z.object({ q: z.string(), a: z.string() }))
     .default([]),
   countdownMountZone: z.string().default(""),
+  documentContext: z
+    .object({
+      rootFontSizePx: z.number().nullable(),
+      rootVars: z.record(z.string(), z.string()).optional(),
+    })
+    .optional(),
   marqueeMountZone: z.string().default(""),
   // Default Variant Fidelity (Reset 2B item 1): the source's
   // initially-selected color, verbatim from the payload's
@@ -873,6 +885,11 @@ export const formDraftSchema = z.object({
         // Build 52 (A2): effective source surface (see
         // PreservedSectionForm.surfaceBg).
         surfaceBg: z.string().optional(),
+        // Build 53 (Carbon C): rem-resolution provenance.
+        sourceRemPx: z.number().optional(),
+        rootVars: z.record(z.string(), z.string()).optional(),
+        rootVarHits: z.number().optional(),
+        remHits: z.number().optional(),
         html: z.string(),
         css: z.string(),
         settings: z
@@ -8513,6 +8530,12 @@ export type GenericBlock = FormDraft["genericBlocks"][number];
 export type PreservedSection = FormDraft["preservedSections"][number];
 
 export interface CoverageAccounting {
+  /** Build 53: the capture's document context, derived in
+   *  this pass (Carbon C: documentContext.rootFontSizePx). */
+  documentContext?: {
+    rootFontSizePx: number | null;
+    rootVars?: Record<string, string>;
+  };
   coverageJson: string;
   genericBlocks: GenericBlock[];
   preservedSections: PreservedSection[];
@@ -8904,6 +8927,17 @@ export function applyCoverageToDraft(
         ? "server_fetch"
         : "inline_style"
       : "inline_style";
+  // Build 53 (Carbon C): derive the source root font size
+  // ONCE for the whole page — every preserved section's
+  // rem tokens resolve against it at distillation time.
+  const sourceRootFontSizePx = deriveSourceRootFontSizePx(
+    cssPool.map((c) => (typeof c === "string" ? c : c.css)),
+    html,
+  );
+  const sourceRootVars = deriveSourceRootVars(
+    cssPool.map((c) => (typeof c === "string" ? c : c.css)),
+    html,
+  );
   let sourceOrigin = "";
   try {
     sourceOrigin = new URL(baseUrl).origin;
@@ -8983,6 +9017,8 @@ export function applyCoverageToDraft(
           rawHtml,
           sourceOrigin,
           cssTexts: cssPool,
+          sourceRootFontSizePx,
+          sourceRootVars,
         });
         if (data.css.trim().length > 0) {
           preserved = {
@@ -8997,6 +9033,10 @@ export function applyCoverageToDraft(
             blocks: data.blocks,
             detailsOpenFlags: data.detailsOpenFlags,
             appWidget: data.appWidget,
+            sourceRemPx: data.sourceRemPx,
+            remHits: data.remHits,
+            rootVars: data.rootVars,
+            rootVarHits: data.rootVarHits,
             animations: data.animations.map((an) => ({
               name: an.name,
               trigger: an.trigger,
@@ -9167,6 +9207,8 @@ export function applyCoverageToDraft(
           rawHtml: el.slice(0, 60_000),
           sourceOrigin,
           cssTexts: cssPool,
+          sourceRootFontSizePx,
+          sourceRootVars,
         });
         if (data.css.trim().length > 0 || /\sstyle\s*=/i.test(el)) {
           preservedSections.push({
@@ -9182,6 +9224,10 @@ export function applyCoverageToDraft(
             blocks: data.blocks,
             detailsOpenFlags: data.detailsOpenFlags,
             appWidget: data.appWidget,
+            sourceRemPx: data.sourceRemPx,
+            remHits: data.remHits,
+            rootVars: data.rootVars,
+            rootVarHits: data.rootVarHits,
             animations: data.animations.map((an) => ({
               name: an.name,
               trigger: an.trigger,
@@ -9508,6 +9554,10 @@ export function applyCoverageToDraft(
     nativePct: reconciled.coverageScore.nativePct,
     moduleDomIndex,
     moduleSourceSections,
+    documentContext: {
+      rootFontSizePx: sourceRootFontSizePx,
+      rootVars: sourceRootVars,
+    },
   };
 }
 
@@ -12029,6 +12079,12 @@ export function buildDeterministicDraft(
     stylesheetComplete: opts?.stylesheetComplete,
     geometry: opts?.geometry,
   });
+  // Build 53 (Carbon C): stamp the document context the
+  // coverage pass derived (extensible IR slot; only
+  // rootFontSizePx for now — a second member is added
+  // only when a post-rem trace proves another loss).
+  if (coverage.documentContext)
+    draft.documentContext = coverage.documentContext;
   if (
     (coverage.genericBlocks.length > 0 ||
       coverage.preservedSections.length > 0) &&
@@ -17354,6 +17410,22 @@ export const Actions = {
       const p = parsed as { checks?: unknown };
       if (!p || typeof p !== "object" || !Array.isArray(p.checks)) {
         throw new Error("Báo cáo kiểm chứng thiếu danh sách mục kiểm tra — không lưu.");
+      }
+      // Build 53 (Carbon D): the persistence contract —
+      // a report carrying module verdicts must reconcile
+      // with its accounting EXACTLY; a sliced or tampered
+      // payload is refused here (Class A verification-
+      // plane failure), never stored partial.
+      const acctErr = validateReportAccounting(
+        parsed as {
+          moduleVerdicts?: never[];
+          accounting?: never;
+        },
+      );
+      if (acctErr) {
+        throw new Error(
+          `Báo cáo kiểm chứng vi phạm hợp đồng lưu trữ (accounting không khớp): ${acctErr} — không lưu.`,
+        );
       }
       const db = ctx.db<typeof schema>();
       const parent = await db

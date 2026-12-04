@@ -1,0 +1,175 @@
+// Build 53 (Carbon A): the execution-witness Vault
+// differential — the exit gate for a Fixer handoff.
+// For every fix in the build, run the UNMOCKED pipeline
+// on the stored Vault captures (capture -> enrich ->
+// extract -> render -> verify) and assert two numbers:
+//   (1) branchHitCount > 0 on the modified production
+//       code path (an inert fix fails here immediately);
+//   (2) the exact check that FAILed in the defect ledger
+//       flips on the intact Vault payload.
+// Synthetic unit tests stay the inner loop; this script
+// is the handoff gate. Run: bun scripts/verify-vault-differential.mjs
+import { Database } from "bun:sqlite";
+import { chromium } from "playwright";
+import { vaultArgsFromManifest } from "../client/src/vault-contract.ts";
+import { parseVaultPayload, draftFromVaultPayload } from "../server/src/actions.ts";
+import { blankForm, applyDraft, modulesFromDetected } from "../client/src/clone-shared.ts";
+import { buildLocalPreviewFiles } from "../client/src/shopify-export.ts";
+import { measureRoleBoxes, diffRoleBoxes, validateReportAccounting } from "../client/src/rolebox.ts";
+import { deriveRoleBoxesFromGeometry } from "../client/src/geometry-adapter.ts";
+import { deriveManifestFields, computeVerificationReport } from "../client/src/verification.ts";
+
+const db = new Database("app.db", { readonly: true });
+const manifestOf = (pat) =>
+  JSON.parse(db.query("SELECT manifest_json FROM source_manifests WHERE url LIKE ?").get(pat).manifest_json);
+const draftOf = (man, url) => {
+  const conv = vaultArgsFromManifest(man);
+  if ("violation" in conv) throw new Error("vault conversion refused for " + url);
+  const payload = parseVaultPayload(JSON.stringify(conv.args));
+  if (!payload) throw new Error("payload parse failed for " + url);
+  return draftFromVaultPayload(payload, url).draft;
+};
+
+let failures = 0;
+const check = (name, ok, detail) => {
+  console.log(`${ok ? "PASS" : "FAIL"} · ${name} · ${detail}`);
+  if (!ok) failures++;
+};
+
+// ------------------------------------------------------------------
+// Fix B53-A1 (rem resolution): branch hits on all four
+// captures + the traced Stepprs section flips FAIL->PASS.
+// ------------------------------------------------------------------
+const pages = [
+  ["%stepprs%", "https://stepprs.com/products/massage"],
+  ["%feetyfirst%", "https://feetyfirst.com/products/cloud-insoles"],
+  ["%cloudsole%", "https://shopcloudsole.com/products/cloudsole-insoles"],
+  ["%steppillow%", "https://steppillow.com/products/steppillow-insoles"],
+];
+const drafts = {};
+for (const [pat, url] of pages) {
+  const draft = draftOf(manifestOf(pat), url);
+  drafts[pat] = draft;
+  const hits = (draft.preservedSections ?? []).reduce((n, p) => n + (p.remHits ?? 0), 0);
+  check(
+    `B53-A1 branch hits ${pat}`,
+    hits > 0 && draft.documentContext?.rootFontSizePx === 10,
+    `remHits total ${hits} · root ${draft.documentContext?.rootFontSizePx}px`,
+  );
+}
+
+{
+  const man = manifestOf("%stepprs%");
+  const draft = drafts["%stepprs%"];
+  const srcBoxes = deriveRoleBoxesFromGeometry(man.rawV2.elementGeometryMap, man.rawV2.viewport?.w ?? 1440);
+  const form = applyDraft(blankForm(), draft, pages[0][1]);
+  const modules = modulesFromDetected(draft.detectedSections);
+  const fetcher = async (u) => {
+    const r = await fetch(u);
+    if (!r.ok) throw new Error("http " + r.status);
+    return new Uint8Array(await r.arrayBuffer());
+  };
+  const built = await buildLocalPreviewFiles(form, modules, { showImageFrames: true, showVideoFrame: true }, { sourceUrl: pages[0][1] }, fetcher);
+  if (!built.ok) {
+    check("B53-A1 traced-section flip", false, "package build failed: " + (built.errors ?? []).join("; ").slice(0, 160));
+  } else {
+    const byPath = new Map(built.files.map((f) => [f.path, f.data]));
+    const server = Bun.serve({
+      port: 4995,
+      fetch(req) {
+        const u = new URL(req.url);
+        let p = decodeURIComponent(u.pathname).replace(/^\//, "");
+        if (p === "") p = "index.html";
+        const data = byPath.get(p);
+        if (!data) return new Response("nf", { status: 404 });
+        const type = p.endsWith(".html") ? "text/html" : p.endsWith(".webp") ? "image/webp" : p.endsWith(".jpg") || p.endsWith(".jpeg") ? "image/jpeg" : p.endsWith(".png") ? "image/png" : p.endsWith(".gif") ? "image/gif" : p.endsWith(".mp4") ? "video/mp4" : "application/octet-stream";
+        return new Response(data, { headers: { "Content-Type": type } });
+      },
+    });
+    const browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] });
+    const page = await browser.newPage({ viewport: { width: 1662, height: 975 } });
+    await page.goto("http://127.0.0.1:4995/index.html", { waitUntil: "load", timeout: 120000 }).catch(() => {});
+    await page.waitForTimeout(2500);
+    await page.addScriptTag({ content: `window.__measure = ${measureRoleBoxes.toString()};` });
+    const cloneBoxes = await page.evaluate(() => window.__measure(document));
+    await browser.close();
+    server.stop();
+    const diffs = diffRoleBoxes(srcBoxes, cloneBoxes);
+    const srcExpert = srcBoxes.find((b) => b.key === "b77c41b0");
+    const badExpert = diffs.filter((d) => d.key === "b77c41b0" && (d.status === "fail" || d.status === "missing_clone"));
+    check(
+      "B53-A1 traced-section flip (report 170: moduleBox+heading FAIL)",
+      !!srcExpert && badExpert.length === 0,
+      `expert section bad predicates now: ${badExpert.length} (${badExpert.map((d) => d.role).join(",") || "none"})`,
+    );
+    const varHits = (draft.preservedSections ?? []).reduce((n, p) => n + (p.rootVarHits ?? 0), 0);
+    check(
+      "Carbon (ii) referenced-vars branch hits (Stepprs)",
+      varHits > 0,
+      `scoped vars emitted across sections: ${varHits} · expert section: ${(draft.preservedSections ?? []).find((p) => p.html.includes("testimonials_FxEfpK"))?.rootVarHits ?? 0}`,
+    );
+    const passKeys = new Set(srcBoxes.map((b) => b.key));
+    for (const d of diffs) if (d.status === "fail" || d.status === "missing_clone" || d.status === "unpaired") passKeys.delete(d.key);
+    console.log(`INFO · Stepprs geometry on the fresh Build 53 package: ${passKeys.size}/${srcBoxes.length} modules PASS (report 170 baseline: 0 enumerated PASS)`);
+
+    // --------------------------------------------------------------
+    // Fix (D) persistence: the same measurement, run through
+    // computeVerificationReport, must persist every verdict.
+    // --------------------------------------------------------------
+    const telemetry = {
+      url: "http://127.0.0.1:4995/",
+      capturedAt: new Date().toISOString(),
+      images: { total: 0, broken: [] },
+      videos: [],
+      countdown: { present: false, slotOnly: false, textAt0: "", textAt1200: "", ticking: false },
+      gallery: { present: false, slideCount: 0, activeBefore: 0, activeAfter: 0, mediaBefore: "", mediaAfter: "", clickChangesMedia: false },
+      accordion: { present: false, itemCount: 0, openBefore: false, openAfter: false, clickChangesState: false, regions: [] },
+      bundleTotal: { present: false, visible: false, text: "", totalPrice: "", tierPrice: "", matchesTier: false },
+      interactionSweep: { total: 0, dead: 0, controls: [] },
+      consoleErrors: [],
+      failedRequests: [],
+      priceSamples: [],
+      marqueePresent: false,
+      overflowX: { px: 0, widest: "" },
+      rawTokenLeaks: 0,
+      tofuGlyphs: 0,
+      roleBoxes: cloneBoxes,
+    };
+    const enriched = deriveManifestFields(man);
+    const report = computeVerificationReport({
+      runId: "witness-b53",
+      analysisId: 1,
+      sourceUrl: pages[0][1],
+      bridgeOnline: true,
+      telemetry,
+      manifest: enriched,
+      expected: { currency: "USD", hasCountdown: false, countdownSlotOnly: false, hydrationRequired: false, bundleShowTotal: false },
+    });
+    check(
+      "Carbon D persistence (100% verdicts, accounting reconciles)",
+      (report.moduleVerdicts?.length ?? 0) === (report.accounting?.totalSourceSections ?? -1) &&
+        validateReportAccounting(report) === null,
+      `moduleVerdicts ${report.moduleVerdicts?.length} · total ${report.accounting?.totalSourceSections} · passed ${report.accounting?.passed} failed ${report.accounting?.failed}`,
+    );
+  }
+}
+
+// ------------------------------------------------------------------
+// Fix (iii) zoning derivation: the FeetyFirst source FAQ
+// distribution flips from unmeasured (0 regions) to
+// measured (faq 6) on the intact Vault payload.
+// ------------------------------------------------------------------
+{
+  const man = manifestOf("%feetyfirst%");
+  const stored = man.accordions?.regions ?? [];
+  const enriched = deriveManifestFields(man);
+  const faq = (enriched?.accordions?.regions ?? []).find((r) => r.kind === "faq");
+  check(
+    "Carbon iii zoning branch (stored regions [] -> derived faq region)",
+    stored.length === 0 && faq?.count === 6 && faq?.headingFaq === true,
+    `stored ${stored.length} regions · derived faq count ${faq?.count} headingFaq ${faq?.headingFaq}`,
+  );
+}
+
+console.log(failures === 0 ? "WITNESS: ALL CHECKS PASS" : `WITNESS: ${failures} CHECK(S) FAILED`);
+process.exit(failures === 0 ? 0 : 1);

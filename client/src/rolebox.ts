@@ -764,3 +764,70 @@ export function classifyFrameMode(media: RoleBoxMedia): "adapt" | "stretch" | "f
   if (relDelta(media.contentAR, media.naturalAR) > 0.1) return "fixed";
   return "adapt";
 }
+
+/**
+ * Build 53 (Carbon D): the report-persistence contract.
+ * A verification report persists 100% of its module
+ * verdicts — one record per source section, in page
+ * order, with the module boxes on both sides — plus an
+ * accounting block whose counts must reconcile EXACTLY
+ * with the records. The invariant is enforced at SAVE
+ * time (saveVerificationReport): a sliced or tampered
+ * payload is refused as a Class A verification-plane
+ * failure, never stored partial. (Presentation may stay
+ * compact; storage may not.)
+ */
+export interface ModuleVerdictRecord {
+  key: string;
+  sectionId?: string;
+  verdict: "PASS" | "FAIL" | "UNVERIFIED" | "EXEMPT";
+  exemptReason?: string;
+  /** Every failing/missing role id for this module —
+   *  exhaustive, never truncated. */
+  failedPredicates: string[];
+  /** The module's aspect ratio + the viewport width it
+   *  was measured at — the raw module geometry the probe
+   *  records (it normalizes role boxes at measure time;
+   *  absolute px module boxes are not retained). */
+  sourceModule: { ar: number; viewportWidth: number } | null;
+  cloneModule: { ar: number; viewportWidth: number } | null;
+  roles: { role: string; state: string; detail: string }[];
+}
+
+export interface ReportAccounting {
+  totalSourceSections: number;
+  eligible: number;
+  exempt: number;
+  passed: number;
+  failed: number;
+  unverified: number;
+}
+
+/** Returns an error string when the report's accounting
+ *  does not reconcile with its module verdicts; null when
+ *  it reconciles — or when the report predates the
+ *  contract (no verdicts carried, nothing to enforce). */
+export function validateReportAccounting(report: {
+  moduleVerdicts?: ModuleVerdictRecord[];
+  accounting?: ReportAccounting;
+}): string | null {
+  const mv = report.moduleVerdicts;
+  const ac = report.accounting;
+  if (!mv || !ac) return null;
+  if (mv.length !== ac.totalSourceSections)
+    return `moduleVerdicts ${mv.length} != totalSourceSections ${ac.totalSourceSections}`;
+  if (ac.eligible !== ac.passed + ac.failed + ac.unverified)
+    return `eligible ${ac.eligible} != passed+failed+unverified ${ac.passed + ac.failed + ac.unverified}`;
+  if (ac.eligible + ac.exempt !== ac.totalSourceSections)
+    return `eligible+exempt ${ac.eligible + ac.exempt} != total ${ac.totalSourceSections}`;
+  const counts = { PASS: 0, FAIL: 0, UNVERIFIED: 0, EXEMPT: 0 };
+  for (const r of mv) counts[r.verdict]++;
+  if (
+    counts.PASS !== ac.passed ||
+    counts.FAIL !== ac.failed ||
+    counts.UNVERIFIED !== ac.unverified ||
+    counts.EXEMPT !== ac.exempt
+  )
+    return `verdict tallies ${JSON.stringify(counts)} disagree with accounting ${JSON.stringify(ac)}`;
+  return null;
+}

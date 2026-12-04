@@ -37,12 +37,17 @@ import {
   type BridgeFailureCode,
   type CompanionChannel,
 } from "./bridge-transport";
-import { diffRoleBoxes } from "./rolebox";
+import {
+  diffRoleBoxes,
+  type ModuleVerdictRecord,
+  type ReportAccounting,
+} from "./rolebox";
 import {
   type ParityScanRegion,
   type SemanticRegion,
   type SemanticScan,
   mediaKeysMatch,
+  deriveAccordionRegionsFromHtml,
 } from "./parity-probes";
 import {
   deriveCountdownFromTickDeltas,
@@ -622,13 +627,43 @@ export function deriveManifestFields(
     ? raw.elementGeometryMap
     : [];
   if (map.length === 0) return out;
-  if (!out.semantics) {
-    try {
-      out.semantics = deriveSemanticScanFromGeometry(map);
-    } catch {
-      // Derivation is best-effort; an underived field stays
-      // absent and its check reports UNVERIFIED as before.
+  // Build 53 (Carbon iii): the semantic scan is RE-DERIVED
+  // unconditionally whenever a geometry map exists — the
+  // stored scan is a capture-era artifact and the clone
+  // side is always scanned by current code, so preferring
+  // the stored scan makes the comparison unlike-for-like
+  // (the B49-2 principle, extended from the gallery to the
+  // whole scan). The stored scan remains the fallback when
+  // derivation yields nothing.
+  try {
+    const derivedSemantics = deriveSemanticScanFromGeometry(map);
+    if (derivedSemantics && (derivedSemantics.regions?.length ?? 0) > 0) {
+      out.semantics = derivedSemantics;
+    } else if (!out.semantics && derivedSemantics) {
+      out.semantics = derivedSemantics;
     }
+  } catch {
+    // Derivation is best-effort; the stored scan stands.
+  }
+  // Build 53 (Carbon iii): accordion REGIONS are derived
+  // from the capture's renderedHtml by the single shared
+  // producer (parity-probes) — the stored observation
+  // recorded itemCount but no regions on any benchmark,
+  // which starved the zoning + count checks of a source
+  // distribution entirely.
+  try {
+    if (out.renderedHtml) {
+      const accRegions = deriveAccordionRegionsFromHtml(out.renderedHtml);
+      if (accRegions.length > 0) {
+        out.accordions = {
+          itemCount: out.accordions?.itemCount ?? 0,
+          initiallyOpenCount: out.accordions?.initiallyOpenCount ?? 0,
+          regions: accRegions,
+        };
+      }
+    }
+  } catch {
+    // As above: the stored field stands.
   }
   if (!Array.isArray(out.roleBoxes) || out.roleBoxes.length === 0) {
     try {
@@ -888,6 +923,12 @@ export interface VerificationReport {
   clonedSpanY?: number | null;
   checks: VerificationCheck[];
   parityChecks: VerificationCheck[];
+  /** Build 53 (Carbon D): 100% of the geometry module
+   *  verdicts + their accounting — persisted unsliced;
+   *  the save path refuses a report whose accounting does
+   *  not reconcile (validateReportAccounting). */
+  moduleVerdicts?: ModuleVerdictRecord[];
+  accounting?: ReportAccounting;
   /** P0 hard blockers (Handoff 4B WS4 — the Ratchet gate set):
    *  any one present forces shipStatus BLOCKED regardless of
    *  check counts. */
@@ -1948,7 +1989,12 @@ export function computeVerificationReport(input: {
   }
 
   base.checks = checks;
-  base.parityChecks = computeParityChecks(t, input.manifest, exp);
+  {
+    const parity = computeParityChecks(t, input.manifest, exp);
+    base.parityChecks = parity.checks;
+    base.moduleVerdicts = parity.moduleVerdicts;
+    base.accounting = parity.accounting;
+  }
   base.p0Blockers = evaluateP0Blockers({
     blocked: base.blocked ?? null,
     checks: base.checks,
@@ -1978,9 +2024,17 @@ function computeParityChecks(
   t: CloneProbeTelemetry,
   manifest: SourceBehaviorManifest | null,
   exp: VerificationExpectation,
-): VerificationCheck[] {
-  if (!manifest) return parityUnverified("no_source_runtime_snapshot");
+): {
+  checks: VerificationCheck[];
+  moduleVerdicts?: ModuleVerdictRecord[];
+  accounting?: ReportAccounting;
+} {
+  if (!manifest)
+    return { checks: parityUnverified("no_source_runtime_snapshot") };
   const out: VerificationCheck[] = [];
+  // Build 53 (Carbon D): filled by the geometry block below.
+  let geometryVerdicts: ModuleVerdictRecord[] | undefined;
+  let geometryAccounting: ReportAccounting | undefined;
   const draftSymbol = exp.priceFormat?.symbol || currencySymbol(exp.currency);
   const manifestSymbol =
     manifest.priceFormat?.symbol || manifest.currencySymbol || null;
@@ -2639,6 +2693,24 @@ function computeParityChecks(
               state: "UNVERIFIED",
               detail: "cả hai phía đều không có accordion",
             });
+          } else if (srcAccRegions.length === 0) {
+            // Build 53: the source capture recorded NO
+            // accordion regions at all (FeetyFirst: the
+            // capture's accordion observation has regions []
+            // and the geometry map never recorded the FAQ
+            // section's <details>, so no derivation can
+            // attribute them either). The source distribution
+            // is UNMEASURED, not zero — a distribution
+            // comparison against it must not FAIL (the
+            // cross-tab discipline: a selector miss is U,
+            // not M). Report 169's "faq|faq nguồn 0 ≠ clone
+            // 6" was this artifact.
+            subs.push({
+              id: "zone_placement_match",
+              state: "UNVERIFIED",
+              detail:
+                "nguồn không ghi accordion region nào — phân phối nguồn chưa đo được, không phán FAIL",
+            });
           } else {
             const bad = [...keys].filter((k) => (dS[k] ?? 0) !== (dC[k] ?? 0));
             subs.push({
@@ -2909,6 +2981,65 @@ function computeParityChecks(
           .map((d) => `${exemptReason(d)}: ${d.key} (${d.role})`);
         const passCount = srcBoxes.filter((s) => !badKeys.has(s.key) && !unpairedKeys.has(s.key) && !exemptKeys.has(s.key)).length;
         const state = bad.length > 0 ? "VERIFIED_FAIL" : unpaired.length > 0 ? "UNVERIFIED" : "VERIFIED_PASS";
+        // Build 53 (Carbon D): persist EVERY module's
+        // verdict as a structured record (the evidence
+        // string above stays a compact presentation; the
+        // stored records are the complete data). Pairing
+        // for the clone box mirrors diffRoleBoxes: heading
+        // hash first, positional when counts are equal.
+        {
+          const positional =
+            srcBoxes.length === cloneBoxes.length ? cloneBoxes : null;
+          const records: ModuleVerdictRecord[] = srcBoxes.map((sb, i) => {
+            const cb =
+              cloneByHash.get(sb.headingHash) ??
+              (positional ? positional[i] : undefined);
+            const keyDiffs = diffs.filter((d) => d.key === sb.key);
+            const verdict: ModuleVerdictRecord["verdict"] = exemptKeys.has(sb.key)
+              ? "EXEMPT"
+              : badKeys.has(sb.key)
+                ? "FAIL"
+                : unpairedKeys.has(sb.key)
+                  ? "UNVERIFIED"
+                  : "PASS";
+            return {
+              key: sb.key,
+              sectionId: sb.sectionId,
+              verdict,
+              ...(verdict === "EXEMPT"
+                ? {
+                    exemptReason:
+                      keyDiffs
+                        .map((d) => exemptReason(d))
+                        .find((r) => r !== null) ?? undefined,
+                  }
+                : {}),
+              failedPredicates: keyDiffs
+                .filter((d) => d.status === "fail" || d.status === "missing_clone")
+                .map((d) => d.role),
+              sourceModule: { ar: sb.moduleAR, viewportWidth: sb.viewportWidth },
+              cloneModule: cb
+                ? { ar: cb.moduleAR, viewportWidth: cb.viewportWidth }
+                : null,
+              roles: keyDiffs.map((d) => ({
+                role: d.role,
+                state: d.status,
+                detail: d.detail,
+              })),
+            };
+          });
+          const tally = { PASS: 0, FAIL: 0, UNVERIFIED: 0, EXEMPT: 0 };
+          for (const r of records) tally[r.verdict]++;
+          geometryVerdicts = records;
+          geometryAccounting = {
+            totalSourceSections: srcBoxes.length,
+            eligible: srcBoxes.length - tally.EXEMPT,
+            exempt: tally.EXEMPT,
+            passed: tally.PASS,
+            failed: tally.FAIL,
+            unverified: tally.UNVERIFIED,
+          };
+        }
         out.push({
           id: "parity_geometry",
           label: "Parity · hình học vai trò (role-box)",
@@ -2934,7 +3065,11 @@ function computeParityChecks(
       });
     }
   }
-  return out;
+  return {
+    checks: out,
+    moduleVerdicts: geometryVerdicts,
+    accounting: geometryAccounting,
+  };
 }
 
 // ---------------------------------------------------------------------

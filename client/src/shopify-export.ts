@@ -959,7 +959,11 @@ function preservedSectionLiquid(
   const guard = `#csp-sec-${p.id} img:not([data-csp-cover]),#csp-sec-${p.id} svg,#csp-sec-${p.id} video:not([data-csp-cover]){max-width:100%;height:auto}`;
   const cleanHtml = html.replace(/\[\[csp-(?:set|block):[\w-]+\]\]/g, "");
   const cleanCss = css.replace(/\[\[csp-(?:set|block):[\w-]+\]\]/g, "");
-  const liquid = `<div id="csp-sec-${p.id}" data-preserved-section="${p.id}">
+  const remAttr =
+    typeof p.sourceRemPx === "number"
+      ? ` data-source-rem="${p.sourceRemPx}px"`
+      : "";
+  const liquid = `<div id="csp-sec-${p.id}" data-preserved-section="${p.id}"${remAttr}>
 <style>${cleanCss}${cleanCss.trim() ? "\n" : ""}${guard}</style>
 ${cleanHtml}
 </div>

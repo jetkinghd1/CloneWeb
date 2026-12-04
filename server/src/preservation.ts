@@ -56,6 +56,21 @@ export interface PreservedSectionData {
    *  family) whose content the app's JS renders at runtime —
    *  the static clone can only hold its slot. */
   appWidget?: string;
+  /** Build 53 (Carbon C): the source root font size the
+   *  section's rem tokens were resolved against, when the
+   *  resolution ran — renderers stamp it as
+   *  data-source-rem on the section wrapper (provenance). */
+  sourceRemPx?: number;
+  /** Build 53: rem tokens resolved in this section (CSS +
+   *  inline styles) — the execution-witness count. */
+  remHits?: number;
+  /** Build 53 (Carbon ii expansion): the :root variables
+   *  this section references that the source document
+   *  defined, emitted as one scoped rule on the section's
+   *  own wrapper — values already rem-resolved. */
+  rootVars?: Record<string, string>;
+  /** Build 53: scoped variables emitted — witness count. */
+  rootVarHits?: number;
 }
 
 /** App-widget signatures whose sections are runtime-rendered
@@ -1456,6 +1471,17 @@ export function buildPreservedSection(args: {
   rawHtml: string;
   sourceOrigin: string;
   cssTexts: (string | { url: string; css: string })[];
+  /** Build 53: the capture's derived root font size; when
+   *  a number, rem tokens in the distilled CSS + inline
+   *  styles resolve to px against it (one artifact for
+   *  preview and Liquid). Null/absent = unprovable root —
+   *  the section ships unresolved (fail-closed). */
+  sourceRootFontSizePx?: number | null;
+  /** Build 53 (Carbon ii expansion): the source document's
+   *  :root variable definitions (evaluator output); the
+   *  section emits the subset it references, scoped to its
+   *  own wrapper. */
+  sourceRootVars?: Record<string, string> | null;
 }): PreservedSectionData {
   const { sectionId } = args;
   const sanitized = sanitizeForPreservation(
@@ -1659,7 +1685,49 @@ export function buildPreservedSection(args: {
     css = css.split(dominant[0]).join(SETTING_PLACEHOLDER(id));
   }
 
-  const finalHtml = serializeHtml(root);
+  // Build 53 (Carbon C): resolve rem -> px INSIDE the
+  // distilled output against the SOURCE root size, so the
+  // section computes identically in any host document
+  // (standalone preview, merchant theme of either root
+  // family). @media preludes are exempt (spec: rem there
+  // is always the initial 16px); everything else resolves.
+  let finalHtml = serializeHtml(root);
+  let sourceRemPx: number | undefined;
+  let remHits = 0;
+  if (args.sourceRootFontSizePx != null) {
+    const rc = resolveRemToPx(css, args.sourceRootFontSizePx);
+    css = rc.css;
+    const ri = resolveInlineStyleRem(finalHtml, args.sourceRootFontSizePx);
+    finalHtml = ri.html;
+    remHits = rc.hits + ri.hits;
+    sourceRemPx = args.sourceRootFontSizePx;
+  }
+
+  // Build 53 (Carbon ii expansion, owner-approved): the
+  // referenced-:root-vars step. The witness differential
+  // proved the sibling loss (the traced section's heading
+  // computed 16px against the source's 42.5px because
+  // --font-heading-scale resolved to nothing), which is
+  // exactly Carbon (ii)'s trigger for this field. The
+  // section emits ONLY the variables it references that
+  // the source :root defined (closed over var() chains
+  // inside their values), as one rule scoped to its own
+  // wrapper — never a package-level :root (Carbon C).
+  let rootVars: Record<string, string> | undefined;
+  let rootVarHits = 0;
+  if (args.sourceRootVars) {
+    const scoped = scopedReferencedRootVars(
+      css,
+      finalHtml,
+      args.sourceRootVars,
+      args.sourceRootFontSizePx ?? null,
+    );
+    if (Object.keys(scoped).length > 0) {
+      rootVars = scoped;
+      rootVarHits = Object.keys(scoped).length;
+    }
+  }
+
   // Build 51 (B4): the carrier-less shell. A section whose
   // final fragment holds NO paintable carrier — no img/video
   // and under 4 visible characters once entities decode —
@@ -1684,9 +1752,19 @@ export function buildPreservedSection(args: {
   const shellWidget = isCarrierLessShell
     ? (appWidgetOf(`${finalHtml}\n${css}`) ?? "App widget")
     : null;
+  if (rootVars) {
+    const decls = Object.entries(rootVars)
+      .map(([k, v]) => `${k}:${v}`)
+      .join(";");
+    css = `#csp-sec-${sectionId}{${decls}}\n` + css;
+  }
   return {
     html: finalHtml,
     css,
+    sourceRemPx,
+    remHits,
+    rootVars,
+    rootVarHits,
     settings,
     blocks,
     animations,
@@ -1700,4 +1778,245 @@ export function buildPreservedSection(args: {
     // the rating summary survives as slot text at render.
     appWidget: appWidgetOf(finalHtml) ?? shellWidget ?? undefined,
   };
+}
+
+/**
+ * Build 53: the source document's ROOT FONT SIZE, derived
+ * from the capture's own stylesheets. Section distillation
+ * scopes every rule to its section, so document-level rules
+ * (html { font-size: ... }, the :root variables it reads)
+ * can never travel with a preserved section — yet every rem
+ * in the distilled CSS silently assumes them. Traced on
+ * Stepprs' expert section (Build 53 causal trace): the
+ * source bundle sets html { font-size:
+ * calc(var(--font-body-scale) * 62.5%) } → root 10px; the
+ * clone document had no such rule → root 16px; the card's
+ * max-width: 72rem computed 1152px instead of 720px and the
+ * section's whole geometry bent with it. The derivation is
+ * deliberately narrow — a bare `html` selector's font-size,
+ * as px / % / rem, or a calc() product of such terms and
+ * var() references resolvable from the bundle's own :root
+ * (or html) custom properties — and fails closed (null)
+ * on anything it cannot prove, mirroring
+ * effectiveSurfaceBg's discipline. UA base = 16px.
+ */
+/**
+ * Build 53 (Carbon ruling, option C): the document-root
+ * context family. Section distillation drops html/:root/
+ * body rules, yet distilled CSS computes rem against the
+ * HOST document's root — so a Dawn capture (root 10px)
+ * inflates x1.6 in any 16px document, preview or merchant
+ * theme alike. The repair is NOT a package-level shim
+ * (Stage 3 would certify an artifact Liquid never ships):
+ * the source root size is DERIVED here as a pure evaluator,
+ * stored on the draft as documentContext.rootFontSizePx,
+ * and rem tokens inside each preserved section's distilled
+ * CSS are resolved to px at distillation time — one
+ * artifact for preview and Liquid export alike.
+ *
+ * Fail-closed semantics (Carbon-refined): NO html/:root
+ * font-size declaration anywhere (bundle + inline <style>
+ * + html[style] in renderedHtml) is deterministically the
+ * browser initial 16px. Fail-closed (null) ONLY when a
+ * declaration exists but its expression cannot be
+ * resolved from the capture's own custom properties, or
+ * lands outside the sane [4, 40]px band. :root custom
+ * properties are read SOLELY as evaluator inputs; nothing
+ * is emitted from them.
+ */
+export function deriveSourceRootFontSizePx(
+  cssTexts: string[],
+  renderedHtml?: string,
+): number | null {
+  const UA_BASE = 16;
+  const texts: string[] = cssTexts.map((t) => String(t || ""));
+  let htmlStyleAttr: string | null = null;
+  if (renderedHtml) {
+    // Dawn keeps --font-body-scale in an inline <style> in
+    // the document head, not in external stylesheets.
+    for (const m of renderedHtml.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)) {
+      if (m[1]) texts.push(m[1]);
+    }
+    const hm = renderedHtml.match(/<html[^>]*\sstyle="([^"]*)"/i);
+    if (hm?.[1]) htmlStyleAttr = hm[1];
+  }
+  const vars = new Map<string, string>();
+  let htmlFontSize: string | null = null;
+  for (const raw of texts) {
+    const css = raw.replace(/\/\*[\s\S]*?\*\//g, "");
+    for (const m of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      const selectors = (m[1] ?? "").split(",").map((x) => x.trim());
+      const body = m[2] ?? "";
+      if (selectors.includes(":root") || selectors.includes("html")) {
+        for (const v of body.matchAll(/(--[\w-]+)\s*:\s*([^;}]+);?/g)) {
+          if (v[1] && v[2]) vars.set(v[1], v[2].trim());
+        }
+      }
+      if (selectors.includes("html") || selectors.includes(":root")) {
+        const fs = body.match(/font-size\s*:\s*([^;]+);?/);
+        if (fs?.[1]) htmlFontSize = fs[1].trim();
+      }
+    }
+  }
+  if (!htmlFontSize && htmlStyleAttr) {
+    const fs = htmlStyleAttr.match(/font-size\s*:\s*([^;]+);?/);
+    if (fs?.[1]) htmlFontSize = fs[1].trim();
+  }
+  if (!htmlFontSize) return UA_BASE;
+  const term = (t: string): { n: number; unit: "px" | "%" | "rem" | "" } | null => {
+    const x = t.trim();
+    const vm = x.match(/^var\(\s*(--[\w-]+)\s*\)$/);
+    if (vm?.[1]) {
+      const rawVar = vars.get(vm[1]);
+      if (rawVar === undefined) return null;
+      return term(rawVar);
+    }
+    const nm = x.match(/^(-?\d+(?:\.\d+)?)(px|%|rem)?$/);
+    if (!nm?.[1]) return null;
+    return { n: Number(nm[1]), unit: (nm[2] ?? "") as "px" | "%" | "rem" | "" };
+  };
+  const evalExpr = (expr: string): number | null => {
+    let v = expr.trim();
+    const calc = v.match(/^calc\(([\s\S]*)\)$/);
+    if (calc?.[1]) v = calc[1].trim();
+    const factors = v.split("*").map((f) => f.trim()).filter(Boolean);
+    if (factors.length === 0) return null;
+    let px = 1;
+    for (const f of factors) {
+      const t = term(f);
+      if (!t) return null;
+      if (t.unit === "%") px *= (t.n / 100) * UA_BASE;
+      else if (t.unit === "rem") px *= t.n * UA_BASE;
+      else px *= t.n;
+    }
+    return px;
+  };
+  const px = evalExpr(htmlFontSize);
+  if (px === null || !Number.isFinite(px) || px < 4 || px > 40) return null;
+  return Math.round(px * 1000) / 1000;
+}
+
+/**
+ * Resolve <n>rem tokens to px inside distilled section
+ * CSS: declarations, @container conditions and any other
+ * context where rem means the document root — EXCEPT
+ * @media preludes, where the Media Queries spec pins rem
+ * to the initial 16px regardless of the document root
+ * (the @media BODY still resolves: its declarations are
+ * ordinary document CSS). Returns the rewritten CSS and
+ * the number of tokens resolved (the execution-witness
+ * count for the Vault differential).
+ */
+export function resolveRemToPx(
+  css: string,
+  rootPx: number,
+): { css: string; hits: number } {
+  const preludes: string[] = [];
+  let out = String(css || "").replace(/@media[^{]+\{/gi, (m) => {
+    preludes.push(m);
+    return `\u0001${preludes.length - 1}\u0002`;
+  });
+  let hits = 0;
+  out = out.replace(/(?<![\w.-])(-?\d*\.?\d+)rem\b/g, (_m, n: string) => {
+    hits++;
+    const v = Math.round(parseFloat(n) * rootPx * 1000) / 1000;
+    return `${v}px`;
+  });
+  out = out.replace(/\u0001(\d+)\u0002/g, (_m, i: string) => preludes[Number(i)] ?? "");
+  return { css: out, hits };
+}
+
+/** Resolve rem tokens inside preserved inline style attributes. */
+export function resolveInlineStyleRem(
+  html: string,
+  rootPx: number,
+): { html: string; hits: number } {
+  let hits = 0;
+  const out = String(html || "").replace(
+    /style=("([^"]*)"|'([^']*)')/g,
+    (m, _q, dq: string | undefined, sq: string | undefined) => {
+      const val = dq ?? sq ?? "";
+      const r = resolveRemToPx(val, rootPx);
+      hits += r.hits;
+      return m.replace(val, r.css);
+    },
+  );
+  return { html: out, hits };
+}
+
+/**
+ * Build 53 (Carbon ii expansion): the source document's
+ * :root variable definitions — EVALUATOR INPUT ONLY,
+ * never emitted wholesale (Carbon C forbids a
+ * package-level :root). Scans the bundle texts plus any
+ * inline <style> in the rendered HTML for :root / html
+ * blocks and collects their custom properties; later
+ * definitions win, mirroring cascade order.
+ */
+export function deriveSourceRootVars(
+  cssTexts: (string | { css: string })[],
+  renderedHtml?: string,
+): Record<string, string> {
+  const texts: string[] = cssTexts.map((c) =>
+    typeof c === "string" ? c : c.css,
+  );
+  if (renderedHtml) {
+    for (const m of renderedHtml.matchAll(
+      /<style[^>]*>([\s\S]*?)<\/style>/gi,
+    )) {
+      const css = m[1];
+      if (css) texts.push(css);
+    }
+  }
+  const out: Record<string, string> = {};
+  for (const text of texts) {
+    for (const block of text.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      const selectors = (block[1] ?? "").split(",").map((x) => x.trim());
+      if (!selectors.some((x) => x === ":root" || x === "html")) continue;
+      for (const decl of (block[2] ?? "").matchAll(/(--[\w-]+)\s*:\s*([^;]+)/g)) {
+        const name = decl[1];
+        const val = decl[2];
+        if (name && val !== undefined) out[name] = val.trim();
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Build 53 (Carbon ii expansion): the subset of the
+ * source's :root variables a section actually references
+ * (in its distilled CSS or its serialized HTML), closed
+ * over var() chains inside the emitted values, with rem
+ * tokens inside values resolved against the source root
+ * (e.g. --page-width: 120rem -> 1200px at a 10px root).
+ * Referenced-but-undefined names stay out — the section's
+ * own CSS or an app owns those.
+ */
+export function scopedReferencedRootVars(
+  css: string,
+  html: string,
+  rootVars: Record<string, string>,
+  rootPx: number | null,
+): Record<string, string> {
+  const referenced = new Set<string>();
+  for (const m of `${css}\n${html}`.matchAll(/var\(\s*(--[\w-]+)/g)) {
+    const name = m[1];
+    if (name) referenced.add(name);
+  }
+  const out: Record<string, string> = {};
+  const queue = [...referenced];
+  while (queue.length > 0) {
+    const name = queue.pop()!;
+    const raw = rootVars[name];
+    if (out[name] !== undefined || raw === undefined) continue;
+    let value = raw;
+    if (rootPx != null) value = resolveRemToPx(value, rootPx).css;
+    out[name] = value;
+    for (const m of value.matchAll(/var\(\s*(--[\w-]+)/g)) {
+      const dep = m[1];
+      if (dep) queue.push(dep);
+    }
+  }
+  return out;
 }

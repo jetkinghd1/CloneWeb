@@ -359,6 +359,75 @@ export interface ParityScanRegion {
    *  id text. */
   headingFaq?: boolean;
 }
+/**
+ * Build 53 (Carbon iii): the SERVER-SIDE accordion-region
+ * derivation over a capture's renderedHtml — the same
+ * classification the live scan applies (a region is FAQ
+ * when its own heading says so, or an item's summary ends
+ * with "?"; everything else is a disclosure), keyed by the
+ * shopify-section id so the keys match the semantic scan's
+ * region keyspace exactly. The Companion's capture-era
+ * accordion observation recorded itemCount but NO regions
+ * on every benchmark (regions [] across the Vault), and
+ * the geometry map never recorded the FAQ sections'
+ * <details> — so the stored field could never feed the
+ * zoning/count checks. This derivation is the single
+ * producer: verify-time enrichment consumes it, and its
+ * classification rules are the same ones the draft
+ * extractor applies on the same HTML (actions.ts FAQ
+ * boundary), so build-time and verify-time cannot drift.
+ * Chrome sections (header/footer/announcement/popup/
+ * drawer) are skipped, as the live scan skips them.
+ */
+export function deriveAccordionRegionsFromHtml(
+  html: string,
+): ParityScanRegion[] {
+  if (!html) return [];
+  const starts: { id: string; at: number }[] = [];
+  for (const m of html.matchAll(/<(?:section|div)[^>]*\bid="(shopify-section-[^"]+)"/g)) {
+    if (m.index !== undefined && m[1]) starts.push({ id: m[1], at: m.index });
+  }
+  const textOf = (frag: string): string =>
+    frag
+      .replace(/<[^>]+>/g, " ")
+      .replace(/&[a-z#0-9]+;/gi, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  const regions: ParityScanRegion[] = [];
+  for (let i = 0; i < starts.length; i++) {
+    const cur = starts[i];
+    if (!cur) continue;
+    if (/header|footer|announcement|popup|drawer/i.test(cur.id)) continue;
+    const chunk = html.slice(cur.at, starts[i + 1]?.at ?? html.length);
+    const headingM = chunk.match(/<h[123][^>]*>([\s\S]*?)<\/h[123]>/i);
+    const heading = headingM?.[1] ? textOf(headingM[1]) : "";
+    const headingFaq = /frequently asked questions|\bfaq\b/i.test(heading);
+    let faq = 0;
+    let disclosure = 0;
+    for (const sm of chunk.matchAll(/<summary[^>]*>([\s\S]*?)<\/summary>/gi)) {
+      const t = sm[1] ? textOf(sm[1]) : "";
+      if (headingFaq || t.endsWith("?")) faq++;
+      else disclosure++;
+    }
+    // ARIA accordions (buttons toggling panels, no
+    // <details>): counted like the live scan counts them —
+    // the discriminator is aria-controls (a button that
+    // names the panel it toggles), which form controls and
+    // summary-inlined buttons do not carry.
+    for (const bm of chunk.matchAll(/<button[^>]*aria-expanded="[^"]*"[^>]*aria-controls="[^"]*"[^>]*>([\s\S]*?)<\/button>/gi)) {
+      const t = bm[1] ? textOf(bm[1]) : "";
+      if (!t) continue;
+      if (headingFaq || t.endsWith("?")) faq++;
+      else disclosure++;
+    }
+    if (faq > 0)
+      regions.push({ region: cur.id, kind: "faq", count: faq, headingFaq });
+    if (disclosure > 0)
+      regions.push({ region: cur.id, kind: "disclosure", count: disclosure, headingFaq });
+  }
+  return regions;
+}
+
 export interface ParityScan {
   buyBoxFound: boolean;
   gallery: { count: number; via: "dots" | "slides" | "media" | "none" };
