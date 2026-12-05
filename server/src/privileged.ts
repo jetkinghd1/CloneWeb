@@ -37,6 +37,7 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
+import { bakePreservedSections } from "./baking";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { execFile } from "node:child_process";
@@ -222,6 +223,42 @@ export const privileged = definePrivilegedContracts({
     }),
     capabilities: ["filesystem.read", "filesystem.write"],
     timeoutMs: 30000,
+  },
+  // Build 55 — Dual-Viewport Structural Baking (see
+  // server/src/baking.ts): replay a Vault capture in headless
+  // Chromium at 1440 + 390 and bake the measured layout into
+  // each preserved section. The replay drives Playwright, a
+  // host-only engine the action sandbox cannot load — and the
+  // sandbox also forbids the dynamic module load the action
+  // used to reach ./baking (build validation rejects it in
+  // action code), so the bake runs behind this contract
+  // instead. The
+  // caller treats ANY failure as "unbaked draft" (status quo
+  // ante), so this handler never needs to fail-soft itself.
+  bakeSections: {
+    request: z.object({
+      renderedHtml: z.string(),
+      cssBundle: z.array(z.string()),
+      sections: z.array(
+        z.object({
+          id: z.string(),
+          sourceSectionId: z.string().optional(),
+          html: z.string(),
+        }),
+      ),
+    }),
+    response: z.object({
+      results: z.array(
+        z.object({
+          sectionId: z.string(),
+          bakedCss: z.string(),
+          bakeHits: z.number(),
+          neutralizedCount: z.number(),
+        }),
+      ),
+    }),
+    capabilities: [],
+    timeoutMs: 240000,
   },
 });
 
@@ -925,5 +962,14 @@ export const privilegedHandlers = definePrivilegedHandlers(privileged, {
       return fail("delete_failed");
     }
     return { deleted: true, reason: "deleted", bytes: size };
+  },
+
+  async bakeSections(args) {
+    const results = await bakePreservedSections({
+      renderedHtml: args.renderedHtml,
+      cssBundle: args.cssBundle,
+      sections: args.sections,
+    });
+    return { results };
   },
 });

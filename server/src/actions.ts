@@ -18521,6 +18521,7 @@ export const Actions = {
   buildDraftFromVault: defineAction({
     description:
       "Builds a fresh clone draft from a non-expired Cloud Capture Vault entry with ZERO HTTP requests to the store, saves it to the analysis history with its vault provenance stamped, and returns it.",
+    privileged: [privileged.bakeSections],
     request: z.object({ url: z.string().trim().min(1).max(2000) }),
     response: z.object({
       id: z.number(),
@@ -18562,16 +18563,23 @@ export const Actions = {
       // failure leaves the draft exactly as the
       // deterministic path built it.
       try {
-        const { bakePreservedSections } = await import("./baking");
-        const baked = await bakePreservedSections({
-          renderedHtml: payload.renderedHtml,
-          cssBundle: payload.cssBundle,
-          sections: (draft.preservedSections ?? []).map((p) => ({
-            id: p.id,
-            sourceSectionId: p.sourceSectionId,
-            html: p.html,
-          })),
-        });
+        // The bake itself runs on the host behind the
+        // bakeSections privileged contract: it drives
+        // Playwright, and the action sandbox forbids the
+        // dynamic module load that used to pull in ./baking
+        // from here.
+        const { results: baked } = await ctx.executePrivileged(
+          privileged.bakeSections,
+          {
+            renderedHtml: payload.renderedHtml,
+            cssBundle: payload.cssBundle,
+            sections: (draft.preservedSections ?? []).map((p) => ({
+              id: p.id,
+              sourceSectionId: p.sourceSectionId,
+              html: p.html,
+            })),
+          },
+        );
         const byId = new Map(baked.map((b) => [b.sectionId, b]));
         for (const p of draft.preservedSections ?? []) {
           const b = byId.get(p.id);
