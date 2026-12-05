@@ -22,7 +22,7 @@
   // the app can fail closed on a stale capture
   // (BLOCKED_STALE_COMPANION_CAPTURE). COMPANION_VERSION must
   // equal manifest.json's "version".
-  var COMPANION_VERSION = "2.0.7";
+  var COMPANION_VERSION = "2.1.0";
   var PROBE_CONTRACT_VERSION = "2.1";
 
   function sleep(ms) {
@@ -1438,6 +1438,218 @@
     });
   }
 
+  // -------------------------------------------------------------
+  // BehaviorProbe 2.1 (Build 56, G-PROBE; Gemini round-1
+  // verdict): a MINIMAL physical probe at the END of the
+  // capture session — raw facts only, classification lives
+  // app-side. Budget < 2.5s, no navigation, every state it
+  // touches is restored (scroll position, disclosure rest
+  // state, selected color). Exactly four measurements:
+  //   1. video intrinsic dimensions (videoWidth/Height) —
+  //      the geometry walk misses unloaded videos.
+  //   2. Sticky checkpoint: is a bottom-anchored fixed bar
+  //      visible at rest / after a scroll checkpoint?
+  //   3. Disclosure 2-click: open item 1, open item 2 —
+  //      did item 1 close (exclusive) or stay (independent)?
+  //   4. Color fallback (ONLY when no variant JSON on the
+  //      page carries featured_media): click a color
+  //      swatch, record the gallery's main image after.
+  // Any failure degrades to null fields — never a failed
+  // capture.
+  // -------------------------------------------------------------
+  function captureBehaviorProbe() {
+    var probe = {
+      version: "2.1",
+      videoDims: [],
+      sticky: null,
+      disclosure: null,
+      colorFallback: null,
+    };
+    try {
+      var vids = document.querySelectorAll("video");
+      for (var i = 0; i < vids.length && probe.videoDims.length < 40; i++) {
+        var v = vids[i];
+        var src = v.currentSrc || v.getAttribute("src") || "";
+        if (!src) {
+          var so = v.querySelector("source");
+          if (so) src = so.getAttribute("src") || "";
+        }
+        if (v.videoWidth > 0 && v.videoHeight > 0) {
+          probe.videoDims.push({
+            src: String(src).slice(0, 300),
+            w: v.videoWidth,
+            h: v.videoHeight,
+          });
+        }
+      }
+    } catch (e) {}
+    var restY = window.scrollY || 0;
+    var visOf = function (el) {
+      if (!el) return null;
+      var cs = window.getComputedStyle(el);
+      var r = el.getBoundingClientRect();
+      return {
+        display: cs.display,
+        visibility: cs.visibility,
+        opacity: cs.opacity,
+        transform: cs.transform,
+        rect: [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)],
+      };
+    };
+    // --- disclosure group discovery (details groups first,
+    // then aria-expanded toggle groups) ---
+    var disc = null;
+    try {
+      var det = Array.prototype.slice.call(document.querySelectorAll("details"));
+      if (det.length >= 2) {
+        disc = {
+          shape: "details",
+          toggles: det.slice(0, 6).map(function (d) {
+            return d.querySelector("summary");
+          }),
+          read: det.slice(0, 6).map(function (d) {
+            return function () { return d.open === true; };
+          }),
+          count: det.length,
+        };
+      } else {
+        var btns = Array.prototype.slice.call(
+          document.querySelectorAll("[aria-expanded][aria-controls], button[aria-expanded]"),
+        );
+        if (btns.length >= 2) {
+          disc = {
+            shape: "aria",
+            toggles: btns.slice(0, 6),
+            read: btns.slice(0, 6).map(function (b) {
+              return function () { return b.getAttribute("aria-expanded") === "true"; };
+            }),
+            count: btns.length,
+          };
+        }
+      }
+    } catch (e) {}
+    var discPromise = Promise.resolve();
+    if (disc && disc.toggles[0] && disc.toggles[1]) {
+      var rest = disc.read.map(function (f) { return f(); });
+      var afterFirst = null;
+      var afterSecond = null;
+      discPromise = sleep(60)
+        .then(function () { disc.toggles[0].click(); return sleep(180); })
+        .then(function () {
+          afterFirst = disc.read.map(function (f) { return f(); });
+          disc.toggles[1].click();
+          return sleep(180);
+        })
+        .then(function () {
+          afterSecond = disc.read.map(function (f) { return f(); });
+          // restore: re-click whatever differs from rest,
+          // second item first (exclusive groups settle).
+          if (afterSecond[1] !== rest[1]) disc.toggles[1].click();
+          return sleep(120);
+        })
+        .then(function () {
+          var now = disc.read.map(function (f) { return f(); });
+          if (now[0] !== rest[0]) disc.toggles[0].click();
+          return sleep(60);
+        })
+        .then(function () {
+          probe.disclosure = {
+            shape: disc.shape,
+            count: disc.count,
+            restOpen: rest,
+            afterFirstOpen: afterFirst,
+            afterSecondOpen: afterSecond,
+          };
+        })
+        .catch(function () {});
+    }
+    return discPromise
+      .then(function () {
+        // --- sticky checkpoint ---
+        try {
+          var cand =
+            document.querySelector("sticky-atc, [data-sticky-atc], .sticky-atc, [class*='sticky-add-to-cart']") ||
+            null;
+          if (!cand) {
+            var all = document.querySelectorAll("body *");
+            for (var j = 0; j < all.length; j++) {
+              var el = all[j];
+              var cs2 = window.getComputedStyle(el);
+              if (cs2.position !== "fixed") continue;
+              var rr = el.getBoundingClientRect();
+              if (rr.width >= window.innerWidth * 0.6 && rr.bottom >= window.innerHeight - 4 && rr.height >= 24) {
+                cand = el;
+                break;
+              }
+            }
+          }
+          if (cand) {
+            var atRest = visOf(cand);
+            var target = Math.min(900, Math.max(0, document.documentElement.scrollHeight - window.innerHeight));
+            window.scrollTo(0, target);
+            return sleep(380).then(function () {
+              var afterScroll = visOf(cand);
+              window.scrollTo(0, restY);
+              probe.sticky = {
+                tag: cand.tagName,
+                cls: String(cand.className || "").slice(0, 120),
+                atRest: atRest,
+                afterScroll: afterScroll,
+                checkpointY: target,
+              };
+            });
+          }
+        } catch (e) {}
+        return null;
+      })
+      .then(function () {
+        // --- color fallback (only when the page's JSON
+        // carries no featured_media anywhere) ---
+        try {
+          var hasFeatured = false;
+          var scripts = document.querySelectorAll('script[type="application/json"]');
+          for (var k = 0; k < scripts.length; k++) {
+            if ((scripts[k].textContent || "").indexOf("featured_media") >= 0) {
+              hasFeatured = true;
+              break;
+            }
+          }
+          if (hasFeatured) return null;
+          var sw = document.querySelectorAll(
+            "[data-color-option], .swatch__item, label.swatch, .color-swatch, input[type='radio'][name*='olor']",
+          );
+          if (sw.length < 2) return null;
+          var galleryImg = function () {
+            var g =
+              document.querySelector("media-gallery img, .product__media-item img, .product-media img") ||
+              document.querySelector("main img");
+            return g ? String(g.currentSrc || g.getAttribute("src") || "").slice(0, 300) : null;
+          };
+          var before = galleryImg();
+          var targetSw = sw[1];
+          var label = String(targetSw.getAttribute("data-color-option") || targetSw.textContent || "").trim().slice(0, 60);
+          targetSw.click();
+          return sleep(420).then(function () {
+            var after = galleryImg();
+            sw[0].click();
+            probe.colorFallback = {
+              label: label,
+              gallerySrcBefore: before,
+              gallerySrcAfter: after,
+            };
+          });
+        } catch (e) {}
+        return null;
+      })
+      .then(function () {
+        try { window.scrollTo(0, restY); } catch (e) {}
+        return probe;
+      })
+      .catch(function () {
+        return probe;
+      });
+  }
+
   function captureWithCurrency(capturedCurrency) {
     var countdownPromise = observeCountdown();
     var ingestionPromise = captureIngestion();
@@ -1451,6 +1663,7 @@
             return captureGeometry().then(function (geo) {
             return countdownPromise.then(function (countdownObs) {
             return ingestionPromise.then(function (ing) {
+              return captureBehaviorProbe().then(function (behaviorProbe) {
               return requestRegionTiles().then(function (tiles) {
             var prices = capturePrices();
             // Build 50 (B50-A1): the viewport is ALSO
@@ -1472,6 +1685,7 @@
               tickDeltas: geo.tickDeltas,
               regionTiles: tiles,
               countdown: countdownObs,
+              behaviorProbe: behaviorProbe,
               renderedHtml: ing.renderedHtml,
               htmlOversize: ing.htmlOversize === true,
               cssBundle: ing.resolvedStylesheets,
@@ -1497,6 +1711,7 @@
               videosScoped: null,
               semantics: null,
               countdown: countdownObs,
+              behaviorProbe: behaviorProbe,
               gallery: gallery,
               accordions: {
                 itemCount: captureAccordions().itemCount,
@@ -1516,6 +1731,7 @@
               bundleBehavior: bundleBehavior,
             };
               });
+            });
             });
             });
             });

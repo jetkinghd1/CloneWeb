@@ -895,6 +895,33 @@ export const formDraftSchema = z.object({
         bakedCss: z.string().optional(),
         bakeHits: z.number().optional(),
         neutralizedCount: z.number().optional(),
+        // Build 56 (G-COMPONENT-CSS): measured multicolumn
+        // wrapper formation for CSS recreation.
+        multicolumnBelt: z
+          .object({
+            widthPct: z.number(),
+            w: z.number(),
+            h: z.number(),
+          })
+          .nullable()
+          .optional(),
+        // Build 56 (G-CAROUSEL): measured Splide config.
+        carousel: z
+          .object({
+            perViewDesktop: z.number(),
+            perViewMobile: z.number(),
+            perMoveDesktop: z.number(),
+            gapDesktopPx: z.number(),
+            gapMobilePx: z.number(),
+            autoplay: z.boolean(),
+            autoplayMs: z.number(),
+            initialOffsetPx: z.number(),
+            loop: z.boolean(),
+            destroyDesktop: z.boolean(),
+            arrows: z.boolean(),
+            dots: z.boolean(),
+          })
+          .optional(),
         html: z.string(),
         css: z.string(),
         settings: z
@@ -1192,6 +1219,26 @@ export const formDraftSchema = z.object({
     .default([]),
   // Footer: the newsletter block's heading verbatim + link columns.
   footerNewsletter: z.string().default(""),
+  // Build 56 (R4 restored): newsletter subheading + split
+  // evidence + measured pads; (R3 restored): buy-box slide.
+  footerNewsletterSub: z.string().default(""),
+  footerSplitSections: z.boolean().default(false),
+  footerNewsPads: z
+    .object({ top: z.number(), bottom: z.number() })
+    .nullable()
+    .default(null),
+  buyBoxSlide: z
+    .object({
+      w: z.number(),
+      h: z.number(),
+      mediaPct: z.number(),
+      contentW: z.number(),
+    })
+    .nullable()
+    .default(null),
+  // Build 56 (G-TIERA): the features grid's measured media
+  // aspect (w/h) from the geometry map; null = unmeasured.
+  featureMediaAspect: z.number().nullable().default(null),
   footerColumns: z
     .array(
       z.object({
@@ -5918,16 +5965,18 @@ export function extractSectionMedia(
       }
     }
   }
-  // Adjacent media-only section (G5b, 2026-12-01): some themes
-  // split the intro construct across sibling sections — a
-  // media-only section (a custom-image / banner section with
-  // no heading and almost no text) IMMEDIATELY BEFORE the
-  // heading's own section, which itself carries no media
-  // (CloudSole: Custom-Image → rich_text "JUST ADD CLOUDSOLE").
-  // When the heading's region has no media of its own, adopt
-  // the preceding media-only section's first image as the
-  // section's media. A preceding section with its own heading
-  // or real copy is a different construct and never adopted.
+  // Build 56 (R5, restored from the 55C-preserved code per
+  // the Build 56 manifest): the G5b adjacent-section
+  // adoption is REMOVED. It bound a neighbouring media-only
+  // section's image into a text-only section (CloudSole:
+  // the Custom-Image section's photo rendered inside the
+  // intro module at 538x538 while the source's rich-text
+  // section is a 142px text strip) — and the adopted image
+  // ALSO renders in its own preserved section, so the page
+  // carried it twice and the intro's role box measured
+  // +642%. A section's media is the media INSIDE its own
+  // section boundary; a media-only neighbour is its own
+  // section and renders as one.
   if (!image && !poster && !video && start > 0) {
     const prevMarkers = markers.filter((mk) => mk < start);
     const prevStart = prevMarkers[prevMarkers.length - 1];
@@ -5935,23 +5984,9 @@ export function extractSectionMedia(
       image, poster, video, videoDecorative,
       hasMedia: false, headingFound: true,
     };
-    const prev = html.slice(prevStart, start);
-    const prevText = htmlToText(
-      prev.replace(/<script[\s\S]*?<\/script>/gi, "").replace(/<style[\s\S]*?<\/style>/gi, ""),
-    ).replace(/\s+/g, " ").trim();
-    if (!/<h[123][\s>]/i.test(prev) && prevText.length < 120) {
-      const pm = /<img[^>]*\s(?:data-src|src)=["']([^"']+)["']/i.exec(prev);
-      const raw = (pm?.[1] ?? "").trim();
-      const file = (raw.split("?")[0] ?? "").split("/").pop() ?? "";
-      if (
-        raw &&
-        !raw.startsWith("data:") &&
-        !SECTION_CHROME_FILE.test(file) &&
-        /\.(?:jpe?g|png|webp|gif|avif)(?:$|\?)/i.test(raw)
-      ) {
-        image = resolveUrl(raw, pageUrl) ?? "";
-      }
-    }
+    void prevStart;
+    // No adoption (R5): the preceding section's media stays
+    // with the preceding section.
   }
   return {
     image,
@@ -6105,20 +6140,47 @@ export function extractStatsMeta(html: string): {
 // picker columns are chrome, not content, and are skipped.
 export function extractFooter(html: string): {
   newsletter: string;
+  newsletterSub: string;
+  splitSections: boolean;
   columns: { heading: string; links: string[] }[];
 } {
-  const empty = { newsletter: "", columns: [] };
+  const empty = { newsletter: "", newsletterSub: "", splitSections: false, columns: [] };
   if (!html) return empty;
   let newsletter = "";
+  let newsletterSub = "";
+  let newsletterIdx = -1;
   for (const m of html.matchAll(/<h[23][^>]*>([\s\S]*?)<\/h[23]>/gi)) {
     const t = htmlToText(m[1] ?? "").trim();
     if (/subscribe|newsletter|join our (?:mailing|email)/i.test(t)) {
       newsletter = t.slice(0, 200);
+      newsletterIdx = m.index ?? -1;
+      // Build 56 (R4 restored): the subheading is the first
+      // real paragraph following the newsletter heading,
+      // before the signup form (the source's own copy — the
+      // clone's newsletter block was missing it entirely).
+      const after = html.slice(newsletterIdx + (m[0]?.length ?? 0), newsletterIdx + (m[0]?.length ?? 0) + 1500);
+      const formAt = after.search(/<form/i);
+      const zone = formAt >= 0 ? after.slice(0, formAt) : after;
+      for (const p of zone.matchAll(/<p[^>]*>([\s\S]*?)<\/p>/gi)) {
+        const pt = htmlToText(p[1] ?? "").replace(/\s+/g, " ").trim();
+        if (pt.length >= 10 && pt.length <= 220) {
+          newsletterSub = pt;
+          break;
+        }
+      }
       break;
     }
   }
   const footIdx = html.indexOf("<footer");
-  if (footIdx < 0) return { newsletter, columns: [] };
+  // Build 56 (R4 restored): the newsletter lives in its OWN
+  // section when its heading sits before the <footer>
+  // element (a footer-group newsletter section, Shrine-
+  // style) — the clone must then render it as its own box,
+  // not merged into the footer module's box. A newsletter
+  // inside the <footer> (Dawn-style) stays merged.
+  const splitSections =
+    newsletterIdx >= 0 && footIdx >= 0 && newsletterIdx < footIdx;
+  if (footIdx < 0) return { newsletter, newsletterSub, splitSections, columns: [] };
   const foot = html.slice(footIdx, footIdx + 80000);
   const headings = [...foot.matchAll(/<h[23][^>]*>([\s\S]*?)<\/h[23]>/gi)];
   const columns: { heading: string; links: string[] }[] = [];
@@ -6156,7 +6218,7 @@ export function extractFooter(html: string): {
   const kept = newsletter
     ? columns.filter((c) => normHead(c.heading) !== normHead(newsletter))
     : columns;
-  return { newsletter, columns: kept.slice(0, 5) };
+  return { newsletter, newsletterSub, splitSections, columns: kept.slice(0, 5) };
 }
 
 // Assemble the final detected-section order: the inference pass's
@@ -7054,6 +7116,11 @@ function basicDraft(facts: ShopifyFacts): FormDraft {
     reviewSummary: null,
     fullReviews: [],
     footerNewsletter: "",
+    footerNewsletterSub: "",
+    footerSplitSections: false,
+    footerNewsPads: null,
+    buyBoxSlide: null,
+    featureMediaAspect: null,
     footerColumns: [],
     beforeImage: "",
     afterImage: "",
@@ -9061,6 +9128,7 @@ export function applyCoverageToDraft(
             sourceRemPx: data.sourceRemPx,
             remHits: data.remHits,
             baseHits: data.baseHits,
+            carousel: data.carousel,
             rootVars: data.rootVars,
             rootVarHits: data.rootVarHits,
             animations: data.animations.map((an) => ({
@@ -9213,16 +9281,47 @@ export function applyCoverageToDraft(
         for (const om of head.slice(Math.max(0, timerAt - 6000), timerAt).matchAll(/<(div|section|aside|header)\b/gi)) {
           opens.push(Math.max(0, timerAt - 6000) + (om.index ?? 0));
         }
+        // Build 56 (G-TIERA): the bar is the composed unit
+        // (sale text + timer), never the timer element
+        // alone — the old innermost-wins climb stopped at
+        // the timer div itself, so the preserved "bar" lost
+        // the message AND the bar element's own padding
+        // (Stepprs: clone bar 39px vs source 59px). A
+        // candidate qualifies only when its text carries
+        // content beyond the timer's own digits/labels;
+        // among qualifiers a class naming the bar construct
+        // (bar|announcement|banner) wins, else the
+        // innermost qualifier; a timer-only bar keeps the
+        // legacy innermost fallback.
+        let timerText = "";
+        try {
+          const tagStart = head.lastIndexOf("<", timerAt);
+          const tEl = tagStart >= 0 ? extractElementAt(html, tagStart) : "";
+          if (tEl) timerText = htmlToText(tEl).replace(/\s+/g, " ").trim();
+        } catch { /* timer text unknown: legacy behaviour */ }
+        let firstCand = "";
+        let firstQualified = "";
+        let barNamed = "";
         for (const off of opens.reverse()) {
           try {
             const cand = extractElementAt(html, off);
             if (!cand || cand.length > 60_000) continue;
             if (!cand.includes(head.slice(timerAt, timerAt + 40))) continue;
-            if (htmlToText(cand).replace(/\s+/g, " ").trim().length > 400) continue;
-            barEl = cand;
-            break;
+            const candText = htmlToText(cand).replace(/\s+/g, " ").trim();
+            if (candText.length > 400) continue;
+            if (!firstCand) firstCand = cand;
+            const qualified =
+              !timerText || candText.length > timerText.length + 8;
+            if (!qualified) continue;
+            if (!firstQualified) firstQualified = cand;
+            const openTag = cand.slice(0, cand.indexOf(">") + 1);
+            if (/class\s*=\s*"[^"]*(bar|announcement|banner)/i.test(openTag)) {
+              barNamed = cand;
+              break;
+            }
           } catch { /* try the next enclosing tag */ }
         }
+        barEl = barNamed || firstQualified || firstCand;
       }
     }
     if (barRegion || barEl) {
@@ -9253,6 +9352,7 @@ export function applyCoverageToDraft(
             sourceRemPx: data.sourceRemPx,
             remHits: data.remHits,
             baseHits: data.baseHits,
+            carousel: data.carousel,
             rootVars: data.rootVars,
             rootVarHits: data.rootVarHits,
             animations: data.animations.map((an) => ({
@@ -9428,6 +9528,20 @@ export function applyCoverageToDraft(
   for (const g of genericBlocks) {
     const sec = secByRegion.get(g.id.replace(/^generic-/, ""));
     if (sec) g.sourceSectionId = sec;
+  }
+  // Build 56 (G-COMPONENT-CSS): attach each preserved
+  // section's measured multicolumn formation (the runtime
+  // map carries sec/rect beyond the declared subset type).
+  if (opts?.geometry && opts.geometry.length > 0) {
+    const fullMap = opts.geometry as unknown as GeometryEntry[];
+    try {
+      const belts = deriveMulticolumnBeltsBySection(fullMap);
+      for (const p of preservedSections) {
+        if (!p.sourceSectionId) continue;
+        const belt = belts.get(p.sourceSectionId);
+        if (belt) p.multicolumnBelt = belt;
+      }
+    } catch { /* belt is additive */ }
   }
   // Build 49 (B49-8): the buy-box pair never earns a
   // domIndex from region claims — Tier A detects it from the
@@ -11748,6 +11862,8 @@ export function buildDeterministicDraft(
   draft.ugcHeading = ugc?.heading ?? "";
   draft.ugcImages = ugc?.images ?? [];
   draft.footerNewsletter = footer.newsletter;
+  draft.footerNewsletterSub = footer.newsletterSub;
+  draft.footerSplitSections = footer.splitSections;
   draft.footerColumns = footer.columns.slice(0, 5);
   draft.expertSubheading = extractExpertSubheading(html, draft.expertQuote);
   const expertMedia = extractSectionMedia(html, url, /expert|recommend/i);
@@ -11958,9 +12074,11 @@ export function buildDeterministicDraft(
   // production overlay (which anchors on the draft's own intro
   // heading) bound it. When the first pass left the frame empty
   // and a heading WAS measured, re-run the SAME section-media
-  // mechanism anchored on that heading — including its
-  // adjacent media-only-section adoption. An existing binding
-  // is never overridden (Stepprs is byte-identical).
+  // mechanism anchored on that heading. (Build 56, R5: the
+  // mechanism no longer adopts an adjacent media-only section —
+  // a section's media is the media inside its own boundary;
+  // the neighbour renders as its own section.) An existing
+  // binding is never overridden (Stepprs is byte-identical).
   if (!draft.introImage && draft.introHeading.trim()) {
     const headingRe = new RegExp(
       draft.introHeading
@@ -13330,7 +13448,7 @@ export const VAULT_TTL_MS = 14 * 24 * 3600 * 1000;
 /** A presence heartbeat older than this is not presence. */
 export const PRESENCE_STALE_MS = 30_000;
 /** The Companion floor the preflight enforces (Frozen Companion 2.0). */
-export const PREFLIGHT_COMPANION_FLOOR = "2.0.7";
+export const PREFLIGHT_COMPANION_FLOOR = "2.1.0";
 
 export interface VaultPayload {
   schema: string;
@@ -13352,6 +13470,31 @@ export interface VaultPayload {
     format: string | null;
     via: string | null;
     observedTick: boolean;
+  } | null;
+  /** Build 56 (G-PROBE): BehaviorProbe 2.1 raw facts
+   *  (Companion 2.1.0+). Absent on older captures. */
+  behaviorProbe?: {
+    version: string;
+    videoDims: { src: string; w: number; h: number }[];
+    sticky: {
+      tag: string;
+      cls: string;
+      atRest: { display: string; visibility: string; opacity: string; transform: string; rect: number[] } | null;
+      afterScroll: { display: string; visibility: string; opacity: string; transform: string; rect: number[] } | null;
+      checkpointY: number;
+    } | null;
+    disclosure: {
+      shape: string;
+      count: number;
+      restOpen: boolean[];
+      afterFirstOpen: boolean[] | null;
+      afterSecondOpen: boolean[] | null;
+    } | null;
+    colorFallback: {
+      label: string;
+      gallerySrcBefore: string | null;
+      gallerySrcAfter: string | null;
+    } | null;
   } | null;
   /** The capture window's ACHIEVED inner viewport (Build 43
    *  amendment, Carbon Q2 — no mathematical rescaling: Gate 4
@@ -13387,6 +13530,10 @@ export function parseVaultPayload(json: string): VaultPayload | null {
       countdown:
         p.countdown && typeof p.countdown === "object"
           ? (p.countdown as VaultPayload["countdown"])
+          : null,
+      behaviorProbe:
+        p.behaviorProbe && typeof p.behaviorProbe === "object"
+          ? (p.behaviorProbe as VaultPayload["behaviorProbe"])
           : null,
       capturedViewport:
         p.capturedViewport &&
@@ -13494,6 +13641,138 @@ export function galleryClusterFiles(
   return files.length >= 2 ? files : null;
 }
 
+/** Build 56 (G-TIERA): the features card grid's measured
+ *  media aspect (w/h) — the median rendered aspect of the
+ *  features section's card images in the geometry map.
+ *  The features archetype historically hardcoded 4/3,
+ *  while a measured grid (CloudSole: portrait 245x306
+ *  cards) needs its own ratio. Fail-closed to null. */
+/** The geometry map keys entries by the section element's
+ *  own id, which carries Dawn's "shopify-section-" prefix;
+ *  the draft's sourceSectionId strips it. Normalize before
+ *  comparing (Build 56 fix: the first versions compared
+ *  raw and matched nothing on real captures). */
+export function mapSecMatches(
+  entrySec: string | undefined,
+  sourceSectionId: string,
+): boolean {
+  if (!entrySec) return false;
+  return entrySec.replace(/^shopify-section-/, "") === sourceSectionId;
+}
+
+/** Build 56 (G-BEHAVIOR d): sticky buy-bar PRESENCE from
+ *  the capture's rendered geometry — a fixed-position,
+ *  bottom-anchored bar element (the sticky-atc family, or
+ *  any wide fixed bottom bar carrying an add-to-cart
+ *  label). The old html-regex verdict promoted inert
+ *  markup mentions to a rendered bar (CloudSole + FeetyFirst
+ *  drafts carried stickyBar=true with NO bar element in
+ *  their captures — the eye-pass "ghost bar"). The map is
+ *  the rendered truth; the BehaviorProbe's scroll
+ *  checkpoint refines this further when it lands. */
+/** Build 56 (G-BEHAVIOR b): FAQ rest state from the
+ *  capture's geometry map. A div-accordion's answer panels
+ *  carry no static open marker (CloudSole's .ques-desc
+ *  panels are JS-toggled), but the map only records
+ *  RENDERED elements: questions present + answers absent
+ *  (no entry carries the answer's text) means the set
+ *  rested CLOSED at capture — Gemini's t0 rest-state
+ *  measurement, read off the geometry record. Returns
+ *  null when the map cannot arbitrate (questions not
+ *  found either) — never a guessed state. */
+export function deriveFaqInitialOpen(
+  map: GeometryEntry[],
+  faqs: { q: string; a: string }[],
+): boolean[] | null {
+  if (!Array.isArray(map) || map.length === 0 || !faqs || faqs.length === 0) return null;
+  const norm = (t: string) => (t ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+  const texts = map.map((e) => norm(e.text ?? "")).filter(Boolean);
+  const qFound = faqs.map((f) => {
+    const q = norm(f.q).slice(0, 36);
+    return q.length >= 8 && texts.some((t) => t.includes(q));
+  });
+  if (qFound.filter(Boolean).length < Math.ceil(faqs.length / 2)) return null;
+  return faqs.map((f) => {
+    const a = norm(f.a).slice(0, 40);
+    if (a.length < 12) return false;
+    return texts.some((t) => t.includes(a));
+  });
+}
+
+/** Build 56 (G-PROBE): classify BehaviorProbe 2.1 raw
+ *  facts (the Companion records, the server decides —
+ *  Gemini round-1 split). Disclosure group mode:
+ *  EXCLUSIVE iff opening item 2 closed item 1 (it was
+ *  closed at rest, open after click 1, closed again
+ *  after click 2); INDEPENDENT iff item 1 stayed open;
+ *  anything else (missing vectors, item 1 never opened)
+ *  is not classifiable → null (UNVERIFIED_MISSING_FIELD
+ *  semantics downstream). Sticky presence: the bar
+ *  counts as present iff it is rendered visible at rest
+ *  OR becomes visible at the scroll checkpoint. */
+export function classifyBehaviorProbe(
+  probe: VaultPayload["behaviorProbe"],
+): {
+  disclosureGroupMode: "independent" | "exclusive" | null;
+  stickyPresent: boolean | null;
+} {
+  let disclosureGroupMode: "independent" | "exclusive" | null = null;
+  const d = probe?.disclosure;
+  if (d?.afterFirstOpen && d?.afterSecondOpen) {
+    const wasClosed = d.restOpen[0] === false;
+    const openedByFirst = d.afterFirstOpen[0] === true;
+    if (wasClosed && openedByFirst) {
+      disclosureGroupMode = d.afterSecondOpen[0] === false ? "exclusive" : "independent";
+    }
+  }
+  let stickyPresent: boolean | null = null;
+  const vis = (v: { display: string; visibility: string; rect: number[] } | null | undefined) =>
+    !!v && v.display !== "none" && v.visibility !== "hidden" && (v.rect?.[3] ?? 0) > 0 && (v.rect?.[2] ?? 0) > 0;
+  if (probe?.sticky) {
+    stickyPresent = vis(probe.sticky.atRest) || vis(probe.sticky.afterScroll);
+  }
+  return { disclosureGroupMode, stickyPresent };
+}
+
+export function deriveStickyBarPresence(
+  map: GeometryEntry[],
+  vw: number,
+  vh: number,
+): boolean {
+  if (!Array.isArray(map) || map.length === 0 || !(vw > 0) || !(vh > 0)) return false;
+  for (const e of map) {
+    if (e.styles?.position !== "fixed") continue;
+    const [, y, w, h] = e.rect;
+    if (!(w >= 0.5 * vw) || !(h >= 24)) continue;
+    if (!(y >= vh - 140)) continue; // bottom-anchored (incl. rest-hidden below the edge)
+    const fam = e.tag === "STICKY-ATC" || /sticky-atc|sticky-add-to-cart/i.test(e.cls ?? "");
+    if (fam) return true;
+    if (w >= 0.6 * vw && /add to cart|buy now/i.test(e.text ?? "")) return true;
+  }
+  return false;
+}
+
+export function deriveFeatureMediaAspect(
+  map: GeometryEntry[],
+  sourceSectionId: string | undefined,
+): number | null {
+  if (!sourceSectionId || !Array.isArray(map) || map.length === 0) return null;
+  const aspects = map
+    .filter(
+      (e) =>
+        mapSecMatches(e.sec, sourceSectionId) &&
+        e.tag === "IMG" &&
+        e.rect[2] >= 50 &&
+        e.rect[3] >= 50,
+    )
+    .map((e) => e.rect[2] / e.rect[3])
+    .filter((a) => a >= 0.3 && a <= 3.0)
+    .sort((a, b) => a - b);
+  if (aspects.length === 0) return null;
+  const mid = aspects[Math.floor(aspects.length / 2)]!;
+  return Math.round(mid * 1000) / 1000;
+}
+
 export function draftFromVaultPayload(
   payload: VaultPayload,
   url: string,
@@ -13515,6 +13794,62 @@ export function draftFromVaultPayload(
     }[],
   });
   const draft = built.draft;
+  // Build 56 (G-TIERA): the features grid's measured media
+  // aspect from the same capture map.
+  try {
+    draft.featureMediaAspect = deriveFeatureMediaAspect(
+      payload.elementGeometryMap as unknown as GeometryEntry[],
+      draft.sectionSourceIds?.features,
+    );
+  } catch {
+    draft.featureMediaAspect = null;
+  }
+  // Build 56 (G-BEHAVIOR b): FAQ rest state from the
+  // geometry record when no preserved FAQ section carried
+  // details flags (div-accordions have no <details> state).
+  if (
+    !(draft as { faqInitialOpen?: boolean[] }).faqInitialOpen &&
+    (draft.faqs?.length ?? 0) > 0 &&
+    (payload.elementGeometryMap ?? []).length > 0
+  ) {
+    try {
+      const flags = deriveFaqInitialOpen(
+        payload.elementGeometryMap as unknown as GeometryEntry[],
+        draft.faqs as { q: string; a: string }[],
+      );
+      if (flags) (draft as { faqInitialOpen?: boolean[] }).faqInitialOpen = flags;
+    } catch { /* rest state stays unset */ }
+  }
+  // Build 56 (G-PROBE): BehaviorProbe facts, when the
+  // capture carries them, outrank the static derivations —
+  // the probe PHYSICALLY opened the disclosures and
+  // scrolled the page. Absent probe → the static paths
+  // below stand (and probe-dependent facts stay
+  // UNVERIFIED_MISSING_FIELD downstream).
+  if (payload.behaviorProbe) {
+    try {
+      const facts = classifyBehaviorProbe(payload.behaviorProbe);
+      if (facts.disclosureGroupMode) {
+        (draft as { faqGroupMode?: string }).faqGroupMode = facts.disclosureGroupMode;
+      }
+      if (facts.stickyPresent !== null) draft.stickyBar = facts.stickyPresent;
+    } catch { /* static derivations stand */ }
+  }
+  // Build 56 (G-BEHAVIOR d): sticky-bar presence is a
+  // rendered-geometry fact on the vault path (see
+  // deriveStickyBarPresence) — it overrides the html-regex
+  // verdict whenever the capture carries a geometry map.
+  if ((payload.elementGeometryMap ?? []).length > 0) {
+    try {
+      const vw = payload.capturedViewport?.innerWidth ?? 1440;
+      const vh = payload.capturedViewport?.innerHeight ?? 900;
+      draft.stickyBar = deriveStickyBarPresence(
+        payload.elementGeometryMap as unknown as GeometryEntry[],
+        vw,
+        vh,
+      );
+    } catch { /* keep the html verdict */ }
+  }
   // Build 51 (B5): scope the gallery to the buy-box
   // cluster's displayed file set (see galleryClusterFiles):
   // in-cluster files become the gallery in cluster order,
@@ -13824,6 +14159,158 @@ export function evaluatePreflight(
  *  vault capture). Returns the row, or null when the JSON
  *  fails the shape checks. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
+/** Build 56 (R3 restored): the buy box's measured slide
+ *  geometry, derived from the capture's geometry map (live
+ *  truth): the first product media slide's px box, the
+ *  media column's share of the section's content width,
+ *  and that content width. The product section is the one
+ *  carrying the media slides; the content width assumes
+ *  the media wrapper's inset is symmetric (page-width
+ *  centering). Fail-closed: any missing/implausible
+ *  measurement returns null and the gallery keeps its
+ *  schema defaults. */
+export function deriveBuyBoxSlide(
+  map: GeometryEntry[],
+): { w: number; h: number; mediaPct: number; contentW: number } | null {
+  if (!Array.isArray(map) || map.length === 0) return null;
+  const slide = map.find(
+    (e) =>
+      /product__media-item/.test(e.cls ?? "") &&
+      e.rect[2] >= 100 &&
+      e.rect[3] >= 100,
+  );
+  if (!slide?.sec) return null;
+  const wrapper = map.find(
+    (e) =>
+      e.sec === slide.sec &&
+      /product__media-wrapper/.test(e.cls ?? "") &&
+      e.rect[2] >= 100,
+  );
+  const section = map.find((e) => e.sec === slide.sec && e.secSelf);
+  if (!wrapper || !section) return null;
+  const contentW = section.rect[2] - 2 * (wrapper.rect[0] - section.rect[0]);
+  if (contentW < 300) return null;
+  const mediaPct = (wrapper.rect[2] / contentW) * 100;
+  if (mediaPct < 25 || mediaPct > 75) return null;
+  const ar = slide.rect[2] / slide.rect[3];
+  if (ar < 0.4 || ar > 2.5) return null;
+  return {
+    w: slide.rect[2],
+    h: slide.rect[3],
+    mediaPct: Math.round(mediaPct * 10) / 10,
+    contentW: Math.round(contentW),
+  };
+}
+
+/** Build 56 (R4 restored): the newsletter section's
+ *  measured vertical padding from the geometry map: the
+ *  section owning the newsletter heading's entry — padTop
+ *  is the first content entry's offset from the section
+ *  top, padBottom the section bottom minus the last
+ *  content entry's bottom. Null when the heading is not
+ *  in the map (the module-style pads stay in charge). */
+export function deriveFooterNewsPads(
+  map: GeometryEntry[],
+  newsletter: string,
+): { top: number; bottom: number } | null {
+  if (!newsletter || !Array.isArray(map) || map.length === 0) return null;
+  const probe = newsletter.replace(/\s+/g, " ").trim().slice(0, 40).toLowerCase();
+  if (!probe) return null;
+  const hit = map.find((e) =>
+    (e.text ?? "").replace(/\s+/g, " ").toLowerCase().includes(probe),
+  );
+  if (!hit?.sec) return null;
+  const section = map.find((e) => e.sec === hit.sec && e.secSelf);
+  if (!section) return null;
+  const content = map.filter(
+    (e) => e.sec === hit.sec && !e.secSelf && e.rect[3] > 0,
+  );
+  if (content.length === 0) return null;
+  const top = Math.min(...content.map((e) => e.rect[1])) - section.rect[1];
+  const bottom =
+    section.rect[1] + section.rect[3] -
+    Math.max(...content.map((e) => e.rect[1] + e.rect[3]));
+  const clamp = (v: number) => Math.max(0, Math.min(140, Math.round(v)));
+  return { top: clamp(top), bottom: clamp(bottom) };
+}
+
+/** Build 56 (G-COMPONENT-CSS): the Dawn multicolumn card
+ *  image wrapper's measured formation — the capture
+ *  cssBundle lacks the multicolumn component stylesheet
+ *  on some captures (FeetyFirst: zero wrapper rules), so
+ *  the clone's wrapper renders full-width where the live
+ *  wrapper is inset inside its card. The geometry map
+ *  holds the true boxes: the wrapper's width share of its
+ *  card and the wrapper's own px box. Returns null when
+ *  the section has no measurable card/wrapper pairs or
+ *  the wrapper already spans (nearly) the full card.
+ *  CSS recreation from measurement (standing rule), never
+ *  a per-store constant. */
+function beltFromSectionEntries(
+  inSec: GeometryEntry[],
+): { widthPct: number; w: number; h: number } | null {
+  const cards = inSec
+    .filter((e) => (e.cls ?? "").split(/\s+/).includes("multicolumn-card"))
+    .sort((a, b) => a.nid - b.nid);
+  const wraps = inSec
+    .filter((e) => (e.cls ?? "").includes("multicolumn-card__image-wrapper"))
+    .sort((a, b) => a.nid - b.nid);
+  const pairs: { ratio: number; w: number; h: number }[] = [];
+  for (let i = 0; i < Math.min(cards.length, wraps.length); i++) {
+    const cw = cards[i]!.rect[2];
+    const ww = wraps[i]!.rect[2];
+    const wh = wraps[i]!.rect[3];
+    if (cw >= 80 && ww >= 40 && wh >= 40) pairs.push({ ratio: ww / cw, w: ww, h: wh });
+  }
+  if (pairs.length === 0) return null;
+  pairs.sort((a, b) => a.ratio - b.ratio);
+  const mid = pairs[Math.floor(pairs.length / 2)]!;
+  if (mid.ratio < 0.4 || mid.ratio > 0.98) return null;
+  const ar = mid.w / mid.h;
+  if (ar < 0.3 || ar > 3) return null;
+  return {
+    widthPct: Math.round(mid.ratio * 1000) / 10,
+    w: Math.round(mid.w),
+    h: Math.round(mid.h),
+  };
+}
+
+export function deriveMulticolumnBelt(
+  map: GeometryEntry[],
+  sourceSectionId: string | undefined,
+): { widthPct: number; w: number; h: number } | null {
+  if (!sourceSectionId || !Array.isArray(map) || map.length === 0) return null;
+  return beltFromSectionEntries(
+    map.filter((e) => mapSecMatches(e.sec, sourceSectionId)),
+  );
+}
+
+/** Build 56 (exit-round perf fix): the belt for EVERY section
+ *  in ONE pass over the map. The first version re-filtered the
+ *  full map per preserved section (O(sections x entries) with
+ *  string work per entry), which pushed heavy draft-building
+ *  tests past their timeouts under full-suite load. */
+export function deriveMulticolumnBeltsBySection(
+  map: GeometryEntry[],
+): Map<string, { widthPct: number; w: number; h: number }> {
+  const bySec = new Map<string, GeometryEntry[]>();
+  if (Array.isArray(map)) {
+    for (const e of map) {
+      if (!e.sec) continue;
+      const key = e.sec.replace(/^shopify-section-/, "");
+      const arr = bySec.get(key);
+      if (arr) arr.push(e);
+      else bySec.set(key, [e]);
+    }
+  }
+  const out = new Map<string, { widthPct: number; w: number; h: number }>();
+  for (const [key, entries] of bySec) {
+    const belt = beltFromSectionEntries(entries);
+    if (belt) out.set(key, belt);
+  }
+  return out;
+}
+
 export async function upsertSourceManifest(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   db: any,
@@ -14978,6 +15465,8 @@ export const Actions = {
         if (statsMeta.cta) draft.statsCta = statsMeta.cta;
         const footer = extractFooter(pageHtml);
         draft.footerNewsletter = footer.newsletter;
+  draft.footerNewsletterSub = footer.newsletterSub;
+  draft.footerSplitSections = footer.splitSections;
         draft.footerColumns = footer.columns;
         if (footer.newsletter || footer.columns.length > 0) {
           foundRegions.add("footer");
@@ -18555,6 +19044,31 @@ export const Actions = {
         );
       }
       const { draft, pageTitle } = draftFromVaultPayload(payload, args.url);
+      // Build 56 (R3 restored): measured buy-box slide
+      // geometry from the capture's geometry map
+      // (enrichment; a null derivation leaves the schema
+      // defaults in charge).
+      if (!draft.buyBoxSlide) {
+        try {
+          draft.buyBoxSlide = deriveBuyBoxSlide(
+            payload.elementGeometryMap as unknown as GeometryEntry[],
+          );
+        } catch {
+          draft.buyBoxSlide = null;
+        }
+      }
+      // Build 56 (R4 restored): the newsletter section's
+      // measured vertical padding (split-footer rendering).
+      if (draft.footerSplitSections && !draft.footerNewsPads) {
+        try {
+          draft.footerNewsPads = deriveFooterNewsPads(
+            payload.elementGeometryMap as unknown as GeometryEntry[],
+            draft.footerNewsletter ?? "",
+          );
+        } catch {
+          draft.footerNewsPads = null;
+        }
+      }
       // Build 55: Dual-Viewport Structural Baking —
       // replay the capture (renderedHtml + cssBundle, no
       // recapture) at 1440 + 390, neutralize reveal
@@ -18578,6 +19092,7 @@ export const Actions = {
               sourceSectionId: p.sourceSectionId,
               html: p.html,
             })),
+            geometryMap: payload.elementGeometryMap as unknown as { sec?: string; tag: string; rect: [number, number, number, number] }[],
           },
         );
         const byId = new Map(baked.map((b) => [b.sectionId, b]));

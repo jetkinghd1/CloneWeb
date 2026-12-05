@@ -1,0 +1,12 @@
+{
+ "id": "b56-disclosure-rest-state",
+ "kind": "behavior",
+ "source": "Build 54 eye pass B-2 (sources rest CLOSED, clones open) + Build 56 investigation",
+ "discoveredBuild": 56,
+ "originStore": "CloudSole (div-accordion FAQ) / FeetyFirst (details flags)",
+ "blindnessType": "two stacked defects: (1) div-accordions carry no static open marker — their rest state lives only in what the capture RENDERED (answer panels absent from the geometry map = closed at capture); (2) the archetype FAQ's measured rest-state fields (faqInitialOpen) were measured into the draft but DROPPED by applyDraft, so the renderer's measured branch was dead code and every archetype FAQ fell back to defaults",
+ "incident": "CloudSole's FAQ answers (.ques-desc) appear nowhere in its capture's geometry map while the questions do — the set rested closed; the clone had no measured state to render from. FeetyFirst's flags existed in its draft since Build 50 but never reached its form.",
+ "enforcedByCheckId": "behavior.accordion_rest_state",
+ "mechanism": "deriveFaqInitialOpen: when no preserved FAQ section carries details flags, per-item rest state comes from geometry-map answer visibility (an item is open only if an entry carries its answer's text; the derivation refuses — null — when the questions themselves are not found). applyDraft now carries faqInitialOpen + faqGroupMode into the form on both render surfaces; a measured exclusive group rides the native details name. Group mode classification from BehaviorProbe 2.1 2-click facts lands in the same field when a probed capture exists (classifyBehaviorProbe).",
+ "status": "registered"
+}

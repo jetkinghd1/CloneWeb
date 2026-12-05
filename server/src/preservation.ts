@@ -83,6 +83,101 @@ export interface PreservedSectionData {
   bakedCss?: string;
   bakeHits?: number;
   neutralizedCount?: number;
+  /** Build 56 (G-CAROUSEL): the measured Splide carousel
+   *  configuration of this section, read from the source's
+   *  own <splide-component> data attributes at extraction
+   *  (the construct's present flag + parameters). Absent =
+   *  no measured carousel — renderers must not invent one.
+   *  Loop-clone slides are removed from the html at the
+   *  same step (runtime duplicates, not content), and the
+   *  list's capture-time inline transform is stripped. */
+  carousel?: CarouselConfig;
+}
+
+export interface CarouselConfig {
+  perViewDesktop: number;
+  perViewMobile: number;
+  perMoveDesktop: number;
+  gapDesktopPx: number;
+  gapMobilePx: number;
+  autoplay: boolean;
+  autoplayMs: number;
+  /** The list's capture-time translateX magnitude (px):
+   *  the source carousel's frozen scroll position, a
+   *  captured state the clone reproduces as its initial
+   *  window (same principle as detailsOpenFlags). */
+  initialOffsetPx: number;
+  loop: boolean;
+  destroyDesktop: boolean;
+  arrows: boolean;
+  dots: boolean;
+}
+
+/** Build 56 (G-CAROUSEL): find the section's measured
+ *  Splide carousel, normalize its markup for the clone's
+ *  vanilla construct, and return its configuration. The
+ *  config comes ONLY from the component's own data
+ *  attributes (measured at the source); a section without
+ *  a <splide-component> has no measured carousel and keeps
+ *  the legacy snap controller. Mutations on the tree:
+ *  loop-clone slides (class token ending --clone) are
+ *  removed — they are runtime-generated duplicates of real
+ *  slides, not content — and the list's inline transform
+ *  (the capture-time scroll position, a lifecycle state)
+ *  is stripped so the clone rests at index 0. */
+function processCarousel(
+  root: El,
+): { config: CarouselConfig; listEl?: El } | undefined {
+  let comp: El | undefined;
+  walk(root, (el) => {
+    if (!comp && el.tag === "splide-component") comp = el;
+  }, root);
+  if (!comp) return undefined;
+  let initialOffsetPx = 0;
+  const num = (name: string, dflt: number): number => {
+    const v = parseFloat(attrOf(comp!, name));
+    return Number.isFinite(v) && v > 0 ? v : dflt;
+  };
+  let arrows = false;
+  let dots = false;
+  let list: El | undefined;
+  walk(comp, (el) => {
+    const cls = attrOf(el, "class");
+    if (/splide__arrow/.test(cls)) arrows = true;
+    if (/splide__pagination/.test(cls)) dots = true;
+    if (!list && /(?:^|\s)splide__list(?:\s|$)/.test(cls)) list = el;
+  }, comp);
+  if (list) {
+    list.children = list.children.filter((c) => {
+      if (typeof c === "string") return true;
+      const cls = attrOf(c, "class");
+      return !cls.split(/\s+/).some((t) => t.endsWith("--clone"));
+    });
+    const style = attrOf(list, "style");
+    const tx = /translateX\(\s*(-?[\d.]+)px\s*\)/i.exec(style);
+    if (tx && tx[1]) initialOffsetPx = Math.abs(parseFloat(tx[1]));
+    if (/transform/i.test(style)) {
+      const kept = style
+        .split(";")
+        .map((d) => d.trim())
+        .filter((d) => d && !/^transform\s*:/i.test(d));
+      setAttr(list, "style", kept.join("; "));
+    }
+  }
+  return { listEl: list, config: {
+    initialOffsetPx,
+    perViewDesktop: num("data-slides-desktop", 1),
+    perViewMobile: num("data-slides-mobile", num("data-slides-desktop", 1)),
+    perMoveDesktop: num("data-per-move-desktop", 1),
+    gapDesktopPx: num("data-gap-desktop", 0),
+    gapMobilePx: num("data-gap-mobile", num("data-gap-desktop", 0)),
+    autoplay: attrOf(comp, "data-autoplay") === "true",
+    autoplayMs: num("data-autoplay-speed", 5) * 1000,
+    loop: attrOf(comp, "data-type") === "loop",
+    destroyDesktop: attrOf(comp, "data-destroy-desktop") === "true",
+    arrows,
+    dots,
+  } };
 }
 
 /** App-widget signatures whose sections are runtime-rendered
@@ -1486,11 +1581,13 @@ function collectVaryingAttrLeaves(root: El): BoundLeaf[] {
  *  tag + first class token) — the block-group candidate. */
 function findBlockGroup(
   root: El,
+  exclude?: El,
 ): { parent: El; items: El[]; signature: string } | null {
   let best: { parent: El; items: El[]; signature: string } | null = null;
   walk(
     root,
     (el) => {
+      if (exclude && el === exclude) return;
       const groups = new Map<string, El[]>();
       for (const c of el.children) {
         if (typeof c === "string") continue;
@@ -1635,9 +1732,14 @@ export function buildPreservedSection(args: {
     return placeholder(id);
   };
 
+  // Build 56 (G-CAROUSEL): the measured carousel is
+  // normalized FIRST — its track list is construct-managed
+  // and must not be parameterized as a block group (the
+  // 25-setting budget would silently drop slides).
+  const carouselRes = processCarousel(root);
   // Block group first (its leaves leave the section-level pool).
   const blocks: PreservedBlockGroup[] = [];
-  const group = findBlockGroup(root);
+  const group = findBlockGroup(root, carouselRes?.listEl);
   if (group && settings.length <= MAX_SECTION_SETTINGS - 4) {
     // Template = the RICHEST item (most bound leaves), not item 0:
     // an atypical first item (no image, no badge) must not shrink
@@ -1806,6 +1908,7 @@ export function buildPreservedSection(args: {
   // (standalone preview, merchant theme of either root
   // family). @media preludes are exempt (spec: rem there
   // is always the initial 16px); everything else resolves.
+  const carousel = carouselRes?.config;
   let finalHtml = serializeHtml(root);
   let sourceRemPx: number | undefined;
   let remHits = 0;
@@ -1884,6 +1987,7 @@ export function buildPreservedSection(args: {
     settings,
     blocks,
     animations,
+    carousel,
     detailsOpenFlags: detailsOpenFlagsOf(args.rawHtml),
     // Build 50 (B50-B5, final form): an app review widget's
     // root in the sanitized fragment marks the section as

@@ -321,7 +321,7 @@ function videoEmbedHtml(form: CloneForm): string | null {
 // the background colour and top/bottom padding go on a full-width
 // outer band, the text alignment on it too, and the content keeps the
 // app's centered 1100px column inside.
-function sectionWrap(form: CloneForm, id: string, inner: string, opts?: { container?: boolean; padVars?: { topPx: number; bottomPx: number } }): string {
+function sectionWrap(form: CloneForm, id: string, inner: string, opts?: { container?: boolean; padVars?: { topPx: number; bottomPx: number }; containerMaxPx?: number }): string {
   const st = moduleStyleFor(form, id);
   const bg = st.bg.trim() ? `background:${esc(st.bg.trim())};` : "";
   // Measured section padding (Handoff 3B, Việc 2): when the IR
@@ -371,7 +371,7 @@ function sectionWrap(form: CloneForm, id: string, inner: string, opts?: { contai
   // clone sub-regions by this identity.
   const srcSec = form.sectionSourceIds?.[id];
   const srcSecAttr = srcSec ? ` data-source-section-id="${esc(srcSec)}"` : "";
-  return `<div data-csp-module="${esc(id)}"${srcSecAttr} style="${bg}${padVars}text-align:${st.align}"><div style="max-width:1100px;margin:0 auto;padding:${padTop} 16px ${padBottom};font-family:system-ui,sans-serif;color:#1c1c1e;font-size:16px;line-height:1.55">${inner}</div></div>`;
+  return `<div data-csp-module="${esc(id)}"${srcSecAttr} style="${bg}${padVars}text-align:${st.align}"><div style="max-width:${opts?.containerMaxPx && opts.containerMaxPx > 0 ? `${Math.round(opts.containerMaxPx)}px` : "1100px"};margin:0 auto;padding:${padTop} 16px ${padBottom};font-family:system-ui,sans-serif;color:#1c1c1e;font-size:16px;line-height:1.55">${inner}</div></div>`;
 }
 // Section heading at the module's configured desktop title size,
 // weight and line-height (defaults reproduce the measured sample
@@ -543,7 +543,19 @@ function galleryCarouselHtml(form: CloneForm, opts: ExportOptions): string {
       ? Math.max(0, Math.min(32, gv.media_radius))
       : 12;
   const aspectRaw = String(gv.aspect_ratio ?? "adapt");
-  const aspect = aspectRaw === "adapt" ? "1/1" : aspectRaw;
+  // Build 56 (R3 restored): with no explicit schema
+  // aspect, the gallery frame follows the source's
+  // MEASURED slide box (buyBoxSlide IR from the geometry
+  // map) instead of the square default — a 715x653 Dawn
+  // slide renders 715/653, not 1/1. An explicit schema
+  // aspect still wins (it is a user/inspector choice, not
+  // a default).
+  const aspect =
+    aspectRaw === "adapt"
+      ? form.buyBoxSlide
+        ? `${form.buyBoxSlide.w}/${form.buyBoxSlide.h}`
+        : "1/1"
+      : aspectRaw;
   const pagination = String(gv.slideshow_controls_style ?? "dots");
   const mPagination = String(gv.slideshow_mobile_controls_style ?? "dots");
   const iconsStyle = String(gv.icons_style ?? "arrow");
@@ -1062,7 +1074,12 @@ function faqRowHtml(form: CloneForm, f: CloneForm["faqs"][number], open: boolean
   // Đợt 2: rows carry their tree block id (original index) so
   // the editor overlay can select a single row.
   const stamp = rowIndex !== undefined ? ` data-csp-block="faq:row-${rowIndex}"` : "";
-  return `<details${stamp}${open ? " open" : ""} style="border-bottom:1px solid #e3e3e3;padding:10px 0"><summary style="font-weight:700;cursor:pointer">${slotIconHtml(f, { color: "#1c1c1e", filled: true, fallback: "check" })} ${esc(f.q)}${marker}</summary><p style="color:#444;margin:8px 0 0">${esc(f.a)}</p></details>`;
+  // Build 56 (G-BEHAVIOR b): a measured exclusive group
+  // rides the native details name — opening one row closes
+  // the others with no script.
+  const nameAttr =
+    form.faqGroupMode === "exclusive" ? ` name="csp-faq-group"` : "";
+  return `<details${stamp}${nameAttr}${open ? " open" : ""} style="border-bottom:1px solid #e3e3e3;padding:10px 0"><summary style="font-weight:700;cursor:pointer">${slotIconHtml(f, { color: "#1c1c1e", filled: true, fallback: "check" })} ${esc(f.q)}${marker}</summary><p style="color:#444;margin:8px 0 0">${esc(f.a)}</p></details>`;
 }
 
 function faqInnerHtml(form: CloneForm): string | null {
@@ -1891,6 +1908,64 @@ const PRESERVED_SLIDER_SCRIPT = `<script>(function(){var s=document.currentScrip
 // with the <video> held by its smallest enclosing card and
 // toggles playback. Nav/arrow buttons are excluded (the
 // slider controller owns those).
+/** Build 56 (G-CAROUSEL): the vanilla Splide construct for
+ *  a preserved section whose carousel was MEASURED at the
+ *  source (PreservedSectionForm.carousel, from the
+ *  component's own data attributes). The track becomes the
+ *  window (overflow hidden), the list a translating flex
+ *  row whose slides take the measured per-view share, the
+ *  source's own arrows step it, pagination dots are
+ *  generated per position, and autoplay runs ONLY when the
+ *  source measured it. Loop-clone slides were removed at
+ *  extraction; the runtime also hides any stragglers on
+ *  legacy drafts. destroyDesktop sections get the
+ *  construct only under the mobile media query — on
+ *  desktop the source itself destroys the carousel. */
+const CAROUSEL_CSS = (
+  scopeId: string,
+  c: NonNullable<import("./clone-shared").PreservedSectionForm["carousel"]>,
+  precalc = false,
+) => {
+  // Build 56 (G-CAROUSEL): themes with the splide--precalc-
+  // width system form slides THEMSELVES — width from
+  // (100% + var(--gap)) / var(--columns) - var(--gap) and
+  // spacing from margin-right: var(--gap), with the vars
+  // inline on the component. The construct then contributes
+  // ONLY the track window + runtime translation; imposing
+  // its own gap/basis/margin on top double-spaces the
+  // stride (clone 440.7/300 vs source 421/280).
+  if (precalc) {
+    const minimal =
+      `#${scopeId} splide-component{display:block}` +
+      `#${scopeId} .splide__track{overflow:hidden}` +
+      `#${scopeId} .splide__list{transition:transform .5s ease;will-change:transform}` +
+      `#${scopeId} .splide__pagination{list-style:none}`;
+    return c.destroyDesktop ? `@media (max-width: 749px){${minimal}}` : minimal;
+  }
+  const basis = (per: number, gap: number) =>
+    `flex:0 0 calc((100% - ${Math.max(0, Math.round(gap * (per - 1)))}px) / ${per});min-width:0`;
+  const core =
+    `#${scopeId} splide-component{display:block}` +
+    `#${scopeId} .splide__track{overflow:hidden}#${scopeId} .splide__slide{margin:0}` +
+    `#${scopeId} .splide__list{display:flex;gap:${c.gapDesktopPx}px;transition:transform .5s ease;will-change:transform;margin:0;padding:0;list-style:none}` +
+    `#${scopeId} .splide__slide{${basis(c.perViewDesktop, c.gapDesktopPx)}}` +
+    `#${scopeId} .splide__pagination{list-style:none}`;
+  const mobile =
+    `@media (max-width: 749px){` +
+    `#${scopeId} .splide__list{gap:${c.gapMobilePx}px}` +
+    `#${scopeId} .splide__slide{${basis(c.perViewMobile, c.gapMobilePx)}}` +
+    `}`;
+  return c.destroyDesktop
+    ? `@media (max-width: 749px){` +
+        `#${scopeId} splide-component{display:block}` +
+        `#${scopeId} .splide__track{overflow:hidden}#${scopeId} .splide__slide{margin:0}` +
+        `#${scopeId} .splide__list{display:flex;gap:${c.gapMobilePx}px;transition:transform .5s ease;will-change:transform;margin:0;padding:0;list-style:none}` +
+        `#${scopeId} .splide__slide{${basis(c.perViewMobile, c.gapMobilePx)}}` +
+        `}`
+    : core + mobile;
+};
+const CAROUSEL_SCRIPT = `<script>(function(){var s=document.currentScript;var root=s&&s.parentElement;if(!root)return;var comp=root.querySelector("splide-component");if(!comp)return;var list=comp.querySelector(".splide__list");if(!list)return;var kids=[];for(var i=0;i<list.children.length;i++){var ch=list.children[i];if(/--clone/.test(String(ch.className||""))){ch.style.display="none";}else{kids.push(ch);}}if(kids.length===0)return;for(var q=0;q<kids.length;q++){kids[q].removeAttribute("aria-hidden");}function num(n,d){var v=parseFloat(comp.getAttribute(n));return isFinite(v)&&v>0?v:d;}var perM=num("data-slides-mobile",1),perD=num("data-slides-desktop",1);var move=num("data-per-move-desktop",1);var loop=comp.getAttribute("data-type")==="loop";var destroy=comp.getAttribute("data-destroy-desktop")==="true";var idx=0;function mobile(){return window.matchMedia("(max-width: 749px)").matches;}function active(){return !(destroy&&!mobile());}function per(){return mobile()?perM:perD;}function maxI(){return Math.max(0,kids.length-Math.ceil(per()));}function stride(){if(kids.length>1){var d=kids[1].offsetLeft-kids[0].offsetLeft;if(d>0)return d;}return kids.length?kids[0].offsetWidth:0;}var base=0,phase=0;if(loop&&active()&&kids.length>=2){var pc=Math.min(kids.length,Math.ceil(per()));for(var a=kids.length-pc;a<kids.length;a++){var c1=kids[a].cloneNode(true);c1.classList.add("splide__slide--clone");c1.setAttribute("aria-hidden","true");c1.removeAttribute("id");list.insertBefore(c1,list.firstChild);}for(var b=0;b<pc;b++){var c2=kids[b].cloneNode(true);c2.classList.add("splide__slide--clone");c2.setAttribute("aria-hidden","true");c2.removeAttribute("id");list.appendChild(c2);}base=pc*(stride()||0);}var dotsBox=comp.querySelector(".splide__pagination");function paintDots(){if(!dotsBox)return;var m=maxI();if(dotsBox.children.length!==m+1){dotsBox.innerHTML="";for(var k=0;k<=m;k++){(function(k){var b=document.createElement("button");b.type="button";b.setAttribute("aria-label","Go to slide "+(k+1));b.addEventListener("click",function(){go(k);});dotsBox.appendChild(b);})(k);}}for(var j=0;j<dotsBox.children.length;j++){var on=j===idx;dotsBox.children[j].classList.toggle("is-active",on);dotsBox.children[j].style.opacity=on?"1":"0.35";}}function go(n){var m=maxI();if(loop){idx=((n%(m+1))+(m+1))%(m+1);}else{idx=Math.max(0,Math.min(m,n));}list.style.transform="translateX("+(-(base+phase+idx*stride()))+"px)";paintDots();}var prev=comp.querySelector(".splide__arrow--prev"),next=comp.querySelector(".splide__arrow--next");if(prev){prev.removeAttribute("disabled");prev.addEventListener("click",function(e){e.preventDefault();go(idx-move);});}if(next){next.removeAttribute("disabled");next.addEventListener("click",function(e){e.preventDefault();go(idx+move);});}window.addEventListener("resize",function(){go(idx);});var off=parseFloat(comp.getAttribute("data-csp-initial-offset"))||0;if(off>0&&stride()>0){phase=off%stride();go(Math.floor(off/stride()));}else{go(0);}if(comp.getAttribute("data-autoplay")==="true"){var t=setInterval(function(){if(active())go(idx+move);},num("data-autoplay-speed",5)*1000);comp.addEventListener("pointerdown",function(){clearInterval(t);},{once:true});}})();</script>`;
+
 const PRESERVED_MEDIA_SCRIPT = `<script>(function(){var s=document.currentScript;var root=s&&s.parentElement;if(!root)return;function wire(b){if(/arrow|prev|next|swiper-button/i.test(b.className||""))return;var card=b.parentElement,vid=null;while(card&&root.contains(card)){var v=card.querySelector("video");if(v){vid=v;break;}card=card.parentElement;}if(!vid)return;function paint(){var playing=!vid.paused&&!vid.ended;b.style.opacity=playing?"0":"";b.style.pointerEvents=playing?"none":"";}function toggle(ev){if(ev)ev.preventDefault();if(vid.paused){var pr=vid.play();if(pr&&pr.catch)pr.catch(function(){});}else{vid.pause();}paint();}b.addEventListener("click",toggle);vid.addEventListener("click",toggle);vid.addEventListener("play",paint);vid.addEventListener("pause",paint);vid.addEventListener("ended",paint);paint();}var btns=root.querySelectorAll("button");for(var i=0;i<btns.length;i++){wire(btns[i]);}})();</script>`;
 
 /** Fail-closed token sweep (CS-1, Handoff 4A): after every
@@ -2438,6 +2513,17 @@ export function preservedSectionHtml(
   // recreated SVG icon — never the literal word.
   html = replaceMaterialLigatures(html);
   const isLibrarySlider = /splide|swiper|flickity/i.test(html);
+  // Build 56 (G-CAROUSEL): a measured Splide carousel takes
+  // the vanilla construct (window geometry + wired nav +
+  // measured autoplay); other library sliders keep the
+  // legacy snap controller.
+  const carouselCfg = p.carousel;
+  if (carouselCfg && carouselCfg.initialOffsetPx > 0) {
+    html = html.replace(
+      /<splide-component\b/i,
+      `<splide-component data-csp-initial-offset="${carouselCfg.initialOffsetPx}"`,
+    );
+  }
   // STEP-V5: theme-native slider constructs (an image-slider /
   // carousel class on the section markup, no library rail)
   // get the generic snap controller instead.
@@ -2458,6 +2544,21 @@ export function preservedSectionHtml(
   const multicolumnBelt =
     /multicolumn-list/.test(html) && !/\.multicolumn-list\s*\{[^}]*display\s*:/.test(css)
       ? `<style>#${scopeId} .multicolumn-list{display:flex;flex-wrap:wrap;gap:24px;list-style:none;margin:0;padding:0}#${scopeId} .multicolumn-list__item{flex:1 1 0;min-width:160px}</style>`
+      : "";
+  // Build 56 (G-COMPONENT-CSS): the multicolumn card IMAGE
+  // WRAPPER's formation, recreated from the section's
+  // measured geometry (multicolumnBelt IR) when the
+  // distilled CSS carries no wrapper sizing rule — the
+  // capture cssBundle lacks Dawn's component stylesheet
+  // on some captures, leaving the wrapper full-width
+  // where the live card insets it (FeetyFirst 219/269,
+  // CloudSole 215/245). Zero-specificity not needed: the
+  // gate is absence, and the belt yields to any real rule.
+  const multicolumnWrapperBelt =
+    p.multicolumnBelt &&
+    /multicolumn-card__image-wrapper/.test(html) &&
+    !/multicolumn-card__image-wrapper[^{}]*\{[^}]*?(?:width|aspect-ratio)\s*:/.test(css)
+      ? `<style>#${scopeId} .multicolumn-card__image-wrapper{width:${p.multicolumnBelt.widthPct}%;margin-left:auto;margin-right:auto;aspect-ratio:${p.multicolumnBelt.w}/${p.multicolumnBelt.h}}</style>`
       : "";
   const srcSecAttr = p.sourceSectionId
     ? ` data-source-section-id="${esc(p.sourceSectionId)}"`
@@ -2540,7 +2641,7 @@ export function preservedSectionHtml(
   const bakedStyle = p.bakedCss?.trim()
     ? `<style>${p.bakedCss}</style>`
     : "";
-  return `<div class="csp-preserved-scope" id="${scopeId}" data-preserved-section="${esc(p.id)}" data-csp-module="${esc(moduleAttr)}"${srcSecAttr}${remAttr}>${css.trim() ? `<style>${css}</style>` : ""}${bakedStyle}${surfaceBelt}${buttonBelt}${multicolumnBelt}${dawnMediaBelt}<style>${preservedOverflowGuardCss(scopeId)}</style>${isLibrarySlider ? `<style>${PRESERVED_SLIDER_CSS(scopeId)}</style>` : ""}${isGenericSlider ? `<style>${PRESERVED_GENERIC_SLIDER_CSS(scopeId)}</style>` : ""}${html}${isLibrarySlider ? PRESERVED_SLIDER_SCRIPT : ""}${isGenericSlider ? PRESERVED_GENERIC_SLIDER_SCRIPT : ""}${hasPlayableMedia ? PRESERVED_MEDIA_SCRIPT : ""}${needsFontFallback ? PRESERVED_FONT_FALLBACK_SCRIPT : ""}${isBar ? ANNOUNCEMENT_HYDRATION_SCRIPT : ""}</div>`;
+  return `<div class="csp-preserved-scope" id="${scopeId}" data-preserved-section="${esc(p.id)}" data-csp-module="${esc(moduleAttr)}"${srcSecAttr}${remAttr}>${css.trim() ? `<style>${css}</style>` : ""}${bakedStyle}${surfaceBelt}${buttonBelt}${multicolumnBelt}${multicolumnWrapperBelt}${dawnMediaBelt}<style>${preservedOverflowGuardCss(scopeId)}</style>${isLibrarySlider && !carouselCfg ? `<style>${PRESERVED_SLIDER_CSS(scopeId)}</style>` : ""}${carouselCfg ? `<style>${CAROUSEL_CSS(scopeId, carouselCfg, /splide--precalc-width/.test(html))}</style>` : ""}${isGenericSlider ? `<style>${PRESERVED_GENERIC_SLIDER_CSS(scopeId)}</style>` : ""}${html}${carouselCfg ? CAROUSEL_SCRIPT : isLibrarySlider ? PRESERVED_SLIDER_SCRIPT : ""}${isGenericSlider ? PRESERVED_GENERIC_SLIDER_SCRIPT : ""}${hasPlayableMedia ? PRESERVED_MEDIA_SCRIPT : ""}${needsFontFallback ? PRESERVED_FONT_FALLBACK_SCRIPT : ""}${isBar ? ANNOUNCEMENT_HYDRATION_SCRIPT : ""}</div>`;
 }
 
 /** Build 48 (B1): the captured flow as ENTRIES — generic
@@ -3068,14 +3169,32 @@ export function sectionHtml(
         (c) => c.heading.trim() && c.links.length > 0,
       );
       if (!form.footerNewsletter?.trim() && cols.length === 0) return null;
-      const newsHtml = form.footerNewsletter?.trim()
-        ? `<div style="text-align:center;border-bottom:1px solid #e6eaee;padding-bottom:16px;margin-bottom:16px"><h2 style="font-size:${moduleStyleFor(form, "footer").titlePxDesktop}px;margin:0 0 10px;font-weight:800">${esc(form.footerNewsletter.trim())}</h2><form style="display:flex;gap:8px;max-width:420px;margin:0 auto" onsubmit="return false"><label style="position:absolute;left:-9999px" for="csp-news-email">Email address</label><input id="csp-news-email" type="email" placeholder="Email address" style="flex:1;min-width:0;border:1px solid #c9d1d9;border-radius:999px;padding:10px 16px;font-size:14px"><button type="submit" style="background:${accent};color:#fff;border:0;border-radius:999px;padding:10px 18px;font-weight:700;cursor:pointer">Sign up</button></form></div>`
+      // Build 56 (R4 restored): the source's own subheading
+      // copy under the newsletter heading (it was never
+      // carried before — the clone's block was a heading +
+      // form where the source has heading + subheading +
+      // form).
+      const newsSub = form.footerNewsletterSub?.trim()
+        ? `<p style="color:#444;margin:0 0 14px;font-size:15px">${esc(form.footerNewsletterSub.trim())}</p>`
         : "";
+      const newsHtml = form.footerNewsletter?.trim()
+        ? `<div style="text-align:center;border-bottom:1px solid #e6eaee;padding-bottom:16px;margin-bottom:16px"><h2 style="font-size:${moduleStyleFor(form, "footer").titlePxDesktop}px;margin:0 0 10px;font-weight:800">${esc(form.footerNewsletter.trim())}</h2>${newsSub}<form style="display:flex;gap:8px;max-width:420px;margin:0 auto" onsubmit="return false"><label style="position:absolute;left:-9999px" for="csp-news-email">Email address</label><input id="csp-news-email" type="email" placeholder="Email address" style="flex:1;min-width:0;border:1px solid #c9d1d9;border-radius:999px;padding:10px 16px;font-size:14px"><button type="submit" style="background:${accent};color:#fff;border:0;border-radius:999px;padding:10px 18px;font-weight:700;cursor:pointer">Sign up</button></form></div>`
+        : "";
+      // Build 56 (R4 restored): when the capture proves the
+      // newsletter is its OWN section (footer-group section
+      // above the <footer>), the clone renders TWO boxes —
+      // the newsletter box (with its measured vertical
+      // padding) and the columns box (column headings as
+      // h2, the source footer's own heading level, so the
+      // pair anchors like the source's two sections). A
+      // combined source footer keeps the single box.
+      const split =
+        !!form.footerSplitSections && !!newsHtml && cols.length > 0;
       const colsHtml = cols.length
         ? `<div style="display:flex;gap:24px;flex-wrap:wrap">${cols
             .map(
               (c) =>
-                `<div style="flex:1;min-width:140px"><p style="font-weight:800;margin:0 0 8px">${esc(c.heading)}</p><ul style="list-style:none;margin:0;padding:0">${c.links
+                `<div style="flex:1;min-width:140px">${split ? `<h2 style="font-size:16px;font-weight:800;margin:0 0 8px">${esc(c.heading)}</h2>` : `<p style="font-weight:800;margin:0 0 8px">${esc(c.heading)}</p>`}<ul style="list-style:none;margin:0;padding:0">${c.links
                   .map(
                     (l) =>
                       `<li style="margin:4px 0"><a href="#" style="color:#5b6672;text-decoration:none">${esc(l)}</a></li>`,
@@ -3084,10 +3203,26 @@ export function sectionHtml(
             )
             .join("")}</div>`
         : "";
+      const copyHtml = `<p style="color:#8b96a3;font-size:13px;margin:16px 0 0">© ${esc(form.brand || "Brand")}</p>`;
+      if (split) {
+        const pads = form.footerNewsPads;
+        return (
+          sectionWrap(
+            form,
+            "footer",
+            newsHtml.replace(
+              "border-bottom:1px solid #e6eaee;padding-bottom:16px;margin-bottom:16px",
+              "padding-bottom:0",
+            ),
+            pads ? { padVars: { topPx: pads.top, bottomPx: pads.bottom } } : undefined,
+          ) +
+          sectionWrap(form, "footer", `${colsHtml}${copyHtml}`)
+        );
+      }
       return sectionWrap(
         form,
         "footer",
-        `${newsHtml}${colsHtml}<p style="color:#8b96a3;font-size:13px;margin:16px 0 0">© ${esc(form.brand || "Brand")}</p>`,
+        `${newsHtml}${colsHtml}${copyHtml}`,
       );
     }
     case "intro": {
@@ -3224,7 +3359,7 @@ export function sectionHtml(
         `<style>.cspfeat-grid{display:grid;grid-template-columns:1fr 1fr;gap:24px 12px}@container csp-page (min-width:768px){.cspfeat-grid{grid-template-columns:repeat(4,1fr)}}</style><div class="cspfeat-grid">${feats
           .map(
             (f) =>
-              `<div data-feature-tile style="text-align:center;padding:0 4px">${f.image ? `<img src="${esc(f.image)}" alt="${esc(f.title)}" loading="lazy" style="width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:12px">` : `<div>${slotIconHtml({ icon: f.icon, iconImage: "", iconWidth: Math.max(30, f.iconWidth) }, { color: accent, filled: true, fallback: "sparkle" })}</div>`}<h3 style="margin:10px 0 6px;font-size:17px">${esc(f.title)}</h3><p style="margin:0;color:#444;font-size:15px">${esc(f.text)}</p></div>`,
+              `<div data-feature-tile style="text-align:center;padding:0 4px">${f.image ? `<img src="${esc(f.image)}" alt="${esc(f.title)}" loading="lazy" style="width:100%;aspect-ratio:${form.featureMediaAspect && form.featureMediaAspect > 0 ? `${Math.round(form.featureMediaAspect * 1000)}/1000` : "4/3"};object-fit:cover;border-radius:12px">` : `<div>${slotIconHtml({ icon: f.icon, iconImage: "", iconWidth: Math.max(30, f.iconWidth) }, { color: accent, filled: true, fallback: "sparkle" })}</div>`}<h3 style="margin:10px 0 6px;font-size:17px">${esc(f.title)}</h3><p style="margin:0;color:#444;font-size:15px">${esc(f.text)}</p></div>`,
           )
           .join("")}</div>`,
       );
@@ -3984,7 +4119,10 @@ function buildPreviewParts(
         sectionWrap(
           form,
           "product_details",
-          `${libraryValuesFor(form, "gallery")["sticky_gallery"] !== false ? `<style>@container csp-page (min-width:990px){[data-csp-unit="gallery"]{position:sticky;top:30px}}</style>` : ""}<div style="display:flex;gap:20px;flex-wrap:wrap"><div data-csp-unit="gallery" style="flex:1.08;min-width:260px;align-self:flex-start">${galleryHtml}</div><div data-csp-unit="product_details" style="flex:1;min-width:260px">${columnHtml}</div></div>`,
+          `${libraryValuesFor(form, "gallery")["sticky_gallery"] !== false ? `<style>@container csp-page (min-width:990px){[data-csp-unit="gallery"]{position:sticky;top:30px}}</style>` : ""}<div style="display:flex;gap:20px;flex-wrap:wrap"><div data-csp-unit="gallery" style="flex:${form.buyBoxSlide ? `${form.buyBoxSlide.mediaPct} 1 0%` : "1.08"};min-width:260px;align-self:flex-start">${galleryHtml}</div><div data-csp-unit="product_details" style="flex:${form.buyBoxSlide ? `${100 - form.buyBoxSlide.mediaPct} 1 0%` : "1"};min-width:260px">${columnHtml}</div></div>`,
+          form.buyBoxSlide
+            ? { containerMaxPx: form.buyBoxSlide.contentW }
+            : undefined,
         ),
       );
       partIds.push("buy_box");

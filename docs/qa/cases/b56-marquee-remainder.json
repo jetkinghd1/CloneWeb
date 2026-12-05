@@ -1,0 +1,12 @@
+{
+ "id": "b56-marquee-remainder",
+ "kind": "behavior",
+ "source": "Build 54 eye pass B-3 + Build 56 scope disposition",
+ "discoveredBuild": 56,
+ "originStore": "FeetyFirst (announcement rotator) / preserved marquee sections",
+ "blindnessType": "recorded remainder, not a fix: the archetype marquee loop is frozen-correct, but (1) preserved-section marquees depend on distilled CSS animations for motion + fill, and (2) FeetyFirst's auto-rotating announcement bar is a JS rotator the clone's preserved bar + hydration script does not reproduce (the hydration script ticks timers; it does not rotate messages)",
+ "incident": "Build 56 closed the carousel/disclosure/sticky/probe fronts; marquee motion/fill verification (behavior.marquee_motion_fill) and the announcement rotator construct move to Build 57 unchanged rather than being half-built inside this round.",
+ "enforcedByCheckId": "behavior.marquee_motion_fill",
+ "mechanism": "None this round — disposition record. Build 57: measure marquee motion from tick deltas (the capture already records text deltas) + a rotator construct for multi-message bars (measured message set + interval), gated on measured presence.",
+ "status": "registered"
+}

@@ -1,0 +1,12 @@
+{
+ "id": "b55c-r4-footer-split",
+ "kind": "geometry",
+ "source": "Build 55 geometry trace 2026-12-05 (truy-vet-hinh-hoc-con-lai-2026-12-05.md) + Build 55C investigation",
+ "discoveredBuild": 55,
+ "originStore": "benchmarks per the Build 55 trace (Stepprs / CloudSole / Steppillow / FeetyFirst)",
+ "blindnessType": "machine gates measured presence while the defect lived in which CSS rule wins, which box a section pairs with, or which evidence a verdict may use",
+ "incident": "The footer archetype merged the newsletter and the link columns into ONE module box while the source pairs the heading with a newsletter-only footer-group section (247px) — the clone box measured 393px and the source's second footer section had nothing to pair with; the newsletter subheading copy was never extracted",
+ "enforcedByCheckId": "parity_geometry",
+ "mechanism": "extractFooter captures the subheading + split evidence (newsletter heading before the <footer element); split sources render two boxes (newsletter with measured pads from the geometry map, columns with h2 headings); combined sources keep the single box",
+ "status": "registered"
+}

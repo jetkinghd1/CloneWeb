@@ -1,0 +1,12 @@
+{
+ "id": "b56-announcement-bar-scan",
+ "kind": "extraction",
+ "source": "Build 55C closing inventory (Stepprs idx:0, clone bar 39px vs source ~58px)",
+ "discoveredBuild": 56,
+ "originStore": "Stepprs",
+ "blindnessType": "the fallback section scan climbed from the timer element and accepted the timer ITSELF as the announcement bar — the bar's own box (background, padding, sale text) never entered the clone",
+ "incident": "The preserved announcement section was the .sbf-timer div alone: the sale text and the .sbf-bar padding that give the source bar its 58px were lost; the clone's bar rendered 39px. The scan's innermost-first climb had no requirement that the bar candidate carry content beyond the timer's own text.",
+ "enforcedByCheckId": "parity_geometry",
+ "mechanism": "The timer-cluster scan now qualifies a bar candidate only when its text exceeds the timer element's own text by a margin (it carries the bar's message, not just digits), prefers a candidate whose class names the bar (bar|announcement|banner), and falls back to the legacy innermost candidate for genuinely timer-only bars. Witness: idx:0 flipped FAIL->PASS.",
+ "status": "registered"
+}

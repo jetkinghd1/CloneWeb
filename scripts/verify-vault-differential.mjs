@@ -12,7 +12,7 @@
 import { Database } from "bun:sqlite";
 import { chromium } from "playwright";
 import { vaultArgsFromManifest } from "../client/src/vault-contract.ts";
-import { parseVaultPayload, draftFromVaultPayload } from "../server/src/actions.ts";
+import { parseVaultPayload, draftFromVaultPayload, deriveBuyBoxSlide, deriveFooterNewsPads } from "../server/src/actions.ts";
 import { blankForm, applyDraft, modulesFromDetected } from "../client/src/clone-shared.ts";
 import { buildLocalPreviewFiles } from "../client/src/shopify-export.ts";
 import { measureRoleBoxes, diffRoleBoxes, validateReportAccounting } from "../client/src/rolebox.ts";
@@ -29,7 +29,19 @@ const draftOf = (man, url) => {
   if ("violation" in conv) throw new Error("vault conversion refused for " + url);
   const payload = parseVaultPayload(JSON.stringify(conv.args));
   if (!payload) throw new Error("payload parse failed for " + url);
-  return draftFromVaultPayload(payload, url).draft;
+  const { draft } = draftFromVaultPayload(payload, url);
+  // Build 56 (witness fidelity): apply the SAME post-build
+  // enrichments the production buildDraftFromVault action
+  // applies, so the witness measures the draft production
+  // actually ships (measured buy-box slide + footer
+  // newsletter pads) instead of the raw payload draft.
+  if (!draft.buyBoxSlide) {
+    try { draft.buyBoxSlide = deriveBuyBoxSlide(payload.elementGeometryMap ?? []); } catch { draft.buyBoxSlide = null; }
+  }
+  if (draft.footerSplitSections && !draft.footerNewsPads) {
+    try { draft.footerNewsPads = deriveFooterNewsPads(payload.elementGeometryMap ?? [], draft.footerNewsletter ?? ""); } catch { draft.footerNewsPads = null; }
+  }
+  return draft;
 };
 
 let failures = 0;
@@ -277,6 +289,7 @@ for (const [pat, url] of pages) {
       renderedHtml: payload.renderedHtml,
       cssBundle: payload.cssBundle,
       sections: (draft.preservedSections ?? []).map((p) => ({ id: p.id, sourceSectionId: p.sourceSectionId, html: p.html })),
+      geometryMap: payload.elementGeometryMap ?? [],
     });
     const byId = new Map(baked.map((b) => [b.sectionId, b]));
     for (const p of draft.preservedSections ?? []) {

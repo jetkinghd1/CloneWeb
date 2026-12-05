@@ -161,9 +161,9 @@
   {
    "checkId": "behavior.variant_gallery_sync",
    "surface": "interactive_dom_delta",
-   "status": "registered_build56",
+   "status": "registered_build57",
    "label": "Đổi biến thể (màu/size) đưa ảnh đại diện của biến thể lên gallery",
-   "policy": "Registered from the Build 54 eye pass (case b54-b1-variant-gallery-sync). Check implementation is Build 56 work (behavior constructs + BehaviorProbe 2.1).",
+   "policy": "Registered from the Build 54 eye pass (case b54-b1-variant-gallery-sync). Build 56 scope note: the Tier-A archetype gallery already syncs measured per-color sets (build 10); the open half is the PRESERVED (Dawn/app-widget) buy box, whose variant widgets differ per theme — moved to Build 57 with the BehaviorProbe color-fallback facts as its measurement base.",
    "applicabilityFn": "sourceHasVariantFeaturedMedia — product JSON variants carry featured_media AND the page renders a variant picker.",
    "verifyFn": "Build 56.",
    "sabotageFn": "Build 56.",
@@ -174,11 +174,11 @@
   {
    "checkId": "behavior.accordion_rest_state",
    "surface": "interactive_dom_delta",
-   "status": "registered_build56",
+   "status": "active",
    "label": "Disclosure/accordion đóng lúc nghỉ; chế độ nhóm (độc lập/độc quyền) khớp nguồn",
-   "policy": "Registered from the Build 54 eye pass (case b54-b2-accordion-rest-state). Check implementation is Build 56 work.",
+   "policy": "Build 56: rest state is MEASURED, never defaulted — preserved sections replay detailsOpenFlags; archetype FAQs read faqInitialOpen derived from the preserved FAQ section flags or, for div-accordions, from geometry-map answer visibility (questions rendered + answers absent = rested closed); applyDraft carries the flags + faqGroupMode into the form (a dead-IR break found and fixed this round); a measured exclusive group rides the native details name on both surfaces. Group mode itself is classified server-side from BehaviorProbe 2.1 2-click facts when a probed capture exists.",
    "applicabilityFn": "sourceHasDisclosureGroups — the manifest records accordion/disclosure regions.",
-   "verifyFn": "Build 56.",
+   "verifyFn": "deriveFaqInitialOpen + detailsOpenFlags replay + faqRowHtml (client/src/export.ts, client/src/shopify-export.ts); unit: tests/build56-faq-state.test.ts",
    "sabotageFn": "Build 56.",
    "enforcedCases": [
     "b54-b2-accordion-rest-state"
@@ -187,9 +187,9 @@
   {
    "checkId": "behavior.marquee_motion_fill",
    "surface": "interactive_dom_delta",
-   "status": "registered_build56",
+   "status": "registered_build57",
    "label": "Marquee chạy liên tục (vị trí chữ khác nhau ở t và t+2s) và lặp đủ phủ >=2x khung nhìn",
-   "policy": "Registered from the Build 54 eye pass (case b54-b3-marquee-motion-fill). Check implementation is Build 56 work.",
+   "policy": "Registered from the Build 54 eye pass (case b54-b3-marquee-motion-fill). Build 56 scope note: not built this round — the archetype marquee loop is frozen-correct; preserved-section marquee motion/fill and the FeetyFirst announcement rotator remain open (case b56-marquee-remainder).",
    "applicabilityFn": "sourceHasMarquee — the manifest/draft records marquee strips.",
    "verifyFn": "Build 56.",
    "sabotageFn": "Build 56.",
@@ -200,11 +200,11 @@
   {
    "checkId": "behavior.sticky_bar_lifecycle",
    "surface": "interactive_dom_delta",
-   "status": "registered_build56",
+   "status": "active",
    "label": "Thanh dính: không có ở nguồn thì không render; có thì chỉ hiện sau hộp mua",
-   "policy": "Registered from the Build 54 eye pass (case b54-b4-sticky-bar-lifecycle). Check implementation is Build 56 work (Scroll Checkpoint probe).",
+   "policy": "Build 56: presence is a rendered-geometry fact — a fixed, bottom-anchored sticky-atc-family element in the capture map (deriveStickyBarPresence); the old html-regex verdict promoted inert markup mentions to rendered bars (CloudSole + FeetyFirst ghost bars, killed this round). When a BehaviorProbe 2.1 capture exists, its scroll-checkpoint visibility outranks the static derivation (classifyBehaviorProbe). The bar renders hidden and shows only after the buy box (IntersectionObserver lifecycle, pre-existing).",
    "applicabilityFn": "always — absence in the source is itself the assertion (present=false forbids rendering).",
-   "verifyFn": "Build 56.",
+   "verifyFn": "deriveStickyBarPresence + classifyBehaviorProbe (server/src/actions.ts); unit: tests/build56-sticky-presence.test.ts, tests/build56-behavior-probe.test.ts",
    "sabotageFn": "Build 56.",
    "enforcedCases": [
     "b54-b4-sticky-bar-lifecycle"
@@ -213,9 +213,9 @@
   {
    "checkId": "behavior.countdown_visible_placement",
    "surface": "interactive_dom_delta",
-   "status": "registered_build56",
+   "status": "registered_build57",
    "label": "Countdown: tồn tại trong DOM là chưa đủ — phải NHÌN THẤY trong khung hình, đúng vị trí neo của nguồn",
-   "policy": "Registered from the Build 54 eye pass (case b54-b5-countdown-visibility). Check implementation is Build 56 work.",
+   "policy": "Registered from the Build 54 eye pass (case b54-b5-countdown-visibility). Build 56 scope note: the drawer-promotion half of B55-CD is CLOSED with evidence (no page countdown module is created from closed-drawer evidence on the vault path; the drawer timer stays drawer-scoped). The presence half is UNVERIFIED on current captures — the sensor, the page text and the eye pass disagree (Stepprs buy-box timer vs sensor present=false; FeetyFirst sensor textAt0 is a variant-JSON grab) — it waits for BehaviorProbe-era captures, Build 57.",
    "applicabilityFn": "sourceHasCountdown — the manifest records a countdown construct (evidence must be a rendered timer, never a variant-JSON fragment — see the case).",
    "verifyFn": "Build 56.",
    "sabotageFn": "Build 56.",

@@ -1,0 +1,12 @@
+{
+ "id": "b56-sticky-presence-geometry",
+ "kind": "behavior",
+ "source": "Build 54 eye pass B-4 (CloudSole ghost bar) + Build 56 geometry arbitration",
+ "discoveredBuild": 56,
+ "originStore": "CloudSole / FeetyFirst (ghosts) vs Stepprs / Steppillow (real bars)",
+ "blindnessType": "presence was an HTML markup regex (extractStickyBar): any sticky-atc mention in the page — a disabled template, a script string — promoted to a rendered bar, while the capture's geometry map (the rendered truth) held no bar element at all on two of four benchmarks",
+ "incident": "All four benchmark drafts carried stickyBar=true. The maps arbitrate: Stepprs and Steppillow hold a fixed STICKY-ATC element anchored at the viewport's bottom edge; CloudSole's fixed elements are a canvas and a currency widget; FeetyFirst has no bottom bar either. Two ghost bars rendered on pages whose sources have none.",
+ "enforcedByCheckId": "behavior.sticky_bar_lifecycle",
+ "mechanism": "deriveStickyBarPresence: on the vault path, presence = a fixed-position, bottom-anchored (top within 140px of the viewport bottom, incl. rest-hidden translated states), >=50%-width element of the sticky-atc family — or any >=60%-width fixed bottom bar carrying an add-to-cart label (counterfactual-pinned). BehaviorProbe 2.1's scroll checkpoint outranks the static derivation when a probed capture exists. The non-vault path keeps the html regex (no map exists there).",
+ "status": "registered"
+}

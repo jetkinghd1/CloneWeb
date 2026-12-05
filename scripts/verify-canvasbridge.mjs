@@ -1048,7 +1048,37 @@ async function main() {
     await canvas.waitForTimeout(600);
     const ugcUnit = () => canvas.evaluate(() => {
       const unit = document.querySelector('[data-csp-module="ugc"]');
-      const v = unit ? unit.querySelector("video") : null;
+      // Build 56: the preserved rail is a live carousel now —
+      // it rests at its CAPTURED window, with runtime-built
+      // loop clones filling the track (the source library's
+      // own clones are equally inert: the media wiring drives
+      // the REAL slides only). The behaviour contract targets
+      // the first in-window REAL video — the one a user would
+      // click; clone-contained and off-window videos are
+      // skipped exactly like the role-box probe skips them.
+      let v = null;
+      if (unit) {
+        const vids = [...unit.querySelectorAll("video")];
+        const isClone = (el) => {
+          let a = el;
+          for (let i = 0; i < 8 && a; i++) {
+            const cn = (a.className ?? "").toString();
+            if (cn.split(/\s+/).some((t) => t === "cloned" || t.endsWith("--clone"))) return true;
+            a = a.parentElement;
+          }
+          return false;
+        };
+        const inWin = (el) => {
+          const r = el.getBoundingClientRect();
+          const cx = r.x + r.width / 2;
+          const cy = r.y + r.height / 2;
+          return cx >= 0 && cx <= window.innerWidth && cy >= 0 && cy <= window.innerHeight;
+        };
+        v = vids.find((el) => !isClone(el) && inWin(el))
+          ?? vids.find((el) => !isClone(el))
+          ?? vids[0]
+          ?? null;
+      }
       let btn = null;
       if (v) {
         let card = v.parentElement;

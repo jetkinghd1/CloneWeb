@@ -1,0 +1,12 @@
+{
+ "id": "b56-witness-fidelity",
+ "kind": "verification",
+ "source": "Build 56 G-TIERA investigation (R3 buyBoxSlide arbitration)",
+ "discoveredBuild": 56,
+ "originStore": "all benchmarks",
+ "blindnessType": "the execution witness built drafts through draftFromVaultPayload while production builds through the buildDraftFromVault ACTION — the action's post-build enrichments (measured buy-box slide, footer newsletter pads) were invisible to the witness, so it arbitrated a draft production never ships",
+ "incident": "R3's buyBoxSlide derivation (restored from the 55C inventory) is applied by the production action after draftFromVaultPayload; the witness called the inner function directly and measured buy boxes without the slide geometry — Steppillow 8ba92a95's moduleBox verdict under the witness disagreed with the production draft's inputs.",
+ "enforcedByCheckId": "parity_geometry",
+ "mechanism": "scripts/verify-vault-differential.mjs now applies the SAME post-build enrichments as the production action (deriveBuyBoxSlide + deriveFooterNewsPads, same try/catch discipline) before building packages. Rule going forward: the witness exercises the production draft path end-to-end; an enrichment that exists only in the action is a witness bug, not a product difference.",
+ "status": "registered"
+}

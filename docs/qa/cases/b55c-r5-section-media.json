@@ -1,0 +1,12 @@
+{
+ "id": "b55c-r5-section-media",
+ "kind": "geometry",
+ "source": "Build 55 geometry trace 2026-12-05 (truy-vet-hinh-hoc-con-lai-2026-12-05.md) + Build 55C investigation",
+ "discoveredBuild": 55,
+ "originStore": "benchmarks per the Build 55 trace (Stepprs / CloudSole / Steppillow / FeetyFirst)",
+ "blindnessType": "machine gates measured presence while the defect lived in which CSS rule wins, which box a section pairs with, or which evidence a verdict may use",
+ "incident": "extractSectionMedia's G5b adoption bound a neighbouring media-only section's image into a text-only section (CloudSole intro: a 538x538 image inside a 142px text strip, +642% moduleBox) while the same image also rendered in its own preserved section",
+ "enforcedByCheckId": "parity_geometry",
+ "mechanism": "A section's media is the media inside its own boundary; the adoption is removed for every caller — a media-only neighbour renders as its own section",
+ "status": "registered"
+}

@@ -1,0 +1,12 @@
+{
+ "id": "b56-measured-media-aspect",
+ "kind": "geometry",
+ "source": "Build 55C closing inventory (B55C-ARCHETYPE-MEDIA-ASPECT, CloudSole b42e9294)",
+ "discoveredBuild": 56,
+ "originStore": "CloudSole",
+ "blindnessType": "two stacked defects: the features archetype hardcoded a 4/3 media frame while the source grid is portrait (0.80); and the derivation that fixed it compared geometry-map section keys raw — the map keys entries by the section element's own id (shopify-section- prefix included) while the draft's sourceSectionId strips it, so the first version matched nothing on real captures",
+ "incident": "CloudSole's features tiles rendered landscape frames over portrait source media (frameAR 0.54 clone vs 0.80 source). The measured-aspect derivation returned null on the real capture until the section-key normalization (strip the shopify-section- prefix) landed — synthetic tests with matching ids passed while production data silently missed.",
+ "enforcedByCheckId": "parity_geometry",
+ "mechanism": "deriveFeatureMediaAspect: the median aspect of the source section's own >=50px images in the geometry map becomes the archetype frame's aspect (counterfactual-pinned: a landscape section derives 1.5 and renders 3/2; no measurement keeps the legacy default). All map<->draft section comparisons go through mapSecMatches (prefix-normalized) — the same normalization the multicolumn belt uses. Witness: b42e9294 flipped FAIL->PASS.",
+ "status": "registered"
+}

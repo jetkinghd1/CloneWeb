@@ -1,0 +1,12 @@
+{
+ "id": "b56-multicolumn-belt",
+ "kind": "geometry",
+ "source": "Build 55C closing inventory (B55C-MULTICOLUMN-CSS)",
+ "discoveredBuild": 56,
+ "originStore": "FeetyFirst 073f59a8 / CloudSole 02d88229 + f39eb5ea",
+ "blindnessType": "the capture's cssBundle lacks Dawn's multicolumn component stylesheet, so the clone's card image wrapper renders full-width where the live wrapper is inset inside its card — the forming rules exist nowhere in the captured CSS, only in the captured geometry",
+ "incident": "FeetyFirst's wrappers are 219px inside 269px cards (81.4%, live) but rendered full-width in the clone; CloudSole's are 215/245 (87.8%) and 310/340 (91.2%) on its two multicolumn sections. A single hardcode could never fit all three — the formation is per-section measured data.",
+ "enforcedByCheckId": "parity_geometry",
+ "mechanism": "CSS recreation from measurement (standing rule): deriveMulticolumnBelt pairs each section's multicolumn cards with their image wrappers in the geometry map (document order) and records the median wrapper width share + the wrapper's px box as section IR; both renderers emit a scoped belt (width share, centered, aspect-ratio from the measured box) ONLY when the distilled CSS carries no wrapper sizing rule (absence gate, the R1 discipline). Real-data verified on all three sections; moduleBox drift improved on both target modules (41%->29% FeetyFirst, 41%->25% CloudSole) — the remaining frame delta is the inner .media ratio formation, recorded as the case remainder for Build 57.",
+ "status": "registered"
+}

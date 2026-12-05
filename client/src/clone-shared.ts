@@ -143,6 +143,33 @@ export interface PreservedSectionForm {
   bakedCss?: string;
   bakeHits?: number;
   neutralizedCount?: number;
+  // Build 56 (G-COMPONENT-CSS): measured Dawn multicolumn
+  // wrapper formation (width share of the card + the
+  // wrapper's px box) for CSS recreation when the
+  // distilled CSS lacks the component rules.
+  multicolumnBelt?: {
+    widthPct: number;
+    w: number;
+    h: number;
+  } | null;
+  /** Build 56 (G-CAROUSEL): measured Splide carousel
+   *  configuration (server/src/preservation.ts
+   *  CarouselConfig) — the construct's present flag +
+   *  parameters. Absent = no measured carousel. */
+  carousel?: {
+    perViewDesktop: number;
+    perViewMobile: number;
+    perMoveDesktop: number;
+    gapDesktopPx: number;
+    gapMobilePx: number;
+    autoplay: boolean;
+    autoplayMs: number;
+    initialOffsetPx: number;
+    loop: boolean;
+    destroyDesktop: boolean;
+    arrows: boolean;
+    dots: boolean;
+  };
   /** Build 50 (B50-B5): app-widget shell — render the slot,
    *  not the empty shell. */
   appWidget?: string;
@@ -864,6 +891,12 @@ export interface CloneForm {
   /** Build 50 (B50-B3): per-item initial open state measured
    *  from the source FAQ section; wins over faqOpenFirst. */
   faqInitialOpen?: boolean[];
+  // Build 56 (G-BEHAVIOR b): disclosure group behaviour —
+  // "exclusive" (opening one row closes the others) is set
+  // only from measured evidence (the source's shared
+  // details name, or the BehaviorProbe's 2-click test);
+  // unset = independent rows.
+  faqGroupMode?: "independent" | "exclusive";
   faqIconStyle?: "caret" | "plus";
   // Gallery frame corner radius (px), from the Gallery section's
   // Media group. Unset = the long-standing 12px.
@@ -987,6 +1020,28 @@ export interface CloneForm {
   fullReviews?: { name: string; title: string; text: string; stars: number }[];
   // Footer: newsletter heading verbatim + link columns.
   footerNewsletter?: string;
+  // Build 56 (R4 restored): newsletter subheading copy,
+  // the split-sections evidence, and the newsletter
+  // section's measured vertical padding (geometry map).
+  footerNewsletterSub?: string;
+  footerSplitSections?: boolean;
+  footerNewsPads?: { top: number; bottom: number } | null;
+  // Build 56 (R3 restored): the source buy box's measured
+  // slide box (geometry map): slide px size, the media
+  // column's share of the section content width, and that
+  // content width. Evidence-tagged IR — the gallery's box
+  // follows the measurement, never a per-store constant.
+  // Null = the capture carried no measurable product
+  // media slide.
+  // Build 56 (G-TIERA): the features grid's measured media
+  // aspect (w/h); null = unmeasured (archetype default).
+  featureMediaAspect?: number | null;
+  buyBoxSlide?: {
+    w: number;
+    h: number;
+    mediaPct: number;
+    contentW: number;
+  } | null;
   footerColumns?: { heading: string; links: string[] }[];
   layoutHints: LayoutHint[];
   // Per-module section settings (Blocky-style groups: Tiêu đề / Bố
@@ -3254,6 +3309,11 @@ export function blankForm(): CloneForm {
     reviewSummary: null,
     fullReviews: [],
     footerNewsletter: "",
+    footerNewsletterSub: "",
+    footerSplitSections: false,
+    footerNewsPads: null,
+    buyBoxSlide: null,
+    featureMediaAspect: null,
     footerColumns: [],
     layoutHints: defaultLayoutHints(),
     moduleStyles: defaultModuleStyles(),
@@ -3366,6 +3426,11 @@ export function insoleAirSample(): CloneForm {
  *  once they do, the same reads resolve to the schema's own fields. */
 type DraftWave0 = Draft &
   Partial<CountdownFormFields> & {
+  // Build 56 (G-BEHAVIOR b): measured FAQ rest state + group
+  // mode, mirrored from the analyzer draft (the API Draft type
+  // predates them; applyDraft carries both into the form).
+  faqInitialOpen?: boolean[];
+  faqGroupMode?: "independent" | "exclusive";
     coverageJson?: string;
     hydrationRequired?: boolean;
     hydrationReason?: string;
@@ -3850,6 +3915,13 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
     ugcPlayPx: draft.ugcPlayPx ?? base.ugcPlayPx,
     ctaHeadline: keep(draft.ctaHeadline, base.ctaHeadline, emptyStr),
     ctaSubtext: keep(draft.ctaSubtext, base.ctaSubtext, emptyStr),
+    // Build 56 (G-BEHAVIOR b): the measured FAQ rest state
+    // + group mode ride into the form — before this round
+    // applyDraft dropped both, so the renderer's measured
+    // branch was dead and every archetype FAQ fell back to
+    // defaults (a consumed-IR break).
+    faqInitialOpen: wd.faqInitialOpen ?? base.faqInitialOpen,
+    faqGroupMode: wd.faqGroupMode ?? base.faqGroupMode,
     faqs: keep(
       draft.faqs.map((f) => {
         const prev = base.faqs.find((x) => x.q === f.q);
@@ -4041,6 +4113,21 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
       base.footerNewsletter ?? "",
       emptyStr,
     ),
+    footerNewsletterSub: keep(
+      draft.footerNewsletterSub ?? "",
+      base.footerNewsletterSub ?? "",
+      emptyStr,
+    ),
+    footerSplitSections: keep(
+      draft.footerSplitSections ?? false,
+      base.footerSplitSections ?? false,
+      (v: boolean) => v === false,
+    ),
+    footerNewsPads: keep(
+      draft.footerNewsPads ?? null,
+      base.footerNewsPads ?? null,
+      (v: CloneForm["footerNewsPads"]) => v == null,
+    ),
     footerColumns: keep(
       (draft.footerColumns ?? []).map((c) => ({
         heading: c.heading,
@@ -4048,6 +4135,16 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
       })),
       base.footerColumns ?? [],
       emptyArr,
+    ),
+    featureMediaAspect: keep(
+      draft.featureMediaAspect ?? null,
+      base.featureMediaAspect ?? null,
+      (v: CloneForm["featureMediaAspect"]) => v == null,
+    ),
+    buyBoxSlide: keep(
+      draft.buyBoxSlide ?? null,
+      base.buyBoxSlide ?? null,
+      (v: CloneForm["buyBoxSlide"]) => v == null,
     ),
     layoutHints: keep(
       (draft.layoutHints ?? [])

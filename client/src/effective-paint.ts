@@ -161,6 +161,48 @@ export function measureEffectivePaint(): EffectivePaintSection[] {
           )
             exempt = true;
         }
+        // Build 56 (B55-PAINT-FP, carousel half): a leaf on
+        // a carousel slide that sits (nearly) wholly
+        // outside its track's clip box is OFF-WINDOW by
+        // design — the source clips the same leaves at
+        // rest (Stepprs sec-region-67 scored 0.66-0.77 on
+        // exactly this shape). The signature cannot mask
+        // the B55-PAINT collapse class: a broken-rule
+        // height-0 wrapper has no slide/track structure.
+        // The FAQ-panel half of B55-PAINT-FP stays open —
+        // its signature genuinely collides with the
+        // collapse class and waits for probe-measured
+        // disclosure rest state (Build 57).
+        if (!exempt) {
+          let slide: Element | null = null;
+          let cur1: Element | null = cel;
+          while (cur1 && cur1 !== root.el) {
+            const toks = String(cur1.className || "").split(/\s+/);
+            for (let t = 0; t < toks.length; t++) {
+              if (/(^|[-_])slide($|[-_])/.test(toks[t]!) || toks[t] === "splide__slide") {
+                slide = cur1;
+                break;
+              }
+            }
+            if (slide) break;
+            cur1 = cur1.parentElement;
+          }
+          if (slide) {
+            let track: Element | null = slide.parentElement;
+            while (track && track !== root.el) {
+              const tcs = win.getComputedStyle(track as HTMLElement);
+              if (tcs.overflowX === "hidden" || tcs.overflowX === "clip" || tcs.overflow === "hidden" || tcs.overflow === "clip") break;
+              track = track.parentElement;
+            }
+            if (track && track !== root.el) {
+              const tr = (track as HTMLElement).getBoundingClientRect();
+              const ix = Math.max(0, Math.min(cr.right, tr.right) - Math.max(cr.left, tr.left));
+              const iy = Math.max(0, Math.min(cr.bottom, tr.bottom) - Math.max(cr.top, tr.top));
+              const leafArea = Math.max(1, cr.width * cr.height);
+              if ((ix * iy) / leafArea < 0.25) exempt = true;
+            }
+          }
+        }
         if (exempt) continue;
       }
       // Ancestor chain from the leaf up to and including

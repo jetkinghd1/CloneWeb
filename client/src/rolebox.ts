@@ -130,7 +130,19 @@ export function measureRoleBoxes(doc: any): RoleBoxSection[] {
       while (n && n !== sec) {
         if (n.getAttribute && n.getAttribute("aria-hidden") === "true") { hidden = true; break; }
         const cn = String((n && n.className) || "");
-        if ((" " + cn + " ").indexOf(" swiper-slide-duplicate ") >= 0 || (" " + cn + " ").indexOf(" slick-cloned ") >= 0) { hidden = true; break; }
+        // Build 56 (G-CAROUSEL): loop-clone slides of EVERY
+        // carousel library (Splide's --clone token included)
+        // are runtime duplicates, never the section's
+        // heading — the old check named only the Swiper and
+        // Slick classes, so a Splide clone's heading (sitting
+        // partially off-section at the track's left edge)
+        // poisoned the source pick.
+        const toks = cn.split(/\s+/);
+        for (let t = 0; t < toks.length; t++) {
+          const tok = toks[t];
+          if (tok && (tok === "swiper-slide-duplicate" || tok === "slick-cloned" || tok === "cloned" || tok.endsWith("--clone"))) { hidden = true; break; }
+        }
+        if (hidden) break;
         n = n.parentElement;
       }
       if (hidden) continue;

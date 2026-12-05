@@ -1,0 +1,12 @@
+{
+ "id": "b56-behavior-probe",
+ "kind": "behavior",
+ "source": "Gemini behavior-layer consult 2026-12-05 (round-1 verdict Q1) + Build 56 implementation",
+ "discoveredBuild": 56,
+ "originStore": "Companion (all captures from 2.1.0)",
+ "blindnessType": "static captures cannot arbitrate behavior state that only exists under interaction: whether a sticky bar appears on scroll, whether a disclosure group is exclusive, what a color click does to the gallery, and what a video's intrinsic size is when it never loaded during the geometry walk",
+ "incident": "Build 54's eye pass produced five behavior findings (B-1..B-5) the static pipeline could neither confirm nor refute from stored captures; two presence verdicts (sticky, countdown) were later found to be markup-regex guesses, one of them wrong on half the benchmarks.",
+ "enforcedByCheckId": "behavior.sticky_bar_lifecycle",
+ "mechanism": "BehaviorProbe 2.1 in Companion 2.1.0: a minimal physical probe at the END of the capture session (<2.5s, no navigation, every touched state restored) recording RAW FACTS only — videoWidth/videoHeight per video, a sticky scroll checkpoint (computed style + rect at rest and after scrolling), a disclosure 2-click sequence (rest/first/second open vectors), and a color-fallback click (only when no page JSON carries featured_media). Classification lives server-side (classifyBehaviorProbe); captures without the probe leave probe-dependent facts UNVERIFIED_MISSING_FIELD, never defaulted. Version bumped in lockstep (manifest, capture.js, parity-probes CURRENT, actions FLOOR) + chrome-companion-2.1.0.zip in the goal files. Live acceptance waits for the owner's return (install + re-Sync); the parity-side consumption of videoDims lands with the first probed capture.",
+ "status": "registered"
+}

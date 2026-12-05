@@ -733,7 +733,7 @@ function faqSection(form: CloneForm, opts: ExportOptions): BuiltSection | null {
         : "";
   const rows = [
     `{% for block in section.blocks %}`,
-    `<details${openCond} style="border-bottom:1px solid #e3e3e3;padding:10px 0" {{ block.shopify_attributes }}>`,
+    `<details${openCond}${form.faqGroupMode === "exclusive" ? ' name="csp-faq-group"' : ""} style="border-bottom:1px solid #e3e3e3;padding:10px 0" {{ block.shopify_attributes }}>`,
     `<summary style="font-weight:700;cursor:pointer">{{ block.settings.icon_html }} {{ block.settings.question }}</summary>`,
     `<p style="color:#444;margin:8px 0 0">{{ block.settings.answer }}</p>`,
     `</details>`,
@@ -875,6 +875,8 @@ function featuresSection(
 // expressions, and a generated {% schema %} (≤25 settings,
 // Shopify-legal types). Image settings render the mirrored asset
 // by default and the editor's pick when one is set.
+const CAROUSEL_SCRIPT_LIQUID = `<script>(function(){var s=document.currentScript;var root=s&&s.parentElement;if(!root)return;var comp=root.querySelector("splide-component");if(!comp)return;var list=comp.querySelector(".splide__list");if(!list)return;var kids=[];for(var i=0;i<list.children.length;i++){var ch=list.children[i];if(/--clone/.test(String(ch.className||""))){ch.style.display="none";}else{kids.push(ch);}}if(kids.length===0)return;for(var q=0;q<kids.length;q++){kids[q].removeAttribute("aria-hidden");}function num(n,d){var v=parseFloat(comp.getAttribute(n));return isFinite(v)&&v>0?v:d;}var perM=num("data-slides-mobile",1),perD=num("data-slides-desktop",1);var move=num("data-per-move-desktop",1);var loop=comp.getAttribute("data-type")==="loop";var destroy=comp.getAttribute("data-destroy-desktop")==="true";var idx=0;function mobile(){return window.matchMedia("(max-width: 749px)").matches;}function active(){return !(destroy&&!mobile());}function per(){return mobile()?perM:perD;}function maxI(){return Math.max(0,kids.length-Math.ceil(per()));}function stride(){if(kids.length>1){var d=kids[1].offsetLeft-kids[0].offsetLeft;if(d>0)return d;}return kids.length?kids[0].offsetWidth:0;}var base=0,phase=0;if(loop&&active()&&kids.length>=2){var pc=Math.min(kids.length,Math.ceil(per()));for(var a=kids.length-pc;a<kids.length;a++){var c1=kids[a].cloneNode(true);c1.classList.add("splide__slide--clone");c1.setAttribute("aria-hidden","true");c1.removeAttribute("id");list.insertBefore(c1,list.firstChild);}for(var b=0;b<pc;b++){var c2=kids[b].cloneNode(true);c2.classList.add("splide__slide--clone");c2.setAttribute("aria-hidden","true");c2.removeAttribute("id");list.appendChild(c2);}base=pc*(stride()||0);}var dotsBox=comp.querySelector(".splide__pagination");function paintDots(){if(!dotsBox)return;var m=maxI();if(dotsBox.children.length!==m+1){dotsBox.innerHTML="";for(var k=0;k<=m;k++){(function(k){var b=document.createElement("button");b.type="button";b.setAttribute("aria-label","Go to slide "+(k+1));b.addEventListener("click",function(){go(k);});dotsBox.appendChild(b);})(k);}}for(var j=0;j<dotsBox.children.length;j++){var on=j===idx;dotsBox.children[j].classList.toggle("is-active",on);dotsBox.children[j].style.opacity=on?"1":"0.35";}}function go(n){var m=maxI();if(loop){idx=((n%(m+1))+(m+1))%(m+1);}else{idx=Math.max(0,Math.min(m,n));}list.style.transform="translateX("+(-(base+phase+idx*stride()))+"px)";paintDots();}var prev=comp.querySelector(".splide__arrow--prev"),next=comp.querySelector(".splide__arrow--next");if(prev){prev.removeAttribute("disabled");prev.addEventListener("click",function(e){e.preventDefault();go(idx-move);});}if(next){next.removeAttribute("disabled");next.addEventListener("click",function(e){e.preventDefault();go(idx+move);});}window.addEventListener("resize",function(){go(idx);});var off=parseFloat(comp.getAttribute("data-csp-initial-offset"))||0;if(off>0&&stride()>0){phase=off%stride();go(Math.floor(off/stride()));}else{go(0);}if(comp.getAttribute("data-autoplay")==="true"){var t=setInterval(function(){if(active())go(idx+move);},num("data-autoplay-speed",5)*1000);comp.addEventListener("pointerdown",function(){clearInterval(t);},{once:true});}})();</script>`;
+
 function preservedSectionLiquid(
   p: import("./clone-shared").PreservedSectionForm,
 ): { liquid: string; blocks: BuiltSection["blocks"]; blockOrder: string[] } {
@@ -957,16 +959,70 @@ function preservedSectionLiquid(
   // blows out of the section, and no raw placeholder token may
   // survive into the exported liquid.
   const guard = `#csp-sec-${p.id} img:not([data-csp-cover]),#csp-sec-${p.id} svg,#csp-sec-${p.id} video:not([data-csp-cover]){max-width:100%;height:auto}`;
-  const cleanHtml = html.replace(/\[\[csp-(?:set|block):[\w-]+\]\]/g, "");
+  let cleanHtml = html.replace(/\[\[csp-(?:set|block):[\w-]+\]\]/g, "");
   const cleanCss = css.replace(/\[\[csp-(?:set|block):[\w-]+\]\]/g, "");
   const remAttr =
     typeof p.sourceRemPx === "number"
       ? ` data-source-rem="${p.sourceRemPx}px"`
       : "";
   const bakedCss = (p.bakedCss ?? "").replace(/\[\[csp-(?:set|block):[\w-]+\]\]/g, "");
+  // Build 56 (G-CAROUSEL): the measured Splide construct —
+  // the same scoped CSS + vanilla runtime the preview
+  // surface emits (identical in preview + Liquid). The
+  // runtime reads the component's own data attributes.
+  const carouselCss = p.carousel
+    ? (() => {
+        const c = p.carousel!;
+        const scope = `csp-sec-${p.id}`;
+        // Build 56 (G-CAROUSEL): precalc themes form slides
+        // themselves (see CAROUSEL_CSS in export.ts) — the
+        // construct contributes only the track window.
+        if (/splide--precalc-width/.test(cleanHtml)) {
+          const minimal =
+            `#${scope} splide-component{display:block}` +
+            `#${scope} .splide__track{overflow:hidden}` +
+            `#${scope} .splide__list{transition:transform .5s ease;will-change:transform}` +
+            `#${scope} .splide__pagination{list-style:none}`;
+          return c.destroyDesktop
+            ? `@media (max-width: 749px){${minimal}}`
+            : minimal;
+        }
+        const basis = (per: number, gap: number) =>
+          `flex:0 0 calc((100% - ${Math.max(0, Math.round(gap * (per - 1)))}px) / ${per});min-width:0`;
+        const core =
+          `#${scope} splide-component{display:block}` +
+          `#${scope} .splide__track{overflow:hidden}#${scope} .splide__slide{margin:0}` +
+          `#${scope} .splide__list{display:flex;gap:${c.gapDesktopPx}px;transition:transform .5s ease;will-change:transform;margin:0;padding:0;list-style:none}` +
+          `#${scope} .splide__slide{${basis(c.perViewDesktop, c.gapDesktopPx)}}` +
+          `#${scope} .splide__pagination{list-style:none}`;
+        const mobile =
+          `@media (max-width: 749px){` +
+          `#${scope} .splide__list{gap:${c.gapMobilePx}px}` +
+          `#${scope} .splide__slide{${basis(c.perViewMobile, c.gapMobilePx)}}` +
+          `}`;
+        return c.destroyDesktop
+          ? `@media (max-width: 749px){#${scope} splide-component{display:block}#${scope} .splide__track{overflow:hidden}#${scope} .splide__slide{margin:0}#${scope} .splide__list{display:flex;gap:${c.gapMobilePx}px;transition:transform .5s ease;will-change:transform;margin:0;padding:0;list-style:none}#${scope} .splide__slide{${basis(c.perViewMobile, c.gapMobilePx)}}}`
+          : core + mobile;
+      })()
+    : "";
+  const carouselScript = p.carousel ? CAROUSEL_SCRIPT_LIQUID : "";
+  // Build 56 (G-COMPONENT-CSS): the multicolumn wrapper
+  // formation belt, same construct as the preview surface.
+  const multicolumnWrapperCss =
+    p.multicolumnBelt &&
+    /multicolumn-card__image-wrapper/.test(cleanHtml) &&
+    !/multicolumn-card__image-wrapper[^{}]*\{[^}]*?(?:width|aspect-ratio)\s*:/.test(cleanCss)
+      ? `#csp-sec-${p.id} .multicolumn-card__image-wrapper{width:${p.multicolumnBelt.widthPct}%;margin-left:auto;margin-right:auto;aspect-ratio:${p.multicolumnBelt.w}/${p.multicolumnBelt.h}}`
+      : "";
+  if (p.carousel && p.carousel.initialOffsetPx > 0) {
+    cleanHtml = cleanHtml.replace(
+      /<splide-component\b/i,
+      `<splide-component data-csp-initial-offset="${p.carousel.initialOffsetPx}"`,
+    );
+  }
   const liquid = `<div id="csp-sec-${p.id}" data-preserved-section="${p.id}"${remAttr}>
-<style>${cleanCss}${cleanCss.trim() ? "\n" : ""}${guard}${bakedCss.trim() ? `\n${bakedCss}` : ""}</style>
-${cleanHtml}
+<style>${cleanCss}${cleanCss.trim() ? "\n" : ""}${guard}${bakedCss.trim() ? `\n${bakedCss}` : ""}${carouselCss ? `\n${carouselCss}` : ""}${multicolumnWrapperCss ? `\n${multicolumnWrapperCss}` : ""}</style>
+${cleanHtml}${carouselScript}
 </div>
 ${schemaJson(schema)}`;
   return { liquid, blocks, blockOrder };

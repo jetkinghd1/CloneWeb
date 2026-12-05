@@ -296,6 +296,36 @@ export function replayMeasureSection(rootId: string): {
   return { found: true, elements: out };
 }
 
+/** Build 55C (R6b): pair a measure's media elements (in
+ *  document order) with the capture geometry map's media
+ *  rects for the same section (same order) and return the
+ *  paths whose replay aspect CONTRADICTS the live map by
+ *  more than 10% relative — the replay mis-measured those
+ *  elements (a JS-sized video replays at the 150px default
+ *  height; the map holds the live 510x510). Pairing is
+ *  abandoned when the counts diverge wildly (loop clones,
+ *  lazy mounts): no pairing, no un-trusting. */
+export function untrustedMediaPaths(
+  elements: BakedElementMeasure[],
+  mapMediaRects: { w: number; h: number }[],
+): Set<string> {
+  const out = new Set<string>();
+  const media = elements.filter((e) => e.tag === "img" || e.tag === "video");
+  if (media.length === 0 || mapMediaRects.length === 0) return out;
+  const ratio = Math.max(media.length, mapMediaRects.length) / Math.min(media.length, mapMediaRects.length);
+  if (ratio > 2) return out;
+  const n = Math.min(media.length, mapMediaRects.length);
+  for (let i = 0; i < n; i++) {
+    const m = media[i]!;
+    const g = mapMediaRects[i]!;
+    if (m.rect.w < 20 || m.rect.h < 20 || g.w < 20 || g.h < 20) continue;
+    const replayAr = m.rect.w / m.rect.h;
+    const liveAr = g.w / g.h;
+    if (Math.abs(replayAr - liveAr) / liveAr > 0.1) out.add(m.path);
+  }
+  return out;
+}
+
 // ---- CSS generation (pure, from measured records) -------
 
 export interface BakedElementMeasure {
@@ -304,6 +334,11 @@ export interface BakedElementMeasure {
   props: Record<string, string>;
   neutralized: string[];
   rect: { w: number; h: number };
+  /** Build 55C (R6b): the replay's aspect for this media
+   *  element contradicts the capture geometry map's live
+   *  rect — the replay is not evidence for this element,
+   *  so no aspect-ratio is stamped from it. */
+  mediaArUntrusted?: boolean;
 }
 
 export interface SectionMeasure {
@@ -321,7 +356,7 @@ function declarationsFor(
   const decls: [string, string][] = [];
   const disp = p.display ?? "";
   if (el.tag === "img" || el.tag === "video") {
-    const ar = aspectRatioOf(el.rect.w, el.rect.h);
+    const ar = el.mediaArUntrusted ? null : aspectRatioOf(el.rect.w, el.rect.h);
     if (ar) decls.push(["aspect-ratio", ar]);
     decls.push(["width", "100%"]);
     decls.push(["height", "auto"]);
@@ -406,6 +441,14 @@ export async function bakePreservedSections(args: {
   renderedHtml: string;
   cssBundle: string[];
   sections: ReplaySectionInput[];
+  /** Build 55C (R6b): the capture's geometry map (live
+   *  rects) — the aspect guard's ground truth. Optional:
+   *  without it the bake behaves exactly as before. */
+  geometryMap?: {
+    sec?: string;
+    tag: string;
+    rect: [number, number, number, number];
+  }[];
 }): Promise<BakedSectionResult[]> {
   const { chromium } = await import("playwright");
   const html = args.renderedHtml
@@ -453,6 +496,31 @@ export async function bakePreservedSections(args: {
       );
       await page.setViewportSize({ width: 1440, height: 975 });
       await page.waitForTimeout(150);
+      // Build 55C (R6b): aspect guard — where the capture's
+      // geometry map (live rects) contradicts the replay's
+      // aspect for a media element, the replay is not
+      // evidence for that element: un-trust its aspect
+      // stamp in BOTH measures (the element then renders
+      // at its intrinsic ratio, as it does live).
+      if (args.geometryMap && s.sourceSectionId) {
+        const mapRects = args.geometryMap
+          .filter(
+            (e) =>
+              (e.tag === "IMG" || e.tag === "VIDEO") &&
+              (e.sec === s.sourceSectionId ||
+                e.sec === `shopify-section-${s.sourceSectionId}` ||
+                (e.sec ?? "").replace(/^shopify-section-/, "") === s.sourceSectionId),
+          )
+          .map((e) => ({ w: e.rect[2], h: e.rect[3] }));
+        if (mapRects.length > 0) {
+          for (const measure of [desktop, mobile]) {
+            if (!measure.found) continue;
+            const bad = untrustedMediaPaths(measure.elements, mapRects);
+            for (const el of measure.elements)
+              if (bad.has(el.path)) el.mediaArUntrusted = true;
+          }
+        }
+      }
       const { css, hits, neutralizedCount } = buildBakedCss(s.id, desktop, mobile);
       if (css.trim()) {
         results.push({ sectionId: s.id, bakedCss: css, bakeHits: hits, neutralizedCount });

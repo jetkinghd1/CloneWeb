@@ -246,6 +246,18 @@ export const privileged = definePrivilegedContracts({
           html: z.string(),
         }),
       ),
+      // Build 56 (bake aspect guard restored from the 55C
+      // inventory): the capture's live geometry map — the
+      // guard's ground truth for media aspect stamps.
+      geometryMap: z
+        .array(
+          z.object({
+            sec: z.string().optional(),
+            tag: z.string(),
+            rect: z.tuple([z.number(), z.number(), z.number(), z.number()]),
+          }).passthrough(),
+        )
+        .optional(),
     }),
     response: z.object({
       results: z.array(
@@ -969,6 +981,7 @@ export const privilegedHandlers = definePrivilegedHandlers(privileged, {
       renderedHtml: args.renderedHtml,
       cssBundle: args.cssBundle,
       sections: args.sections,
+      geometryMap: args.geometryMap,
     });
     return { results };
   },

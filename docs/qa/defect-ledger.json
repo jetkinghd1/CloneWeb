@@ -1636,15 +1636,15 @@
    "class": "B",
    "page": "Steppillow (countdown)",
    "status": "OPEN",
-   "title": "Countdown presence semantics: Vault capture id 1 (2026-12-03) DOES contain the countdown verbatim — a <countdown-timer data-duration=\"599\"> with the 'Congratulations! You're one of the 9 lucky customers!' copy — but it lives inside the CLOSED cart drawer (.cart-drawer__body .cart-timer), and the Companion sensor recorded countdown.present=false (no visible ticking timer). The analyzer promoted the drawer's static markup into a VISIBLE page countdown (flagged countdown_ambiguous 55/100) that the Build 54 clone ticks at page end. Verdict (Build 55 item 5 trace): content faithful-from-capture, NOT fabrication; the defect is presence/placement classification — a drawer-scoped, sensor-absent timer must not become a page countdown. Disposition: Build 56 countdown construct (present follows the sensor; drawer-scoped timers stay drawer-scoped or app-slot)."
+   "title": "Countdown presence semantics: Vault capture id 1 (2026-12-03) DOES contain the countdown verbatim — a <countdown-timer data-duration=\"599\"> with the 'Congratulations! You're one of the 9 lucky customers!' copy — but it lives inside the CLOSED cart drawer (.cart-drawer__body .cart-timer), and the Companion sensor recorded countdown.present=false (no visible ticking timer). The analyzer promoted the drawer's static markup into a VISIBLE page countdown (flagged countdown_ambiguous 55/100) that the Build 54 clone ticks at page end. Verdict (Build 55 item 5 trace): content faithful-from-capture, NOT fabrication; the defect is presence/placement classification — a drawer-scoped, sensor-absent timer must not become a page countdown. Disposition: Build 56 countdown construct (present follows the sensor; drawer-scoped timers stay drawer-scoped or app-slot). || Build 56: the drawer-promotion half is CLOSED with evidence — on the vault path no page countdown module is created from drawer evidence (benchmark drafts carry countdown: null; Steppillow's drawer timer stays in the drawer; bar timers tick via the announcement hydration script). The presence half (hasCountdown vs the sensor) is UNVERIFIED on current captures: sensor, page text and the Build 54 eye pass disagree — it waits for BehaviorProbe-era captures (Build 57)."
   },
   {
    "id": "B55-PAINT-FP",
    "class": "B",
    "page": "CloudSole sec-region-38 / Stepprs sec-region-67 (effective-paint measure)",
    "status": "OWNER_DEFERRED",
-   "title": "visual.section_effective_paint counts deliberately-clipped widget leaves as unpainted: CloudSole's FAQ section scores 0.57 and Stepprs' testimonial section 0.66-0.77, but every unpainted leaf measured has effOpacity 1.00 and clipped=true — FAQ answers inside closed accordion panels and testimonial cards on off-track carousel slides. The measure's exemption set (unopened DIALOG, aria-hidden subtree, closed DETAILS outside SUMMARY) is narrower than the Build 55 spec's own condition-3 definition of deliberately-closed widgets (which also names aria-expanded=false regions and inactive tab/slides). Not a render defect: the source pages clip the same leaves at rest. Disposition: next learning-layer round — align the measure's exemptions with condition 3 or make the threshold source-relative (clone ratio vs the same section's source-replay ratio). The check's RED polarity is unaffected (FeetyFirst's wholesale display:none sections are not inside any closed widget and still fail by name).",
-   "deferredTo": "Build 56",
+   "title": "visual.section_effective_paint counts deliberately-clipped widget leaves as unpainted: CloudSole's FAQ section scores 0.57 and Stepprs' testimonial section 0.66-0.77, but every unpainted leaf measured has effOpacity 1.00 and clipped=true — FAQ answers inside closed accordion panels and testimonial cards on off-track carousel slides. The measure's exemption set (unopened DIALOG, aria-hidden subtree, closed DETAILS outside SUMMARY) is narrower than the Build 55 spec's own condition-3 definition of deliberately-closed widgets (which also names aria-expanded=false regions and inactive tab/slides). Not a render defect: the source pages clip the same leaves at rest. Disposition: next learning-layer round — align the measure's exemptions with condition 3 or make the threshold source-relative (clone ratio vs the same section's source-replay ratio). The check's RED polarity is unaffected (FeetyFirst's wholesale display:none sections are not inside any closed widget and still fail by name). || Build 56 progress: the CAROUSEL half is neutralized — measureEffectivePaint now exempts leaves on slides sitting <25% inside their track's clip box (case b56-paint-carousel-exemption; the signature cannot mask the collapse class, which has no slide/track structure). The FAQ-panel half (CloudSole sec-region-38) stays open: its signature genuinely collides with the height-0 collapse defect; it waits for probe-measured disclosure rest state. || Final Build 56 witness: Stepprs sec-region-67 no longer fails (exemption works); two carousel sections remain just under the 0.80 floor as INFO (Stepprs sec-region-42 @0.79, Steppillow sec-region-43 @0.70 — partially-clipped in-window leaves), recorded as Build 57 residuals alongside the panel half; FeetyFirst paint 0 failing (the exit criterion) holds.",
+   "deferredTo": "Build 57",
    "deferReason": "Build 55C assessed the fold-in: the two false-positive shapes (closed FAQ answer panels clipped by a collapsed wrapper; off-track carousel slides clipped by their track) share their exact signature with a real collapse defect (a height-0 overflow-hidden wrapper from a broken rule — the B55-PAINT family), so a structural clip-exemption would mask the class the gate exists to catch. Needs a disclosure/carousel-aware exemption designed with the Build 56 behavior constructs, not a threshold change."
   },
   {
@@ -1652,8 +1652,8 @@
    "class": "B",
    "page": "CloudSole 9f51d82d (baked media aspect)",
    "status": "OPEN",
-   "title": "CORRECTED by the Build 55C trace (supersedes the original mechanism): the frame IS wrapper-governed (.vid_img_box) and a baked aspect did land on the <video> — but the video's own box is correct on both sides; the wrong value was the aspect the bake stamped FROM THE STATIC REPLAY (510/150, the un-sized default) against the live truth in the geometry map (video 510x510, wrapper 550x519). Per Gemini Option C the module is recorded UNVERIFIED_MISSING_FIELD(videoIntrinsicDimensions) from Build 55C on; the bake aspect guard built in 55C (untrustedMediaPaths, unit-tested) is INVENTORIED to Build 56 with the BehaviorProbe 2.1 work, not committed this round.",
-   "build56": "bake aspect guard (inventoried from 55C) + BehaviorProbe 2.1 videoWidth/videoHeight"
+   "title": "CORRECTED by the Build 55C trace (supersedes the original mechanism): the frame IS wrapper-governed (.vid_img_box) and a baked aspect did land on the <video> — but the video's own box is correct on both sides; the wrong value was the aspect the bake stamped FROM THE STATIC REPLAY (510/150, the un-sized default) against the live truth in the geometry map (video 510x510, wrapper 550x519). Per Gemini Option C the module is recorded UNVERIFIED_MISSING_FIELD(videoIntrinsicDimensions) from Build 55C on; the bake aspect guard built in 55C (untrustedMediaPaths, unit-tested) is INVENTORIED to Build 56 with the BehaviorProbe 2.1 work, not committed this round. || Build 56: the bake aspect guard is CODE_COMMITTED — untrustedMediaPaths restored from the 55C inventory and threaded through the production bakeSections contract + the witness (geometryMap arg); BehaviorProbe 2.1 ships in Companion 2.1.0 (videoWidth/videoHeight recorded per capture). The module's formation fix (geometry-map-fed frame formation) remains future work; the module stays UNVERIFIED_MISSING_FIELD until a probed capture lands.",
+   "build56": "DONE: bake aspect guard restored + threaded; probe shipped (live acceptance on owner return)"
   },
   {
    "id": "B55C-HOVER-STRETCH",
@@ -1688,6 +1688,90 @@
    "foundIn": "Build 55C witness diagnostics 2026-12-05 (CloudSole b42e9294)",
    "title": "Tier-A archetype media boxes ignore the source's measured media aspect: CloudSole's features module pairs with the archetype box (frameAR 0.54) while the module's own preserved section forms the source's portrait box correctly (245x306 = padding-bottom 125%, verified in the built package). The fix belongs to the archetype media-aspect evidence path — the same family as the inventoried buyBoxSlide IR (R3).",
    "build56": "Tier-A group, with R3 (buy-box measured slide): archetype media aspect from measured source geometry"
+  },
+  {
+   "id": "B56-CAROUSEL-WINDOW",
+   "class": "A",
+   "page": "Stepprs 7da52486/d29cde86/d62fc14a · Steppillow ba0cbde4",
+   "status": "OPEN",
+   "title": "Carousel window formation: (1) the block-group parameterizer's 25-setting budget silently dropped track slides past it; (2) splide--precalc-width themes form slides themselves — the construct's gap/basis/margin double-spaced the stride (440.7/300 vs source 421/280); (3) the window's captured phase (offset mod stride) is what puts partial slides at both edges; (4) frozen aria-hidden from a different window poisoned heading picks. Build 56 construct: measured config extraction, track excluded from parameterization, precalc-aware CSS (construct owns only the window), runtime-rebuilt loop clones, phase-preserving rest position, runtime-owned aria state. Witness: 7da52486 + d29cde86 FAIL->PASS; d62fc14a items PASS (heading anchor dispositioned in B56-CAROUSEL-ANCHORS); ba0cbde4 dispositioned in B56-CAROUSEL-ANCHORS. Case b56-carousel-precalc-window."
+  },
+  {
+   "id": "B56-CAROUSEL-ANCHORS",
+   "class": "B",
+   "page": "Stepprs d62fc14a heading · Steppillow ba0cbde4 items",
+   "status": "OPEN",
+   "title": "Two carousel verdicts the capture itself cannot arbitrate: (1) d62fc14a's source heading anchor is a slide title inside the source's frozen autoplay window — the clone picks a heading (post aria fix) but at a different window position (0.18,0.62)->(-0.04,0.68); the capture's geometry map and HTML snapshot froze different windows. (2) ba0cbde4 (autoplay, loop=false): the map counts 5 items (window at idx>=1) while the same capture's HTML froze the list at translateX(0) (4 items at rest) — the clone follows the HTML record. Both recorded as capture-state divergences, NOT renderer defects; a probed capture (BehaviorProbe) or a non-autoplay source state would re-arbitrate. No threshold was loosened."
+  },
+  {
+   "id": "B56-BAR-SCAN",
+   "class": "A",
+   "page": "Stepprs idx:0",
+   "status": "OPEN",
+   "title": "Announcement-bar fallback scan accepted the timer element itself as the bar, losing the bar's box + sale text (clone 39px vs source 58px). Build 56: candidates must carry text beyond the timer's own, bar-class candidates preferred, legacy fallback kept for timer-only bars. Witness: idx:0 FAIL->PASS. Case b56-announcement-bar-scan."
+  },
+  {
+   "id": "B56-WITNESS-FIDELITY",
+   "class": "A",
+   "page": "verification plane (all benchmarks)",
+   "status": "OPEN",
+   "title": "The execution witness built drafts via draftFromVaultPayload while production builds via the buildDraftFromVault action — the action's enrichments (buyBoxSlide, footerNewsPads) were invisible to the witness, so it arbitrated drafts production never ships. Build 56: the witness applies the same enrichments. Standing rule recorded in case b56-witness-fidelity."
+  },
+  {
+   "id": "B56-MEDIA-ASPECT-KEYS",
+   "class": "A",
+   "page": "CloudSole b42e9294 + multicolumn belt derivation",
+   "status": "OPEN",
+   "title": "Two stacked defects: the features archetype hardcoded a 4/3 frame over portrait source media (0.80); and map<->draft section matching compared raw ids — the map's keys carry Dawn's shopify-section- prefix, the draft's do not, so derivations matched nothing on real captures while synthetic tests passed. Build 56: measured median aspect as archetype IR + mapSecMatches normalization everywhere. Witness: b42e9294 FAIL->PASS. Case b56-measured-media-aspect."
+  },
+  {
+   "id": "B56-MULTICOLUMN-FRAME",
+   "class": "B",
+   "page": "FeetyFirst 073f59a8 · CloudSole 02d88229",
+   "status": "OPEN",
+   "title": "Remainder of the multicolumn belt (case b56-multicolumn-belt): the wrapper formation belt landed and moduleBox drift improved on both modules (41->29%, 41->25%) but neither flipped — the remaining delta is the inner .media element's own ratio formation (Dawn's media padding modifier), plus a source CTA the clone's 02d88229 section does not carry. Build 57."
+  },
+  {
+   "id": "B56-FAQ-REST-DEADIR",
+   "class": "A",
+   "page": "CloudSole FAQ · archetype FAQ all pages",
+   "status": "OPEN",
+   "title": "Consumed-IR break: faqInitialOpen was measured into drafts (Build 50) but applyDraft never copied it (nor faqGroupMode) — the renderer's measured branch was dead and archetype FAQs fell back to defaults; div-accordions additionally had no rest-state source at all. Build 56: deriveFaqInitialOpen from geometry-map answer visibility (CloudSole: [false x4], matching the eye pass) + applyDraft carries both fields + exclusive groups ride the native details name on both surfaces. Case b56-disclosure-rest-state."
+  },
+  {
+   "id": "B56-STICKY-GHOST",
+   "class": "A",
+   "page": "CloudSole + FeetyFirst sticky bars",
+   "status": "OPEN",
+   "title": "Sticky presence was an HTML markup regex: all four benchmark drafts claimed a bar; the geometry maps hold a fixed bottom-anchored STICKY-ATC only on Stepprs + Steppillow. Build 56: deriveStickyBarPresence from the capture map on the vault path (CloudSole + FeetyFirst now false); BehaviorProbe scroll checkpoint outranks it when present. Case b56-sticky-presence-geometry."
+  },
+  {
+   "id": "B56-PROBE",
+   "class": "A",
+   "page": "Companion 2.1.0 / BehaviorProbe 2.1",
+   "status": "OPEN",
+   "title": "BehaviorProbe 2.1 shipped in Companion 2.1.0 (zip in goal files): videoDims, sticky scroll checkpoint, disclosure 2-click, color fallback — raw facts in the capture, classification server-side (classifyBehaviorProbe -> faqGroupMode + sticky presence). Version bumped in lockstep at all four homes; preflight floor 2.1.0. Live acceptance (owner installs + re-Syncs) waits for the owner's return; parity-side videoDims consumption lands with the first probed capture. Case b56-behavior-probe."
+  },
+  {
+   "id": "B56-FORMATION-CARDS",
+   "class": "B",
+   "page": "CloudSole c046b9b9 (featured_collection_zRKRx7)",
+   "status": "OPEN",
+   "title": "Measured, dispositioned to Build 57: the clone's featured-collection cards render 453px columns vs the source's 340 (the section's grid escapes its page-width constraint in the clone) and card__media forms at 0 width with the img at 0x0 — so the module's mediaFrame + CTA read missing_clone and its box drifts 41%. Needs its own formation round (grid constraint + card media formation), not a belt tweak. Case: Build 56 scope ledger G-FORMATION."
+  },
+  {
+   "id": "B56-BUYBOX-RESIDUALS",
+   "class": "B",
+   "page": "Stepprs 783757c3 · Steppillow 8ba92a95 · FeetyFirst 9716d5e0",
+   "status": "OPEN",
+   "title": "Buy-box archetype residuals after R3: Steppillow 8ba92a95's moduleBox flipped but primaryColumns (0.53->0.42), gallery items (2->3) and CTA position ((0.83,0.11)->(0.52,0.73)) still fail; Stepprs 783757c3 fails moduleBox/columns/CTA; FeetyFirst 9716d5e0 fails on all roles (items 8->2, frameAR 0.36->1.09 — a portrait-media buy box the slide derivation does not cover). The buy-box assembly's internal layout (content-column block order, gallery peek count, CTA anchor) is Build 57 material; R3's measured slide geometry stands."
+  },
+  {
+   "id": "B56-FOOTER-HEIGHT",
+   "class": "B",
+   "page": "Stepprs 0db03f3b",
+   "status": "OPEN",
+   "title": "R4's split-footer restoration renders the two boxes with measured newsletter pads (now also under the witness via the fidelity fix), but the module's H/W still drifts 26% (source 0.15 vs clone 0.11) — the columns box's height formation differs. Recorded for Build 57 with the footer case b55c-r4-footer-split."
   }
  ],
  "headlineScoreRule": "The 0-100 headline score is RETIRED as a quality claim. Pages report SHIP_STATUS (BLOCKED | IN_PROGRESS | CLONE_READY), locked sections X/N, P0 hard blockers, and open ledger defects (docs/qa/scoreboard.md).",

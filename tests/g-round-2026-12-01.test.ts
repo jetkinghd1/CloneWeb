@@ -50,20 +50,25 @@ describe("G5a — CloudSole countdown is detected", () => {
   });
 });
 
-describe("G5b — intro media from the adjacent media-only section", () => {
-  test("CloudSole's Custom-Image binds to the rich-text heading", () => {
+describe("G5b — intro media binding (R5 contract, Build 56)", () => {
+  test("a section's media is its own: the Custom-Image photo is NOT adopted into the rich-text section", () => {
+    // The original G5b adoption was removed in Build 56 (R5;
+    // case b55c-r5-section-media): the adopted photo rendered
+    // twice (its own preserved section + the intro module at
+    // 538x538, +642% role box). The media-only neighbour is
+    // its own section and renders as one.
     const m = extractSectionMedia(
       cloudsole,
       "https://shopcloudsole.com/products/cloudsole-insoles",
       /JUST ADD CLOUDSOLE/i,
     );
     expect(m.headingFound).toBe(true);
-    expect(m.image).toContain("CloudStep_15.png");
+    expect(m.image).toBe("");
   });
 });
 
 describe("Residual 1 — deterministic path binds intro media on the measured heading", () => {
-  test("CloudSole deterministic draft: intro image is the adjacent section's photo", async () => {
+  test("CloudSole deterministic draft: intro image is NOT the adjacent section's photo (R5, Build 56)", async () => {
     const { buildDeterministicDraft } = await import("../server/src/actions");
     const r = buildDeterministicDraft(
       cloudsole,
@@ -71,7 +76,7 @@ describe("Residual 1 — deterministic path binds intro media on the measured he
       {},
     );
     expect(r.draft.introHeading).toBe("JUST ADD CLOUDSOLE");
-    expect(r.draft.introImage).toContain("CloudStep_15.png");
+    expect(r.draft.introImage).not.toContain("CloudStep_15.png");
   });
   test("Stepprs deterministic draft: intro binding unchanged", async () => {
     const { buildDeterministicDraft } = await import("../server/src/actions");

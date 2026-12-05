@@ -150,6 +150,34 @@ export interface VaultArgs {
     via: string | null;
     observedTick: boolean;
   } | null;
+  /** Build 56 (G-PROBE): BehaviorProbe 2.1 raw facts,
+   *  recorded by Companion 2.1.0+ at the end of the
+   *  capture session. Absent on older captures — the
+   *  server treats probe-dependent facts as
+   *  UNVERIFIED_MISSING_FIELD, never as a default. */
+  behaviorProbe?: {
+    version: string;
+    videoDims: { src: string; w: number; h: number }[];
+    sticky: {
+      tag: string;
+      cls: string;
+      atRest: { display: string; visibility: string; opacity: string; transform: string; rect: number[] } | null;
+      afterScroll: { display: string; visibility: string; opacity: string; transform: string; rect: number[] } | null;
+      checkpointY: number;
+    } | null;
+    disclosure: {
+      shape: string;
+      count: number;
+      restOpen: boolean[];
+      afterFirstOpen: boolean[] | null;
+      afterSecondOpen: boolean[] | null;
+    } | null;
+    colorFallback: {
+      label: string;
+      gallerySrcBefore: string | null;
+      gallerySrcAfter: string | null;
+    } | null;
+  } | null;
 }
 
 /** Convert a Companion manifest (2.0 rawV2 shape, or the 1.x
@@ -244,6 +272,10 @@ export function vaultArgsFromManifest(
     countdown:
       (raw?.countdown as VaultArgs["countdown"]) ??
       (manifest.countdown as VaultArgs["countdown"]) ??
+      null,
+    behaviorProbe:
+      (raw?.behaviorProbe as VaultArgs["behaviorProbe"]) ??
+      (manifest.behaviorProbe as VaultArgs["behaviorProbe"]) ??
       null,
   };
   const v = vaultPayloadViolation(args);

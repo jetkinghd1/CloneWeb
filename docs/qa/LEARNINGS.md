@@ -63,3 +63,11 @@ If this file and the ledger disagree, the ledger wins.
   source-contract evidence: video-formed frames are
   UNVERIFIED_MISSING_FIELD, app slots exempt only on a
   source-side dynamic-widget contract (Gemini Option C).
+- [parity_geometry] case b56-carousel-precalc-window — a carousel's window is formation + phase + loop clones: precalc themes form their own slides (the construct owns only the window), and the captured phase is data.
+- [parity_geometry] case b56-announcement-bar-scan — a bar candidate must carry content beyond the timer's own text, or the scan preserves the timer alone.
+- [parity_geometry] case b56-witness-fidelity — the witness must apply the production action's enrichments; an inner-function draft is a different draft.
+- [parity_geometry] case b56-measured-media-aspect — map section keys carry the shopify-section- prefix the draft strips; compare normalized or match nothing on real data.
+- [parity_geometry] case b56-multicolumn-belt — when the component stylesheet is absent from the capture, its formation is recreated from measured geometry, gated on the distilled CSS lacking the rule.
+- [behavior.accordion_rest_state] case b56-disclosure-rest-state — rest state is what the capture rendered (answers absent from the map = closed); a measured field applyDraft drops is dead IR.
+- [behavior.sticky_bar_lifecycle] case b56-sticky-presence-geometry — presence is a rendered fact (fixed + bottom-anchored in the map), never a markup regex; probe checkpoints outrank statics.
+- [visual.section_effective_paint] case b56-paint-carousel-exemption — off-window slide leaves are a state, not a paint defect; panel-clip FPs stay open (their signature collides with real collapses).

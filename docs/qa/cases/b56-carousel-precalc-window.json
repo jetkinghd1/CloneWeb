@@ -1,0 +1,12 @@
+{
+ "id": "b56-carousel-precalc-window",
+ "kind": "behavior",
+ "source": "Build 55C closing inventory (5 carousel cases) + Build 56 witness arbitration",
+ "discoveredBuild": 56,
+ "originStore": "Stepprs (7da52486, d29cde86, d62fc14a) / Steppillow (ba0cbde4)",
+ "blindnessType": "the clone rendered a carousel's slides but not its WINDOW: which slides intersect the section at rest is a function of the library's slide formation (precalc width/margin system), its loop clones, and the captured track phase — none of which the static section HTML states directly",
+ "incident": "Four carousel modules failed repeatingItems while every slide was present in the markup: (1) the block-group parameterizer consumed the track as a settings group and the 25-setting budget silently dropped slides past it; (2) themes with the splide--precalc-width system form slides themselves (width from (100% + var(--gap))/var(--columns) - var(--gap), spacing from margin-right: var(--gap)) — the construct's own gap/basis/margin stacked a second spacing on top (clone stride 440.7/300 vs source 421/280); (3) the captured window phase (offset mod stride, e.g. 206px of 4416) is what puts a partial slide at both edges — index-quantized rest positions lose it; (4) Splide's frozen aria-hidden attributes (a different window's state) poisoned the clone's heading pick.",
+ "enforcedByCheckId": "parity_geometry",
+ "mechanism": "The measured Splide construct (extraction reads the component's own data-* config; the track list is excluded from block-group parameterization so no slide is budget-dropped): (a) precalc themes (splide--precalc-width in the section html) keep their own slide formation — the construct contributes only the track window + runtime translation; (b) the runtime rebuilds loop clones from the real slides (extraction keeps real slides only), positions the window at the captured phase (offset mod stride, a permanent transform component), and clears frozen aria-hidden on real slides — the runtime owns slide visibility state; (c) non-loop carousels rest at the captured offset's index. Autoplay advances only when the source measured it. Verdicts: 7da52486 + d29cde86 flipped FAIL->PASS on the witness surface; d62fc14a items pass with its heading anchor dispositioned (the source anchor is a slide title inside its frozen autoplay window — the capture's two records disagree on that window); ba0cbde4 dispositioned (map froze the autoplay window at idx>=1, the HTML snapshot at 0 — the clone follows the HTML record).",
+ "status": "registered"
+}

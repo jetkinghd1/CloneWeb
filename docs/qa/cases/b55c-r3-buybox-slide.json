@@ -1,0 +1,12 @@
+{
+ "id": "b55c-r3-buybox-slide",
+ "kind": "geometry",
+ "source": "Build 55 geometry trace 2026-12-05 (truy-vet-hinh-hoc-con-lai-2026-12-05.md) + Build 55C investigation",
+ "discoveredBuild": 55,
+ "originStore": "benchmarks per the Build 55 trace (Stepprs / CloudSole / Steppillow / FeetyFirst)",
+ "blindnessType": "machine gates measured presence while the defect lived in which CSS rule wins, which box a section pairs with, or which evidence a verdict may use",
+ "incident": "The Tier-A gallery rendered every source's slide as a 561x561 square (schema adapt default 1/1 + hardcoded flex 1.08) while Steppillow's measured Dawn slide is 715x653 in a 55% media column of a 1300px content row",
+ "enforcedByCheckId": "parity_geometry",
+ "mechanism": "Evidence-tagged IR (draft.buyBoxSlide from the geometry map: slide px, media column %, content width, fail-closed guards); the gallery aspect and the buy-box column shares + container width follow the measurement; an explicit schema aspect still wins",
+ "status": "registered"
+}

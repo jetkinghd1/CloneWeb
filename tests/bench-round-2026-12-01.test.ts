@@ -110,14 +110,19 @@ describe("Lỗi 1 — split anchor survives the mirror (draft 109 shape)", () =>
 });
 
 describe("Lỗi 2 — a measured intro heading activates the media binding (draft 108 shape)", () => {
-  test("the shared binding finds CloudSole's intro image from its measured heading", () => {
+  test("the shared binding reads the section's OWN media from its measured heading (R5 contract, Build 56)", () => {
+    // Superseded in Build 56 (R5, restored from the 55C
+    // inventory; case b55c-r5-section-media): the G5b adjacent
+    // adoption is removed — CloudSole's rich-text section owns
+    // NO media; the preceding Custom-Image section's photo is
+    // that section's own media and renders as its own section.
     const media = extractSectionMedia(
       cloudsoleHtml,
       "https://shopcloudsole.com/products/cloudsole-insoles",
       /JUST\s+ADD\s+CLOUDSOLE/i,
     );
     expect(media.headingFound).toBe(true);
-    expect(media.image).toContain("CloudStep_15.png");
+    expect(media.image).toBe("");
   });
 
   test("the overlay activates the assignment on a measured heading, not only on the module list", () => {
@@ -127,13 +132,13 @@ describe("Lỗi 2 — a measured intro heading activates the media binding (draf
     );
   });
 
-  test("the deterministic path (which detects intro) binds the same image", () => {
+  test("the deterministic path binds only the section's own media (R5 contract, Build 56)", () => {
     const r = buildDeterministicDraft(
       cloudsoleHtml,
       "https://shopcloudsole.com/products/cloudsole-insoles",
       {},
     );
-    expect(r.draft.introImage).toContain("CloudStep_15.png");
+    expect(r.draft.introImage).not.toContain("CloudStep_15.png");
   });
 });
 

@@ -1,0 +1,12 @@
+{
+ "id": "b56-paint-carousel-exemption",
+ "kind": "verification",
+ "source": "Ledger B55-PAINT-FP (OWNER_DEFERRED to Build 56)",
+ "discoveredBuild": 56,
+ "originStore": "Stepprs sec-region-67 (0.66-0.77 FP) / CloudSole sec-region-38 (0.57 FP, still open)",
+ "blindnessType": "the effective-paint measure counted deliberately off-window carousel leaves as unpainted: leaves on slides sitting (nearly) wholly outside their track's clip box are clipped at rest ON THE SOURCE TOO — a state, not a paint defect",
+ "incident": "Stepprs' testimonial carousel section scored 0.66-0.77 with every unpainted leaf at effOpacity 1.00 and clipped=true — all of them on off-track slides. The exemption is safe against the B55-PAINT collapse class because a broken-rule height-0 wrapper has no slide/track structure to match. The FP's FAQ-panel half (CloudSole sec-region-38, answers clipped by a collapsed panel wrapper) is NOT exempted: its signature genuinely collides with the collapse defect, and it waits for probe-measured disclosure rest state (Build 57).",
+ "enforcedByCheckId": "visual.section_effective_paint",
+ "mechanism": "measureEffectivePaint exempts a leaf when it sits inside a slide-structured element (splide/swiper/slick slide token) whose intersection with its clipping track ancestor covers <25% of the leaf's area. The check's RED polarity is untouched: wholesale-hidden sections (the FeetyFirst print-rule shape) carry no slide structure and still fail by name (CAL-8 sabotage gate arbitrates).",
+ "status": "registered"
+}
