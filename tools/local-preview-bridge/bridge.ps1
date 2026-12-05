@@ -19,8 +19,12 @@
 #                     va mo tab ban xem.
 #   POST /verify   -> nhan JSON {"runId":"...","files":[...]} (ban xem
 #                     da duoc app chen dau do do hanh vi), ghi vao
-#                     verify\, mo tab /verify/?run=<runId>. Dau do
-#                     trong trang do xong se POST telemetry ve day.
+#                     verify\<runId>\ (MOI RUN MOT THU MUC — v2.8,
+#                     Build 54 A4: truoc day moi run ghi de len mot
+#                     thu muc verify\ duy nhat nen moi tab ?run=
+#                     deu thay goi cua run cuoi), mo tab
+#                     /verify/<runId>/. Dau do trong trang do xong
+#                     se POST telemetry ve day.
 #   POST /telemetry-> nhan JSON {"runId":"...","telemetry":{...}},
 #                     luu trong bo nho cua cau noi.
 #   GET  /telemetry/<runId> -> 200 {"ok":true,"telemetry":{...}} khi
@@ -30,7 +34,12 @@
 #   GET  /manifest?url=<url-da-encode> -> 200 {"ok":true,"manifest":...}
 #                     hoac 404 khi chua co manifest cho URL do.
 #   GET  / , /<path>        -> phuc vu file trong current\
-#   GET  /verify/ , /verify/<path> -> phuc vu file trong verify\
+#   GET  /verify/<runId>/<path> -> phuc vu file trong
+#                     verify\<runId>\ (dung goi cua run do; run
+#                     khong ton tai -> 404 unknown_verify_run,
+#                     KHONG bao gio phuc vu goi cua run khac).
+#                     GET /verify/?run=<runId> (link cu) -> 302
+#                     sang /verify/<runId>/.
 #
 # v2.3 (2026-12-02) Cache-Control: no-store tren moi response (Reset Directive 1/4).
 # v2.5 (2026-12-03, Build 46) /manifest route cap raised to
@@ -76,6 +85,10 @@ $Port    = 4173
 $BaseUrl = "http://127.0.0.1:$Port/"
 $Root    = Join-Path $env:LOCALAPPDATA 'CloneStudioPreview\current'
 $VerifyRoot = Join-Path $env:LOCALAPPDATA 'CloneStudioPreview\verify'
+# v2.8 (Build 54, A4): run verify gan nhat da nhan goi — route
+# /draft/<draftId> phuc vu goi cua run nay (dung nghia "goi
+# verify hien tai" cua runner, nhung gio theo dung run).
+$LastVerifyRunId = $null
 $CanvasRoot = Join-Path $env:LOCALAPPDATA 'CloneStudioPreview\canvas'
 $ManifestFile = Join-Path $env:LOCALAPPDATA 'CloneStudioPreview\manifests.json'
 $MaxPostBytes = 200MB
@@ -314,7 +327,7 @@ try {
     exit 1
 }
 
-Write-Host "Cau noi Local Preview v2.7 dang chay o http://127.0.0.1:4173 — de nguyen cua so nay khi dung. Dong cua so de tat."
+Write-Host "Cau noi Local Preview v2.8 dang chay o http://127.0.0.1:4173 — de nguyen cua so nay khi dung. Dong cua so de tat."
 Write-Host "Thu muc luu ban xem: $Root"
 Write-Host "Thu muc luu ban kiem chung: $VerifyRoot"
 Write-Host "Thu muc luu canvas: $CanvasRoot"
@@ -339,7 +352,7 @@ while ($listener.IsListening) {
         }
 
         if ($method -eq 'GET' -and $path -eq '/health') {
-            Send-Json $res $req 200 '{"ok":true,"app":"clone-studio-preview-bridge","version":2,"release":"2.7","capabilities":["preview","verify","telemetry","manifest","canvas"]}'
+            Send-Json $res $req 200 '{"ok":true,"app":"clone-studio-preview-bridge","version":2,"release":"2.8","capabilities":["preview","verify","telemetry","manifest","canvas"]}'
             continue
         }
 
@@ -367,14 +380,21 @@ while ($listener.IsListening) {
             $payload = $bodyText | ConvertFrom-Json
             $isVerify = ($path -eq '/verify')
             $dest = $Root
-            if ($isVerify) { $dest = $VerifyRoot }
+            if ($isVerify) {
+                $runId = [string]$payload.runId
+                if ($runId -notmatch '^[A-Za-z0-9_-]+$') {
+                    Send-Json $res $req 400 '{"ok":false,"error":"bad_run_id"}'
+                    continue
+                }
+                $dest = Join-Path $VerifyRoot $runId
+            }
             if (-not (Write-FilePackage $payload $dest)) {
                 Send-Json $res $req 400 '{"ok":false,"error":"invalid_path"}'
                 continue
             }
             if ($isVerify) {
-                $runId = [string]$payload.runId
-                $openUrl = $BaseUrl + 'verify/?run=' + [Uri]::EscapeDataString($runId)
+                $script:LastVerifyRunId = $runId
+                $openUrl = $BaseUrl + 'verify/' + [Uri]::EscapeDataString($runId) + '/'
                 Write-Host "Da nhan goi kiem chung (run $runId) — dang mo tab kiem chung trong trinh duyet..."
                 Send-Json $res $req 200 ('{"ok":true,"url":"' + $openUrl + '"}')
                 Start-Process $openUrl
@@ -705,7 +725,13 @@ while ($listener.IsListening) {
                     continue
                 }
                 $dest = $Root
-                if ($session.Kind -eq 'verify') { $dest = $VerifyRoot }
+                if ($session.Kind -eq 'verify') {
+                    if ([string]$session.RunId -notmatch '^[A-Za-z0-9_-]+$') {
+                        Send-Json $res $req 400 '{"ok":false,"error":"bad_run_id"}'
+                        continue
+                    }
+                    $dest = Join-Path $VerifyRoot ([string]$session.RunId)
+                }
                 if ($session.Kind -eq 'canvas') { $dest = $CanvasRoot }
                 $byPath = @{}
                 foreach ($seq in $session.Plan.Keys) {
@@ -742,7 +768,8 @@ while ($listener.IsListening) {
                         Write-Host "Session $sessionId da ghep xong (canvas) — trang canvas dang mo se tu nap lai."
                     }
                 } elseif ($session.Kind -eq 'verify') {
-                    $openUrl = $BaseUrl + 'verify/?run=' + [Uri]::EscapeDataString($session.RunId)
+                    $script:LastVerifyRunId = [string]$session.RunId
+                    $openUrl = $BaseUrl + 'verify/' + [Uri]::EscapeDataString($session.RunId) + '/'
                     Write-Host "Session $sessionId da ghep xong (verify) — dang mo tab kiem chung..."
                     Send-Json $res $req 200 ('{"ok":true,"url":"' + $openUrl + '"}')
                     Start-Process $openUrl
@@ -780,14 +807,43 @@ while ($listener.IsListening) {
             $slash = $rest.IndexOf('/')
             $rel = ''
             if ($slash -ge 0) { $rel = $rest.Substring($slash + 1) -replace '/', '\' }
-            Send-StaticFile $res $req $VerifyRoot $rel
+            if (-not $LastVerifyRunId) {
+                Send-Json $res $req 404 '{"ok":false,"error":"no_verify_package"}'
+                continue
+            }
+            Send-StaticFile $res $req (Join-Path $VerifyRoot $LastVerifyRunId) $rel
             continue
         }
 
         if ($method -eq 'GET' -and ($path -eq '/verify' -or $path -like '/verify/*')) {
-            $rel = [Uri]::UnescapeDataString($path).TrimStart('/') -replace '/', '\'
-            if ($rel -eq 'verify') { $rel = '' } else { $rel = $rel.Substring('verify\'.Length) }
-            Send-StaticFile $res $req $VerifyRoot $rel
+            $rest = [Uri]::UnescapeDataString($path.Substring('/verify'.Length)).TrimStart('/')
+            if ($rest -eq '') {
+                # Link cu dang /verify/?run=<id>: chuyen sang
+                # dang path de tai nguyen tuong doi (blobs/...)
+                # giai quyet dung trong thu muc cua run.
+                $qs = $req.Url.Query
+                if ($qs -match '[?&]run=([A-Za-z0-9_-]+)') {
+                    $res.StatusCode = 302
+                    $res.Headers.Add('Location', ($BaseUrl + 'verify/' + $Matches[1] + '/'))
+                    $res.Close()
+                } else {
+                    Send-Json $res $req 404 '{"ok":false,"error":"unknown_verify_run"}'
+                }
+                continue
+            }
+            $slash = $rest.IndexOf('/')
+            $runSeg = if ($slash -ge 0) { $rest.Substring(0, $slash) } else { $rest }
+            $rel = if ($slash -ge 0) { $rest.Substring($slash + 1) -replace '/', '\' } else { '' }
+            if ($runSeg -notmatch '^[A-Za-z0-9_-]+$') {
+                Send-Json $res $req 404 '{"ok":false,"error":"unknown_verify_run"}'
+                continue
+            }
+            $runDir = Join-Path $VerifyRoot $runSeg
+            if (-not (Test-Path $runDir -PathType Container)) {
+                Send-Json $res $req 404 ('{"ok":false,"error":"unknown_verify_run","runId":"' + $runSeg + '"}')
+                continue
+            }
+            Send-StaticFile $res $req $runDir $rel
             continue
         }
 

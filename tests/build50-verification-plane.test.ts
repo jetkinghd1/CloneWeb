@@ -21,8 +21,20 @@ describe("Build 50 · A1 — capturedViewport survives the capture → Vault pat
     expect("args" in conv).toBe(true);
     if ("args" in conv) {
       expect(conv.args.captureMethod).toBe("manual_popup");
-      expect(conv.args.capturedViewport?.innerWidth).toBe(1662);
-      expect(conv.args.capturedViewport?.innerHeight).toBe(975);
+      // The expectation comes from the stored row itself,
+      // never a pinned constant: this test proves the
+      // viewport SURVIVES the conversion intact, and the
+      // live manifest's viewport legitimately changes when
+      // the page is recaptured (1467 wide after the 2026-12-04
+      // Stage 3 batch replaced the 1662 capture).
+      const sv =
+        (stored as { rawV2?: { viewport?: { w: number; h: number } } }).rawV2
+          ?.viewport ??
+        (stored as { viewport?: { w: number; h: number } }).viewport;
+      expect(sv).toBeDefined();
+      expect(sv!.w).toBeGreaterThan(0);
+      expect(conv.args.capturedViewport?.innerWidth).toBe(sv!.w);
+      expect(conv.args.capturedViewport?.innerHeight).toBe(sv!.h);
     }
   });
 
@@ -67,13 +79,13 @@ describe("Build 50 · A1 — capturedViewport survives the capture → Vault pat
     expect(pop).toContain("KHÔNG mang viewport hợp lệ");
   });
 
-  test("the bridge serves a normalized-key fallback and reports release 2.7 in lockstep", () => {
+  test("the bridge serves a normalized-key fallback and reports release 2.8 in lockstep", () => {
     const ps1 = readFileSync("tools/local-preview-bridge/bridge.ps1", "utf8");
-    expect(ps1).toContain('"release":"2.7"');
-    expect(ps1).toContain("Cau noi Local Preview v2.7 dang chay");
+    expect(ps1).toContain('"release":"2.8"');
+    expect(ps1).toContain("Cau noi Local Preview v2.8 dang chay");
     expect(ps1).toContain("UNAMBIGUOUS");
     const bat = readFileSync("tools/local-preview-bridge/Mo-Cau-Noi-Local-Preview.bat", "utf8");
-    expect(bat).toContain("v2.7");
+    expect(bat).toContain("v2.8");
   });
 });
 

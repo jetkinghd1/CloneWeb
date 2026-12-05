@@ -171,5 +171,85 @@ for (const [pat, url] of pages) {
   );
 }
 
+
+// ------------------------------------------------------------------
+// Build 54 (A1/A2): base-rule branch hits on all four
+// captures + the per-page geometry verdict diff against
+// the Build 53 Stage-3 batch (reports 173–176). This is
+// the kill-switch instrument: Carbon's rule fires when,
+// with A1+A2 in, the static pass rate stays <70% AND the
+// traces point to non-local causes.
+// ------------------------------------------------------------------
+{
+  const REPORT_OF = { "%stepprs%": 173, "%cloudsole%": 174, "%feetyfirst%": 175, "%steppillow%": 176 };
+  let port = 4996;
+  let eligNow = 0;
+  let passNow = 0;
+  for (const [pat, url] of pages) {
+    const man = manifestOf(pat);
+    const draft = drafts[pat];
+    const baseHits = (draft.preservedSections ?? []).reduce((n, p) => n + (p.baseHits ?? 0), 0);
+    check(`B54-A1 base-rule branch hits ${pat}`, baseHits > 0, `baseHits total ${baseHits}`);
+    const storedRow = db.query("SELECT report_json FROM verification_reports WHERE id = ?").get(REPORT_OF[pat]);
+    const storedVerdicts = new Map((JSON.parse(storedRow.report_json).moduleVerdicts ?? []).map((v) => [v.key, v.verdict]));
+    const srcBoxes = deriveRoleBoxesFromGeometry(man.rawV2.elementGeometryMap, man.rawV2.viewport?.w ?? 1440);
+    const form = applyDraft(blankForm(), draft, url);
+    const modules = modulesFromDetected(draft.detectedSections);
+    const fetcher = async (u) => {
+      const r = await fetch(u);
+      if (!r.ok) throw new Error("http " + r.status);
+      return new Uint8Array(await r.arrayBuffer());
+    };
+    const built = await buildLocalPreviewFiles(form, modules, { showImageFrames: true, showVideoFrame: true }, { sourceUrl: url }, fetcher);
+    if (!built.ok) {
+      check(`B54 verdict diff ${pat}`, false, "package build failed: " + (built.errors ?? []).join("; ").slice(0, 160));
+      continue;
+    }
+    const byPath = new Map(built.files.map((f) => [f.path, f.data]));
+    const myPort = port++;
+    const server = Bun.serve({
+      port: myPort,
+      fetch(req) {
+        const u = new URL(req.url);
+        let p = decodeURIComponent(u.pathname).replace(/^\//, "");
+        if (p === "") p = "index.html";
+        const data = byPath.get(p);
+        if (!data) return new Response("nf", { status: 404 });
+        const type = p.endsWith(".html") ? "text/html" : p.endsWith(".webp") ? "image/webp" : p.endsWith(".jpg") || p.endsWith(".jpeg") ? "image/jpeg" : p.endsWith(".png") ? "image/png" : p.endsWith(".gif") ? "image/gif" : p.endsWith(".mp4") ? "video/mp4" : "application/octet-stream";
+        return new Response(data, { headers: { "Content-Type": type } });
+      },
+    });
+    const browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] });
+    const pg = await browser.newPage({ viewport: { width: man.rawV2.viewport?.w ?? 1440, height: man.rawV2.viewport?.h ?? 975 } });
+    await pg.goto(`http://127.0.0.1:${myPort}/index.html`, { waitUntil: "load", timeout: 120000 }).catch(() => {});
+    await pg.waitForTimeout(2500);
+    await pg.addScriptTag({ content: `window.__measure = ${measureRoleBoxes.toString()};` });
+    const cloneBoxes = await pg.evaluate(() => window.__measure(document));
+    await browser.close();
+    server.stop();
+    const diffs = diffRoleBoxes(srcBoxes, cloneBoxes);
+    const bad = new Set(diffs.filter((d) => d.status === "fail" || d.status === "missing_clone").map((d) => d.key));
+    const unpaired = new Set(diffs.filter((d) => d.status === "unpaired").map((d) => d.key));
+    const flips = [];
+    const regressions = [];
+    let elig = 0;
+    let passed = 0;
+    for (const b of srcBoxes) {
+      const was = storedVerdicts.get(b.key) ?? "ABSENT";
+      if (was === "EXEMPT") continue;
+      elig++;
+      const now = bad.has(b.key) ? "FAIL" : unpaired.has(b.key) ? "UNVERIFIED" : "PASS";
+      if (now === "PASS") passed++;
+      if (was !== "PASS" && now === "PASS") flips.push(b.key);
+      if (was === "PASS" && now !== "PASS") regressions.push(b.key);
+    }
+    eligNow += elig;
+    passNow += passed;
+    console.log(`INFO · B54 geometry ${pat}: eligible ${elig} · PASS now ${passed} (report ${REPORT_OF[pat]} baseline in stored verdicts) · flips FAIL->PASS: ${flips.join(", ") || "none"} · regressions: ${regressions.join(", ") || "none"}`);
+    check(`B54 no geometry regressions ${pat}`, regressions.length === 0, regressions.join(", ") || "none");
+  }
+  console.log(`INFO · B54 static pass rate (A1 in, A2 pending): ${passNow}/${eligNow} = ${eligNow ? Math.round((100 * passNow) / eligNow) : 0}% (kill-switch threshold 70%)`);
+}
+
 console.log(failures === 0 ? "WITNESS: ALL CHECKS PASS" : `WITNESS: ${failures} CHECK(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);

@@ -409,16 +409,31 @@ describe("window companion channel — relay re-attachment retry", () => {
   test("READY during the wait → one retry, answered by the fresh relay", async () => {
     const fw = new FakeWindow();
     (globalThis as { window?: unknown }).window = fw;
+    // Deterministic choreography (Build 54, A3 — second
+    // flake of the fixed-sleep version): poll on CONDITIONS
+    // with generous deadlines instead of sleeping fixed
+    // milliseconds against a short request timeout. The
+    // first request's 300ms window only has to contain the
+    // READY emit, which now fires immediately after the
+    // first post is observed.
+    const until = async (cond: () => boolean, ms: number) => {
+      const t0 = Date.now();
+      while (!cond()) {
+        if (Date.now() - t0 > ms) throw new Error("condition not met in time");
+        await new Promise((r) => setTimeout(r, 5));
+      }
+    };
     try {
-      const p = windowCompanionChannel.request("bridge:health", {}, 80);
-      await new Promise((r) => setTimeout(r, 20));
-      expect(fw.posted.length).toBe(1);
+      const p = windowCompanionChannel.request("bridge:health", {}, 300);
+      await until(() => fw.posted.length === 1, 2000);
       fw.emit({
         ns: "clone-studio-bridge-relay",
         kind: "CSP_RELAY_READY",
         version: "1.4.0",
       });
-      await new Promise((r) => setTimeout(r, 130));
+      // The retry posts when the first request times out
+      // (~300ms) and sees the READY that landed in its wait.
+      await until(() => fw.posted.length === 2, 3000);
       expect(fw.posted.length).toBe(2);
       const second = fw.posted[1]!;
       fw.emit({
@@ -433,7 +448,7 @@ describe("window companion channel — relay re-attachment retry", () => {
     } finally {
       delete (globalThis as { window?: unknown }).window;
     }
-  });
+  }, 30_000);
 
   test("no READY → a timed-out request is NOT retried", async () => {
     const fw = new FakeWindow();
@@ -442,11 +457,17 @@ describe("window companion channel — relay re-attachment retry", () => {
       const res = await windowCompanionChannel.request(
         "bridge:health",
         {},
-        60,
+        150,
       );
       expect(res.ok).toBe(false);
       expect(res.error).toBe("timeout");
-      await new Promise((r) => setTimeout(r, 120));
+      // A buggy retry would post immediately at the timeout;
+      // watch long enough to catch one, asserting none comes.
+      const t0 = Date.now();
+      while (Date.now() - t0 < 400) {
+        expect(fw.posted.length).toBe(1);
+        await new Promise((r) => setTimeout(r, 10));
+      }
       expect(fw.posted.length).toBe(1);
     } finally {
       delete (globalThis as { window?: unknown }).window;

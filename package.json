@@ -11,7 +11,7 @@
     "build:client": "bun ./client/build.mjs",
     "verify": "bun scripts/lease-guard.mjs && bun run verify:unit && bun run verify:oracle && bun run verify:roundtrip && bun run verify:ui && bun run verify:tick && bun run verify:intro && bun run verify:ambient && bun run verify:single && bun run verify:probe && bun run verify:calibrations && bun run verify:wizard && bun run verify:settle && bun run verify:layout && bun run verify:rolebox && bun run verify:preservation && npm run verify:freeze && bun run verify:canvasbridge",
     "verify:unit": "bun scripts/lease-guard.mjs && bun run typecheck && bun test tests/",
-    "verify:ui": "HATCH_SPACES_BUILD_DRIVER=1 bun ./client/build.mjs && bun scripts/verify-run.mjs",
+    "verify:ui": "HATCH_SPACES_BUILD_DRIVER=1 bun ./client/build.mjs && bun scripts/verify-run.mjs && bun scripts/verify-delete-button.mjs",
     "verify:tick": "bun scripts/verify-countdown-tick.mjs",
     "verify:intro": "bun scripts/verify-intro-autoplay.mjs",
     "verify:single": "bun scripts/verify-single-file.mjs",
