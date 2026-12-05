@@ -2490,16 +2490,39 @@ export function preservedSectionHtml(
   // distillation cannot carry — CloudSole's Frequently
   // Bought With cards measured card 360x360 but media 0x360
   // and img 0x0, painting as solid blocks (report 148 eye).
-  // When the section carries Dawn card media and its own
-  // CSS has no .media rule, inject the canonical primitive
-  // scoped: a square-by-default ratio box (a --ratio-percent
-  // custom property on the element wins when present) with
-  // the img filling it.
-  const dawnMediaBelt =
-    /card__media|class="[^"]*\bmedia\b/.test(html) &&
-    !/\.media\s*\{[^}]*(?:padding-bottom|aspect-ratio)/.test(css)
-      ? `<style>#${scopeId} .card__media{position:relative;width:100%}#${scopeId} .media{position:relative;overflow:hidden;width:100%;padding-bottom:var(--ratio-percent,100%)}#${scopeId} .media>img,#${scopeId} .media>picture{position:absolute;inset:0;width:100%;height:100%}#${scopeId} .media>img,#${scopeId} .media>picture>img{width:100%;height:100%;object-fit:cover;display:block}</style>`
-      : "";
+  //
+  // Build 55C (R1): the belt is TWO independent fallbacks,
+  // each gated on the section's own distilled CSS lacking
+  // that piece — never a blanket override:
+  // (a) ratio box: fires only when NO ratio-FORMING rule for
+  // a media-family selector exists in the distilled CSS
+  // (modifier classes and ::before/::after spacers count —
+  // the old gate only matched a bare `.media{` rule, so it
+  // fired over CloudSole's distilled
+  // .media--portrait{padding-bottom:125%} and painted 100%,
+  // and double-formed Stepprs' UGC box whose distilled
+  // .ratio::before spacer already formed it — the wrapper
+  // measured exactly x2.00). Its padding sits at ZERO
+  // specificity (:where) so any section rule that does
+  // exist wins regardless of order.
+  // (b) img fill: fires only when the distilled CSS has no
+  // .media>img/picture/video child rule at all.
+  const hasMediaEls = /card__media|class="[^"]*\bmedia\b/.test(html);
+  const cssHasRatioRule =
+    /(?:^|[}])\s*[^{}]*?(?:\.media|\.ratio|card__media)[^{}]*?\{[^}]*?(?:padding-bottom|padding-top|aspect-ratio)\s*:/.test(
+      css,
+    );
+  const cssHasMediaFill = /\.media\s*>\s*(?:img|picture|video)/.test(css);
+  const dawnMediaBelt = !hasMediaEls
+    ? ""
+    : [
+        !cssHasMediaFill
+          ? `<style>#${scopeId} .card__media{position:relative;width:100%}#${scopeId} .media>img,#${scopeId} .media>picture{position:absolute;inset:0;width:100%;height:100%}#${scopeId} .media>img,#${scopeId} .media>picture>img{width:100%;height:100%;object-fit:cover;display:block}</style>`
+          : "",
+        !cssHasRatioRule
+          ? `<style>#${scopeId} .media{position:relative;overflow:hidden;width:100%}#${scopeId} :where(.media){padding-bottom:var(--ratio-percent,100%)}</style>`
+          : "",
+      ].join("");
   // Build 52 (A2): the section's effective source surface,
   // measured from the capture geometry (surfaceBg). A
   // fragment whose surface lived on a cut-away ancestor

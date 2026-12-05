@@ -1,0 +1,12 @@
+{
+ "id": "b55c-r6b-verdict-evidence",
+ "kind": "geometry",
+ "source": "Build 55 geometry trace 2026-12-05 + Gemini Option C ruling 2026-12-05 (gemini-phan-quyet-vong2-build55-2026-12-05.md criterion 3)",
+ "discoveredBuild": 55,
+ "originStore": "CloudSole 9f51d82d (video-formed frame); Stepprs idx:8 (related-products mount)",
+ "blindnessType": "verdicts judged pairs on evidence the capture does not contain, and exempted on clone-side labels instead of source-contract evidence",
+ "incident": "A media frame formed by a <video> was judged FAIL although the capture carries no video intrinsic dimensions (a static <video> without metadata sits at the 300x150 default vs its live box); an empty related-products pair escaped exemption because its source box carries no section id, while clone-side labels were treated as exemption evidence.",
+ "enforcedByCheckId": "parity_geometry",
+ "mechanism": "Gemini Option C semantics, thresholds unchanged: a mediaFrame failure on a video-formed source frame (video fills >=55% of the frame at a matching aspect) records UNVERIFIED_MISSING_FIELD(videoIntrinsicDimensions) on the module's verdict record — neither FAIL nor PASS nor EXEMPT; EXEMPT_DYNAMIC_SLOT requires source-contract evidence in the capture geometry (a <product-recommendations> mount, a related-products section id, or a review-app mount class). BehaviorProbe 2.1 (Build 56) closes the missing field.",
+ "status": "registered"
+}

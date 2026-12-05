@@ -849,6 +849,12 @@ export interface ModuleVerdictRecord {
   sectionId?: string;
   verdict: "PASS" | "FAIL" | "UNVERIFIED" | "EXEMPT";
   exemptReason?: string;
+  /** Build 55C (Gemini Option C): for an UNVERIFIED
+   *  verdict caused by a capture-evidence gap, the field
+   *  the capture does not carry (e.g.
+   *  "videoIntrinsicDimensions" — closed by BehaviorProbe
+   *  2.1 in Build 56). */
+  missingField?: string;
   /** Every failing/missing role id for this module —
    *  exhaustive, never truncated. */
   failedPredicates: string[];

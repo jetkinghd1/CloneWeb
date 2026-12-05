@@ -2020,6 +2020,60 @@ export function computeVerificationReport(input: {
   return base;
 }
 
+/** Build 55C (R6b, Gemini Option C semantics): does the
+ *  source section's capture geometry carry a dynamic-
+ *  widget contract — a runtime-populated mount whose
+ *  content is injected after load (Shopify product
+ *  recommendations, review-app mounts)? Only with this
+ *  SOURCE-side evidence may a pair earn
+ *  EXEMPT_DYNAMIC_SLOT; a clone-side label alone never
+ *  exempts. */
+export function sourceSectionAppSlotEvidence(
+  entries: { sec?: string; tag: string; cls?: string }[],
+): boolean {
+  for (const e of entries) {
+    if (/related-products|product-recommendations/.test(e.sec ?? ""))
+      return true;
+    if (e.tag === "PRODUCT-RECOMMENDATIONS") return true;
+    if (
+      /jdgm|loox|okendo|yotpo|shopify-app-block|app[-_]?widget/.test(
+        e.cls ?? "",
+      )
+    )
+      return true;
+  }
+  return false;
+}
+
+/** Build 55C (R6b, Gemini Option C semantics): is the
+ *  source media frame FORMED by a <video> element — a
+ *  video whose box fills most of the frame at a matching
+ *  aspect? Such a frame's height depends on the video's
+ *  intrinsic dimensions, which the static capture does
+ *  not record (a <video> without loaded metadata sits at
+ *  the 300x150 default): the pair is
+ *  UNVERIFIED_MISSING_FIELD("videoIntrinsicDimensions"),
+ *  never a clone FAIL and never a PASS. BehaviorProbe 2.1
+ *  (Build 56) reads videoWidth/videoHeight to close it. */
+export function videoFormedSourceFrame(
+  media: { frameW: number; frameAR: number } | null | undefined,
+  secWidth: number,
+  entries: { tag: string; rect: [number, number, number, number] }[],
+): boolean {
+  if (!media || !(secWidth > 0)) return false;
+  const frameWpx = media.frameW * secWidth;
+  const frameHpx = frameWpx / media.frameAR;
+  if (!(frameWpx > 0) || !(frameHpx > 0)) return false;
+  const frameArea = frameWpx * frameHpx;
+  return entries.some((e) => {
+    if (e.tag !== "VIDEO") return false;
+    const area = e.rect[2] * e.rect[3];
+    if (area < frameArea * 0.55) return false;
+    const ar = e.rect[2] / e.rect[3];
+    return Math.abs(ar - media.frameAR) / media.frameAR <= 0.15;
+  });
+}
+
 function computeParityChecks(
   t: CloneProbeTelemetry,
   manifest: SourceBehaviorManifest | null,
@@ -2936,6 +2990,37 @@ function computeParityChecks(
             .filter((b) => b.headingHash)
             .map((b) => [b.headingHash, b] as const),
         );
+        const srcIndexByKey = new Map(srcBoxes.map((b, i) => [b.key, i]));
+        // Build 55C (R6b): the geometry map's surviving
+        // section entries, in capture order — the adapter
+        // derives source boxes from exactly these secSelf
+        // entries (same visibility filter: a real box, not
+        // display:none / visibility:hidden), so index i of
+        // this list owns source box i. The verdict
+        // semantics below link each source box to its
+        // section's entries through this list.
+        const geomMap = manifest.rawV2?.elementGeometryMap ?? [];
+        const geomSections = geomMap.filter(
+          (e) =>
+            e.secSelf &&
+            e.rect[2] >= 40 &&
+            e.styles?.display !== "none" &&
+            e.styles?.visibility !== "hidden",
+        );
+        // Build 55C (R6b): the capture-geometry entries of
+        // the section that owns a source box (positional
+        // link — adapter boxes carry no section id).
+        const linkedSection = (
+          sb: (typeof srcBoxes)[number],
+        ): { secEntry: (typeof geomSections)[number] | undefined; entries: typeof geomMap } => {
+          const idx = srcIndexByKey.get(sb.key);
+          const secEntry = idx != null ? geomSections[idx] : undefined;
+          if (!secEntry?.sec) return { secEntry: undefined, entries: [] };
+          return {
+            secEntry,
+            entries: geomMap.filter((e) => e.sec === secEntry.sec),
+          };
+        };
         const exemptReason = (
           d: (typeof diffs)[number],
         ): "EXEMPT_CONTINUOUS_TICKER" | "EXEMPT_DYNAMIC_SLOT" | null => {
@@ -2943,6 +3028,16 @@ function computeParityChecks(
           if (!s) return null;
           if (s.appSlot) return "EXEMPT_DYNAMIC_SLOT";
           if (/related-products/.test(s.key + " " + (s.sectionId ?? "")))
+            return "EXEMPT_DYNAMIC_SLOT";
+          // Build 55C (R6b, Gemini Option C): the empty
+          // app-slot pair earns EXEMPT_DYNAMIC_SLOT only
+          // with source-contract evidence in the capture
+          // geometry — Stepprs' related-products section IS
+          // such a mount (a <product-recommendations>
+          // element, empty at capture, populated at
+          // runtime). Without that evidence the pair stays
+          // FAIL and routes to the Build 56 content group.
+          if (sourceSectionAppSlotEvidence(linkedSection(s).entries))
             return "EXEMPT_DYNAMIC_SLOT";
           if (d.role === "repeatingItems") {
             const c = cloneByHash.get(s.headingHash);
@@ -2965,6 +3060,29 @@ function computeParityChecks(
         const badKeys = new Set(bad.map((d) => d.key));
         const unpairedKeys = new Set(unpaired.map((d) => d.key));
         const exemptKeys = new Set(exempt.map((d) => d.key));
+        // Build 55C (R6b, Gemini Option C): a module whose
+        // mediaFrame fails on a VIDEO-FORMED source frame
+        // is UNVERIFIED_MISSING_FIELD — the capture does
+        // not carry the video's intrinsic dimensions, so
+        // neither side can be honestly judged on that
+        // frame. Thresholds are unchanged; the module is
+        // neither FAIL nor PASS nor EXEMPT, and the
+        // missing field is recorded on its verdict record.
+        const missingFieldKeys = new Set<string>();
+        for (const key of [...badKeys]) {
+          const keyBad = bad.filter((d) => d.key === key);
+          if (!keyBad.some((d) => d.role === "mediaFrame")) continue;
+          const sb = srcByKey.get(key);
+          if (!sb) continue;
+          const { secEntry, entries } = linkedSection(sb);
+          if (
+            secEntry &&
+            videoFormedSourceFrame(sb.media, secEntry.rect[2], entries)
+          ) {
+            missingFieldKeys.add(key);
+            badKeys.delete(key);
+          }
+        }
         const moduleVerdicts: string[] = [];
         for (const key of badKeys) {
           const roles = bad
@@ -2973,14 +3091,20 @@ function computeParityChecks(
             .join("; ");
           moduleVerdicts.push(`${key}: FAIL (${roles})`);
         }
+        for (const key of missingFieldKeys) {
+          moduleVerdicts.push(
+            `${key}: UNVERIFIED_MISSING_FIELD (videoIntrinsicDimensions)`,
+          );
+        }
         for (const key of unpairedKeys) {
           if (!badKeys.has(key)) moduleVerdicts.push(`${key}: VACUOUS_SKIP (không neo được)`);
         }
         const exemptLines = exempt
           .slice(0, 3)
           .map((d) => `${exemptReason(d)}: ${d.key} (${d.role})`);
-        const passCount = srcBoxes.filter((s) => !badKeys.has(s.key) && !unpairedKeys.has(s.key) && !exemptKeys.has(s.key)).length;
-        const state = bad.length > 0 ? "VERIFIED_FAIL" : unpaired.length > 0 ? "UNVERIFIED" : "VERIFIED_PASS";
+        const passCount = srcBoxes.filter((s) => !badKeys.has(s.key) && !unpairedKeys.has(s.key) && !exemptKeys.has(s.key) && !missingFieldKeys.has(s.key)).length;
+        const judgedBadCount = bad.filter((d) => !missingFieldKeys.has(d.key)).length;
+        const state = judgedBadCount > 0 ? "VERIFIED_FAIL" : unpaired.length > 0 || missingFieldKeys.size > 0 ? "UNVERIFIED" : "VERIFIED_PASS";
         // Build 53 (Carbon D): persist EVERY module's
         // verdict as a structured record (the evidence
         // string above stays a compact presentation; the
@@ -2997,11 +3121,13 @@ function computeParityChecks(
             const keyDiffs = diffs.filter((d) => d.key === sb.key);
             const verdict: ModuleVerdictRecord["verdict"] = exemptKeys.has(sb.key)
               ? "EXEMPT"
-              : badKeys.has(sb.key)
-                ? "FAIL"
-                : unpairedKeys.has(sb.key)
-                  ? "UNVERIFIED"
-                  : "PASS";
+              : missingFieldKeys.has(sb.key)
+                ? "UNVERIFIED"
+                : badKeys.has(sb.key)
+                  ? "FAIL"
+                  : unpairedKeys.has(sb.key)
+                    ? "UNVERIFIED"
+                    : "PASS";
             return {
               key: sb.key,
               sectionId: sb.sectionId,
@@ -3013,6 +3139,9 @@ function computeParityChecks(
                         .map((d) => exemptReason(d))
                         .find((r) => r !== null) ?? undefined,
                   }
+                : {}),
+              ...(missingFieldKeys.has(sb.key)
+                ? { missingField: "videoIntrinsicDimensions" }
                 : {}),
               failedPredicates: keyDiffs
                 .filter((d) => d.status === "fail" || d.status === "missing_clone")
