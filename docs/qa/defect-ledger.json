@@ -1642,15 +1642,52 @@
    "id": "B55-PAINT-FP",
    "class": "B",
    "page": "CloudSole sec-region-38 / Stepprs sec-region-67 (effective-paint measure)",
-   "status": "OPEN",
-   "title": "visual.section_effective_paint counts deliberately-clipped widget leaves as unpainted: CloudSole's FAQ section scores 0.57 and Stepprs' testimonial section 0.66-0.77, but every unpainted leaf measured has effOpacity 1.00 and clipped=true — FAQ answers inside closed accordion panels and testimonial cards on off-track carousel slides. The measure's exemption set (unopened DIALOG, aria-hidden subtree, closed DETAILS outside SUMMARY) is narrower than the Build 55 spec's own condition-3 definition of deliberately-closed widgets (which also names aria-expanded=false regions and inactive tab/slides). Not a render defect: the source pages clip the same leaves at rest. Disposition: next learning-layer round — align the measure's exemptions with condition 3 or make the threshold source-relative (clone ratio vs the same section's source-replay ratio). The check's RED polarity is unaffected (FeetyFirst's wholesale display:none sections are not inside any closed widget and still fail by name)."
+   "status": "OWNER_DEFERRED",
+   "title": "visual.section_effective_paint counts deliberately-clipped widget leaves as unpainted: CloudSole's FAQ section scores 0.57 and Stepprs' testimonial section 0.66-0.77, but every unpainted leaf measured has effOpacity 1.00 and clipped=true — FAQ answers inside closed accordion panels and testimonial cards on off-track carousel slides. The measure's exemption set (unopened DIALOG, aria-hidden subtree, closed DETAILS outside SUMMARY) is narrower than the Build 55 spec's own condition-3 definition of deliberately-closed widgets (which also names aria-expanded=false regions and inactive tab/slides). Not a render defect: the source pages clip the same leaves at rest. Disposition: next learning-layer round — align the measure's exemptions with condition 3 or make the threshold source-relative (clone ratio vs the same section's source-replay ratio). The check's RED polarity is unaffected (FeetyFirst's wholesale display:none sections are not inside any closed widget and still fail by name).",
+   "deferredTo": "Build 56",
+   "deferReason": "Build 55C assessed the fold-in: the two false-positive shapes (closed FAQ answer panels clipped by a collapsed wrapper; off-track carousel slides clipped by their track) share their exact signature with a real collapse defect (a height-0 overflow-hidden wrapper from a broken rule — the B55-PAINT family), so a structural clip-exemption would mask the class the gate exists to catch. Needs a disclosure/carousel-aware exemption designed with the Build 56 behavior constructs, not a threshold change."
   },
   {
    "id": "B55-BAKE-MEDIA",
    "class": "B",
    "page": "CloudSole 9f51d82d (baked media aspect)",
    "status": "OPEN",
-   "title": "Baking flip-back: CloudSole module 9f51d82d PASSED in the Build 54 witness run (A1 only) and FAILS with baking in (mediaFrame frameAR 1.06->3.44, primaryColumns 'source section is two-column, clone is not'), while the baked cascade itself verifies (sampled baked grid rules resolve to the exact fr-derived px in computed style) and Steppillow flips 4 modules FAIL->PASS under the same mechanism. Suspect class: baked aspect-ratio is set on the media ELEMENT measured in the replay, but the role-box mediaFrame is governed by the frame/wrapper element in the clone, so a correct element-level bake can still distort the frame. Aggregate Build 55 witness: static geometry 9/24, flat vs the Build 54 witness run (composition changed: Steppillow 3->4 witness-local / 0->4 vs formal report 179; CloudSole 3->2 witness-local). Per the Build 55 handoff STOP rule, no third direction was improvised; this entry carries the trace for Main's next geometry round."
+   "title": "CORRECTED by the Build 55C trace (supersedes the original mechanism): the frame IS wrapper-governed (.vid_img_box) and a baked aspect did land on the <video> — but the video's own box is correct on both sides; the wrong value was the aspect the bake stamped FROM THE STATIC REPLAY (510/150, the un-sized default) against the live truth in the geometry map (video 510x510, wrapper 550x519). Per Gemini Option C the module is recorded UNVERIFIED_MISSING_FIELD(videoIntrinsicDimensions) from Build 55C on; the bake aspect guard built in 55C (untrustedMediaPaths, unit-tested) is INVENTORIED to Build 56 with the BehaviorProbe 2.1 work, not committed this round.",
+   "build56": "bake aspect guard (inventoried from 55C) + BehaviorProbe 2.1 videoWidth/videoHeight"
+  },
+  {
+   "id": "B55C-HOVER-STRETCH",
+   "class": "B",
+   "page": "CloudSole c046b9b9 (Frequently Bought With cards)",
+   "status": "OPEN",
+   "title": "R2 premise corrected by measurement: there is NO in-flow hover layer inside card__media (the block template carries one .media with one img; clone DOM childCount=1). The +102px is card__media flex-stretching to the square card__inner ratio box (459) over the media's own height (357), on a card column the clone renders wider than the source's (459 vs 340). Formation work: card column width + card__media stretch belong to the geometry-map-fed formation class (B55C-MEDIA-FORMATION family); the module stays an honest FAIL until then."
+  },
+  {
+   "id": "B55C-MULTICOLUMN-CSS",
+   "class": "B",
+   "page": "CloudSole 02d88229 + FeetyFirst 073f59a8 (Dawn multicolumn)",
+   "status": "OPEN",
+   "title": "Capture cssBundle lacks the multicolumn component rules that size the card image wrapper (FeetyFirst bundle: zero multicolumn-card rules; CloudSole: no half-width rule) — the live wrapper is 50% width / inset 25px, the clone and the static replay both render it full-width. The geometry map holds the true boxes. NOT a map bug: the Build 55 trace's 'source width 1993px' figure was an arithmetic slip in the trace itself (real source box 1441x415). Fix belongs to capture-bundle completeness or geometry-fed belts, not to this round."
+  },
+  {
+   "id": "B55C-MEDIA-FORMATION",
+   "class": "B",
+   "page": "CloudSole 9f51d82d (stats video) — class: live-layout-formed media boxes",
+   "status": "OPEN",
+   "title": "The source frame (550x519) exists in the geometry map but is formed by live layout (JS-sized square video + flex stretch of its wrapper inside a 519px row); the static replay collapses it to 150px, so neither distillation nor replay baking can form it. From Build 55C the module's verdict is UNVERIFIED_MISSING_FIELD(videoIntrinsicDimensions) (Gemini Option C); BehaviorProbe 2.1 (Build 56) reads videoWidth/videoHeight to close it, and the inventoried bake aspect guard stops the replay's wrong aspect from being stamped."
+  },
+  {
+   "id": "B55C-RATIO-BELT",
+   "status": "CODE_COMMITTED",
+   "foundIn": "Build 55 geometry trace 2026-12-05; fixed in Build 55C (build55c-h1)",
+   "title": "The Dawn media belt in the canvas/preview renderer (export.ts preservedSectionHtml) fired over sections whose distilled CSS already carried the forming ratio rule (modifier-class padding rules, ::before spacers reading --ratio-percent), double-forming their media boxes. Fixed as two independently gated zero-specificity fallbacks (cssHasRatioRule / cssHasMediaFill); Gemini mutation counterfactual (--ratio-percent 56.25% vs 125%) pinned by unit test. SURFACE CORRECTION (measured in 55C): the belt exists only in the preview renderer; the Liquid/local-preview renderer never carried it, so the witness shows no flip for this fix — the three traced modules' witness-surface failures are separately caused (carousel window / features-archetype aspect / missing multicolumn CSS) and inventoried to Build 56."
+  },
+  {
+   "id": "B55C-ARCHETYPE-MEDIA-ASPECT",
+   "status": "OPEN",
+   "foundIn": "Build 55C witness diagnostics 2026-12-05 (CloudSole b42e9294)",
+   "title": "Tier-A archetype media boxes ignore the source's measured media aspect: CloudSole's features module pairs with the archetype box (frameAR 0.54) while the module's own preserved section forms the source's portrait box correctly (245x306 = padding-bottom 125%, verified in the built package). The fix belongs to the archetype media-aspect evidence path — the same family as the inventoried buyBoxSlide IR (R3).",
+   "build56": "Tier-A group, with R3 (buy-box measured slide): archetype media aspect from measured source geometry"
   }
  ],
  "headlineScoreRule": "The 0-100 headline score is RETIRED as a quality claim. Pages report SHIP_STATUS (BLOCKED | IN_PROGRESS | CLONE_READY), locked sections X/N, P0 hard blockers, and open ledger defects (docs/qa/scoreboard.md).",

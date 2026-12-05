@@ -56,3 +56,10 @@ If this file and the ledger disagree, the ledger wins.
   enforcement limits stated in-file (render inventory + per-item
   media distinctness + render dedupe complete in Build 56);
   b54-l1 rides [parity_geometry] + Build 55 baking.
+- [parity_geometry] case b55c-r1 — a fallback belt must be
+  gated per-piece on the section's own CSS and sit at zero
+  specificity; a blanket belt overrides/distorts real rules.
+- [parity_geometry] case b55c-r6b — verdicts use only
+  source-contract evidence: video-formed frames are
+  UNVERIFIED_MISSING_FIELD, app slots exempt only on a
+  source-side dynamic-widget contract (Gemini Option C).

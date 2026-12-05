@@ -1,0 +1,12 @@
+{
+ "id": "b55c-r1-ratio-belt",
+ "kind": "geometry",
+ "source": "Build 55 geometry trace 2026-12-05 (truy-vet-hinh-hoc-con-lai-2026-12-05.md) + Build 55C investigation",
+ "discoveredBuild": 55,
+ "originStore": "benchmarks per the Build 55 trace (Stepprs / CloudSole / Steppillow / FeetyFirst)",
+ "blindnessType": "machine gates measured presence while the defect lived in which CSS rule wins, which box a section pairs with, or which evidence a verdict may use",
+ "incident": "On the canvas/preview renderer the blanket Dawn belt fired over sections whose distilled CSS already carried the forming ratio rule (a modifier-class rule, a ::before spacer reading --ratio-percent), adding a second formation on top of the section's own. Measured on stored drafts for two of the three modules. NOTE (surface correction, measured in this round): the belt lives only in the preview renderer (export.ts); the Liquid/local-preview renderer never carried it, so the witness surface shows no flip for this fix — the three modules' witness-surface failures have separate causes (carousel window; Tier-A features archetype aspect; missing multicolumn component CSS), all inventoried to Build 56.",
+ "enforcedByCheckId": "parity_geometry",
+ "mechanism": "The belt is a true fallback in the preview renderer: each piece (ratio box, img fill) fires only when the section's distilled CSS carries no forming rule of that kind (broad media-family gate incl. pseudo-element spacers and aspect-ratio), and its padding sits at :where() zero specificity so a section rule always wins. Gemini mutation counterfactual pinned by unit test: the same section shape at --ratio-percent 56.25% vs 125% — each value flows through verbatim with the belt OFF at both.",
+ "status": "registered"
+}
