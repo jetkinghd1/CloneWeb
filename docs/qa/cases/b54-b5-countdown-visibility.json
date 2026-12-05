@@ -1,0 +1,12 @@
+{
+ "id": "b54-b5-countdown-visibility",
+ "kind": "behavior",
+ "source": "Build 54 eye pass 2026-12-05 (bai-hoc-soi-mat-build54-2026-12-05.md)",
+ "discoveredBuild": 54,
+ "originStore": "Stepprs, FeetyFirst, Steppillow (eye pass 2026-12-05)",
+ "blindnessType": "machine gates measured DOM/data presence while the defect lives in rendered state or behaviour",
+ "incident": "Countdown existence in DOM is not visibility: Stepprs' clone ticks invisibly (source: centred top bar); FeetyFirst's sits under the buy button (source: above the bundles, under Find Your Fit); Steppillow's clone ticks one at page end while today's source shows none (capture-vs-fabrication verdict is Build 55 item 5's trace). Evidence quality: FeetyFirst parity_countdown once PASSED on a variant-JSON fragment as its 'countdown marker' — evidence must be a rendered timer.",
+ "enforcedByCheckId": "behavior.countdown_visible_placement",
+ "mechanism": "Extractor records the countdown's anchor position; the gate asserts a ticking timer VISIBLE in the viewport at that anchor, with evidence drawn from the rendered timer element only.",
+ "status": "registered"
+}

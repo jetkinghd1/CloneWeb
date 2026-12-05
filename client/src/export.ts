@@ -2510,7 +2510,14 @@ export function preservedSectionHtml(
     p.surfaceBg && !new RegExp(`#${scopeId}\\s*\\{[^}]*background`).test(css)
       ? `<style>#${scopeId}{background:${p.surfaceBg}}</style>`
       : "";
-  return `<div class="csp-preserved-scope" id="${scopeId}" data-preserved-section="${esc(p.id)}" data-csp-module="${esc(moduleAttr)}"${srcSecAttr}${remAttr}>${css.trim() ? `<style>${css}</style>` : ""}${surfaceBelt}${buttonBelt}${multicolumnBelt}${dawnMediaBelt}<style>${preservedOverflowGuardCss(scopeId)}</style>${isLibrarySlider ? `<style>${PRESERVED_SLIDER_CSS(scopeId)}</style>` : ""}${isGenericSlider ? `<style>${PRESERVED_GENERIC_SLIDER_CSS(scopeId)}</style>` : ""}${html}${isLibrarySlider ? PRESERVED_SLIDER_SCRIPT : ""}${isGenericSlider ? PRESERVED_GENERIC_SLIDER_SCRIPT : ""}${hasPlayableMedia ? PRESERVED_MEDIA_SCRIPT : ""}${needsFontFallback ? PRESERVED_FONT_FALLBACK_SCRIPT : ""}${isBar ? ANNOUNCEMENT_HYDRATION_SCRIPT : ""}</div>`;
+  // Build 55: baked structural CSS (Dual-Viewport Baking)
+  // emits AFTER the distilled sheet so its measured layout
+  // wins ties on the properties it covers; identical in
+  // the Liquid export (preservedSectionLiquid).
+  const bakedStyle = p.bakedCss?.trim()
+    ? `<style>${p.bakedCss}</style>`
+    : "";
+  return `<div class="csp-preserved-scope" id="${scopeId}" data-preserved-section="${esc(p.id)}" data-csp-module="${esc(moduleAttr)}"${srcSecAttr}${remAttr}>${css.trim() ? `<style>${css}</style>` : ""}${bakedStyle}${surfaceBelt}${buttonBelt}${multicolumnBelt}${dawnMediaBelt}<style>${preservedOverflowGuardCss(scopeId)}</style>${isLibrarySlider ? `<style>${PRESERVED_SLIDER_CSS(scopeId)}</style>` : ""}${isGenericSlider ? `<style>${PRESERVED_GENERIC_SLIDER_CSS(scopeId)}</style>` : ""}${html}${isLibrarySlider ? PRESERVED_SLIDER_SCRIPT : ""}${isGenericSlider ? PRESERVED_GENERIC_SLIDER_SCRIPT : ""}${hasPlayableMedia ? PRESERVED_MEDIA_SCRIPT : ""}${needsFontFallback ? PRESERVED_FONT_FALLBACK_SCRIPT : ""}${isBar ? ANNOUNCEMENT_HYDRATION_SCRIPT : ""}</div>`;
 }
 
 /** Build 48 (B1): the captured flow as ENTRIES — generic

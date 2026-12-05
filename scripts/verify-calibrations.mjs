@@ -37,6 +37,15 @@ import {
   selectedTierTotal,
 } from "../client/src/export.ts";
 import { diffRoleBoxes, measureRoleBoxes } from "../client/src/rolebox.ts";
+import {
+  effectivePaintFailures,
+  measureEffectivePaint,
+} from "../client/src/effective-paint.ts";
+import { vaultArgsFromManifest } from "../client/src/vault-contract.ts";
+import {
+  draftFromVaultPayload,
+  parseVaultPayload,
+} from "../server/src/actions.ts";
 import { countdownCustomLiquid } from "../client/src/modules/countdown/exporter.ts";
 
 const root = join(import.meta.dir, "..");
@@ -636,6 +645,98 @@ check(
   `bar=${distinct.barSec}s module=${distinct.moduleSec}s`,
 );
 await browser5.close();
+
+// ---------- CAL-8: section effective paint (Build 55) ------------------
+// visual.section_effective_paint (learning registry,
+// docs/qa/checks.json executableChecks). RED before fix:
+// on the Build 54 code this exact FeetyFirst package
+// FAILED with six preserved sections at leaf ratio 0.00
+// (the source's anti-print body rule lost its @media
+// context in distillation and was scoped onto every
+// section root). Control polarity: the current build's
+// package must PASS. Sabotage polarity: forcing one
+// healthy section root to the Dawn scroll-trigger shape
+// (opacity 0.01 + translateY) must FAIL naming that
+// section — otherwise the check is vacuous
+// (VACUOUS_CHECK_REGRESSION).
+{
+  const appDb8 = new Database(join(root, "app.db"), { readonly: true });
+  const manRow8 = appDb8
+    .query("SELECT manifest_json FROM source_manifests WHERE url LIKE '%feetyfirst%'")
+    .get();
+  check("CAL-8 setup: FeetyFirst Vault manifest present", !!manRow8);
+  if (manRow8) {
+    const man8 = JSON.parse(manRow8.manifest_json);
+    const payload8 = parseVaultPayload(JSON.stringify(vaultArgsFromManifest(man8).args));
+    const { draft: draft8 } = draftFromVaultPayload(payload8, man8.url);
+    const form8 = applyDraft(blankForm(), draft8, man8.url);
+    const modules8 = modulesFromDetected(draft8.detectedSections);
+    const built8 = await buildLocalPreviewFiles(
+      form8,
+      modules8,
+      { showImageFrames: true, showVideoFrame: true },
+      { sourceUrl: man8.url },
+      mediaFetcher,
+    );
+    check("CAL-8 setup: FeetyFirst package builds", built8.ok);
+    if (built8.ok) {
+      const PORT8 = 4412;
+      const serveAndMeasure = async (files) => {
+        const byPath = new Map(files.map((f) => [f.path, f.data]));
+        const server = Bun.serve({
+          port: PORT8,
+          fetch(req) {
+            const u = new URL(req.url);
+            let p = decodeURIComponent(u.pathname).replace(/^\//, "");
+            if (p === "") p = "index.html";
+            const data = byPath.get(p);
+            if (!data) return new Response("nf", { status: 404 });
+            const type = p.endsWith(".html") ? "text/html" : p.endsWith(".webp") ? "image/webp" : p.endsWith(".jpg") || p.endsWith(".jpeg") ? "image/jpeg" : p.endsWith(".png") ? "image/png" : p.endsWith(".gif") ? "image/gif" : p.endsWith(".mp4") ? "video/mp4" : "application/octet-stream";
+            return new Response(data, { headers: { "Content-Type": type } });
+          },
+        });
+        const browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] });
+        try {
+          const page = await browser.newPage({ viewport: { width: 1440, height: 975 } });
+          await page.goto(`http://127.0.0.1:${PORT8}/index.html`, { waitUntil: "load", timeout: 60000 }).catch(() => {});
+          await page.waitForTimeout(2000);
+          await page.addScriptTag({ content: "window.__measureEP = " + measureEffectivePaint.toString() });
+          return await page.evaluate(() => window.__measureEP());
+        } finally {
+          await browser.close();
+          server.stop(true);
+        }
+      };
+      const healthy8 = await serveAndMeasure(built8.files);
+      const fails8 = effectivePaintFailures(healthy8);
+      check(
+        "CAL-8 control: current-build FeetyFirst package passes visual.section_effective_paint",
+        healthy8.length > 0 && fails8.length === 0,
+        `${healthy8.length} sections, failing: ${fails8.map((f) => f.id).join(", ") || "none"}`,
+      );
+      const target8 = healthy8.find((x) => x.totalLeaves >= 3 && x.ratio >= 0.999);
+      check("CAL-8 setup: a healthy sabotage target section exists", !!target8, target8?.id ?? "");
+      if (target8) {
+        const sabotagedHtml = new TextDecoder()
+          .decode(built8.files.find((f) => f.path === "index.html").data)
+          .replace(
+            "</head>",
+            `<style>[data-preserved-section="${target8.id}"], [data-source-section-id="${target8.id}"] { opacity: 0.01 !important; transform: translateY(30px); }</style></head>`,
+          );
+        const sabFiles = built8.files.map((f) =>
+          f.path === "index.html" ? { path: f.path, data: new TextEncoder().encode(sabotagedHtml) } : f,
+        );
+        const sab8 = await serveAndMeasure(sabFiles);
+        const sabFails8 = effectivePaintFailures(sab8);
+        check(
+          "CAL-8: sabotaged section (opacity 0.01 + translateY) FAILS visual.section_effective_paint by name",
+          sabFails8.some((f) => f.id === target8.id),
+          `failing: ${sabFails8.map((f) => f.id).join(", ") || "none"}`,
+        );
+      }
+    }
+  }
+}
 
 if (failures.length > 0) {
   console.error(`CALIBRATIONS: FAIL (${failures.length})`);

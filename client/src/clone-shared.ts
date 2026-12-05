@@ -140,6 +140,9 @@ export interface PreservedSectionForm {
   /** Build 54 (A1): base rules emitted scoped onto this
    *  section's wrapper — witness count. */
   baseHits?: number;
+  bakedCss?: string;
+  bakeHits?: number;
+  neutralizedCount?: number;
   /** Build 50 (B50-B5): app-widget shell — render the slot,
    *  not the empty shell. */
   appWidget?: string;

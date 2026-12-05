@@ -1,0 +1,12 @@
+{
+ "id": "b54-l5-render-duplication",
+ "kind": "content",
+ "source": "Build 54 eye pass 2026-12-05 (bai-hoc-soi-mat-build54-2026-12-05.md)",
+ "discoveredBuild": 54,
+ "originStore": "CloudSole (eye pass 2026-12-05)",
+ "blindnessType": "machine gates measured DOM/data presence while the defect lives in rendered state or behaviour",
+ "incident": "The INSOLES LIKE THESE block renders TWICE in a row in the clone while its data exists once — data-once is not render-once (same family as the Build 52 footer sighting, whose B6 entry closed 2026-12-05 as a bridge mixed-serving artifact).",
+ "enforcedByCheckId": "visual.section_effective_paint",
+ "mechanism": "Render-level dedupe assertion belongs with the render inventory work (Build 56); registered now so the finding is a case, not a note. The paint gate does not detect duplication — this case's enforcement is explicitly Build 56.",
+ "status": "registered"
+}

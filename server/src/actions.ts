@@ -892,6 +892,9 @@ export const formDraftSchema = z.object({
         remHits: z.number().optional(),
         // Build 54 (A1): scoped base-rule emission count.
         baseHits: z.number().optional(),
+        bakedCss: z.string().optional(),
+        bakeHits: z.number().optional(),
+        neutralizedCount: z.number().optional(),
         html: z.string(),
         css: z.string(),
         settings: z
@@ -18551,6 +18554,36 @@ export const Actions = {
         );
       }
       const { draft, pageTitle } = draftFromVaultPayload(payload, args.url);
+      // Build 55: Dual-Viewport Structural Baking —
+      // replay the capture (renderedHtml + cssBundle, no
+      // recapture) at 1440 + 390, neutralize reveal
+      // states, and bake the computed layout into each
+      // preserved section. Baking is an enrichment: any
+      // failure leaves the draft exactly as the
+      // deterministic path built it.
+      try {
+        const { bakePreservedSections } = await import("./baking");
+        const baked = await bakePreservedSections({
+          renderedHtml: payload.renderedHtml,
+          cssBundle: payload.cssBundle,
+          sections: (draft.preservedSections ?? []).map((p) => ({
+            id: p.id,
+            sourceSectionId: p.sourceSectionId,
+            html: p.html,
+          })),
+        });
+        const byId = new Map(baked.map((b) => [b.sectionId, b]));
+        for (const p of draft.preservedSections ?? []) {
+          const b = byId.get(p.id);
+          if (!b) continue;
+          p.bakedCss = b.bakedCss;
+          p.bakeHits = b.bakeHits;
+          p.neutralizedCount = b.neutralizedCount;
+        }
+      } catch {
+        // Unbaked draft (status quo ante) — never break
+        // draft creation on a baking failure.
+      }
       draft.vaultCaptureId = row.id;
       draft.vaultCapturedAt = row.capturedAt.toISOString();
       // Drafts inherit the vault snapshot's stored verdict

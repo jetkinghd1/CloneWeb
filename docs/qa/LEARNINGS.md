@@ -40,3 +40,19 @@ If this file and the ledger disagree, the ledger wins.
 - A new incident becomes a case file when it changes a rule, a scope,
   or a verdict contract — not for ordinary defects (those live in the
   ledger).
+
+## Build 55 — executable checks (sabotage-backed registry)
+
+- [visual.section_effective_paint] ACTIVE: per-section leaf paint
+  ratio (>=80% of text/media leaves at effective opacity >=0.15,
+  non-clipped) — replaces the boolean any-one-leaf paint test for
+  the unpainted-section class; dual-polarity sabotage in CAL-8.
+- [behavior.variant_gallery_sync] case b54-b1 — check is Build 56.
+- [behavior.accordion_rest_state] case b54-b2 — check is Build 56.
+- [behavior.marquee_motion_fill] case b54-b3 — check is Build 56.
+- [behavior.sticky_bar_lifecycle] case b54-b4 — check is Build 56.
+- [behavior.countdown_visible_placement] case b54-b5 — Build 56.
+- Cases b54-b7 / b54-l4 / b54-l5 are registered with their
+  enforcement limits stated in-file (render inventory + per-item
+  media distinctness + render dedupe complete in Build 56);
+  b54-l1 rides [parity_geometry] + Build 55 baking.

@@ -1,0 +1,12 @@
+{
+ "id": "b54-l4-fbw-image-assignment",
+ "kind": "content",
+ "source": "Build 54 eye pass 2026-12-05 (bai-hoc-soi-mat-build54-2026-12-05.md)",
+ "discoveredBuild": 54,
+ "originStore": "CloudSole (eye pass 2026-12-05)",
+ "blindnessType": "machine gates measured DOM/data presence while the defect lives in rendered state or behaviour",
+ "incident": "Frequently-bought-with product grid: all 6 clone cards share ONE image; the source assigns a distinct image per product.",
+ "enforcedByCheckId": "behavior.variant_gallery_sync",
+ "mechanism": "Per-item media binding in grid/list constructs: each card binds its own product's media; a distinctness assertion belongs with the Build 56 behavior checks (registered here so the case is not orphaned).",
+ "status": "registered"
+}

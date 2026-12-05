@@ -963,8 +963,9 @@ function preservedSectionLiquid(
     typeof p.sourceRemPx === "number"
       ? ` data-source-rem="${p.sourceRemPx}px"`
       : "";
+  const bakedCss = (p.bakedCss ?? "").replace(/\[\[csp-(?:set|block):[\w-]+\]\]/g, "");
   const liquid = `<div id="csp-sec-${p.id}" data-preserved-section="${p.id}"${remAttr}>
-<style>${cleanCss}${cleanCss.trim() ? "\n" : ""}${guard}</style>
+<style>${cleanCss}${cleanCss.trim() ? "\n" : ""}${guard}${bakedCss.trim() ? `\n${bakedCss}` : ""}</style>
 ${cleanHtml}
 </div>
 ${schemaJson(schema)}`;

@@ -75,6 +75,14 @@ export interface PreservedSectionData {
    *  selector lists) emitted scoped onto this section's
    *  wrapper — the execution-witness count. */
   baseHits?: number;
+  // Build 55: Dual-Viewport Structural Baking output
+  // (server/src/baking.ts) — section-scoped CSS baked
+  // from the computed layout of the Vault replay, with
+  // reveal neutralization folded in. Emitted verbatim
+  // after the distilled CSS by both renderers.
+  bakedCss?: string;
+  bakeHits?: number;
+  neutralizedCount?: number;
 }
 
 /** App-widget signatures whose sections are runtime-rendered
@@ -709,6 +717,21 @@ export function stripRootSelfDeclarations(body: string): string {
   return body
     .replace(/(^|;)\s*--[\w-]+\s*:[^;]*(;|$)/g, "$1")
     .replace(/(^|;)\s*font-size\s*:[^;]*(;|$)/gi, "$1")
+    // Build 55 (B55-PAINT): a root-hiding declaration
+    // (display:none / visibility:hidden on html/body/:root)
+    // can never be a faithful SCREEN rule — the source page
+    // exists on screen, so its root is never hidden there.
+    // The proven source is an anti-print deterrent sheet
+    // (<style media="print">body{visibility:hidden
+    // !important;display:none!important}</style>) whose
+    // media context the captured CSS bundle flattens away;
+    // scoped onto the section wrapper it killed six
+    // FeetyFirst preserved sections wholesale. The wrapper
+    // stands in for the document root ON SCREEN, so
+    // root-hiding declarations are stripped with the other
+    // root-only state above.
+    .replace(/(^|;)\s*display\s*:\s*none\b[^;]*(;|$)/gi, "$1")
+    .replace(/(^|;)\s*visibility\s*:\s*(hidden|collapse)\b[^;]*(;|$)/gi, "$1")
     .trim();
 }
 

@@ -1,0 +1,12 @@
+{
+ "id": "b54-b3-marquee-motion-fill",
+ "kind": "behavior",
+ "source": "Build 54 eye pass 2026-12-05 (bai-hoc-soi-mat-build54-2026-12-05.md)",
+ "discoveredBuild": 54,
+ "originStore": "Steppillow, FeetyFirst (eye pass 2026-12-05)",
+ "blindnessType": "machine gates measured DOM/data presence while the defect lives in rendered state or behaviour",
+ "incident": "Marquee is behaviour, not content: the parity gate counted strips + items while Steppillow's clone strips stood still (2 repeats in DOM vs the source's continuous loop at 10-12 repeats) and FeetyFirst's clone ran far too slowly. Stepprs' clone ran correctly.",
+ "enforcedByCheckId": "behavior.marquee_motion_fill",
+ "mechanism": "Gate samples text position at t and t+2s (must differ); renderer repeats content to cover >=2x viewport width for a seamless loop; speed from source delta t0/t1 + animation-duration.",
+ "status": "registered"
+}

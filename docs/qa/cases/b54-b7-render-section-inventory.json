@@ -1,0 +1,12 @@
+{
+ "id": "b54-b7-render-section-inventory",
+ "kind": "visual",
+ "source": "Build 54 eye pass 2026-12-05 (bai-hoc-soi-mat-build54-2026-12-05.md)",
+ "discoveredBuild": 54,
+ "originStore": "all four benchmarks (eye pass 2026-12-05)",
+ "blindnessType": "machine gates measured DOM/data presence while the defect lives in rendered state or behaviour",
+ "incident": "Machine inventories count DOM sections; eyes count RENDERED sections. Source sections missing at render: Stepprs (James review carousel, NOT SOLD ON AMAZON/EBAY strip), CloudSole (500,000+ Happy Customers carousel), Steppillow (Walk Without Pain intro), FeetyFirst (comparison table, Comfort That Moves With You, Made For Everyday Life, A Smarter Approach, FAQ).",
+ "enforcedByCheckId": "visual.section_effective_paint",
+ "mechanism": "A render-level inventory (source sections vs clone sections PAINTED) is the assertion; visual.section_effective_paint covers the painted half in Build 55 (a section absent from the clone entirely is caught by section_order/coverage); the full inventory check is Build 56 scope if the paint gate proves insufficient.",
+ "status": "registered"
+}

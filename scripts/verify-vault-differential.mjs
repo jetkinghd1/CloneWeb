@@ -18,6 +18,8 @@ import { buildLocalPreviewFiles } from "../client/src/shopify-export.ts";
 import { measureRoleBoxes, diffRoleBoxes, validateReportAccounting } from "../client/src/rolebox.ts";
 import { deriveRoleBoxesFromGeometry } from "../client/src/geometry-adapter.ts";
 import { deriveManifestFields, computeVerificationReport } from "../client/src/verification.ts";
+import { bakePreservedSections } from "../server/src/baking.ts";
+import { measureEffectivePaint, effectivePaintFailures } from "../client/src/effective-paint.ts";
 
 const db = new Database("app.db", { readonly: true });
 const manifestOf = (pat) =>
@@ -249,6 +251,123 @@ for (const [pat, url] of pages) {
     check(`B54 no geometry regressions ${pat}`, regressions.length === 0, regressions.join(", ") || "none");
   }
   console.log(`INFO · B54 static pass rate (A1 in, A2 pending): ${passNow}/${eligNow} = ${eligNow ? Math.round((100 * passNow) / eligNow) : 0}% (kill-switch threshold 70%)`);
+}
+
+// ------------------------------------------------------------------
+// Build 55: Dual-Viewport Structural Baking + reveal
+// neutralization + effective paint. Drafts are baked from
+// the SAME Vault payloads (no recapture), packages rebuilt,
+// and geometry is counted with the B54 block's method
+// against the latest formal baseline per page (Build 54
+// Stage-3 reports 179/180 for Steppillow/FeetyFirst; the
+// Build 53 batch 173/174 for Stepprs/CloudSole, whose
+// Build 54 re-runs were still pending on Main's side).
+// ------------------------------------------------------------------
+{
+  const REPORT_OF = { "%stepprs%": 173, "%cloudsole%": 174, "%feetyfirst%": 180, "%steppillow%": 179 };
+  let port = 4981;
+  let eligNow = 0;
+  let passNow = 0;
+  for (const [pat, url] of pages) {
+    const man = manifestOf(pat);
+    const draft = drafts[pat];
+    const conv = vaultArgsFromManifest(man);
+    const payload = parseVaultPayload(JSON.stringify(conv.args));
+    const baked = await bakePreservedSections({
+      renderedHtml: payload.renderedHtml,
+      cssBundle: payload.cssBundle,
+      sections: (draft.preservedSections ?? []).map((p) => ({ id: p.id, sourceSectionId: p.sourceSectionId, html: p.html })),
+    });
+    const byId = new Map(baked.map((b) => [b.sectionId, b]));
+    for (const p of draft.preservedSections ?? []) {
+      const b = byId.get(p.id);
+      if (!b) continue;
+      p.bakedCss = b.bakedCss;
+      p.bakeHits = b.bakeHits;
+      p.neutralizedCount = b.neutralizedCount;
+    }
+    const bakeHits = baked.reduce((n, b) => n + b.bakeHits, 0);
+    const neutralized = baked.reduce((n, b) => n + b.neutralizedCount, 0);
+    check(
+      `B55 baking branch hits ${pat}`,
+      baked.length > 0 && bakeHits > 0,
+      `baked ${baked.length}/${(draft.preservedSections ?? []).length} sections · bakeHits ${bakeHits} · neutralized ${neutralized}`,
+    );
+    const storedRow = db.query("SELECT report_json FROM verification_reports WHERE id = ?").get(REPORT_OF[pat]);
+    const storedVerdicts = new Map((JSON.parse(storedRow.report_json).moduleVerdicts ?? []).map((v) => [v.key, v.verdict]));
+    const raw = man.rawV2 ?? man;
+    const srcBoxes = deriveRoleBoxesFromGeometry(raw.elementGeometryMap, raw.viewport?.w ?? 1440);
+    const form = applyDraft(blankForm(), draft, url);
+    const modules = modulesFromDetected(draft.detectedSections);
+    const fetcher = async (u) => {
+      const r = await fetch(u);
+      if (!r.ok) throw new Error("http " + r.status);
+      return new Uint8Array(await r.arrayBuffer());
+    };
+    const built = await buildLocalPreviewFiles(form, modules, { showImageFrames: true, showVideoFrame: true }, { sourceUrl: url }, fetcher);
+    if (!built.ok) {
+      check(`B55 package ${pat}`, false, "package build failed: " + (built.errors ?? []).join("; ").slice(0, 160));
+      continue;
+    }
+    const byPath = new Map(built.files.map((f) => [f.path, f.data]));
+    const myPort = port++;
+    const server = Bun.serve({
+      port: myPort,
+      fetch(req) {
+        const u = new URL(req.url);
+        let p = decodeURIComponent(u.pathname).replace(/^\//, "");
+        if (p === "") p = "index.html";
+        const data = byPath.get(p);
+        if (!data) return new Response("nf", { status: 404 });
+        const type = p.endsWith(".html") ? "text/html" : p.endsWith(".webp") ? "image/webp" : p.endsWith(".jpg") || p.endsWith(".jpeg") ? "image/jpeg" : p.endsWith(".png") ? "image/png" : p.endsWith(".gif") ? "image/gif" : p.endsWith(".mp4") ? "video/mp4" : "application/octet-stream";
+        return new Response(data, { headers: { "Content-Type": type } });
+      },
+    });
+    const browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] });
+    const pg = await browser.newPage({ viewport: { width: raw.viewport?.w ?? 1440, height: raw.viewport?.h ?? 975 } });
+    await pg.goto(`http://127.0.0.1:${myPort}/index.html`, { waitUntil: "load", timeout: 120000 }).catch(() => {});
+    await pg.waitForTimeout(2500);
+    await pg.addScriptTag({ content: `window.__measure = ${measureRoleBoxes.toString()}; window.__measureEP = ${measureEffectivePaint.toString()};` });
+    const cloneBoxes = await pg.evaluate(() => window.__measure(document));
+    const paint = await pg.evaluate(() => window.__measureEP());
+    const shellDupes = await pg.evaluate(() => {
+      const counts = new Map();
+      for (const el of document.querySelectorAll("[data-source-section-id]")) {
+        const id = el.getAttribute("data-source-section-id");
+        counts.set(id, (counts.get(id) ?? 0) + 1);
+      }
+      return [...counts.entries()].filter(([, n]) => n > 1).map(([id]) => id);
+    });
+    await browser.close();
+    server.stop();
+    check(`B55 one shell per source section ${pat}`, shellDupes.length === 0, shellDupes.join(", ") || "all unique");
+    const paintFails = effectivePaintFailures(paint);
+    console.log(`INFO · B55 effective paint ${pat}: failing sections ${paintFails.length} (${paintFails.map((f) => `${f.id}@${f.ratio.toFixed(2)}`).join(", ") || "none"})`);
+    if (pat === "%feetyfirst%") {
+      check("B55 FeetyFirst unpainted sections 6/10 -> 0", paintFails.length === 0, `${paintFails.length} failing`);
+    }
+    const diffs = diffRoleBoxes(srcBoxes, cloneBoxes);
+    const bad = new Set(diffs.filter((d) => d.status === "fail" || d.status === "missing_clone").map((d) => d.key));
+    const unpaired = new Set(diffs.filter((d) => d.status === "unpaired").map((d) => d.key));
+    const flips = [];
+    const regressions = [];
+    let elig = 0;
+    let passed = 0;
+    for (const b of srcBoxes) {
+      const was = storedVerdicts.get(b.key) ?? "ABSENT";
+      if (was === "EXEMPT") continue;
+      elig++;
+      const now = bad.has(b.key) ? "FAIL" : unpaired.has(b.key) ? "UNVERIFIED" : "PASS";
+      if (now === "PASS") passed++;
+      if (was !== "PASS" && now === "PASS") flips.push(b.key);
+      if (was === "PASS" && now !== "PASS") regressions.push(b.key);
+    }
+    eligNow += elig;
+    passNow += passed;
+    console.log(`INFO · B55 geometry ${pat}: eligible ${elig} · PASS now ${passed} (report ${REPORT_OF[pat]} baseline) · flips FAIL->PASS: ${flips.join(", ") || "none"} · regressions: ${regressions.join(", ") || "none"}`);
+    check(`B55 no geometry regressions ${pat}`, regressions.length === 0, regressions.join(", ") || "none");
+  }
+  console.log(`INFO · B55 static pass rate (baking in): ${passNow}/${eligNow} = ${eligNow ? Math.round((100 * passNow) / eligNow) : 0}%`);
 }
 
 console.log(failures === 0 ? "WITNESS: ALL CHECKS PASS" : `WITNESS: ${failures} CHECK(S) FAILED`);
