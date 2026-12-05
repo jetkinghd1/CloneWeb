@@ -75,3 +75,14 @@ reasons that correct the trace premises Gemini ruled on:
   diffs raw role boxes). The >=13/24 post-publish expectation should be
   re-based: PASS count stays 9 on the witness; the batch's eligible-FAIL
   count drops by 2 (one EXEMPT, one UNVERIFIED) if Main counts them so.
+
+## Chain outcome (2026-12-05)
+Full 17-gate `npm run verify`: VERIFY_EXIT=0 (run 3). Runs 1–2 failed
+verify:unit on ONE known pre-existing load flake — the Build 49
+gallery-derivation test ("the four production maps derive their true
+slide sets") exceeding its 5000ms timeout under full-suite contention
+(6.0s/6.7s); the same test passes standalone and passed in run 3 (unit
+1511/1511, 108 files). Disclosed, not hidden: the flake is pre-existing
+(also disclosed in Build 55's report) and untouched by this round.
+End checkpoint: checkpoint-20261205-0813-manual. State:
+CODE_READY_UNPUBLISHED.
