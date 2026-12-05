@@ -519,7 +519,7 @@ export function measureRoleBoxes(doc: any): RoleBoxSection[] {
 export type RoleDiffStatus = "pass" | "fail" | "missing_clone" | "clone_only" | "unpaired";
 export interface RoleDiffEntry {
   key: string;
-  pairing: "hash" | "positional";
+  pairing: "hash" | "positional" | "shape";
   role: string;
   status: RoleDiffStatus;
   detail: string;
@@ -625,7 +625,7 @@ export function diffRoleBoxes(sourceIn: RoleBoxSection[], cloneIn: RoleBoxSectio
   const source = groupBySourceSection(sourceIn);
   const clone = groupBySourceSection(cloneIn);
   const usedClone = new Set<number>();
-  const pairs: { s: RoleBoxSection; c: RoleBoxSection; pairing: "hash" | "positional" }[] = [];
+  const pairs: { s: RoleBoxSection; c: RoleBoxSection; pairing: "hash" | "positional" | "shape" }[] = [];
   // Build 47 (M4d): hash pairing is MONOTONE first. The
   // vault path pairs 11 source sections against 22 clone
   // modules, and duplicate headings are common (the product
@@ -686,6 +686,73 @@ export function diffRoleBoxes(sourceIn: RoleBoxSection[], cloneIn: RoleBoxSectio
     if (widthClass(us.viewportWidth) !== widthClass(uc.viewportWidth)) continue;
     pairs.push({ s: us, c: uc, pairing: "positional" });
   }
+  // Build 54 (B2): SHAPE-anchored leftover pairing. The
+  // hash passes anchor sections whose heading text
+  // survived identically; the strict positional pass
+  // needs equal counts, which real clones rarely have
+  // (the clone segments marquees/strips the source
+  // adapter groups, and some sections' headings are
+  // reworded by parameterization). The leftovers were
+  // reported UNVERIFIED with no counterpart ever
+  // attempted (Stepprs idx:0, 00001505, idx:8 in report
+  // 173). This pass pairs a leftover source section with
+  // the FIRST leftover clone section inside its MONOTONE
+  // window (between the clone partners of its nearest
+  // paired neighbours) whose moduleAR is within 60% —
+  // a drifted counterpart still pairs (and can FAIL on
+  // the predicates); an unrelated shape never does. The
+  // pair is labelled "shape" so the provenance stays
+  // visible in every verdict it feeds.
+  const SHAPE_AR_TOLERANCE = 0.6;
+  const shapePairReasons = new Map<RoleBoxSection, string>();
+  {
+    const cloneIndexOf = new Map<RoleBoxSection, number>();
+    clone.forEach((c, i) => cloneIndexOf.set(c, i));
+    const pairOf = new Map<RoleBoxSection, RoleBoxSection>();
+    for (const p of pairs) pairOf.set(p.s, p.c);
+    const srcOrder = new Map<RoleBoxSection, number>();
+    source.forEach((s, i) => srcOrder.set(s, i));
+    for (const s of unpairedSource) {
+      const si = srcOrder.get(s)!;
+      let lo = -1;
+      let hi = clone.length;
+      for (let j = si - 1; j >= 0; j--) {
+        const pc = pairOf.get(source[j]!);
+        if (pc) { lo = cloneIndexOf.get(pc)!; break; }
+      }
+      for (let j = si + 1; j < source.length; j++) {
+        const pc = pairOf.get(source[j]!);
+        if (pc) { hi = cloneIndexOf.get(pc)!; break; }
+      }
+      let windowCount = 0;
+      let shapeCount = 0;
+      let chosen = -1;
+      for (let i = lo + 1; i < hi; i++) {
+        const cand = clone[i]!;
+        if (usedClone.has(i)) continue;
+        windowCount++;
+        if (widthClass(cand.viewportWidth) !== widthClass(s.viewportWidth)) continue;
+        if (relDelta(s.moduleAR, cand.moduleAR) > SHAPE_AR_TOLERANCE) continue;
+        shapeCount++;
+        chosen = i;
+        break;
+      }
+      if (chosen >= 0) {
+        usedClone.add(chosen);
+        pairs.push({ s, c: clone[chosen]!, pairing: "shape" });
+        pairOf.set(s, clone[chosen]!);
+      } else {
+        shapePairReasons.set(
+          s,
+          windowCount === 0
+            ? "no unpaired clone section inside its monotone window"
+            : shapeCount === 0
+              ? `${windowCount} clone candidate(s) in window, none within moduleAR tolerance 60% or same width class`
+              : "no eligible clone candidate",
+        );
+      }
+    }
+  }
   // Anchoring rule (main, 2026-12-01): a module that cannot
   // be anchored on one side gets NO verdict from silence —
   // it is reported `unpaired`, which the gate surfaces as
@@ -693,7 +760,7 @@ export function diffRoleBoxes(sourceIn: RoleBoxSection[], cloneIn: RoleBoxSectio
   const pairedSource = new Set(pairs.map((p) => p.s));
   const pairedClone = new Set(pairs.map((p) => p.c));
   for (const s of source) {
-    if (!pairedSource.has(s)) entries.push({ key: s.key, pairing: "hash", role: "module", status: "unpaired", detail: "source section has no clone counterpart to diff against" });
+    if (!pairedSource.has(s)) entries.push({ key: s.key, pairing: "hash", role: "module", status: "unpaired", detail: `source section has no clone counterpart to diff against (${shapePairReasons.get(s) ?? "no pairing pass anchored it"})` });
   }
   for (const c of clone) {
     if (!pairedClone.has(c)) entries.push({ key: c.key, pairing: "hash", role: "module", status: "unpaired", detail: "clone section has no source counterpart to diff against" });

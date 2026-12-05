@@ -358,7 +358,16 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
         if (Date.now() - started > 1400) return { ok: false, effect: "none" };
         return sleep(120).then(poll);
       };
-      return poll().then(function (res: any) {
+      // Build 54 (B5): poll() returns a PLAIN result when
+      // the effect is already visible on its first call —
+      // which is exactly what a pure navigation anchor
+      // produces (the capture handler raises the intent
+      // sequence synchronously during el.click()). Calling
+      // .then on that object threw, and the sweep's catch
+      // recorded a healthy link as dead ("error") — the
+      // A5b "stats: learn more" flag, report 174. Wrap so
+      // the result is always a promise.
+      return Promise.resolve(poll()).then(function (res: any) {
         // Close any dialog this click opened before moving on.
         if (dialogOpen()) {
           doc.dispatchEvent(

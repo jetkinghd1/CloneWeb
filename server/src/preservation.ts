@@ -71,6 +71,10 @@ export interface PreservedSectionData {
   rootVars?: Record<string, string>;
   /** Build 53: scoped variables emitted — witness count. */
   rootVarHits?: number;
+  /** Build 54 (A1): base rules (universal / document-root
+   *  selector lists) emitted scoped onto this section's
+   *  wrapper — the execution-witness count. */
+  baseHits?: number;
 }
 
 /** App-widget signatures whose sections are runtime-rendered
@@ -653,6 +657,61 @@ function selectorTouchesSection(
 
 const REVEALISH_RE = /reveal|aos|wow|fade|slide-?(in|up)|appear|inview/i;
 
+/** Build 54 (A1): one selector member of a BASE rule — a
+ *  universal or document-root form, optionally carrying a
+ *  pseudo-element: `*`, `*::before`, `::after`, `html`,
+ *  `body`, `:root`. Anything with a class/id/ancestor is
+ *  NOT a base member (that is ordinary or root-anchored
+ *  territory). */
+const BASE_MEMBER_RE =
+  /^(\*|html|body|:root)?(::?(?:before|after|selection|marker|placeholder|first-line|first-letter))?$/i;
+
+/** Build 54 (A1): when EVERY member of a selector list is a
+ *  base member, rewrite the list onto the section wrapper:
+ *  the wrapper stands in for the document root, and a
+ *  universal member maps to wrapper + descendants. Returns
+ *  null when the list is not a pure base list. `rootSelf`
+ *  marks lists that anchor on html/body/:root themselves —
+ *  their custom properties stay with the Build 53
+ *  referenced-vars path and their root font-size stays
+ *  numeric (documentContext), so both are stripped from
+ *  the emitted body by stripRootSelfDeclarations. */
+export function scopeBaseSelectorList(
+  prelude: string,
+  scope: string,
+): { scoped: string; rootSelf: boolean } | null {
+  const members = splitSelectorList(prelude);
+  if (members.length === 0) return null;
+  const out: string[] = [];
+  let rootSelf = false;
+  for (const raw of members) {
+    const m = raw.trim().match(BASE_MEMBER_RE);
+    if (!m || (!m[1] && !m[2])) return null;
+    const pseudo = m[2] ?? "";
+    const base = (m[1] ?? "*").toLowerCase();
+    if (base === "*") {
+      out.push(`${scope}${pseudo}`, `${scope} *${pseudo}`);
+    } else {
+      rootSelf = true;
+      out.push(`${scope}${pseudo}`);
+    }
+  }
+  return { scoped: out.join(", "), rootSelf };
+}
+
+/** Build 54 (A1): from a root-self base rule's body, remove
+ *  the declarations another mechanism owns: custom
+ *  properties (Build 53 referenced vars, emitted scoped
+ *  per section with resolved values) and the root
+ *  font-size (Build 53 documentContext, numeric only —
+ *  never emitted CSS). */
+export function stripRootSelfDeclarations(body: string): string {
+  return body
+    .replace(/(^|;)\s*--[\w-]+\s*:[^;]*(;|$)/g, "$1")
+    .replace(/(^|;)\s*font-size\s*:[^;]*(;|$)/gi, "$1")
+    .trim();
+}
+
 /** WS4 (Handoff 4A, FeetyFirst family ruling): deterrent CSS —
  *  user-select:none (and vendor prefixes) is an anti-copy
  *  mechanism of the SOURCE page; a clone never inherits it.
@@ -723,6 +782,10 @@ function neutralizeDeclarations(
 export interface DistilledCss {
   css: string;
   animations: AnimationRecord[];
+  /** Build 54 (A1): base rules (universal / document-root
+   *  selector lists) emitted scoped onto the section
+   *  wrapper — the execution-witness count. */
+  baseHits: number;
   /** Hex colors by frequency in the KEPT css (for the color
    *  setting's measured default). */
   colorCounts: [string, number][];
@@ -874,6 +937,7 @@ export function distillSectionCss(
   const vocab = sectionVocabulary(root);
   const scope = `#csp-sec-${sectionId}`;
   const animations: AnimationRecord[] = [];
+  let baseHits = 0;
   const keyframeNames = new Map<string, string>();
   const kept: string[] = [];
   // CS-3: @font-face candidates, held back until the kept rules
@@ -921,6 +985,33 @@ export function distillSectionCss(
         continue;
       }
       if (prelude.startsWith("@")) continue; // @import/@charset: theme-owned
+      // Build 54 (A1): BASE rules — every selector member is
+      // a universal or document-root form (`*`, `::before`,
+      // `html`, `body`, `:root`). These used to be dropped
+      // wholesale (GLOBAL_ONLY), which silently changed the
+      // section's computation defaults: the proven case is
+      // the theme box model (`html{box-sizing:border-box}` +
+      // `*,::before,::after{box-sizing:inherit}`) — without
+      // it, padded percentage columns compute content-box,
+      // overflow their flex row and wrap (CloudSole stats
+      // section, report 174). Emit the rule rewritten onto
+      // the section wrapper, which stands in for the
+      // document root inside the section.
+      const base = scopeBaseSelectorList(prelude, scope);
+      if (base !== null) {
+        let body = neutralizeDeclarations(
+          rule.body,
+          prelude,
+          sectionId,
+          animations,
+        );
+        if (body && base.rootSelf) body = stripRootSelfDeclarations(body);
+        if (body.trim()) {
+          out.push(`${base.scoped} { ${body} }`);
+          baseHits += 1;
+        }
+        continue;
+      }
       const selectors = splitSelectorList(prelude);
       // A selector whose parens/brackets are unbalanced must
       // NEVER be emitted: in a browser it is not one dead rule —
@@ -999,6 +1090,7 @@ export function distillSectionCss(
   return {
     css,
     animations,
+    baseHits,
     colorCounts: [...colorCounts.entries()].sort((a, b) => b[1] - a[1]),
   };
 }
@@ -1763,6 +1855,7 @@ export function buildPreservedSection(args: {
     css,
     sourceRemPx,
     remHits,
+    baseHits: distilled.baseHits,
     rootVars,
     rootVarHits,
     settings,

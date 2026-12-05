@@ -38,12 +38,20 @@ describe("extractFaqPairs — <details> accordion pairs", () => {
     expect(extractFaqPairs("<html><body><h3>Why Us?</h3><p>Because reasons.</p></body></html>")).toEqual([]);
   });
 
-  test("Stepprs fixture: its static capture has empty accordion bodies, so pairs are honestly zero", () => {
+  test("Stepprs fixture: answers live in the sibling panels after </details> (Build 54 B1)", () => {
     const html = readFileSync("tests/fixtures/stepprs-massage.html", "utf8");
-    // The fixture's <details> panels carry no answer text (the
-    // live page serves them; this capture does not) — the pair
-    // extractor must not fabricate answers from the questions.
-    expect(extractFaqPairs(html).length).toBe(0);
+    // This theme family renders <details> carrying ONLY the
+    // summary; the answer text sits in the element right
+    // after </details>. The capture always contained the
+    // answers — the extractor just never looked there, and
+    // this test once pinned that blindness as "honestly
+    // zero". The pairs are real (7, matching the live
+    // draft's buy-box disclosures) and none is fabricated:
+    // every answer is non-empty source text.
+    const pairs = extractFaqPairs(html);
+    expect(pairs.length).toBe(7);
+    expect(pairs.every((p) => p.a.trim().length >= 15)).toBe(true);
+    expect(pairs.map((p) => p.q)).toContain("Will Stepprs Fit my Shoes?");
   });
 });
 

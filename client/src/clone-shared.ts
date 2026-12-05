@@ -137,6 +137,9 @@ export interface PreservedSectionForm {
   rootVarHits?: number;
   /** Build 53: rem tokens resolved in this section. */
   remHits?: number;
+  /** Build 54 (A1): base rules emitted scoped onto this
+   *  section's wrapper — witness count. */
+  baseHits?: number;
   /** Build 50 (B50-B5): app-widget shell — render the slot,
    *  not the empty shell. */
   appWidget?: string;

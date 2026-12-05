@@ -65,30 +65,46 @@ let relaySeq = 0;
 // wait was waiting on a dead or absent old relay, so it is
 // retried ONCE against the fresh relay instead of failing
 // with "no companion".
-let lastRelayReadyAt = 0;
-let relayReadyTracking = false;
+// A monotonic SEQUENCE, never a wall-clock comparison
+// (Build 54, A3: Date.now() granularity in some runtimes
+// makes a READY that lands in the same tick as the
+// request's start compare EQUAL to the start, so a strict
+// > timestamp check dropped the retry at random — the
+// true mechanism behind the relay-retry flake).
+let relayReadySeq = 0;
+let relayReadyBoundWindow: unknown = null;
 const relayReadyListeners = new Set<(version: string) => void>();
 
-function ensureRelayReadyTracking() {
-  if (relayReadyTracking || typeof window === "undefined") return;
-  relayReadyTracking = true;
-  window.addEventListener("message", (event) => {
-    if (event.source !== window) return;
-    const d = event.data as {
-      ns?: string;
-      kind?: string;
-      version?: string;
-    } | null;
-    if (!d || d.ns !== RELAY_NS || d.kind !== "CSP_RELAY_READY") return;
-    lastRelayReadyAt = Date.now();
-    for (const l of [...relayReadyListeners]) {
-      try {
-        l(d.version ?? "");
-      } catch {
-        // A listener's failure never breaks the channel.
-      }
+function onRelayReadyMessage(event: MessageEvent) {
+  if (typeof window === "undefined" || event.source !== window) return;
+  const d = event.data as {
+    ns?: string;
+    kind?: string;
+    version?: string;
+  } | null;
+  if (!d || d.ns !== RELAY_NS || d.kind !== "CSP_RELAY_READY") return;
+  relayReadySeq += 1;
+  for (const l of [...relayReadyListeners]) {
+    try {
+      l(d.version ?? "");
+    } catch {
+      // A listener's failure never breaks the channel.
     }
-  });
+  }
+}
+
+function ensureRelayReadyTracking() {
+  if (typeof window === "undefined") return;
+  // Bind to the CURRENT window, and RE-bind when it changes
+  // (Build 54, A3: the bind-once version kept the tracker on
+  // whichever window existed at first use — a replaced
+  // window's READY signals never arrived, so the retry
+  // silently never fired; the flake was this mechanism, not
+  // test timing). In production the window is stable per
+  // document, so this still binds exactly once there.
+  if (relayReadyBoundWindow === window) return;
+  relayReadyBoundWindow = window;
+  window.addEventListener("message", onRelayReadyMessage);
 }
 
 /** Subscribe to the relay's (re)attachment signal. Returns the
@@ -151,9 +167,9 @@ function relayRequestOnce(
 export const windowCompanionChannel: CompanionChannel = {
   async request(command, payload, timeoutMs = 6000) {
     ensureRelayReadyTracking();
-    const startedAt = Date.now();
+    const readySeqAtStart = relayReadySeq;
     const first = await relayRequestOnce(command, payload, timeoutMs);
-    if (first.error === "timeout" && lastRelayReadyAt > startedAt) {
+    if (first.error === "timeout" && relayReadySeq > readySeqAtStart) {
       // The relay (re)attached while this request was waiting
       // on its dead predecessor — one retry against the fresh
       // instance, then the result stands either way.

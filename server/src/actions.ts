@@ -890,6 +890,8 @@ export const formDraftSchema = z.object({
         rootVars: z.record(z.string(), z.string()).optional(),
         rootVarHits: z.number().optional(),
         remHits: z.number().optional(),
+        // Build 54 (A1): scoped base-rule emission count.
+        baseHits: z.number().optional(),
         html: z.string(),
         css: z.string(),
         settings: z
@@ -4529,22 +4531,42 @@ export function anchorMarqueeStrips(
   headings: PageHeading[],
   mapped: Map<string, PageHeading>,
 ): AnchoredMarqueeStrip[] {
+  const moduleOfHeading = new Map<number, string>();
+  for (const [mod, h] of mapped) moduleOfHeading.set(h.offset, mod);
   const mappedList = [...mapped.entries()]
     .map(([mod, h]) => ({ mod, offset: h.offset }))
     .sort((a, b) => a.offset - b.offset);
-  const headingModuleAt = new Map<number, string>();
-  for (const [mod, h] of mapped) headingModuleAt.set(h.offset, mod);
   return strips.map((s) => {
     const out: AnchoredMarqueeStrip = { items: s.items };
-    const prevHeadings = headings.filter((h) => h.offset < s.offset);
-    const prev = prevHeadings[prevHeadings.length - 1];
-    const prevMod = prev ? headingModuleAt.get(prev.offset) : undefined;
+    // A strip belongs to the region the most recent
+    // heading opened: if that heading is a mapped
+    // module's, the strip trails that module (after).
+    // Otherwise it sits in an unmapped region and leads
+    // into the next mapped module (before).
+    const prevHeading = [...headings]
+      .reverse()
+      .find((h) => h.offset < s.offset);
+    const prevMod = prevHeading ? moduleOfHeading.get(prevHeading.offset) : undefined;
     if (prevMod) {
       out.after = prevMod;
       return out;
     }
     const next = mappedList.find((x) => x.offset > s.offset);
-    if (next) out.before = next.mod;
+    if (next) {
+      out.before = next.mod;
+      return out;
+    }
+    // Build 54 (B4): an end-of-page strip — unmapped
+    // heading before it and NO mapped module after it —
+    // got NO anchor under the rules above, and since the
+    // renderers splice repeats only at anchors, it
+    // silently never rendered (Steppillow's fifth strip,
+    // report 176). It trails the nearest preceding
+    // mapped module instead.
+    const prevMapped = [...mappedList]
+      .reverse()
+      .find((x) => x.offset < s.offset);
+    if (prevMapped) out.after = prevMapped.mod;
     return out;
   });
 }
@@ -9035,6 +9057,7 @@ export function applyCoverageToDraft(
             appWidget: data.appWidget,
             sourceRemPx: data.sourceRemPx,
             remHits: data.remHits,
+            baseHits: data.baseHits,
             rootVars: data.rootVars,
             rootVarHits: data.rootVarHits,
             animations: data.animations.map((an) => ({
@@ -9226,6 +9249,7 @@ export function applyCoverageToDraft(
             appWidget: data.appWidget,
             sourceRemPx: data.sourceRemPx,
             remHits: data.remHits,
+            baseHits: data.baseHits,
             rootVars: data.rootVars,
             rootVarHits: data.rootVarHits,
             animations: data.animations.map((an) => ({
@@ -11022,8 +11046,18 @@ function extractFaqQuestions(html: string): string[] {
  *  box alone. */
 export function buyBoxRangeOf(html: string): [number, number] | null {
   if (!html) return null;
-  const formIdx = html.search(/<form[^>]*action\s*=\s*["'][^"']*\/cart\/add/i);
-  if (formIdx < 0) return null;
+  const formIdxs = [
+    ...html.matchAll(/<form[^>]*action\s*=\s*["'][^"']*\/cart\/add/gi),
+  ].map((m) => m.index ?? -1);
+  if (formIdxs.length === 0) return null;
+  // Build 54 (B1): the buy box is the PRINCIPAL product
+  // section — the LARGEST section element that contains a
+  // /cart/add form. Anchoring on the FIRST form mislocated
+  // the range on pages whose sticky ATC bar (its own small
+  // section with its own form) precedes the main product
+  // section in the DOM: the range landed on the bar's
+  // section (~40KB, ending where the main section begins)
+  // and every buy-box disclosure fell outside it.
   let best: [number, number] | null = null;
   for (const m of html.matchAll(/id\s*=\s*["']shopify-section-[\w-]+["']/gi)) {
     const start = html.lastIndexOf("<", m.index ?? 0);
@@ -11031,8 +11065,13 @@ export function buyBoxRangeOf(html: string): [number, number] | null {
     const el = extractElementAt(html, start);
     if (!el) continue;
     const end = start + el.length;
-    if (formIdx >= start && formIdx <= end) {
-      if (!best || start < best[0]) best = [start, end];
+    if (!formIdxs.some((f) => f >= start && f <= end)) continue;
+    if (
+      !best ||
+      end - start > best[1] - best[0] ||
+      (end - start === best[1] - best[0] && start < best[0])
+    ) {
+      best = [start, end];
     }
   }
   return best;
@@ -11070,9 +11109,34 @@ export function collectDetailsPairs(
       // all-lowercase token when the rest looks like a title.
       q = q.replace(/^[a-z][a-z_]{1,20}\s+(?=[A-Z0-9])/, "");
     }
-    const a = htmlToText(inner.slice((sm.index ?? 0) + sm[0].length))
+    let a = htmlToText(inner.slice((sm.index ?? 0) + sm[0].length))
       .replace(/\s+/g, " ")
       .trim();
+    if (a.length < 15) {
+      // Build 54 (B1): sibling-panel accordions — a whole
+      // theme family renders <details> carrying ONLY the
+      // summary; the answer panel is the element right
+      // after the </details> (a content wrapper sibling).
+      // Reading only inside the details found an empty
+      // body and the pair was dropped, so those pages'
+      // buy-box disclosures extracted as []. The fallback
+      // is structural: it fires only when the details' own
+      // body is empty and the IMMEDIATELY following element
+      // (whitespace gap only, never another <details>)
+      // carries substantial text.
+      const tail = body.slice((m.index ?? 0) + m[0].length);
+      const gap = tail.match(/^\s{0,64}(?=<)/)?.[0];
+      if (gap !== undefined && gap !== null) {
+        const sibAt = (m.index ?? 0) + m[0].length + gap.length;
+        if (!/^<\/?(details|summary)\b/i.test(body.slice(sibAt, sibAt + 12))) {
+          const sib = extractElementAt(body, sibAt);
+          if (sib) {
+            const sibText = htmlToText(sib).replace(/\s+/g, " ").trim();
+            if (sibText.length >= 15) a = sibText;
+          }
+        }
+      }
+    }
     if (q.length < 6 || a.length < 15) continue;
     const key = q.toLowerCase();
     if (seen.has(key)) continue;
