@@ -1,0 +1,12 @@
+{
+ "id": "b54-b1-variant-gallery-sync",
+ "kind": "behavior",
+ "source": "Build 54 eye pass 2026-12-05 (bai-hoc-soi-mat-build54-2026-12-05.md)",
+ "discoveredBuild": 54,
+ "originStore": "Steppillow, FeetyFirst, Stepprs (eye pass 2026-12-05)",
+ "blindnessType": "machine gates measured DOM/data presence while the defect lives in rendered state or behaviour",
+ "incident": "Selecting a variant (colour/size) must bring that variant's featured image to the gallery front. Source behaviour: ?variant= reload (Steppillow: Green->img1, Orange->img2, Grey->img7, Black->img8; FeetyFirst: Black first) or in-place swap (Stepprs: Black -> slide 8). Clones synced on 0/3 pages with the mechanism. CloudSole's source has no primary variant picker, so no sync there is CORRECT.",
+ "enforcedByCheckId": "behavior.variant_gallery_sync",
+ "mechanism": "Extractor records each variant's featured media (product JSON variants[].featured_media); renderer wires variant change -> gallery jump (in-place is sufficient). present=false (no picker) forbids the construct.",
+ "status": "registered"
+}

@@ -1,0 +1,12 @@
+{
+ "id": "b54-b4-sticky-bar-lifecycle",
+ "kind": "behavior",
+ "source": "Build 54 eye pass 2026-12-05 (bai-hoc-soi-mat-build54-2026-12-05.md)",
+ "discoveredBuild": 54,
+ "originStore": "Steppillow, CloudSole (eye pass 2026-12-05)",
+ "blindnessType": "machine gates measured DOM/data presence while the defect lives in rendered state or behaviour",
+ "incident": "Sticky ATC bar presence AND timing must match the source: Steppillow's clone showed it at every scroll position including page top (source: only after the buy box); CloudSole's clone HAS a sticky bar its source does not have at all. Stepprs/FeetyFirst clones timed correctly.",
+ "enforcedByCheckId": "behavior.sticky_bar_lifecycle",
+ "mechanism": "present flag measured from source (Scroll Checkpoint probe: does a bar appear after the buy box?); present=false forbids rendering; present=true renders with the measured trigger.",
+ "status": "registered"
+}

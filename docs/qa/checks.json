@@ -143,5 +143,85 @@
    },
    "calibration": "CAL-3 (scripts/verify-calibrations.mjs): controlled preserved-section fixture through measureRoleBoxes + diffRoleBoxes — identical pair passes; CTA displaced 240px in a 600px module fails primaryCta with the displacement reported. Thresholds unchanged."
   }
+ ],
+ "executableChecks": [
+  {
+   "checkId": "visual.section_effective_paint",
+   "surface": "rendered_visual",
+   "status": "active",
+   "label": "Mọi section đều sơn thật: >=80% nút lá (chữ/media) của mỗi section có opacity hiệu dụng >=0.15 và diện tích nhìn thấy không bị cắt",
+   "policy": "Build 55 (Gemini consult 2026-12-05, Red-Before-Fix). Per section: for text/media leaf nodes, ancestor-chain effective-opacity product >= 0.15 AND non-clipped visible area AND leaf area >= 8x8; a section with <80% of its leaves effectively painted FAILS. Leaves inside deliberately-closed semantic widgets (unopened dialog, aria-hidden subtree, closed details outside its summary) and visually-hidden-pattern leaves are exempt — a closed widget is a state, not a paint defect. Sections with no leaves are vacuous, never a FAIL. Supersedes the boolean probe section_paint (any-one-leaf, floor 0.05, no clipping) for this defect class.",
+   "applicabilityFn": "alwaysWhenSectionsRendered — applies to any rendered package carrying stamped sections ([data-source-section-id] / [data-preserved-section]); zero stamped sections = UNVERIFIED, never PASS.",
+   "verifyFn": "measureEffectivePaint + effectivePaintFailures (client/src/effective-paint.ts), serialized into the rendered page; gate wiring: scripts/verify-calibrations.mjs CAL-8.",
+   "sabotageFn": "sabotageUnpaintedSection (scripts/verify-calibrations.mjs CAL-8): inject a style forcing one healthy section root to opacity 0.01 + translateY(30px) (the Dawn scroll-trigger shape); the check must FAIL naming that section, else VACUOUS_CHECK_REGRESSION.",
+   "enforcedCases": [
+    "b54-b6-section-not-painted"
+   ]
+  },
+  {
+   "checkId": "behavior.variant_gallery_sync",
+   "surface": "interactive_dom_delta",
+   "status": "registered_build56",
+   "label": "Đổi biến thể (màu/size) đưa ảnh đại diện của biến thể lên gallery",
+   "policy": "Registered from the Build 54 eye pass (case b54-b1-variant-gallery-sync). Check implementation is Build 56 work (behavior constructs + BehaviorProbe 2.1).",
+   "applicabilityFn": "sourceHasVariantFeaturedMedia — product JSON variants carry featured_media AND the page renders a variant picker.",
+   "verifyFn": "Build 56.",
+   "sabotageFn": "Build 56.",
+   "enforcedCases": [
+    "b54-b1-variant-gallery-sync"
+   ]
+  },
+  {
+   "checkId": "behavior.accordion_rest_state",
+   "surface": "interactive_dom_delta",
+   "status": "registered_build56",
+   "label": "Disclosure/accordion đóng lúc nghỉ; chế độ nhóm (độc lập/độc quyền) khớp nguồn",
+   "policy": "Registered from the Build 54 eye pass (case b54-b2-accordion-rest-state). Check implementation is Build 56 work.",
+   "applicabilityFn": "sourceHasDisclosureGroups — the manifest records accordion/disclosure regions.",
+   "verifyFn": "Build 56.",
+   "sabotageFn": "Build 56.",
+   "enforcedCases": [
+    "b54-b2-accordion-rest-state"
+   ]
+  },
+  {
+   "checkId": "behavior.marquee_motion_fill",
+   "surface": "interactive_dom_delta",
+   "status": "registered_build56",
+   "label": "Marquee chạy liên tục (vị trí chữ khác nhau ở t và t+2s) và lặp đủ phủ >=2x khung nhìn",
+   "policy": "Registered from the Build 54 eye pass (case b54-b3-marquee-motion-fill). Check implementation is Build 56 work.",
+   "applicabilityFn": "sourceHasMarquee — the manifest/draft records marquee strips.",
+   "verifyFn": "Build 56.",
+   "sabotageFn": "Build 56.",
+   "enforcedCases": [
+    "b54-b3-marquee-motion-fill"
+   ]
+  },
+  {
+   "checkId": "behavior.sticky_bar_lifecycle",
+   "surface": "interactive_dom_delta",
+   "status": "registered_build56",
+   "label": "Thanh dính: không có ở nguồn thì không render; có thì chỉ hiện sau hộp mua",
+   "policy": "Registered from the Build 54 eye pass (case b54-b4-sticky-bar-lifecycle). Check implementation is Build 56 work (Scroll Checkpoint probe).",
+   "applicabilityFn": "always — absence in the source is itself the assertion (present=false forbids rendering).",
+   "verifyFn": "Build 56.",
+   "sabotageFn": "Build 56.",
+   "enforcedCases": [
+    "b54-b4-sticky-bar-lifecycle"
+   ]
+  },
+  {
+   "checkId": "behavior.countdown_visible_placement",
+   "surface": "interactive_dom_delta",
+   "status": "registered_build56",
+   "label": "Countdown: tồn tại trong DOM là chưa đủ — phải NHÌN THẤY trong khung hình, đúng vị trí neo của nguồn",
+   "policy": "Registered from the Build 54 eye pass (case b54-b5-countdown-visibility). Check implementation is Build 56 work.",
+   "applicabilityFn": "sourceHasCountdown — the manifest records a countdown construct (evidence must be a rendered timer, never a variant-JSON fragment — see the case).",
+   "verifyFn": "Build 56.",
+   "sabotageFn": "Build 56.",
+   "enforcedCases": [
+    "b54-b5-countdown-visibility"
+   ]
+  }
  ]
 }

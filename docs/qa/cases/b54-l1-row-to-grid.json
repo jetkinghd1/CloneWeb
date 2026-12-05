@@ -1,0 +1,12 @@
+{
+ "id": "b54-l1-row-to-grid",
+ "kind": "geometry",
+ "source": "Build 54 eye pass 2026-12-05 (bai-hoc-soi-mat-build54-2026-12-05.md)",
+ "discoveredBuild": 54,
+ "originStore": "Stepprs, Steppillow (eye pass 2026-12-05)",
+ "blindnessType": "machine gates measured DOM/data presence while the defect lives in rendered state or behaviour",
+ "incident": "A horizontal row of N cards (Stepprs 4 features; Steppillow 4 reviews) renders as a 2x2 or 3+1 grid in the clone — the moduleBox/repeatingItems flatness family (clone modules 28-59% flatter than source).",
+ "enforcedByCheckId": "parity_geometry",
+ "mechanism": "Dual-Viewport Structural Baking (Build 55 item 4): computed grid/flex tracks baked to fr ratios from the S1 replay at 1440 + 390, after Tier-B de-fragmentation (item 2).",
+ "status": "registered"
+}

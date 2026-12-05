@@ -1,0 +1,12 @@
+{
+ "id": "b54-b6-section-not-painted",
+ "kind": "visual",
+ "source": "Build 54 eye pass 2026-12-05 (bai-hoc-soi-mat-build54-2026-12-05.md)",
+ "discoveredBuild": 54,
+ "originStore": "FeetyFirst (report 180: section_paint FAIL 6/10; eye pass 2026-12-05)",
+ "blindnessType": "machine gates measured DOM/data presence while the defect lives in rendered state or behaviour",
+ "incident": "Sections present in the DOM paint nothing: FAQ's 6 items exist but never appear; the page renders far shorter than the source with white gaps. Two stacked causes found in Build 55: (a) scroll-reveal initial states (opacity 0.01 + translateY, Dawn/Shrine .scroll-trigger--offscreen) preserved without their activator; (b) the source's anti-print deterrent rule <style media=print>body{visibility:hidden!important;display:none!important} lost its @media context during CSS distillation and its body selector was scoped onto every preserved section root (Build 54 A1 base-rule path), killing 6 preserved sections wholesale (ratio 0.00 leaves painted).",
+ "enforcedByCheckId": "visual.section_effective_paint",
+ "mechanism": "visual.section_effective_paint (Build 55, active): per-section leaf paint ratio >= 80% at effective opacity >= 0.15 with non-clipped area; reveal neutralization (item 3) + structural baking (item 4) carry the fix; distillation must never emit a media-scoped rule without its media context.",
+ "status": "registered"
+}

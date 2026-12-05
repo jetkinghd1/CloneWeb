@@ -1,0 +1,12 @@
+{
+ "id": "b54-b2-accordion-rest-state",
+ "kind": "behavior",
+ "source": "Build 54 eye pass 2026-12-05 (bai-hoc-soi-mat-build54-2026-12-05.md)",
+ "discoveredBuild": 54,
+ "originStore": "all four benchmarks (eye pass 2026-12-05)",
+ "blindnessType": "machine gates measured DOM/data presence while the defect lives in rendered state or behaviour",
+ "incident": "All four sources rest with disclosures CLOSED; all four clones rendered them open. Group mode also differs per store: independent (Stepprs, Steppillow, FeetyFirst) vs exclusive single-open (CloudSole FAQ).",
+ "enforcedByCheckId": "behavior.accordion_rest_state",
+ "mechanism": "Extractor records per-group rest state (open only when height>4 AND effective opacity>0.1 AND not hidden at snapshot t0) + groupMode (exclusive/independent, 2-Click Disclosure probe in Build 56); renderer honours both.",
+ "status": "registered"
+}
