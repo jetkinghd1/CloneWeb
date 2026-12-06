@@ -1,0 +1,12 @@
+{
+ "id": "b57-color-table-oracle",
+ "kind": "oracle",
+ "source": "Owner queue item merged into Build 57 (W2) + the Oracle rule (2026-11-30)",
+ "discoveredBuild": 57,
+ "originStore": "Stepprs colourways (Freedom/Spooky/Santa)",
+ "blindnessType": "a shared lookup table that maps one sample page's proper-name colourways to that page's palette hexes passes every same-page test while silently mis-colouring any other page that reuses the names",
+ "incident": "COLOR_HEX (mirrored in clone-shared.ts and actions.ts) mapped freedom->navy, spooky->purple, santa->red from the Stepprs palette; any other store's 'Freedom' variant would inherit Stepprs' navy as its fallback disc background. A stale server comment defended the entries as 'only the fallback disc background', which is exactly the leak path.",
+ "enforcedByCheckId": "parity_visual_semantics",
+ "mechanism": "The three proper names are removed from BOTH mirror tables; unmeasured names resolve to the neutral #CCCCCC fallback, and a measured hex on the page itself still wins (hexForColor's given-hex path). The photo-disc mechanism is untouched (pattern names still render photo discs via PLAIN_COLOR_WORDS). Counterfactual tests (tests/build57-color-table.test.ts): 'Freedom' -> neutral while Navy/Purple/Red keep their hexes under their generic names, and the server mirror block is asserted sample-name-free.",
+ "status": "registered"
+}

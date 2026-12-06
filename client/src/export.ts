@@ -1921,6 +1921,23 @@ const PRESERVED_SLIDER_SCRIPT = `<script>(function(){var s=document.currentScrip
  *  legacy drafts. destroyDesktop sections get the
  *  construct only under the mobile media query — on
  *  desktop the source itself destroys the carousel. */
+// Build 57 (WS1 follow-on): a carousel is SELF-FORMED when
+// the source library's runtime already sized + spaced the
+// slides — either the precalc class system (width/margin
+// from inline CSS vars) or INLINE styles the library wrote
+// onto the slide elements at capture (Splide applies its
+// gap as inline margin-right and its per-view width as
+// inline width). A self-formed track must not receive the
+// construct's own gap/basis: the two spacing systems add
+// (region-67: stride 455+40 inline margin+40 flex gap = 535
+// vs the source's 495, displacing the whole window by
+// idx×40px). Detection is structural — the slide elements'
+// own attributes — never a section or store identity.
+export const slideSelfFormed = (html: string): boolean =>
+  /splide--precalc-width/.test(html) ||
+  /<[^>]*class="[^"]*splide__slide[^"]*"[^>]*style="[^"]*(?:margin-right|width)\s*:/.test(html) ||
+  /<[^>]*style="[^"]*(?:margin-right|width)\s*:[^"]*"[^>]*class="[^"]*splide__slide/.test(html);
+
 const CAROUSEL_CSS = (
   scopeId: string,
   c: NonNullable<import("./clone-shared").PreservedSectionForm["carousel"]>,
@@ -2156,7 +2173,17 @@ export function dropUnbalancedCssRules(css: string): string {
  *  element was explicitly marked as an ambient background
  *  cover at sanitize time (data-csp-cover). */
 export const preservedOverflowGuardCss = (scopeId: string) =>
-  `#${scopeId}{overflow-x:clip}#${scopeId} img:not([data-csp-cover]),#${scopeId} svg,#${scopeId} video:not([data-csp-cover]){max-width:100%;height:auto}` +
+  `#${scopeId}{overflow-x:clip}` +
+  // Build 57 (WS2): the media rule is ZERO-SPECIFICITY
+  // (:where() on the scope anchor AND on the :not) — at its
+  // old #id specificity (1,1,1) it overrode the theme's own
+  // formed-media rules (.media>img{height:100%} at 0,1,1),
+  // collapsing ratio-box media to natural height inside
+  // their frames (the multicolumn fillH failures). The guard
+  // is a safety net for UNFORMED media; formed media obeys
+  // the theme. The scope-root overflow-x:clip above keeps
+  // full specificity — it is the blowout backstop.
+  `:where(#${scopeId}) img:where(:not([data-csp-cover])),:where(#${scopeId}) svg,:where(#${scopeId}) video:where(:not([data-csp-cover])){max-width:100%;height:auto}` +
   // Build 49 (B49-5): reveal end-state belt. Dawn-family
   // scroll-trigger elements sit at opacity .01 until the
   // theme's IntersectionObserver adds the in-class; the
@@ -2183,6 +2210,34 @@ export const preservedOverflowGuardCss = (scopeId: string) =>
  *  any family that failed its check has its PUA glyphs inside
  *  star/rating elements replaced with a plain ★. Plain page
  *  APIs only. */
+
+/** Build 57 (WS4) — the preserved buy-box variant→gallery
+ *  controller. A preserved (Tier-B) buy box keeps the
+ *  source theme's variant picker and media gallery as
+ *  markup, but the theme JS that wired them is gone, so a
+ *  swatch click changed nothing (Build 54 eye pass B-1:
+ *  0/3 clones synced). The controller rebuilds the wiring
+ *  from the section's OWN surviving data, exactly the way
+ *  the theme did: the selected variant id (the product
+ *  form's [name="id"] control, kept current by the picker
+ *  markup itself) -> the variant's featured media (the
+ *  section's embedded product JSON, when it survived
+ *  sanitization) -> the gallery item carrying that
+ *  data-media-id, brought into the window (track transform
+ *  for library galleries, scroll for scrollable lists).
+ *  No data, no behavior: when the JSON or the media ids
+ *  did not survive, the controller no-ops. */
+export const VARIANT_GALLERY_SCRIPT = `<script>(function(){var s=document.currentScript;var root=s&&s.parentElement;if(!root)return;var media=root.querySelectorAll("[data-media-id]");if(media.length<2)return;var map=null;var scripts=root.querySelectorAll('script[type="application/json"]');for(var i=0;i<scripts.length;i++){var t=scripts[i].textContent||"";if(t.indexOf("featured_media")<0&&t.indexOf("featured_image")<0)continue;try{var j=JSON.parse(t);var vs=j.variants||(j.product&&j.product.variants);if(vs&&vs.length){map={};for(var k=0;k<vs.length;k++){var v=vs[k];var fm=v.featured_media||v.featured_image;if(fm&&fm.id!=null)map[String(v.id)]=String(fm.id);}break;}}catch(e){}}if(!map)return;function selectedId(){var idEl=root.querySelector('[name="id"]');if(idEl&&idEl.value)return String(idEl.value);var chk=root.querySelector("[data-variant-id]:checked,[data-variant-id][aria-checked=\"true\"]");if(chk)return String(chk.getAttribute("data-variant-id"));return null;}function activate(mid){var item=null;for(var i=0;i<media.length;i++){if(String(media[i].getAttribute("data-media-id"))===String(mid)){item=media[i];break;}}if(!item)return;for(var j=0;j<media.length;j++){media[j].removeAttribute("aria-hidden");}var list=item.parentElement;var track=item.closest("[class*=\"__list\"],[class*=\"track\"],[data-gallery-track]");if(track&&track!==list){var base=track.children&&track.children[0]?track.children[0].offsetLeft:0;track.style.transform="translateX("+(-(item.offsetLeft-base))+"px)";return;}var scroller=item.parentElement;while(scroller&&scroller!==root){var cs=getComputedStyle(scroller);if(/(auto|scroll)/.test(cs.overflowX||"")){scroller.scrollTo({left:Math.max(0,item.offsetLeft-scroller.offsetLeft-8),behavior:"smooth"});return;}scroller=scroller.parentElement;}if(item.scrollIntoView)item.scrollIntoView({block:"nearest",inline:"center",behavior:"smooth"});}function sync(){var id=selectedId();if(id&&map[id])activate(map[id]);}root.addEventListener("change",function(){setTimeout(sync,0);});root.addEventListener("click",function(e){var t=e.target;if(t&&t.closest&&t.closest("[data-variant-id],label,button"))setTimeout(sync,30);});})();</script>`;
+
+/** The emission gate for VARIANT_GALLERY_SCRIPT: the
+ *  section's own html must carry BOTH a media gallery
+ *  (data-media-id items) and a variant control surface
+ *  (the product form's id control or a variant picker). */
+export function sectionHasVariantGallery(html: string): boolean {
+  if (!/data-media-id/.test(html)) return false;
+  return /name="id"|data-variant|variant-selects|variant-radios|product-form/i.test(html);
+}
+
 const PRESERVED_FONT_FALLBACK_SCRIPT = `<script>(function(){var s=document.currentScript;var root=s&&s.parentElement;if(!root||!document.fonts||!document.fonts.check)return;var styleText="";var styles=root.querySelectorAll("style");for(var i=0;i<styles.length;i++)styleText+=styles[i].textContent||"";var fams=[];var re=/@font-face *\{[^}]*font-family *: *([^;}]+)/gi;}]+)/gi;var m;while((m=re.exec(styleText))){var f=m[1].trim().replace(/["']/g,"");if(f&&fams.indexOf(f)<0)fams.push(f);}if(!fams.length)return;document.fonts.ready.then(function(){var failed=false;for(var i=0;i<fams.length;i++){try{if(!document.fonts.check('16px "'+fams[i]+'"'))failed=true;}catch(e){}}if(!failed)return;var els=root.querySelectorAll('[class*="star" i],[class*="rating" i],[class*="jdgm" i]');for(var j=0;j<els.length;j++){var el=els[j];var walker=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);var nodes=[];var n;while((n=walker.nextNode()))nodes.push(n);for(var k=0;k<nodes.length;k++){if(/[\uE000-\uF8FF]/.test(nodes[k].nodeValue||""))nodes[k].nodeValue=(nodes[k].nodeValue||"").replace(/[\uE000-\uF8FF]/g,"\u2605");}}});})();</script>`;
 
 /** Announcement-bar countdown hydration (WS3-V4, Handoff 4A):
@@ -2386,6 +2441,71 @@ export function replaceMaterialLigatures(html: string): string {
   );
 }
 
+/** Build 57 (WS2): structural belt CSS for ONE preserved
+ *  section, shared by the preview renderer here and the
+ *  Liquid exporter (identical CSS on both surfaces — the
+ *  belts are part of the shared section compiler). Each
+ *  belt fires when (a) the measured formation exists and
+ *  (b) an element carrying the measured class tokens is
+ *  present in the section html. There is deliberately NO
+ *  distilled-CSS suppression gate: the belt's values ARE
+ *  the source's measured boxes, so a theme rule that works
+ *  already produces exactly them (the belt is then a
+ *  harmless duplicate), while a rule that is lost, scoped
+ *  to a dead selector, or trapped in a non-matching media
+ *  query demonstrably does not — and text-level heuristics
+ *  cannot tell the two apart (the formation section's css
+ *  carries THREE plausible page-width rules, none of which
+ *  constrains the clone's wrapper). The belt is scoped to
+ *  the section + the wrapper's full class compound and is
+ *  emitted after the section's own css, so the measured
+ *  box wins exactly where the theme lost it. */
+export function beltClassSelector(cls: string): string {
+  return cls
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((t) => "." + t.replace(/[^a-zA-Z0-9_-]/g, (ch) => "\\" + ch))
+    .join("");
+}
+function beltTokenPresent(html: string, cls: string): boolean {
+  const first = cls.split(/\s+/).filter(Boolean)[0];
+  return !!first && html.includes(first);
+}
+export function structuralBeltCss(
+  scopeId: string,
+  p: {
+    containedFrameBelt?: { cls: string; w: number } | null;
+    mediaFrameBelt?: { cls: string; w: number; h: number; objectFit: string } | null;
+  },
+  html: string,
+  // The section's distilled CSS — currently unused: the
+  // belts carry measured values and need no css gate (see
+  // the doc comment above). Kept in the signature so both
+  // surfaces call the helper identically.
+  _css: string,
+): string {
+  let out = "";
+  const cf = p.containedFrameBelt;
+  if (cf && beltTokenPresent(html, cf.cls)) {
+    // display:block is part of the frame: the measured
+    // wrapper is a block box on the source, but a custom
+    // element (Dawn's <slider-component>) renders INLINE in
+    // the clone when the theme rule that blockified it did
+    // not survive distillation — and an inline box ignores
+    // width/max-width entirely (the formation case: computed
+    // max-width read 1200px while the rect stayed 1456).
+    out += `#${scopeId} ${beltClassSelector(cf.cls)}{display:block;max-width:${cf.w}px;width:100%;margin-inline:auto;box-sizing:border-box}`;
+  }
+  const mf = p.mediaFrameBelt;
+  if (mf && beltTokenPresent(html, mf.cls)) {
+    const sel = beltClassSelector(mf.cls);
+    out +=
+      `#${scopeId} ${sel}{display:block;aspect-ratio:${mf.w}/${mf.h};width:100%;max-width:100%;padding-bottom:0;overflow:hidden;flex:0 0 auto}` +
+      `#${scopeId} ${sel} img,#${scopeId} ${sel} video{width:100%;height:100%;object-fit:${mf.objectFit}}`;
+  }
+  return out ? `<style>${out}</style>` : "";
+}
+
 export function preservedSectionHtml(
   p: PreservedSectionForm,
   opts?: { comparisonRows?: CloneForm["comparisonRows"] },
@@ -2541,6 +2661,7 @@ export function preservedSectionHtml(
   // carries the markup but no such rule.
   const isBar = p.zone === "announcement_bar";
   const scopeId = `csp-sec-${esc(p.id)}`;
+  const structuralBelts = structuralBeltCss(scopeId, p, html, css);
   const multicolumnBelt =
     /multicolumn-list/.test(html) && !/\.multicolumn-list\s*\{[^}]*display\s*:/.test(css)
       ? `<style>#${scopeId} .multicolumn-list{display:flex;flex-wrap:wrap;gap:24px;list-style:none;margin:0;padding:0}#${scopeId} .multicolumn-list__item{flex:1 1 0;min-width:160px}</style>`
@@ -2641,7 +2762,7 @@ export function preservedSectionHtml(
   const bakedStyle = p.bakedCss?.trim()
     ? `<style>${p.bakedCss}</style>`
     : "";
-  return `<div class="csp-preserved-scope" id="${scopeId}" data-preserved-section="${esc(p.id)}" data-csp-module="${esc(moduleAttr)}"${srcSecAttr}${remAttr}>${css.trim() ? `<style>${css}</style>` : ""}${bakedStyle}${surfaceBelt}${buttonBelt}${multicolumnBelt}${multicolumnWrapperBelt}${dawnMediaBelt}<style>${preservedOverflowGuardCss(scopeId)}</style>${isLibrarySlider && !carouselCfg ? `<style>${PRESERVED_SLIDER_CSS(scopeId)}</style>` : ""}${carouselCfg ? `<style>${CAROUSEL_CSS(scopeId, carouselCfg, /splide--precalc-width/.test(html))}</style>` : ""}${isGenericSlider ? `<style>${PRESERVED_GENERIC_SLIDER_CSS(scopeId)}</style>` : ""}${html}${carouselCfg ? CAROUSEL_SCRIPT : isLibrarySlider ? PRESERVED_SLIDER_SCRIPT : ""}${isGenericSlider ? PRESERVED_GENERIC_SLIDER_SCRIPT : ""}${hasPlayableMedia ? PRESERVED_MEDIA_SCRIPT : ""}${needsFontFallback ? PRESERVED_FONT_FALLBACK_SCRIPT : ""}${isBar ? ANNOUNCEMENT_HYDRATION_SCRIPT : ""}</div>`;
+  return `<div class="csp-preserved-scope" id="${scopeId}" data-preserved-section="${esc(p.id)}" data-csp-module="${esc(moduleAttr)}"${srcSecAttr}${remAttr}>${css.trim() ? `<style>${css}</style>` : ""}${bakedStyle}${surfaceBelt}${buttonBelt}${multicolumnBelt}${multicolumnWrapperBelt}${structuralBelts}${dawnMediaBelt}<style>${preservedOverflowGuardCss(scopeId)}</style>${isLibrarySlider && !carouselCfg ? `<style>${PRESERVED_SLIDER_CSS(scopeId)}</style>` : ""}${carouselCfg ? `<style>${CAROUSEL_CSS(scopeId, carouselCfg, slideSelfFormed(html))}</style>` : ""}${isGenericSlider ? `<style>${PRESERVED_GENERIC_SLIDER_CSS(scopeId)}</style>` : ""}${html}${carouselCfg ? CAROUSEL_SCRIPT : isLibrarySlider ? PRESERVED_SLIDER_SCRIPT : ""}${isGenericSlider ? PRESERVED_GENERIC_SLIDER_SCRIPT : ""}${hasPlayableMedia ? PRESERVED_MEDIA_SCRIPT : ""}${sectionHasVariantGallery(html) ? VARIANT_GALLERY_SCRIPT : ""}${needsFontFallback ? PRESERVED_FONT_FALLBACK_SCRIPT : ""}${isBar ? ANNOUNCEMENT_HYDRATION_SCRIPT : ""}</div>`;
 }
 
 /** Build 48 (B1): the captured flow as ENTRIES — generic
@@ -2841,7 +2962,17 @@ export function marqueeStripHtml(
   // source's declared ticker styles); 19px is only the library
   // standard when the page declares none inline.
   const fontPx = Math.min(48, Math.max(10, Math.round(form.marqueeFontPx ?? 19)));
-  return `<div data-marquee-strip data-csp-module="trust_marquee" style="background:${mqStyle.bg.trim() ? esc(mqStyle.bg.trim()) : "#111"};color:#fff;overflow:hidden;padding:${mqStyle.padTop}px 0 ${mqStyle.padBottom}px;font:700 ${fontPx}px/1.15 system-ui,sans-serif;white-space:nowrap;text-align:${mqStyle.align}"><div data-marquee-track style="display:inline-flex;width:max-content;animation:csp-marquee ${seconds}s linear infinite">${group}${group}</div><style>@keyframes csp-marquee{to{transform:translateX(-50%)}}</style></div>`;
+  // Build 57 (WS4): the server-side estimate sizes each
+  // group from a CHARACTER count (9.6px/char at the library
+  // font) — at other font sizes the group can land narrower
+  // than the container and the loop shows a gap (the check:
+  // the strip must cover >= 2x the view at every phase).
+  // The runtime fill measures the REAL group, clones it to
+  // an even group count whose track spans >= 2x the strip,
+  // and re-times the animation from the measured half-track
+  // so the ~135px/s speed survives the fill.
+  const fillScript = `<script>(function(){var s=document.currentScript;var strip=s&&s.parentElement;if(!strip)return;var track=strip.querySelector("[data-marquee-track]");if(!track||track.children.length<2)return;var g=track.children[0];var gw=g.offsetWidth;if(!gw)return;var need=strip.clientWidth*2;var guard=0;while(track.scrollWidth<need&&guard<12){track.appendChild(g.cloneNode(true));track.appendChild(g.cloneNode(true));guard++;}var half=track.scrollWidth/2;if(half>0)track.style.animationDuration=Math.max(4,Math.round(half/135))+"s";})();</script>`;
+  return `<div data-marquee-strip data-csp-module="trust_marquee" style="background:${mqStyle.bg.trim() ? esc(mqStyle.bg.trim()) : "#111"};color:#fff;overflow:hidden;padding:${mqStyle.padTop}px 0 ${mqStyle.padBottom}px;font:700 ${fontPx}px/1.15 system-ui,sans-serif;white-space:nowrap;text-align:${mqStyle.align}"><div data-marquee-track style="display:inline-flex;width:max-content;animation:csp-marquee ${seconds}s linear infinite">${group}${group}</div><style>@keyframes csp-marquee{to{transform:translateX(-50%)}}</style>${fillScript}</div>`;
 }
 
 // The anchored repeat strips a page's marquee module splices in
@@ -4119,7 +4250,7 @@ function buildPreviewParts(
         sectionWrap(
           form,
           "product_details",
-          `${libraryValuesFor(form, "gallery")["sticky_gallery"] !== false ? `<style>@container csp-page (min-width:990px){[data-csp-unit="gallery"]{position:sticky;top:30px}}</style>` : ""}<div style="display:flex;gap:20px;flex-wrap:wrap"><div data-csp-unit="gallery" style="flex:${form.buyBoxSlide ? `${form.buyBoxSlide.mediaPct} 1 0%` : "1.08"};min-width:260px;align-self:flex-start">${galleryHtml}</div><div data-csp-unit="product_details" style="flex:${form.buyBoxSlide ? `${100 - form.buyBoxSlide.mediaPct} 1 0%` : "1"};min-width:260px">${columnHtml}</div></div>`,
+          `${libraryValuesFor(form, "gallery")["sticky_gallery"] !== false ? `<style>@container csp-page (min-width:990px){[data-csp-unit="gallery"]{position:sticky;top:30px}}</style>` : ""}<div style="display:flex;gap:${form.buyBoxSlide?.gapPx ?? 20}px;flex-wrap:wrap"><div data-csp-unit="gallery" style="flex:${form.buyBoxSlide ? `${form.buyBoxSlide.mediaPct} 1 0%` : "1.08"};min-width:260px;align-self:flex-start">${galleryHtml}</div><div data-csp-unit="product_details" style="flex:${form.buyBoxSlide ? `${100 - form.buyBoxSlide.mediaPct} 1 0%` : "1"};min-width:260px">${columnHtml}</div></div>`,
           form.buyBoxSlide
             ? { containerMaxPx: form.buyBoxSlide.contentW }
             : undefined,

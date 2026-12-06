@@ -20,6 +20,17 @@ import {
   parseShopifyProductJson,
 } from "../server/src/actions";
 
+// Build 57 (W1): manifest-scale tests derive over the FULL
+// production geometry maps (1600-2400 entries) after a cold
+// transpile of the multi-MB actions module. Measured on the
+// canonical tree: 7.4s cold vs 0.3s warm for the same test —
+// the 5s bun default is a cold-start artifact under parallel
+// load, not a hang. These tests get a NAMED timeout; every
+// other test keeps the 5s default as the hang detector.
+const HEAVY_TEST_TIMEOUT_MS = 30_000;
+const heavy = (name: string, fn: () => unknown) =>
+  test(name, fn as never, HEAVY_TEST_TIMEOUT_MS);
+
 const feetyJs = readFileSync(
   "tests/fixtures/feetyfirst-cloud-insoles.js.json",
   "utf8",
@@ -32,7 +43,7 @@ const stepprsJson = readFileSync("tests/fixtures/stepprs-massage.json", "utf8");
 const actionsSrc = readFileSync("server/src/actions.ts", "utf8");
 
 describe("Wave 2 — one ingress for color facts", () => {
-  test("FeetyFirst production shape: both routes yield the same 3 sets", () => {
+  heavy("FeetyFirst production shape: both routes yield the same 3 sets", () => {
     const direct = parseShopifyJson(feetyJs);
     const converted = parseShopifyProductJson(
       JSON.stringify({ product: JSON.parse(feetyJs) }),
@@ -92,7 +103,7 @@ describe("Wave 2 — one ingress for color facts", () => {
     expect(converted!.colorMedia).toEqual(direct!.colorMedia);
   });
 
-  test("Stepprs colorMedia is byte-identical after the unification", () => {
+  heavy("Stepprs colorMedia is byte-identical after the unification", () => {
     const facts = parseShopifyJson(stepprsJson);
     const sha = createHash("sha256")
       .update(JSON.stringify(facts!.colorMedia))
@@ -103,7 +114,7 @@ describe("Wave 2 — one ingress for color facts", () => {
     expect(Object.keys(facts!.colorMedia)).toHaveLength(6);
   });
 
-  test("the deterministic draft still gets FeetyFirst's 3 sets / Stepprs' 6 sets", () => {
+  heavy("the deterministic draft still gets FeetyFirst's 3 sets / Stepprs' 6 sets", () => {
     const feety = buildDeterministicDraft(
       feetyHtml,
       "https://feetyfirst.com/products/cloud-insoles",

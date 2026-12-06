@@ -152,6 +152,19 @@ export interface PreservedSectionForm {
     w: number;
     h: number;
   } | null;
+  /** Build 57 (WS2): measured contained wrapper (class
+   *  tokens + px width) whose distilled CSS lost its
+   *  max-width — see deriveStructuralBeltsBySection in
+   *  server/src/actions.ts. */
+  containedFrameBelt?: { cls: string; w: number } | null;
+  /** Build 57 (WS2): measured media-frame wrapper (class
+   *  tokens + px box + the media's computed object-fit). */
+  mediaFrameBelt?: {
+    cls: string;
+    w: number;
+    h: number;
+    objectFit: string;
+  } | null;
   /** Build 56 (G-CAROUSEL): measured Splide carousel
    *  configuration (server/src/preservation.ts
    *  CarouselConfig) — the construct's present flag +
@@ -1041,6 +1054,9 @@ export interface CloneForm {
     h: number;
     mediaPct: number;
     contentW: number;
+    // Build 57 (WS3): measured column gap; absent on
+    // pre-57 drafts (renderer falls back to its constant).
+    gapPx?: number;
   } | null;
   footerColumns?: { heading: string; links: string[] }[];
   layoutHints: LayoutHint[];
@@ -2947,9 +2963,6 @@ export const COLOR_HEX: Record<string, string> = {
   beige: "#D6C7A8",
   purple: "#7C3AED",
   yellow: "#FACC15",
-  freedom: "#1E3A5F",
-  spooky: "#7C3AED",
-  santa: "#DC2626",
 };
 
 /**

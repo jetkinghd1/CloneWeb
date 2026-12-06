@@ -1,0 +1,12 @@
+{
+ "id": "b57-phase-invariant-matching",
+ "kind": "measurement",
+ "source": "Gemini ruling 2026-12-06 (Build 57 WS1) + Build 57 witness arbitration",
+ "discoveredBuild": 57,
+ "originStore": "Stepprs (d62fc14a) / Steppillow (ba0cbde4)",
+ "blindnessType": "a carousel's rest state is a frozen phase of a moving window: which slides intersect the section, and which slide's heading anchors the section, depend on where the capture froze the track — the same page captured twice legitimately yields different section-box counts and heading picks",
+ "incident": "d62fc14a failed its heading anchor (the probe anchored on a prepended runtime clone's heading) and ba0cbde4 failed items 5->4 (the geometry map froze the autoplay window mid-phase and counted a fully-out-of-track prev slide; the renderedHtml rested at translateX(0) with 4) — both on identical real-slide sets, i.e. pure window-phase divergence measured as structural difference.",
+ "enforcedByCheckId": "parity_geometry",
+ "mechanism": "Phase-Invariant Carousel Matching in the ONE shared probe (measureRoleBoxes, identical on source and clone): (1) loop clones never count as items (class tokens cloned/swiper-slide-duplicate/slick-cloned/*--clone, aria-hidden, data-clone); (2) item counts judge majority-visible REAL children inside the container's clip window (the container itself when it scrolls — Dawn's media list is overflow:auto — else the nearest clipping ancestor, else the section box); (3) headings/CTAs carried by a counted item are re-picked inside counted items when the document-order pick fell outside them, and expressed slide-local (headingLocal/ctaLocal); diffRoleBoxes never mixes frames (a local-vs-section pair FAILs as a frame mismatch). Companion finding: the carousel construct double-spaced self-formed tracks (slideSelfFormed: precalc marker or inline margin-right/width on slides withholds the construct's own gap/basis — Stepprs region-67 stride 535->495). Witness: both cases flipped, zero regressions.",
+ "status": "registered"
+}

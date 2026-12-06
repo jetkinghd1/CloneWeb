@@ -62,6 +62,10 @@ import {
   countdownTier3Html,
   detailsBlockHtml,
   esc,
+  slideSelfFormed,
+  structuralBeltCss,
+  VARIANT_GALLERY_SCRIPT,
+  sectionHasVariantGallery,
   generatedCodeForNode,
   genericBlocksHtml,
   genericBlocksMinDomIndex,
@@ -958,7 +962,10 @@ function preservedSectionLiquid(
   // same contract as the standalone renderer — media never
   // blows out of the section, and no raw placeholder token may
   // survive into the exported liquid.
-  const guard = `#csp-sec-${p.id} img:not([data-csp-cover]),#csp-sec-${p.id} svg,#csp-sec-${p.id} video:not([data-csp-cover]){max-width:100%;height:auto}`;
+  // Build 57 (WS2): zero-specificity media guard, identical
+  // contract to preservedOverflowGuardCss in export.ts (the
+  // #id-specific version overrode formed-media theme rules).
+  const guard = `:where(#csp-sec-${p.id}) img:where(:not([data-csp-cover])),:where(#csp-sec-${p.id}) svg,:where(#csp-sec-${p.id}) video:where(:not([data-csp-cover])){max-width:100%;height:auto}`;
   let cleanHtml = html.replace(/\[\[csp-(?:set|block):[\w-]+\]\]/g, "");
   const cleanCss = css.replace(/\[\[csp-(?:set|block):[\w-]+\]\]/g, "");
   const remAttr =
@@ -977,7 +984,10 @@ function preservedSectionLiquid(
         // Build 56 (G-CAROUSEL): precalc themes form slides
         // themselves (see CAROUSEL_CSS in export.ts) — the
         // construct contributes only the track window.
-        if (/splide--precalc-width/.test(cleanHtml)) {
+        // Build 57: the same holds when the library's runtime
+        // sized/spaced the slides INLINE at capture (see
+        // slideSelfFormed in export.ts).
+        if (slideSelfFormed(cleanHtml)) {
           const minimal =
             `#${scope} splide-component{display:block}` +
             `#${scope} .splide__track{overflow:hidden}` +
@@ -1006,6 +1016,12 @@ function preservedSectionLiquid(
       })()
     : "";
   const carouselScript = p.carousel ? CAROUSEL_SCRIPT_LIQUID : "";
+  const variantGalleryScript = sectionHasVariantGallery(cleanHtml) ? VARIANT_GALLERY_SCRIPT : "";
+  // Build 57 (WS2): the structural belts — the SAME helper
+  // the preview surface uses (structuralBeltCss in
+  // export.ts), fed this surface's swept html/css, so both
+  // surfaces emit identical belt CSS for the same section.
+  const structuralCss = structuralBeltCss(`csp-sec-${p.id}`, p, cleanHtml, cleanCss);
   // Build 56 (G-COMPONENT-CSS): the multicolumn wrapper
   // formation belt, same construct as the preview surface.
   const multicolumnWrapperCss =
@@ -1021,8 +1037,8 @@ function preservedSectionLiquid(
     );
   }
   const liquid = `<div id="csp-sec-${p.id}" data-preserved-section="${p.id}"${remAttr}>
-<style>${cleanCss}${cleanCss.trim() ? "\n" : ""}${guard}${bakedCss.trim() ? `\n${bakedCss}` : ""}${carouselCss ? `\n${carouselCss}` : ""}${multicolumnWrapperCss ? `\n${multicolumnWrapperCss}` : ""}</style>
-${cleanHtml}${carouselScript}
+<style>${cleanCss}${cleanCss.trim() ? "\n" : ""}${guard}${bakedCss.trim() ? `\n${bakedCss}` : ""}${carouselCss ? `\n${carouselCss}` : ""}${multicolumnWrapperCss ? `\n${multicolumnWrapperCss}` : ""}${structuralCss ? `\n${structuralCss.replace(/^<style>|<\/style>$/g, "")}` : ""}</style>
+${cleanHtml}${carouselScript}${variantGalleryScript}
 </div>
 ${schemaJson(schema)}`;
   return { liquid, blocks, blockOrder };

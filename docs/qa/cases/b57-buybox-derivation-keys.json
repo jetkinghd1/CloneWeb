@@ -1,0 +1,12 @@
+{
+ "id": "b57-buybox-derivation-keys",
+ "kind": "extraction",
+ "source": "Build 57 WS3 evidence pass (harness derivations over the four production maps)",
+ "discoveredBuild": 57,
+ "originStore": "Steppillow / Stepprs (deriveBuyBoxSlide) / Stepprs footer (deriveFooterNewsPads)",
+ "blindnessType": "derivations joining geometry-map entries by raw key equality silently return null/zero when the map keys the same section under two spellings or when a section-covering wrapper entry poisons an offset computation — the failure is invisible because null is also the legitimate 'unmeasured' answer",
+ "incident": "deriveBuyBoxSlide returned null for Steppillow + Stepprs since Build 56: the map keys the product section as shopify-section-template--<id>__main on the section root but MainProduct-template--<id>__main on the slide/wrapper component, and the section join used === (FeetyFirst, single-spelling, derived — masking the defect). Their galleries ran on schema defaults for a full build while a unit test on a single-spelling synthetic map stayed green. Separately, deriveFooterNewsPads returned {0,0} on the real Stepprs map: its content set included the newsletter section's full-bleed inner wrapper (rect = the section box), pinning both measured pads to 0 (true pads 40/52; the clone rendered the section at 183px against the source's 247).",
+ "enforcedByCheckId": "parity_geometry",
+ "mechanism": "Same-section joins normalize BOTH sec spellings (strip shopify-section- / MainProduct- prefixes; the template--<id> suffix is the identity) — all three stores now derive (Steppillow {715,653,55,1300}, Stepprs {495,495,45,1100}, FeetyFirst {715,653,64.9,1101}); the column gap is derived with them (gapPx) and spent by the buy-box row instead of a hardcoded 20px. The pads derivation's content set excludes section-covering entries and requires text/interactive/media carriers. The primary-CTA probe pick was calibrated in the same pass: within each preference step the LARGEST qualifying control wins (Steppillow's source pick had been a 23px icon button inside the /cart/add form — the first empty-type control — while the clone picked its real ATC). Tests: tests/build57-buybox-params.test.ts, tests/build57-phase-invariant.test.ts.",
+ "status": "registered"
+}

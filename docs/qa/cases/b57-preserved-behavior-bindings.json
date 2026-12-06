@@ -1,0 +1,12 @@
+{
+ "id": "b57-preserved-behavior-bindings",
+ "kind": "behavior",
+ "source": "Gemini ruling 2026-12-06 (Build 57 WS4) + Build 54 eye pass B-1/B-3",
+ "discoveredBuild": 57,
+ "originStore": "preserved buy boxes generally (no benchmark instance — all four __main regions are Tier-A-claimed) / archetype marquee (all stores)",
+ "blindnessType": "a preserved section keeps the source's interactive markup but not its theme JS: a variant picker that changes nothing, and a marquee whose loop coverage was estimated in characters at build time rather than measured in the browser",
+ "incident": "Build 54's eye pass found variant->gallery sync at 0/3 on preserved buy boxes (the archetype gallery syncs its measured color sets; preserved Dawn buy boxes had no wiring at all). The archetype marquee looped seamlessly but sized its groups from a 9.6px/char estimate at the library font — at small measured fonts the group can land narrower than the container and the loop shows a gap at some phases.",
+ "enforcedByCheckId": "behavior.variant_gallery_sync",
+ "mechanism": "VARIANT_GALLERY_SCRIPT (export.ts, both surfaces): emitted only for preserved sections whose own html carries data-media-id media AND a variant control surface (sectionHasVariantGallery); at runtime it reads the selected variant id from the form's [name=id] control, maps it through the section's embedded product JSON to the variant's featured_media, and brings the [data-media-id] item into the window (track transform for library galleries, scroll for scrollable lists); missing data -> no-op. MARQUEE FILL (marqueeStripHtml): the runtime measures the real group, clones it to an even count spanning >= 2x the strip, and re-times the animation from the measured half-track at ~135px/s. Tests: tests/build57-behavior-bindings.test.ts. checks.json: behavior.variant_gallery_sync + behavior.marquee_motion_fill active; behavior.countdown_visible_placement stays registered (UNVERIFIED by design until a BehaviorProbe capture lands).",
+ "status": "registered"
+}

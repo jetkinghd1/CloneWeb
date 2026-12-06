@@ -905,6 +905,21 @@ export const formDraftSchema = z.object({
           })
           .nullable()
           .optional(),
+        // Build 57 (WS2): measured structural belts (see
+        // deriveStructuralBeltsBySection).
+        containedFrameBelt: z
+          .object({ cls: z.string(), w: z.number() })
+          .nullable()
+          .optional(),
+        mediaFrameBelt: z
+          .object({
+            cls: z.string(),
+            w: z.number(),
+            h: z.number(),
+            objectFit: z.string(),
+          })
+          .nullable()
+          .optional(),
         // Build 56 (G-CAROUSEL): measured Splide config.
         carousel: z
           .object({
@@ -2076,9 +2091,6 @@ const COLOR_HEX: Record<string, string> = {
   beige: "#D6C7A8",
   purple: "#7C3AED",
   yellow: "#FACC15",
-  freedom: "#1E3A5F",
-  spooky: "#7C3AED",
-  santa: "#DC2626",
 };
 
 // THE one canonical name→hex table for both extraction paths
@@ -2104,9 +2116,12 @@ function hexForColor(name: string, given: string): string {
 // construct the sample pages' own COLOR selectors use (Stepprs shows
 // solid discs for Orange/Black/Grey and photo discs for
 // Freedom/Spooky/Santa). Mirrors the client's PLAIN_COLOR_WORDS in
-// client/src/clone-shared.ts — keep the two lists in sync. (The
-// freedom/spooky/santa entries in COLOR_HEX above stay only as the
-// fallback disc background behind the photo.)
+// client/src/clone-shared.ts — keep the two lists in sync. (Build 57 (W2): the sample page's proper-name colourways
+// (freedom/spooky/santa) no longer carry hexes in the shared
+// table — a name the table does not know resolves to the
+// neutral fallback, never to a colour borrowed from one
+// page's palette. The photo-disc mechanism itself is
+// untouched: pattern names still render photo discs.)
 const PLAIN_COLOR_WORDS = new Set([
   "orange", "black", "grey", "gray", "white", "blue", "navy", "red",
   "green", "pink", "brown", "beige", "purple", "yellow", "teal",
@@ -9542,6 +9557,24 @@ export function applyCoverageToDraft(
         if (belt) p.multicolumnBelt = belt;
       }
     } catch { /* belt is additive */ }
+    // Build 57 (WS2): the structural belts — contained
+    // frame + inner media frame — from the same map, one
+    // pass. Mechanism separation: a section that already
+    // carries a multicolumn belt is owned by that mechanism
+    // (its wrapper is a card media frame), and a carousel
+    // section's frames belong to the carousel construct —
+    // neither receives the media-frame belt.
+    try {
+      const structural = deriveStructuralBeltsBySection(fullMap);
+      for (const p of preservedSections) {
+        if (!p.sourceSectionId) continue;
+        const sb = structural.get(p.sourceSectionId);
+        if (!sb) continue;
+        if (sb.contained) p.containedFrameBelt = sb.contained;
+        if (sb.mediaFrame && !p.multicolumnBelt && !p.carousel)
+          p.mediaFrameBelt = sb.mediaFrame;
+      }
+    } catch { /* belt is additive */ }
   }
   // Build 49 (B49-8): the buy-box pair never earns a
   // domIndex from region claims — Tier A detects it from the
@@ -14171,7 +14204,7 @@ export function evaluatePreflight(
  *  schema defaults. */
 export function deriveBuyBoxSlide(
   map: GeometryEntry[],
-): { w: number; h: number; mediaPct: number; contentW: number } | null {
+): { w: number; h: number; mediaPct: number; contentW: number; gapPx: number } | null {
   if (!Array.isArray(map) || map.length === 0) return null;
   const slide = map.find(
     (e) =>
@@ -14180,13 +14213,28 @@ export function deriveBuyBoxSlide(
       e.rect[3] >= 100,
   );
   if (!slide?.sec) return null;
+  // Build 57 (WS3): the map keys ONE product section under
+  // TWO sec spellings — the section wrapper's
+  // "shopify-section-template--<id>__main" and the inner
+  // component's "MainProduct-template--<id>__main". The
+  // slide + media wrapper carry the MainProduct- spelling
+  // while the secSelf entry carries the shopify-section-
+  // one, so the raw === section join missed and the whole
+  // derivation returned null on exactly the Dawn galleries
+  // it exists for (Steppillow + Stepprs; FeetyFirst, single
+  // spelling, derived). Same-section = equal after dropping
+  // either id prefix (the template--<id> suffix is the
+  // section's identity).
+  const secNorm = (sec: string | undefined): string =>
+    (sec ?? "").replace(/^(shopify-section-|MainProduct-)/, "");
+  const slideSec = secNorm(slide.sec);
   const wrapper = map.find(
     (e) =>
-      e.sec === slide.sec &&
+      secNorm(e.sec) === slideSec &&
       /product__media-wrapper/.test(e.cls ?? "") &&
       e.rect[2] >= 100,
   );
-  const section = map.find((e) => e.sec === slide.sec && e.secSelf);
+  const section = map.find((e) => secNorm(e.sec) === slideSec && e.secSelf);
   if (!wrapper || !section) return null;
   const contentW = section.rect[2] - 2 * (wrapper.rect[0] - section.rect[0]);
   if (contentW < 300) return null;
@@ -14194,11 +14242,29 @@ export function deriveBuyBoxSlide(
   if (mediaPct < 25 || mediaPct > 75) return null;
   const ar = slide.rect[2] / slide.rect[3];
   if (ar < 0.4 || ar > 2.5) return null;
+  // Build 57 (WS3): the measured column gap — the info
+  // wrapper's offset past the media wrapper's right edge.
+  // Dawn's product grid abuts the two wrappers (spacing
+  // lives in their padding): all three benchmark buy boxes
+  // measure 0-9px, while the archetype row hardcoded a
+  // 20px flex gap that shrank BOTH columns (Steppillow's
+  // gallery rendered 704 against a measured 715 and its
+  // columns ratio missed the band by half a point).
+  const info = map.find(
+    (e) =>
+      secNorm(e.sec) === slideSec &&
+      /product__info-wrapper/.test(e.cls ?? "") &&
+      e.rect[2] >= 100,
+  );
+  const gapPx = info
+    ? Math.max(0, Math.min(80, Math.round(info.rect[0] - (wrapper.rect[0] + wrapper.rect[2]))))
+    : 0;
   return {
     w: slide.rect[2],
     h: slide.rect[3],
     mediaPct: Math.round(mediaPct * 10) / 10,
     contentW: Math.round(contentW),
+    gapPx,
   };
 }
 
@@ -14222,9 +14288,31 @@ export function deriveFooterNewsPads(
   if (!hit?.sec) return null;
   const section = map.find((e) => e.sec === hit.sec && e.secSelf);
   if (!section) return null;
-  const content = map.filter(
-    (e) => e.sec === hit.sec && !e.secSelf && e.rect[3] > 0,
-  );
+  // Build 57 (WS2 footer): the content set must exclude
+  // full-bleed wrappers — the section's inner container div
+  // spans the section's whole box, so including it pins
+  // both pads to 0 on the real Stepprs map (measured
+  // {0,0} against a 247px section whose true pads are
+  // 40/52). Content = entries that carry text or are
+  // interactive/media, and that do not (nearly) cover the
+  // section themselves.
+  const secBottom = section.rect[1] + section.rect[3];
+  const content = map.filter((e) => {
+    if (e.sec !== hit.sec || e.secSelf || e.rect[3] <= 0) return false;
+    const covers =
+      e.rect[1] <= section.rect[1] + 2 &&
+      e.rect[1] + e.rect[3] >= secBottom - 2 &&
+      e.rect[2] >= section.rect[2] * 0.98;
+    if (covers) return false;
+    const tag = (e.tag ?? "").toUpperCase();
+    return (
+      (e.text ?? "").trim().length > 0 ||
+      tag === "INPUT" ||
+      tag === "BUTTON" ||
+      tag === "FORM" ||
+      tag === "IMG"
+    );
+  });
   if (content.length === 0) return null;
   const top = Math.min(...content.map((e) => e.rect[1])) - section.rect[1];
   const bottom =
@@ -14307,6 +14395,166 @@ export function deriveMulticolumnBeltsBySection(
   for (const [key, entries] of bySec) {
     const belt = beltFromSectionEntries(entries);
     if (belt) out.set(key, belt);
+  }
+  return out;
+}
+
+/** Build 57 (WS2 — Gemini ruling 2026-12-06): Tier-B
+ *  structural belts, derived from the geometry map in ONE
+ *  pass, outer-to-inner. Two measured formations the
+ *  distilled CSS demonstrably loses:
+ *
+ *  (a) CONTAINED FRAME — a wrapper that sits contained +
+ *  centered inside its full-width section (width <= 92% of
+ *  the viewport, left/right margins within 24px of each
+ *  other) while the clone's cascade lets it stretch to the
+ *  section's full width (CloudSole formation grid: the
+ *  1200px page-width wrapper resolved wide, cards 453px
+ *  instead of 340px, the section grew a whole extra row of
+ *  height). The belt re-pins the measured width; the
+ *  renderer emits it only when the distilled CSS carries
+ *  no max-width for the wrapper.
+ *
+ *  (b) INNER MEDIA FRAME — the width-hugging wrapper of a
+ *  section's largest media (the probe's frameOf climb,
+ *  mirrored on map entries). The belt re-pins its measured
+ *  box as an aspect-ratio frame and fills it with the
+ *  media. The renderer emits it only when the distilled
+ *  CSS carries no aspect rule for the wrapper.
+ *
+ *  Both are pure measurement (class tokens + px boxes read
+ *  off the map) — no store or section identity anywhere. */
+export interface StructuralBelts {
+  contained: { cls: string; w: number } | null;
+  mediaFrame: { cls: string; w: number; h: number; objectFit: string } | null;
+}
+
+const MEDIA_FIT_OK = new Set(["cover", "contain", "fill", "none", "scale-down"]);
+
+/** The belt selector is built from the wrapper's class
+ *  tokens MINUS the reveal vocabulary (scroll-trigger /
+ *  animate--*): preservation's sanitizer strips those
+ *  classes from the rendered html by design (AGENTS.md
+ *  section 3 — no cloned section may sit at a reveal start
+ *  state), so a compound still carrying them can never
+ *  match the clone's element (the formation belt's first
+ *  emission missed its own wrapper exactly this way). */
+function beltCls(cls: string): string {
+  return cls
+    .split(/\s+/)
+    .filter((t) => t && !/^(scroll-trigger|animate--)/.test(t))
+    .join(" ");
+}
+
+function structuralBeltsFromSection(
+  inSec: GeometryEntry[],
+  vw: number,
+  descendantCount: (nid: number) => number,
+): StructuralBelts {
+  const root = inSec.find((e) => e.secSelf) ?? null;
+  const frameX = root?.rect ? root.rect[0] : 0;
+  const frameW = root?.rect ? root.rect[2] : vw;
+  let contained: StructuralBelts["contained"] = null;
+  let bestDesc = -1;
+  for (const e of inSec) {
+    if (root && e.nid === root.nid) continue;
+    if (!e.rect || !(e.cls ?? "").trim()) continue;
+    const [x, , w, h] = e.rect;
+    if (w < 320 || h < 40) continue;
+    if (w > vw * 0.92) continue;
+    if (w >= frameW * 0.98) continue;
+    const left = x - frameX;
+    const right = frameX + frameW - (x + w);
+    if (Math.abs(left - right) > 24) continue;
+    const desc = descendantCount(e.nid);
+    if (desc < 8) continue;
+    if (!contained || desc > bestDesc || (desc === bestDesc && w > contained.w)) {
+      const cls = beltCls((e.cls ?? "").trim());
+      if (cls) {
+        contained = { cls, w: Math.round(w) };
+        bestDesc = desc;
+      }
+    }
+  }
+  let mediaFrame: StructuralBelts["mediaFrame"] = null;
+  const byNid = new Map(inSec.map((e) => [e.nid, e]));
+  let media: GeometryEntry | null = null;
+  let mediaArea = 0;
+  for (const e of inSec) {
+    if (e.tag !== "IMG" && e.tag !== "VIDEO") continue;
+    if (!e.rect || e.rect[2] < 60 || e.rect[3] < 60) continue;
+    const area = e.rect[2] * e.rect[3];
+    if (area > mediaArea) {
+      media = e;
+      mediaArea = area;
+    }
+  }
+  if (media) {
+    let frame = media;
+    let node: GeometryEntry = media;
+    while (node.parentNid && byNid.has(node.parentNid)) {
+      const parent = byNid.get(node.parentNid)!;
+      if (!parent.rect) break;
+      if (parent.rect[2] <= media.rect[2] * 1.1) {
+        frame = parent;
+        node = parent;
+      } else break;
+    }
+    if (frame !== media && beltCls((frame.cls ?? "").trim()) && frame.rect) {
+      const w = frame.rect[2];
+      const h = frame.rect[3];
+      const ar = w / h;
+      if (w >= 60 && h >= 60 && ar >= 0.2 && ar <= 5) {
+        const fit = media.styles?.objectFit;
+        mediaFrame = {
+          cls: beltCls((frame.cls ?? "").trim()),
+          w: Math.round(w),
+          h: Math.round(h),
+          objectFit: fit && MEDIA_FIT_OK.has(fit) ? fit : "fill",
+        };
+      }
+    }
+  }
+  return { contained, mediaFrame };
+}
+
+export function deriveStructuralBeltsBySection(
+  map: GeometryEntry[],
+): Map<string, StructuralBelts> {
+  const out = new Map<string, StructuralBelts>();
+  if (!Array.isArray(map) || map.length === 0) return out;
+  const bySec = new Map<string, GeometryEntry[]>();
+  let vw = 0;
+  for (const e of map) {
+    if (e.secSelf && e.rect) vw = Math.max(vw, e.rect[2]);
+    if (!e.sec) continue;
+    const key = e.sec.replace(/^shopify-section-/, "");
+    const arr = bySec.get(key);
+    if (arr) arr.push(e);
+    else bySec.set(key, [e]);
+  }
+  if (vw === 0) {
+    for (const e of map) if (e.rect) vw = Math.max(vw, e.rect[2]);
+  }
+  const childrenOf = new Map<number, number[]>();
+  for (const e of map) {
+    if (!e.parentNid) continue;
+    const arr = childrenOf.get(e.parentNid);
+    if (arr) arr.push(e.nid);
+    else childrenOf.set(e.parentNid, [e.nid]);
+  }
+  const descMemo = new Map<number, number>();
+  const descendantCount = (nid: number): number => {
+    const hit = descMemo.get(nid);
+    if (hit !== undefined) return hit;
+    let n = 0;
+    for (const kid of childrenOf.get(nid) ?? []) n += 1 + descendantCount(kid);
+    descMemo.set(nid, n);
+    return n;
+  };
+  for (const [key, entries] of bySec) {
+    const belts = structuralBeltsFromSection(entries, vw, descendantCount);
+    if (belts.contained || belts.mediaFrame) out.set(key, belts);
   }
   return out;
 }
