@@ -195,13 +195,22 @@ describe("Build 52 B — distinct card counting + buy-box displayed set (B52-B8)
     expect(cards.cardTexts.length).toBe(6);
   });
 
-  test("buy-box media counts the DISPLAYED set (off-viewport variant slides excluded)", async () => {
+  // SUPERSEDED by Build 58 B2 (case b58-region-counting-scope):
+  // the B52-B8 displayed-set premise no longer holds — the clone
+  // gallery now carries the full slide set, and the window
+  // exclusion culled ASYMMETRICALLY (live clone rects are
+  // viewport-relative; adapter rects are page coordinates at a
+  // fixed innerWidth), shrinking the source to 7 keys against
+  // the clone's 12 in report 183. The buy-box media set is now
+  // the AT-REST DOM set on both sides: the off-window variant
+  // slide (x=2400 in this fixture) COUNTS.
+  test("buy-box media counts the AT-REST set (off-viewport variant slides included — B58 B2 supersedes B52-B8)", async () => {
     const { deriveSemanticScanFromGeometry } = await import(
       "../client/src/geometry-adapter"
     );
     const scan = deriveSemanticScanFromGeometry(map);
     const buy = scan.regions.find((r) => r.key === "s-buy")!;
-    expect(buy.mediaKeys).toEqual(["shown_main"]);
+    expect(buy.mediaKeys).toEqual(["shown_main", "other_variant"]);
   });
 });
 

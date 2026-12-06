@@ -1,0 +1,12 @@
+{
+ "id": "b58-short-label-key",
+ "kind": "extraction",
+ "source": "Build 58 D3(c) (mobile gate comparison-label flags; Gemini ruling named it a cell-index extraction defect)",
+ "discoveredBuild": 58,
+ "originStore": "Steppillow comparison table (sec-region-49)",
+ "blindnessType": "one logical leaf keyed at two depths by a length threshold: the main collector keys an inline-only text block at the BLOCK when its text is >=12 chars, the short-text collector keyed at the inner inline element when <12 — so a value's binding identity depends on its own length, per item",
+ "incident": "Steppillow's preserved comparison table rendered 3 of 7 row labels empty — exactly the short ones (Cushioning 10, Breathable 10, Costs 5) — while long labels (Bad-Odor Removal 16, Arch Support 12) survived. The draft's comparisonRows were complete; the preserved section's block items carried item_1='' for the short rows: the template (a long-label row) bound the td key (tr[0]/td[0]), short-label rows only ever produced the strong key (tr[0]/td[0]/strong[0]) and read ''.",
+ "enforcedByCheckId": "mobile.scroll_through_fidelity",
+ "mechanism": "collectShortTextLeaves (server/src/preservation.ts) now keys an inline-only text block at the BLOCK level (same tag set + inline-children test as the main collector, sole-anchor-aware write), reserving the inner-element key for standalone short elements not wrapped in a block. Both collectors share one key space, so a label binds identically at any length. Verified on the real package: all 7 Steppillow labels render, and the Costs row keeps its inverted marks via the B50-B6 rebind. Tests: tests/build58-short-label-binding.test.ts (3, mixing long/short labels incl. the exact failing lengths).",
+ "status": "registered"
+}

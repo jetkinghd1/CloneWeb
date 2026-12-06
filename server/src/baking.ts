@@ -423,6 +423,39 @@ export function buildBakedCss(
     const mDisp = m.props.display ?? "";
     const final = [...diff];
     if (mDisp !== dDisp && mDisp) final.push(["display", mDisp]);
+    // Build 58 (D3): box properties are the properties
+    // that differ MOST between viewports — a centered
+    // wrapper's auto margins resolve to 120px at 1440 and
+    // 0px at 390, its side padding shrinks — but
+    // declarationsFor's mobile pass excludes them entirely
+    // (the !mobile guard), so the mobile layer could never
+    // correct them: the desktop-resolved box was baked as
+    // a fixed base rule and squeezed every mobile column
+    // inside it (Stepprs sec-region-42: margin 0 120px +
+    // padding 0 50px left 40px of content at 380px — the
+    // C1 letter-columns). Diff the box explicitly and emit
+    // the mobile value, or the property's zero form when
+    // the mobile side carries none.
+    const boxOf = (e: Measure["elements"][number]): Map<string, string> => {
+      const out = new Map<string, string>();
+      if (e.props.padding) out.set("padding", e.props.padding);
+      if (e.props.margin && !/auto/.test(e.props.margin))
+        out.set("margin", e.props.margin);
+      if (e.props.maxWidth) out.set("max-width", e.props.maxWidth);
+      return out;
+    };
+    const BOX_ZERO: Record<string, string> = {
+      padding: "0px 0px 0px 0px",
+      margin: "0px 0px 0px 0px",
+      "max-width": "none",
+    };
+    const dBox = boxOf(el);
+    const mBox = boxOf(m);
+    for (const k of new Set([...dBox.keys(), ...mBox.keys()])) {
+      const dv = dBox.get(k);
+      const mv = mBox.get(k);
+      if (dv !== mv) final.push([k, mv ?? BOX_ZERO[k]!]);
+    }
     if (final.length === 0) continue;
     mobileRules.push(
       `${scope} > ${el.path} { ${final.map(([k, v]) => `${k}: ${v};`).join(" ")} }`,

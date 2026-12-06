@@ -1,0 +1,12 @@
+{
+ "id": "b58-gallery-probe-limit",
+ "kind": "measurement",
+ "source": "Build 58 manifest B1 (Stage 3 reports 183-186, all four parity_gallery VERIFIED_FAIL)",
+ "discoveredBuild": 58,
+ "originStore": "all four benchmark stores",
+ "blindnessType": "two probes measuring different things under one name: the source-side click test compared only the main image's src (track-based galleries answer a dot click by moving the TRACK, so the source always read 'no change'), and a click that was never dispatched at all still produced a 'false' that was treated as a measurement",
+ "incident": "All four Stage 3 reports failed parity_gallery with 'source clickChangesMedia=false, clone=true' — the clone demonstrably changes media on click, the source was simply unmeasurable by the src-only test (Dawn slider / Splide move a track; slide 1's img src never changes), and on dot-less galleries the click never ran yet its false was judged as fact.",
+ "enforcedByCheckId": "parity_gallery",
+ "mechanism": "Source side (Companion capture.js, additive — version stays 2.1.0): the click test records a full state signature (main src + first wide transformed ancestor's computed transform + nearest scrollable ancestor's scrollLeft + active dot index) and clickChangesMedia = signature changed; it also records clickAttempted:true when the click is actually dispatched (false in both gallery result literals otherwise; pre-B1 captures lack the field and take the same safe path). Verdict side (verification.ts): new UnverifiedReason 'probe_limit' — when the source click was never attempted, the source reads false and the clone changes media, the verdict is UNVERIFIED probe_limit instead of VERIFIED_FAIL; an attempted click with a truly unchanged source still VERIFIED_FAILs. Tests: tests/build58-gallery-probe-limit.test.ts (5, incl. the capture.js source contract).",
+ "status": "registered"
+}

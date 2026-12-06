@@ -430,6 +430,50 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
     });
   }
 
+  function scrollThrough(): any {
+    // Build 58 (B3): one stepped pass over the whole page
+    // BEFORE any media verdict. Lazy loaders only fire for
+    // elements that have entered the viewport —
+    // IntersectionObserver data-src swaps, native lazy
+    // loading, video sources attached on view. A probe that
+    // never scrolls reads that unloaded media as BROKEN
+    // (report 185: 2/26 images + the video region failed
+    // while the eye pass showed both loading fine in real
+    // browsing). The Companion capture has always made this
+    // pass; the clone-side probe now does it too. The pass
+    // ends back at the top so rest-state measurements
+    // (sticky bar, marquee, role boxes) still see the page
+    // at rest.
+    const win: any = doc.defaultView;
+    if (!win || typeof win.scrollTo !== "function")
+      return Promise.resolve();
+    const vh = win.innerHeight || 800;
+    const maxY = Math.max(
+      0,
+      ((doc.documentElement && doc.documentElement.scrollHeight) || 0) - vh,
+    );
+    if (maxY <= 0) return Promise.resolve();
+    let stepPx = Math.max(300, Math.floor(vh * 0.9));
+    if (maxY / stepPx > 60) stepPx = Math.ceil(maxY / 60);
+    let chain: any = Promise.resolve();
+    for (let y = stepPx; y < maxY; y += stepPx) {
+      const yy = y;
+      chain = chain.then(function () {
+        win.scrollTo(0, yy);
+        return sleep(120);
+      });
+    }
+    chain = chain.then(function () {
+      win.scrollTo(0, maxY);
+      return sleep(150);
+    });
+    chain = chain.then(function () {
+      win.scrollTo(0, 0);
+      return sleep(150);
+    });
+    return chain;
+  }
+
   function run(): any {
     // Force lazy images to load before judging them (carousel
     // slides sit off-canvas; without this they false-positive as
@@ -450,7 +494,10 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
       ),
       sleep(3500),
     ]);
-    return decodeRace
+    return scrollThrough()
+      .then(function () {
+        return decodeRace;
+      })
       .then(function () {
         return sleep(250);
       })

@@ -1,0 +1,12 @@
+{
+ "id": "b58-bundle-select-groups",
+ "kind": "layout",
+ "source": "Build 58 manifest A2 (Stage 3 report 184 + eye pass 2026-12-06)",
+ "discoveredBuild": 58,
+ "originStore": "Steppillow (8ba92a95) — quantity-breaks bundle widget",
+ "blindnessType": "an extractor that flattens a structured control (per-pair <select> groups) into a flat value list destroys the control's grouping; the renderer then invents a different control (wrapping chips) whose geometry cannot match the source no matter how it is styled",
+ "incident": "Steppillow's bundle tiers rendered 65/125/125/125px (block 513) vs source cards 79px (block 369): the scraper flattened every option of every per-pair <select> into one nestedVariants chip list (10 values), and the exporter wrapped the chips into two rows inside tiers 2/3/5.",
+ "enforcedByCheckId": "parity_bundle_total",
+ "mechanism": "Select-group construct in the bundle module (client/src/modules/bundle/): the scraper keeps each distinct SELECT's option list + chosen option as tier.nestedVariantGroups (identical lists dedupe), plumbed through detect/model/schema/form (zod + applyDraft + bundleDataFromForm) so no hop drops it; the exporter renders ONE compact select row per tier (the option set shown once — the B50-S4 collapse ruling, in the source's own control type), chips only when no groups exist; select tiers render as div[role=button] (interactive content cannot nest in <button>) with keyboard selection and size sync in the purchase script. Measured on the real package: block 513 -> 409, tiers 65/90/90/90 (source 79; tier 1 carries no selects on the source either). Tests: tests/build58-bundle-selects.test.ts (7). The module's remaining primaryCta delta (0.14 vs 0.12) is NOT the bundle: variant-picker height + below-ATC missing sub-rows — filed as the buy-box composition family in the ledger.",
+ "status": "registered"
+}

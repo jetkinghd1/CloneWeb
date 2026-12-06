@@ -789,13 +789,18 @@ function beforeAfterHtml(form: CloneForm, opts: ExportOptions): string {
   // is a dark circle (~5rem) with light arrows, and the divider
   // line overshoots the box (the source line's segments run 50rem
   // above/below its circle; on the live page ~50px shows below
-  // the image). The previous clone construct (680px box, fixed
+  // the image). Build 58 (C6): the overshoot is DESKTOP-only —
+  // at mobile widths the line hanging 50px into the section's
+  // white space below the frame reads as a defect (owner eye
+  // pass), so below 768px the divider clips to the box and
+  // the wrap drops its overshoot padding. The previous clone construct (680px box, fixed
   // 19/20 aspect, accent pills ABOVE the box, white handle) came
   // from the clone's own measurements and was never the source's
   // construct — superseded by the source CSS + markup.
   return `<div class="cspba-wrap">
 <style>
-.cspba-wrap{padding-bottom:50px}
+.cspba-wrap{padding-bottom:0}
+@media (min-width:768px){.cspba-wrap{padding-bottom:50px}}
 .cspba{position:relative;max-width:450px;margin:0 auto;--pos:50%}
 .cspba-box{position:relative;border-radius:14px;overflow:hidden;background:#e9edf1}
 .cspba-under{display:block;width:100%}
@@ -806,7 +811,8 @@ function beforeAfterHtml(form: CloneForm, opts: ExportOptions): string {
 .cspba-label{position:absolute;top:0;z-index:4;background:rgba(255,255,255,.92);color:#1c1c1e;font:700 12px/1 system-ui,sans-serif;letter-spacing:.08em;padding:6px 13px 7px;text-transform:uppercase}
 .cspba-label-b{left:0}
 .cspba-label-a{right:0}
-.cspba-divider{position:absolute;top:0;height:calc(100% + 50px);left:var(--pos);width:3px;background:#111;transform:translateX(-50%);z-index:3;pointer-events:none}
+.cspba-divider{position:absolute;top:0;height:100%;left:var(--pos);width:3px;background:#111;transform:translateX(-50%);z-index:3;pointer-events:none}
+@media (min-width:768px){.cspba-divider{height:calc(100% + 50px)}}
 .cspba-handle{position:absolute;top:50%;left:var(--pos);transform:translate(-50%,-50%);width:52px;height:52px;border-radius:50%;background:#111;box-shadow:0 2px 12px rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;font-size:12px;letter-spacing:1px;color:#fff;z-index:5;pointer-events:none}
 .cspba-range{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:ew-resize;z-index:6;margin:0;padding:0}
 </style>
@@ -2368,8 +2374,60 @@ export function wireCapturedCtas(html: string): string {
   return out;
 }
 
+/** Build 58 (A4): images inside table/comparison cells
+ *  keep their intrinsic ratio. A cell (or a page-builder
+ *  rule like `... img { width:100%; height:100% }`) can
+ *  force a logo's box to a ratio its artwork does not
+ *  have; with the default object-fit: fill the artwork
+ *  stretches to the box (the eye-caught "stepprs." logo
+ *  stretched vertically in the comparison table — no
+ *  machine check saw it). The construct: every <img>
+ *  inside a <td>/<th> carries object-fit: contain inline
+ *  (inline style beats the builder's stylesheet rules for
+ *  the property those rules never set), so the artwork
+ *  letterboxes instead of distorting. An img that already
+ *  declares object-fit inline keeps its own choice. */
+const VOID_TAGS = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]);
+export function guardTableCellImages(html: string): string {
+  const tagRe = /<(\/?)([a-zA-Z][a-zA-Z0-9-]*)\b([^>]*)>/g;
+  const stack: string[] = [];
+  let out = "";
+  let last = 0;
+  let m: RegExpExecArray | null;
+  while ((m = tagRe.exec(html)) !== null) {
+    const closing = m[1] ?? "";
+    const rawName = m[2] ?? "";
+    const attrs = m[3] ?? "";
+    const name = rawName.toLowerCase();
+    out += html.slice(last, m.index);
+    last = m.index + m[0].length;
+    if (closing) {
+      const i = stack.lastIndexOf(name);
+      if (i >= 0) stack.length = i;
+      out += m[0];
+      continue;
+    }
+    if (name === "img" && (stack.includes("td") || stack.includes("th"))) {
+      if (/object-fit\s*:/i.test(attrs)) {
+        out += m[0];
+      } else if (/style\s*=\s*"([^"]*)"/i.test(attrs)) {
+        out += m[0].replace(/style\s*=\s*"([^"]*)"/i, (_x, st) => `style="${st}${/;\s*$/.test(st) || st === "" ? "" : ";"}object-fit:contain"`);
+      } else if (/style\s*=\s*'([^']*)'/i.test(attrs)) {
+        out += m[0].replace(/style\s*=\s*'([^']*)'/i, (_x, st) => `style='${st}${/;\s*$/.test(st) || st === "" ? "" : ";"}object-fit:contain'`);
+      } else {
+        out += m[0].replace(/\s*\/?>$/, (t) => ` style="object-fit:contain"${t.trim() === "/>" ? "/>" : ">"}`);
+      }
+    } else {
+      out += m[0];
+    }
+    if (!VOID_TAGS.has(name) && !/\/\s*>$/.test(m[0])) stack.push(name);
+  }
+  out += html.slice(last);
+  return out;
+}
+
 export function finalizePreservedHtml(html: string): string {
-  return neutralizeTemplateTokens(wireCapturedCtas(html));
+  return neutralizeTemplateTokens(guardTableCellImages(wireCapturedCtas(html)));
 }
 
 export /** Build 50 (S7, Steppillow amendment): Material icon
@@ -2506,6 +2564,102 @@ export function structuralBeltCss(
   return out ? `<style>${out}</style>` : "";
 }
 
+/** Build 58 (A1 — the card-frame construct): recreate the
+ *  card media stack's formation from the measured chain
+ *  (deriveCardFramesBySection in server/src/actions.ts).
+ *  On the source, the stack (frame + media wrapper, both
+ *  absolute at the media's box, inside a ratio host) is
+ *  formed by the theme's LINKED component stylesheet,
+ *  which never reaches the clone — the frame collapses to
+ *  width 0 and every card image measures 0x0. The emitted
+ *  rules ARE the source's measured formation: the host
+ *  takes the media's aspect, the frame and media wrapper
+ *  fill the host absolutely, the img fills the frame with
+ *  the measured object-fit. Like the belts, there is NO
+ *  distilled-CSS suppression gate — a working theme rule
+ *  makes these duplicates, a lost one makes them the fix.
+ *  Emitted only when the section carries a measured card
+ *  frame AND the frame's class tokens are present in the
+ *  section's own markup. */
+export function cardFrameCss(
+  scopeId: string,
+  p: PreservedSectionForm,
+  html: string,
+): string {
+  const cf = p.cardFrame;
+  if (!cf) return "";
+  if (!beltTokenPresent(html, cf.frameCls)) return "";
+  const host = beltClassSelector(cf.hostCls);
+  const frame = beltClassSelector(cf.frameCls);
+  const media = beltClassSelector(cf.mediaCls);
+  return (
+    `<style>` +
+    `#${scopeId} ${host}{aspect-ratio:${cf.w}/${cf.h}}` +
+    `#${scopeId} ${frame}{position:absolute;inset:0;width:100%;height:100%}` +
+    `#${scopeId} ${frame} ${media}{position:absolute;inset:0;width:100%;height:100%}` +
+    `#${scopeId} ${frame} img{width:100%;height:100%;object-fit:${cf.objectFit};display:block}` +
+    `</style>`
+  );
+}
+
+/** Build 58 (A6): the strip belt's CSS — a heading-only
+ *  ultra-low-AR section keeps its measured formation: the
+ *  heading's frame is pinned to its measured max-width
+ *  (centred), and the solo heading carries no vertical
+ *  margin (in the source its box IS the section's content
+ *  box; the clone's un-reset UA heading margin was the
+ *  strip's entire height excess). Emitted only when both
+ *  class chains are present in the section's html. */
+export function stripBeltCss(
+  scopeId: string,
+  p: PreservedSectionForm,
+  html: string,
+): string {
+  const b = p.stripBelt;
+  if (!b) return "";
+  if (!beltTokenPresent(html, b.frameCls)) return "";
+  const frame = beltClassSelector(b.frameCls);
+  if (!frame) return "";
+  let css = `#${scopeId} ${frame}{max-width:${b.frameW}px;width:100%;margin-inline:auto;box-sizing:border-box}`;
+  if (beltTokenPresent(html, b.headingCls)) {
+    const head = beltClassSelector(b.headingCls);
+    if (head) css += `#${scopeId} ${head}{margin-top:0;margin-bottom:0}`;
+  }
+  return `<style>${css}</style>`;
+}
+
+/** Build 58 (A5b): the accordion belt's CSS — a preserved
+ *  DETAILS/SUMMARY section keeps its measured summary
+ *  formation: flex row + measured vertical padding, the
+ *  title margin-free and flexing (its un-reset UA margins
+ *  and the block-layout stack were the rows' entire
+ *  height excess). Emitted only when the section's html
+ *  carries details rows, the title's class chain is
+ *  present. No distilled-CSS absence gate: the section's
+ *  distilled bundle carries FOREIGN summary rules (the
+ *  cart drawer's `.drawer__footer summary`) that say
+ *  nothing about the accordion, while a genuine accordion
+ *  rule outranks the belt on specificity anyway (ID +
+ *  class + element beats ID + elements) — the same
+ *  no-gate discipline as the strip belt. */
+export function accordionBeltCss(
+  scopeId: string,
+  p: PreservedSectionForm,
+  html: string,
+  css: string,
+): string {
+  const b = p.accordionBelt;
+  if (!b) return "";
+  if (!/<details\b/i.test(html)) return "";
+  void css;
+  let out = `#${scopeId} details summary{display:flex;align-items:center;padding:${b.padY}px 0}`;
+  if (beltTokenPresent(html, b.titleCls)) {
+    const title = beltClassSelector(b.titleCls);
+    if (title) out += `#${scopeId} details summary ${title}{margin:0;flex:1}`;
+  }
+  return `<style>${out}</style>`;
+}
+
 export function preservedSectionHtml(
   p: PreservedSectionForm,
   opts?: { comparisonRows?: CloneForm["comparisonRows"] },
@@ -2542,6 +2696,11 @@ export function preservedSectionHtml(
         for (const [k, v] of Object.entries(item.values ?? {})) {
           h = h.split(`[[csp-block:${k}]]`).join(v);
         }
+        // Build 58 (A1): an item that does not carry a text
+        // leaf's anchor gets "" substituted for its bound
+        // href — unwrap the anchor so the card keeps plain
+        // text instead of a dead link.
+        h = h.replace(/<a\b[^>]*\bhref=""[^>]*>([\s\S]*?)<\/a>/gi, "$1");
         // Build 49 (B49-7) render belt: a stored draft whose
         // item template still carries the FIRST item's
         // literal srcset (pre-binding drafts) would paint
@@ -2681,6 +2840,26 @@ export function preservedSectionHtml(
     !/multicolumn-card__image-wrapper[^{}]*\{[^}]*?(?:width|aspect-ratio)\s*:/.test(css)
       ? `<style>#${scopeId} .multicolumn-card__image-wrapper{width:${p.multicolumnBelt.widthPct}%;margin-left:auto;margin-right:auto;aspect-ratio:${p.multicolumnBelt.w}/${p.multicolumnBelt.h}}</style>`
       : "";
+  // Build 58 (A5a): the multicolumn card INFO padding,
+  // measured into the same belt — emitted under the same
+  // absence gate (no info padding rule in the distilled
+  // CSS). Restores the card's internal formation: content
+  // inset + vertical rhythm (FeetyFirst 25px on all sides).
+  const multicolumnInfoPadBelt =
+    p.multicolumnBelt?.infoPad &&
+    /multicolumn-card__info/.test(html) &&
+    !/multicolumn-card__info[^{}]*\{[^}]*padding\s*:/.test(css)
+      ? `<style>#${scopeId} .multicolumn-card__info{padding:${p.multicolumnBelt.infoPad.top}px ${p.multicolumnBelt.infoPad.side}px ${p.multicolumnBelt.infoPad.bottom}px}</style>`
+      : "";
+  // Build 58 (A5a): the card's measured background, same
+  // absence gate (no .multicolumn-card background rule in
+  // the distilled CSS).
+  const multicolumnCardBgBelt =
+    p.multicolumnBelt?.cardBg &&
+    /multicolumn-card[\s"]/.test(html) &&
+    !/multicolumn-card(?![\w-])[^{}]*\{[^}]*background\s*:/.test(css)
+      ? `<style>#${scopeId} .multicolumn-card{background:${p.multicolumnBelt.cardBg}}</style>`
+      : "";
   const srcSecAttr = p.sourceSectionId
     ? ` data-source-section-id="${esc(p.sourceSectionId)}"`
     : "";
@@ -2762,7 +2941,7 @@ export function preservedSectionHtml(
   const bakedStyle = p.bakedCss?.trim()
     ? `<style>${p.bakedCss}</style>`
     : "";
-  return `<div class="csp-preserved-scope" id="${scopeId}" data-preserved-section="${esc(p.id)}" data-csp-module="${esc(moduleAttr)}"${srcSecAttr}${remAttr}>${css.trim() ? `<style>${css}</style>` : ""}${bakedStyle}${surfaceBelt}${buttonBelt}${multicolumnBelt}${multicolumnWrapperBelt}${structuralBelts}${dawnMediaBelt}<style>${preservedOverflowGuardCss(scopeId)}</style>${isLibrarySlider && !carouselCfg ? `<style>${PRESERVED_SLIDER_CSS(scopeId)}</style>` : ""}${carouselCfg ? `<style>${CAROUSEL_CSS(scopeId, carouselCfg, slideSelfFormed(html))}</style>` : ""}${isGenericSlider ? `<style>${PRESERVED_GENERIC_SLIDER_CSS(scopeId)}</style>` : ""}${html}${carouselCfg ? CAROUSEL_SCRIPT : isLibrarySlider ? PRESERVED_SLIDER_SCRIPT : ""}${isGenericSlider ? PRESERVED_GENERIC_SLIDER_SCRIPT : ""}${hasPlayableMedia ? PRESERVED_MEDIA_SCRIPT : ""}${sectionHasVariantGallery(html) ? VARIANT_GALLERY_SCRIPT : ""}${needsFontFallback ? PRESERVED_FONT_FALLBACK_SCRIPT : ""}${isBar ? ANNOUNCEMENT_HYDRATION_SCRIPT : ""}</div>`;
+  return `<div class="csp-preserved-scope" id="${scopeId}" data-preserved-section="${esc(p.id)}" data-csp-module="${esc(moduleAttr)}"${srcSecAttr}${remAttr}>${css.trim() ? `<style>${css}</style>` : ""}${bakedStyle}${surfaceBelt}${buttonBelt}${multicolumnBelt}${multicolumnWrapperBelt}${multicolumnInfoPadBelt}${multicolumnCardBgBelt}${structuralBelts}${cardFrameCss(scopeId, p, html)}${stripBeltCss(scopeId, p, html)}${accordionBeltCss(scopeId, p, html, css)}${dawnMediaBelt}<style>${preservedOverflowGuardCss(scopeId)}</style>${isLibrarySlider && !carouselCfg ? `<style>${PRESERVED_SLIDER_CSS(scopeId)}</style>` : ""}${carouselCfg ? `<style>${CAROUSEL_CSS(scopeId, carouselCfg, slideSelfFormed(html))}</style>` : ""}${isGenericSlider ? `<style>${PRESERVED_GENERIC_SLIDER_CSS(scopeId)}</style>` : ""}${html}${carouselCfg ? CAROUSEL_SCRIPT : isLibrarySlider ? PRESERVED_SLIDER_SCRIPT : ""}${isGenericSlider ? PRESERVED_GENERIC_SLIDER_SCRIPT : ""}${hasPlayableMedia ? PRESERVED_MEDIA_SCRIPT : ""}${sectionHasVariantGallery(html) ? VARIANT_GALLERY_SCRIPT : ""}${needsFontFallback ? PRESERVED_FONT_FALLBACK_SCRIPT : ""}${isBar ? ANNOUNCEMENT_HYDRATION_SCRIPT : ""}</div>`;
 }
 
 /** Build 48 (B1): the captured flow as ENTRIES — generic

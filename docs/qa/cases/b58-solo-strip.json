@@ -1,0 +1,12 @@
+{
+ "id": "b58-solo-strip",
+ "kind": "extraction",
+ "source": "Build 58 manifest A6 (Stage 3 report 185, module edeaad5e)",
+ "discoveredBuild": 58,
+ "originStore": "CloudSole rich_text_66XWU6 — 'JUST ADD CLOUDSOLE' strip",
+ "blindnessType": "a heading that is an entire section by itself can be consumed by positional heading mapping into an unrelated module (intro), which then claims the section Tier-1 — the strip is never preserved and a phantom heading-only module renders elsewhere with a displaced heading; no module-level check sees the theft because both modules 'exist'",
+ "incident": "edeaad5e failed moduleBox drift 336% (source AR 0.05 vs clone 0.23) + heading (0.23,0.11)->(0.51,0.40): the strip's H2 was assigned to intro by mapHeadingsDetailed step-3 positional fill (the draft/overlay mapping paths computed no sink headings at all), coverage claimed the region by intro/archetype, and the preserved strip never existed. Once preserved, the strip still measured 142 vs 76 tall: the heading frame sprawled (1100 vs 780) and the H2's un-reset UA margins (33.2px x2) were the entire excess.",
+ "enforcedByCheckId": "parity_geometry",
+ "mechanism": "Two mechanisms. (1) Solo-section sink: soloSectionHeadingTexts finds headings that are their section's ONLY content (style/script blocks excluded from the text test — Dawn sections embed per-section <style> padding blocks); mapHeadingsDetailed step 2d consumes them, never assigns them; quoteAreaSinkHeadings is now shared by all three mapping call sites (inventory, draft, overlay). (2) Strip belt: deriveStripBeltsBySection (section AR <= 0.12, width >= 600, exactly one heading >= half the section height, no media/control entries outside the heading's subtree) measures the heading frame; stripBeltCss pins frame max-width + zeroes the solo heading's vertical margins on both surfaces. Result: region-32 preserved as generic_static_block, edeaad5e flips PASS. Tests: tests/build58-solo-strip.test.ts (10). Scoping (added at EXIT after the g-round Residual 1 ratchet fired): inside buildDeterministicDraft the solo sink applies ONLY on the browser_snapshot (Companion capture) path — the bare deterministic path has no preservation stage, the strip's text has no other home than intro, and the R5-era contract pins it there; both contracts are test-locked (tests/build58-solo-strip.test.ts on the vault path, tests/g-round-2026-12-01.test.ts Residual 1 on the bare path).",
+ "status": "registered"
+}

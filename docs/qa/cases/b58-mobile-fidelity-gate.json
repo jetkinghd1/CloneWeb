@@ -1,0 +1,12 @@
+{
+ "id": "b58-mobile-fidelity-gate",
+ "kind": "measurement",
+ "source": "Build 58 D1 (Gemini mobile ruling 2026-12-06 21:56, Q2 + user override 21:57 merging Build 59 into Build 58)",
+ "discoveredBuild": 58,
+ "originStore": "all four benchmark stores at 380x768 (mobile eye pass on stamp-58 drafts 199-202)",
+ "blindnessType": "the desktop role-box witness measures at rest with lazy media undecoded and is structurally blind to a whole class: sections stuck at reveal opacity, sticky lifecycle cuts, text columns squeezed only in the mobile formation, white runs that appear only while scrolling. A class of defect the eye sees in seconds had NO gate at all (Build 58's B5 measurement gap)",
+ "incident": "The mobile eye pass (380x768, drafts 199-202) found letter-columns ~15px wide, multi-screen white gaps, a Before/After divider hanging 50px below its frame, comparison rows without labels and stats rows wider than the viewport — on a build whose 17-gate chain was fully green.",
+ "enforcedByCheckId": "mobile.scroll_through_fidelity",
+ "mechanism": "Dedicated gate scripts/verify-mobile-fidelity.mjs (verify:mobile, appended to the verify chain; NOT a witness extension): each benchmark package is built through the production vault path + dual-viewport bake, rendered at 380x768, stepped-scrolled to the bottom and back while the PRODUCTION measureEffectivePaint samples per section (archetype modules stamped as paint roots), then final assertions — paint >=80% per section, no squeezed text (<45px lines), no mid-word heading splits, comparison body rows must carry a painted label, containment (scrollWidth <=388, no partially-clipped text leaf, B/A divider within 4px of its frame). Three sabotages run additively over the Stepprs baseline (15px squeeze, opacity 0.01 section, sticky text pushed 60% past the left edge). RED-FIRST confirmed: all 4 pages failed with eye-matching reasons before any D3 fix. Gate-authoring lessons encoded while building it: header rows are not label rows (the corner cell is empty by design); the clip exemption must walk ALL clipping ancestors (the first is the wide track itself); a regex inside the injected template literal needs its backslash doubled or the guard silently tests for the letter 's'.",
+ "status": "registered"
+}

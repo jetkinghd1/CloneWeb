@@ -1,0 +1,12 @@
+{
+ "id": "b58-table-image-ratio",
+ "kind": "layout",
+ "source": "Build 58 manifest A4 (eye pass 2026-12-06 — machines did not catch it)",
+ "discoveredBuild": 58,
+ "originStore": "Stepprs comparison table — 'stepprs.' brand logo cell",
+ "blindnessType": "an image forced into a cell box by a page-builder rule (width:100%;height:100%) stretches to the box because the default object-fit is fill; geometry checks measure the BOX, which is correct, so the distortion is invisible to every numeric gate",
+ "incident": "The Stepprs comparison table's brand logo rendered stretched vertically in its header cell (box 100x29, object-fit: fill inherited from a builder rule in a neighbouring section's distilled CSS).",
+ "enforcedByCheckId": "parity_visual_semantics",
+ "mechanism": "guardTableCellImages (client/src/export.ts): every <img> whose open-element stack contains a td/th gains object-fit:contain merged into its inline style (an existing inline object-fit is respected), wired into finalizePreservedHtml (preview) and the Liquid preserved path. The cell keeps its measured box; the artwork keeps its intrinsic ratio. Real-package check: the logo computes object-fit contain (was fill). Tests: tests/build58-table-image-ratio.test.ts (4).",
+ "status": "registered"
+}

@@ -1,0 +1,12 @@
+{
+ "id": "b58-accordion-belt",
+ "kind": "layout",
+ "source": "Build 58 manifest A5b (Stage 3 report 186, module c6f375e7)",
+ "discoveredBuild": 58,
+ "originStore": "FeetyFirst collapsible_content_iEAzWW (sec-region-35)",
+ "blindnessType": "an accordion's summary formation can live in a linked component stylesheet; without it the summary's children stack as blocks with un-reset title margins. A distilled-CSS absence gate cannot protect the belt: the section bundle carries FOREIGN summary rules (a cart drawer's) that false-gate it",
+ "incident": "c6f375e7 moduleBox drift 33%: clone rows 734x79 vs source 704x50 — the summary's icon/title/caret stacked vertically because component-accordion.css is linked, never loaded. The section is a SHELL (1,183 chars of <link>s); the rows live in the block group's itemHtml, so an attach gate reading only p.html would also have missed it.",
+ "enforcedByCheckId": "parity_geometry",
+ "mechanism": "deriveAccordionBeltsBySection (actions.ts): sections with >=3 SUMMARY entries the geometry map RECORDS as display:flex, summary heights in [30,90], derive AccordionBelt {summaryH (median), padY = round((summaryH - titleH)/2) in [4,40], titleCls}; the renderer emits summary{display:flex;align-items:center;padding:padY 0} + title{margin:0;flex:1}. NO distilled-CSS absence gate (the drawer-rule lesson): a genuine accordion rule outranks the belt on specificity anyway (ID+class+element beats ID+elements). Attach gate checks p.html OR any block's itemHtml for <details> (the shell-section lesson). FeetyFirst derives {50, 15, accordion__title...} and no other benchmark section derives one; clone rows now 734x50, module flips PASS. Tests: tests/build58-accordion-belt.test.ts (4).",
+ "status": "registered"
+}

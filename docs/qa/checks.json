@@ -155,7 +155,8 @@
    "verifyFn": "measureEffectivePaint + effectivePaintFailures (client/src/effective-paint.ts), serialized into the rendered page; gate wiring: scripts/verify-calibrations.mjs CAL-8.",
    "sabotageFn": "sabotageUnpaintedSection (scripts/verify-calibrations.mjs CAL-8): inject a style forcing one healthy section root to opacity 0.01 + translateY(30px) (the Dawn scroll-trigger shape); the check must FAIL naming that section, else VACUOUS_CHECK_REGRESSION.",
    "enforcedCases": [
-    "b54-b6-section-not-painted"
+    "b54-b6-section-not-painted",
+    "b58-effective-paint-states"
    ]
   },
   {
@@ -223,6 +224,22 @@
    "sabotageFn": "Build 56.",
    "enforcedCases": [
     "b54-b5-countdown-visibility"
+   ]
+  },
+  {
+   "checkId": "mobile.scroll_through_fidelity",
+   "surface": "rendered_visual_mobile",
+   "status": "active",
+   "label": "Mobile 380×768: mọi section sơn >=80% lá khi cuộn qua, không cột chữ <45px, không nhãn bảng thiếu, không tràn ngang, divider Before/After không vượt khung",
+   "policy": "Build 58 D1 (Gemini mobile ruling 2026-12-06, user override merging mobile into Build 58). The desktop role-box witness measures at rest and is blind to this class (opacity-0.01 sections, sticky lifecycle, lazy-media squeeze on scroll). Gate renders each benchmark package at 380×768, stepped-scrolls to the bottom and back crediting per-section painted leaves, then asserts text integrity (line widths, split words, comparison label cells), containment (scrollWidth <= 388, no text leaf outside [-1,381], B/A divider within 4px of its frame) — Gate 4 Condition 4 requires 4/4 pages PASS.",
+   "applicabilityFn": "alwaysWhenPackagesBuild — the four stored benchmark captures; a package that fails to build FAILs the gate, never skips it.",
+   "verifyFn": "scripts/verify-mobile-fidelity.mjs (verify:mobile): vault pipeline + dual-viewport bake, Chromium 380×768, in-page scroll sampler (__mobScanSections/__mobBand/__mobFinal).",
+   "sabotageFn": "Three in-page mutations on the Stepprs package inside the same gate run: (1) a text element forced to width 15px, (2) a content section forced to opacity 0.01, (3) the sticky bar translated -120px so its text clips partially at the left edge (the C5 shape; a leaf-level push is vacuous — the bar's first childless text node is its <script>) — each must make the assertions fire, else VACUOUS_CHECK_REGRESSION.",
+   "enforcedCases": [
+    "b58-mobile-fidelity-gate",
+    "b58-bake-mobile-box-diff",
+    "b58-short-label-key",
+    "b58-effective-paint-states"
    ]
   }
  ]

@@ -64,6 +64,9 @@ import {
   esc,
   slideSelfFormed,
   structuralBeltCss,
+  cardFrameCss,
+  stripBeltCss,
+  accordionBeltCss,
   VARIANT_GALLERY_SCRIPT,
   sectionHasVariantGallery,
   generatedCodeForNode,
@@ -73,6 +76,7 @@ import {
   sectionHtml,
   type ExportOptions,
   wireCapturedCtas,
+  guardTableCellImages,
 } from "./export";
 import { slotIconHtml } from "./icons";
 import { bundleCustomLiquid } from "./modules/bundle/exporter";
@@ -923,7 +927,7 @@ function preservedSectionLiquid(
   }
   // CTA wiring only — NOT neutralizeTemplateTokens: this
   // string's {{ }} / {% %} are the exporter's own Liquid.
-  html = wireCapturedCtas(html);
+  html = guardTableCellImages(wireCapturedCtas(html));
   const css = p.css.replace(/\[\[csp-set:([\w-]+)\]\]/g, (_m, id: string) =>
     byId.get(id)?.type === "color" ? `{{ section.settings.${id} }}` : "",
   );
@@ -1022,6 +1026,11 @@ function preservedSectionLiquid(
   // export.ts), fed this surface's swept html/css, so both
   // surfaces emit identical belt CSS for the same section.
   const structuralCss = structuralBeltCss(`csp-sec-${p.id}`, p, cleanHtml, cleanCss);
+  // Build 58 (A1): the card-frame construct, same helper as
+  // the preview surface.
+  const cardFrameCssText = cardFrameCss(`csp-sec-${p.id}`, p, cleanHtml);
+  const stripBeltCssText = stripBeltCss(`csp-sec-${p.id}`, p, cleanHtml);
+  const accordionBeltCssText = accordionBeltCss(`csp-sec-${p.id}`, p, cleanHtml, cleanCss);
   // Build 56 (G-COMPONENT-CSS): the multicolumn wrapper
   // formation belt, same construct as the preview surface.
   const multicolumnWrapperCss =
@@ -1030,6 +1039,20 @@ function preservedSectionLiquid(
     !/multicolumn-card__image-wrapper[^{}]*\{[^}]*?(?:width|aspect-ratio)\s*:/.test(cleanCss)
       ? `#csp-sec-${p.id} .multicolumn-card__image-wrapper{width:${p.multicolumnBelt.widthPct}%;margin-left:auto;margin-right:auto;aspect-ratio:${p.multicolumnBelt.w}/${p.multicolumnBelt.h}}`
       : "";
+  // Build 58 (A5a): the card info padding, same belt +
+  // same absence gate as the preview surface.
+  const multicolumnInfoPadCss =
+    p.multicolumnBelt?.infoPad &&
+    /multicolumn-card__info/.test(cleanHtml) &&
+    !/multicolumn-card__info[^{}]*\{[^}]*padding\s*:/.test(cleanCss)
+      ? `#csp-sec-${p.id} .multicolumn-card__info{padding:${p.multicolumnBelt.infoPad.top}px ${p.multicolumnBelt.infoPad.side}px ${p.multicolumnBelt.infoPad.bottom}px}`
+      : "";
+  const multicolumnCardBgCss =
+    p.multicolumnBelt?.cardBg &&
+    /multicolumn-card[\s"]/.test(cleanHtml) &&
+    !/multicolumn-card(?![\w-])[^{}]*\{[^}]*background\s*:/.test(cleanCss)
+      ? `#csp-sec-${p.id} .multicolumn-card{background:${p.multicolumnBelt.cardBg}}`
+      : "";
   if (p.carousel && p.carousel.initialOffsetPx > 0) {
     cleanHtml = cleanHtml.replace(
       /<splide-component\b/i,
@@ -1037,7 +1060,7 @@ function preservedSectionLiquid(
     );
   }
   const liquid = `<div id="csp-sec-${p.id}" data-preserved-section="${p.id}"${remAttr}>
-<style>${cleanCss}${cleanCss.trim() ? "\n" : ""}${guard}${bakedCss.trim() ? `\n${bakedCss}` : ""}${carouselCss ? `\n${carouselCss}` : ""}${multicolumnWrapperCss ? `\n${multicolumnWrapperCss}` : ""}${structuralCss ? `\n${structuralCss.replace(/^<style>|<\/style>$/g, "")}` : ""}</style>
+<style>${cleanCss}${cleanCss.trim() ? "\n" : ""}${guard}${bakedCss.trim() ? `\n${bakedCss}` : ""}${carouselCss ? `\n${carouselCss}` : ""}${multicolumnWrapperCss ? `\n${multicolumnWrapperCss}` : ""}${multicolumnInfoPadCss ? `\n${multicolumnInfoPadCss}` : ""}${multicolumnCardBgCss ? `\n${multicolumnCardBgCss}` : ""}${structuralCss ? `\n${structuralCss.replace(/^<style>|<\/style>$/g, "")}` : ""}${cardFrameCssText ? `\n${cardFrameCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}${stripBeltCssText ? `\n${stripBeltCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}${accordionBeltCssText ? `\n${accordionBeltCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}</style>
 ${cleanHtml}${carouselScript}${variantGalleryScript}
 </div>
 ${schemaJson(schema)}`;

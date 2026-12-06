@@ -95,6 +95,9 @@ export interface PreservedSectionData {
 }
 
 export interface CarouselConfig {
+  /** Build 58 (A3): real slides in the source DOM at
+   *  extraction (loop clones excluded). */
+  slideCount?: number;
   perViewDesktop: number;
   perViewMobile: number;
   perMoveDesktop: number;
@@ -147,12 +150,20 @@ function processCarousel(
     if (/splide__pagination/.test(cls)) dots = true;
     if (!list && /(?:^|\s)splide__list(?:\s|$)/.test(cls)) list = el;
   }, comp);
+  let slideCount: number | undefined;
   if (list) {
     list.children = list.children.filter((c) => {
       if (typeof c === "string") return true;
       const cls = attrOf(c, "class");
       return !cls.split(/\s+/).some((t) => t.endsWith("--clone"));
     });
+    // Build 58 (A3): the section's REAL slide count in the
+    // source DOM (loop clones removed above — runtime
+    // duplicates, not content). Recorded so the draft build
+    // can cross-check the preserved section against it: a
+    // shortfall surfaces as a NAMED warning on the draft,
+    // never a silent drop (the coverage guarantee).
+    slideCount = list.children.filter((c) => typeof c !== "string").length;
     const style = attrOf(list, "style");
     const tx = /translateX\(\s*(-?[\d.]+)px\s*\)/i.exec(style);
     if (tx && tx[1]) initialOffsetPx = Math.abs(parseFloat(tx[1]));
@@ -165,6 +176,7 @@ function processCarousel(
     }
   }
   return { listEl: list, config: {
+    slideCount,
     initialOffsetPx,
     perViewDesktop: num("data-slides-desktop", 1),
     perViewMobile: num("data-slides-mobile", num("data-slides-desktop", 1)),
@@ -1325,6 +1337,74 @@ interface BoundLeaf {
   label: string;
   read: () => string;
   write: (placeholder: string) => void;
+  /** Build 58 (A1): a TEXT leaf whose content is a sole-child
+   *  anchor — a Dawn card title (<h3><a href>Title</a></h3>)
+   *  or a text block whose only content is a link (a
+   *  multicolumn card's "Shipping & Returns" button-link
+   *  inside its <p>). The anchor is the card's CTA: replacing
+   *  the leaf's children with the bare placeholder (the old
+   *  write) ate it, and every cloned card lost its link
+   *  (report 185: primaryCta missing on c046b9b9 + 02d88229).
+   *  When the leaf element carries such an anchor, write()
+   *  puts the placeholder INSIDE it and the group builder
+   *  binds the href per item under a derived values key
+   *  (`<settingId>__href`, carried data — not an editor
+   *  setting). Both accessors resolve the anchor dynamically
+   *  so a transplanted anchor (below) is found too. */
+  anchor?: {
+    readHref: () => string | null;
+    writeHref: (placeholder: string) => void;
+    readAttrs: () => [string, string][] | null;
+    /** Wrap the leaf's current children in a new <a> with
+     *  these attrs (transplant: the template item lacks an
+     *  anchor a sibling item carries). */
+    wrap: (attrs: [string, string][]) => void;
+  };
+}
+
+/** The sole-child anchor of a text leaf, when the leaf's
+ *  only element child is an <a> with a real href and every
+ *  other child is whitespace. Anything more complex (mixed
+ *  text + link) is NOT rewritten — the placeholder replaces
+ *  the whole leaf as before. */
+function soleAnchorChild(el: El): El | null {
+  const els = el.children.filter((c) => typeof c !== "string");
+  if (els.length !== 1 || els[0]!.tag !== "a") return null;
+  const a = els[0]!;
+  const href = attrOf(a, "href");
+  if (!href || href === "#") return null;
+  if (el.children.some((c) => typeof c === "string" && c.trim() !== ""))
+    return null;
+  return a;
+}
+
+/** Anchor accessors for a text leaf element (see BoundLeaf). */
+function anchorAccessors(el: El): Pick<BoundLeaf, "anchor"> {
+  return {
+    anchor: {
+      readHref: () => {
+        const a = soleAnchorChild(el);
+        return a ? attrOf(a, "href") : null;
+      },
+      writeHref: (ph) => {
+        const a = soleAnchorChild(el);
+        if (a) setAttr(a, "href", ph);
+      },
+      readAttrs: () => {
+        const a = soleAnchorChild(el);
+        return a ? a.attrs.map(([k, v]) => [k, v] as [string, string]) : null;
+      },
+      wrap: (attrs) => {
+        el.children = [
+          {
+            tag: "a",
+            attrs: attrs.map(([k, v]) => [k, v] as [string, string]),
+            children: el.children,
+          },
+        ];
+      },
+    },
+  };
 }
 
 function collectBoundLeaves(root: El): BoundLeaf[] {
@@ -1354,8 +1434,11 @@ function collectBoundLeaves(root: El): BoundLeaf[] {
           label: `Heading (${el.tag})`,
           read: () => text,
           write: (ph) => {
-            el.children = [ph];
+            const a = soleAnchorChild(el);
+            if (a) a.children = [ph];
+            else el.children = [ph];
           },
+          ...anchorAccessors(el),
         });
       }
       return;
@@ -1470,8 +1553,11 @@ function collectBoundLeaves(root: El): BoundLeaf[] {
           label: "Text",
           read: () => text,
           write: (ph) => {
-            el.children = [ph];
+            const a = soleAnchorChild(el);
+            if (a) a.children = [ph];
+            else el.children = [ph];
           },
+          ...anchorAccessors(el),
         });
         return;
       }
@@ -1502,8 +1588,44 @@ function collectShortTextLeaves(root: El): BoundLeaf[] {
   const out: BoundLeaf[] = [];
   const visit = (el: El, steps: string[]): void => {
     const key = steps.join("/");
+    // Build 58 (D3/C3): a text block whose content is
+    // inline-only (<td><strong>Cushioning</strong></td>)
+    // must key at the BLOCK (the td), exactly where the
+    // main collector keys the same cell when its text is
+    // >= 12 chars. Keying at the inner <strong> instead
+    // split one logical leaf across two key spaces by
+    // text length: the template (a long-label row) bound
+    // the td key, short-label rows only ever produced the
+    // strong key, and their labels read "" — Steppillow's
+    // comparison table lost Cushioning / Breathable /
+    // Costs while Bad-Odor Removal (16 chars) survived.
     if (
-      ["p", "li", "blockquote", "span", "div", "td", "strong", "em", "small"].includes(el.tag) &&
+      ["p", "li", "blockquote", "span", "div", "td"].includes(el.tag) &&
+      el.children.length > 0 &&
+      el.children.every(
+        (c) =>
+          typeof c === "string" ||
+          ["strong", "em", "b", "i", "span", "a", "small", "u", "br"].includes(c.tag),
+      )
+    ) {
+      const text = textOf(el).trim();
+      if (text.length >= 2 && text.length < 12) {
+        out.push({
+          key,
+          type: "text",
+          label: "Short text",
+          read: () => text,
+          write: (ph) => {
+            const a = soleAnchorChild(el);
+            if (a) a.children = [ph];
+            else el.children = [ph];
+          },
+        });
+        return;
+      }
+    }
+    if (
+      ["span", "strong", "em", "small"].includes(el.tag) &&
       el.children.length > 0 &&
       el.children.every((c) => typeof c === "string")
     ) {
@@ -1832,6 +1954,11 @@ export function buildPreservedSection(args: {
       // the template — the template is one of the items, and its
       // own leaves are about to be replaced by the tokens.
       const items: { values: Record<string, string> }[] = [];
+      // Build 58 (A1): per-item anchor hrefs + attrs at text
+      // leaves, read alongside the values (see the href
+      // binding after the read loop).
+      const hrefByItem: Map<string, string>[] = [];
+      const anchorAttrsByKey = new Map<string, [string, string][]>();
       for (const el of parsed) {
         if (!el) continue;
         // Read BOTH collectors: the variance-bound short leaves
@@ -1839,9 +1966,17 @@ export function buildPreservedSection(args: {
         // sit below its threshold) — reading only the main
         // collector left every item's short-text value "" and
         // the rendered cards lost their names entirely.
-        const byKey = new Map(
-          collectBoundLeaves(el).map((l) => [l.key, l.read()]),
-        );
+        const boundLeaves = collectBoundLeaves(el);
+        const byKey = new Map(boundLeaves.map((l) => [l.key, l.read()]));
+        const hrefByKey = new Map<string, string>();
+        for (const l of boundLeaves) {
+          if (!l.anchor) continue;
+          const h = l.anchor.readHref();
+          if (h != null) hrefByKey.set(l.key, h);
+          const at = l.anchor.readAttrs();
+          if (at && !anchorAttrsByKey.has(l.key)) anchorAttrsByKey.set(l.key, at);
+        }
+        hrefByItem.push(hrefByKey);
         for (const l of collectShortTextLeaves(el)) {
           if (!byKey.has(l.key)) byKey.set(l.key, l.read());
         }
@@ -1854,6 +1989,39 @@ export function buildPreservedSection(args: {
         // a raw token behind (CS-1).
         for (const [key, id] of keyToId) values[id] = byKey.get(key) ?? "";
         items.push({ values });
+      }
+      // Build 58 (A1): bind sole-anchor hrefs per item. When
+      // ANY item carries an anchor at a capped text leaf, the
+      // anchor becomes part of the template: transplanted
+      // (attrs cloned from the first carrier) when the
+      // template item itself lacks one, its href written as
+      // a derived placeholder, and every item's href stored
+      // under `<id>__href` ("" for non-carriers — the
+      // renderer unwraps an anchor whose substituted href is
+      // empty, so non-carrier cards keep their plain text).
+      for (const leaf of capped) {
+        if (!leaf.anchor) continue;
+        const id = keyToId.get(leaf.key);
+        if (!id) continue;
+        if (!hrefByItem.some((m) => m.has(leaf.key))) continue;
+        if (leaf.anchor.readHref() == null) {
+          const attrs = anchorAttrsByKey.get(leaf.key);
+          if (attrs) leaf.anchor.wrap(attrs);
+        }
+        if (leaf.anchor.readHref() == null) continue;
+        leaf.anchor.writeHref(BLOCK_PLACEHOLDER(`${id}__href`));
+        items.forEach((it, ii) => {
+          it.values[`${id}__href`] = hrefByItem[ii]?.get(leaf.key) ?? "";
+        });
+        // The href is a real (editable) url setting, so the
+        // Liquid exporter's block schema carries it too —
+        // an unregistered setting would render empty there.
+        const idx = Number(id.replace("item_", "")) - 1;
+        itemSettings.push({
+          id: `${id}__href`,
+          type: "url",
+          label: `${itemSettings[idx]?.label ?? leaf.label} link`,
+        });
       }
       // Write placeholders into the template at the SAME leaves.
       capped.forEach((leaf, i) => leaf.write(BLOCK_PLACEHOLDER(`item_${i + 1}`)));

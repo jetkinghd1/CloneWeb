@@ -195,11 +195,21 @@ function ppClosest(el: any, pred: (n: any) => boolean, stopAt?: any): any {
  *  measurement poison — the same media rendered twice for a
  *  seamless loop. Always excluded from scoped counts. */
 export function isLoopCloneEl(el: any): boolean {
-  return !!ppClosest(el, (n) =>
-    ppHasClass(n, "swiper-slide-duplicate") ||
-    ppHasClass(n, "slick-cloned") ||
-    ppAttr(n, "data-clone") !== "",
-  );
+  return !!ppClosest(el, (n) => {
+    if (
+      ppHasClass(n, "swiper-slide-duplicate") ||
+      ppHasClass(n, "slick-cloned") ||
+      ppAttr(n, "data-clone") !== ""
+    )
+      return true;
+    // Build 58 (B2): the role-box probe's clone tokens —
+    // Splide's runtime clones carry a class token ending
+    // in --clone (splide__slide--clone) and aria-hidden.
+    // Both probes must agree on what a loop clone is.
+    const toks = ppClass(n).split(/\s+/);
+    for (const t of toks) if (t && t.endsWith("--clone")) return true;
+    return ppAttr(n, "aria-hidden") === "true" && toks.some((t) => /slide/i.test(t));
+  });
 }
 
 /** Third-party app widget subtree (review apps and friends):
@@ -993,6 +1003,30 @@ export function paritySemanticScan(
     }
     return null;
   }
+  // Build 58 (B2) serialization fix: this scan is
+  // serialized into the verified page (verification-probe
+  // injects paritySemanticScan.toString()), so it may only
+  // use its own locals — the exported isLoopCloneEl is a
+  // module-level function and is NOT in scope there (the
+  // probe gate caught exactly that: 'isLoopCloneEl is not
+  // defined'). This local twin implements the identical
+  // test with the scan's own helpers; keep the two in sync.
+  function isLoopClone(el: any): boolean {
+    return !!closestUp(el, (n: any) => {
+      const toks = cls(n).split(/\s+/).filter(Boolean);
+      if (
+        toks.indexOf("swiper-slide-duplicate") >= 0 ||
+        toks.indexOf("slick-cloned") >= 0 ||
+        attr(n, "data-clone") !== ""
+      )
+        return true;
+      for (const t of toks) if (t.endsWith("--clone")) return true;
+      return (
+        attr(n, "aria-hidden") === "true" &&
+        toks.some((t: string) => /slide/i.test(t))
+      );
+    });
+  }
   function normUrl(u: string): string {
     let s = String(u || "").trim();
     if (s.indexOf("//") === 0) s = "https:" + s;
@@ -1174,26 +1208,34 @@ export function paritySemanticScan(
       const tag = String(d.tagName || "");
       if (tag !== "IMG" && tag !== "VIDEO") return;
       if (isBuyBox && !vis(d)) return;
-      // Build 52 (B52-B8): the source buy-box gallery keeps
-      // EVERY variant's slides in one track (display:block,
-      // translated offscreen), while the clone's gallery
-      // carries only the displayed variant's set (B51-B5) —
-      // DOM counting read 18 vs the displayed 12 (report 165).
-      // A buy-box medium fully outside the viewport
-      // horizontally is not part of the displayed set on
-      // either side; count the displayed set, like
-      // gallery_variant_scope does.
-      if (isBuyBox) {
-        try {
-          const vw = Number(win && win.innerWidth) || 0;
-          if (vw > 0 && d.getBoundingClientRect) {
-            const r = d.getBoundingClientRect();
-            if (r.right <= 0 || r.left >= vw) return;
-          }
-        } catch (e) {
-          /* no layout — keep the medium */
-        }
+      // Build 58 (B2): region media identity counts CONTENT
+      // media, not chrome — thumbnail-strip duplicates and
+      // payment/trust icons (<=64px on both axes) are the
+      // same files re-rendered small (Steppillow's buy box:
+      // 3 gallery files existing only as 50px thumbs inside
+      // the section read as 12 region media vs the clone's
+      // 9 slides). Both sides apply the same floor.
+      try {
+        const rr = d.getBoundingClientRect();
+        if (rr && rr.width <= 64 && rr.height <= 64 && rr.width > 0) return;
+      } catch (e) {
+        /* no layout — keep the medium */
       }
+      // Build 58 (B2/B4): the buy-box media set is the
+      // AT-REST DOM set on both sides. The Build 52
+      // horizontal-viewport exclusion (report 165's era,
+      // when the clone carried only the displayed variant's
+      // slides) became the asymmetry itself once the clone
+      // gallery carried the full set: the live clone probe
+      // culled off-window track slides (media 2-3) while the
+      // source-side geometry derivation — whose rects are
+      // page coordinates, where the same exclusion cannot
+      // bite the same way — counted the full set (11-16),
+      // failing region_content_identity on all four
+      // benchmark buy boxes (reports 183-186). Hidden media
+      // (display:none / zero-size) stay excluded via vis()
+      // above; translated-offscreen track slides are part
+      // of the gallery at rest and count on both sides.
       const u = bestMediaUrl(d);
       if (!u) return;
       const k = mediaKeyOf(u);
@@ -1207,9 +1249,51 @@ export function paritySemanticScan(
     walk(r, (d) => {
       const c = cls(d);
       if (!c) return;
-      const gk = String(d.tagName || "") + "|" + c;
+      // Build 58 (B2): loop clones are not cards — a
+      // carousel's cloned slides are the same content
+      // re-rendered by the looping machinery; counting
+      // them (or relying on fingerprint dedupe to collapse
+      // them — Stepprs' source clones produced 3 variant
+      // fingerprints, reading 10 distinct for 7 real
+      // slides) measures the machinery, not the rail.
+      if (isLoopClone(d)) return;
+      // Build 58 (B2): a form control is never a card. The
+      // quantity-breaks' per-pair <select> wrappers were
+      // the largest "card" group in Steppillow's buy box
+      // (18 members whose option text fingerprinted to 2
+      // distinct) — controls are chrome, not content.
+      const tg = String(d.tagName || "");
+      if (tg === "SELECT" || tg === "INPUT" || tg === "TEXTAREA") return;
+      const gk = tg + "|" + c;
       (groups[gk] = groups[gk] || []).push(d);
     });
+    // A member's content text: its textContent minus the
+    // text of any descendant form control (an <option> list
+    // is the control's chrome, not the card's content — a
+    // wrapper whose only text is its select's options has
+    // no content of its own).
+    const memberText = (mEl: any): string => {
+      let t = String(mEl.textContent || "");
+      walk(mEl, (d) => {
+        const tg = String(d.tagName || "");
+        if (tg === "SELECT" || tg === "TEXTAREA") {
+          const ct = String(d.textContent || "");
+          if (ct) t = t.replace(ct, " ");
+        }
+      });
+      return t.replace(/\s+/g, " ").trim();
+    };
+    const qualifies = (mEl: any): boolean => {
+      let hasMedia = String(mEl.tagName || "") === "IMG" ||
+        String(mEl.tagName || "") === "VIDEO";
+      if (!hasMedia) {
+        walk(mEl, (d) => {
+          const t = String(d.tagName || "");
+          if (t === "IMG" || t === "VIDEO") hasMedia = true;
+        });
+      }
+      return hasMedia || memberText(mEl).length >= 10;
+    };
     let cards = 0;
     let firstRow = 0;
     let cardsDistinct = 0;
@@ -1217,6 +1301,9 @@ export function paritySemanticScan(
     let cardTexts: string[] = [];
     for (const gk of Object.keys(groups)) {
       let members = groups[gk]!;
+      // Loop-clone members (and their descendants, via the
+      // ancestor-aware test) never count as cards.
+      members = members.filter((mEl) => !isLoopClone(mEl));
       members = members.filter((mEl) => {
         let n = mEl.parentElement;
         while (n && n !== r) {
@@ -1225,28 +1312,68 @@ export function paritySemanticScan(
         }
         return true;
       });
-      members = members.filter((mEl) => {
-        let hasMedia = String(mEl.tagName || "") === "IMG" ||
-          String(mEl.tagName || "") === "VIDEO";
-        if (!hasMedia) {
-          walk(mEl, (d) => {
-            const t = String(d.tagName || "");
-            if (t === "IMG" || t === "VIDEO") hasMedia = true;
-          });
-        }
-        return (
-          hasMedia ||
-          String(mEl.textContent || "").replace(/\s+/g, " ").trim().length >=
-            10
-        );
-      });
+      members = members.filter(qualifies);
       if (members.length >= 2 && members.length > cards) {
+        // Build 58 (B2): rail items split by class VARIANTS
+        // (media-type-image vs media-type-video containers
+        // in one track) fragment the group — the rail is
+        // the PARENT's item set, not one class spelling.
+        // When the winning group's members share one
+        // dominant parent, extend to that parent's other
+        // qualifying children (outermost, not nested in a
+        // member): Steppillow's buy-box rail counted 8
+        // image containers and dropped its video sibling;
+        // the clone counts all 9 slides.
+        {
+          const byParent = new Map<any, number>();
+          for (const mEl of members) {
+            const par = mEl.parentElement;
+            if (par) byParent.set(par, (byParent.get(par) ?? 0) + 1);
+          }
+          let domParent: any = null;
+          let domCount = 0;
+          for (const [par, n] of byParent) {
+            if (n > domCount) {
+              domParent = par;
+              domCount = n;
+            }
+          }
+          if (domParent && domCount >= members.length * 0.8) {
+            const extra: any[] = [];
+            const kids = domParent.children ? Array.from(domParent.children) : [];
+            for (const kid of kids as any[]) {
+              if (members.indexOf(kid) >= 0) continue;
+              let nested = false;
+              let n = kid.parentElement;
+              while (n && n !== r) {
+                if (members.indexOf(n) >= 0) {
+                  nested = true;
+                  break;
+                }
+                n = n.parentElement;
+              }
+              if (nested) continue;
+              const tg = String(kid.tagName || "");
+              if (tg === "SELECT" || tg === "INPUT" || tg === "TEXTAREA") continue;
+              // A heading is never a rail item (the region's
+              // own heading often sits as a sibling of the
+              // card group under the section root).
+              if (/^H[1-6]$/.test(tg)) continue;
+              // The rail's real items only — a loop clone
+              // re-added here would resurrect the count the
+              // member filter just removed (Stepprs: 7 real
+              // containers extended by 16 Splide clone LIs
+              // sharing one collided parent read back as 23).
+              if (isLoopClone(kid)) continue;
+              if (qualifies(kid)) extra.push(kid);
+            }
+            if (extra.length > 0) members = members.concat(extra);
+          }
+        }
         cards = members.length;
         cardTexts = members.slice(0, 24).map((mEl) => {
-          const text = String(mEl.textContent || "")
+          const text = memberText(mEl)
             .toLowerCase()
-            .replace(/\s+/g, " ")
-            .trim()
             .slice(0, 120);
           // Build 48 (B7): a card's identity is its text AND
           // its media. Text-only fingerprinting hashed every

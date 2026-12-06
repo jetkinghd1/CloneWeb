@@ -1,0 +1,12 @@
+{
+ "id": "b58-multicolumn-info-belt",
+ "kind": "layout",
+ "source": "Build 58 manifest A5a (Stage 3 report 186, module 073f59a8)",
+ "discoveredBuild": 58,
+ "originStore": "FeetyFirst multicolumn_7DGKjf (sec-region-30)",
+ "blindnessType": "a belt can restore a wrapper's outer box while the card's INTERNAL formation (info padding, card background) still lives in a linked stylesheet the clone never loads; worse, the geometry probe's frame-climb is background-sensitive, so a missing card background makes the two sides measure DIFFERENT frames and no CSS fix to the media itself can close the diff",
+ "incident": "073f59a8 failed mediaFrame (frameAR 0.65 -> 0.90): the distilled CSS (88k chars) contains no .multicolumn-card__info rule at all — clone info padding computed 0 vs source 25px on every side — and the source card's white background made the probe's frameOf climb to the CARD (269 wide) while the clone's transparent card stopped the climb at the image wrapper.",
+ "enforcedByCheckId": "parity_geometry",
+ "mechanism": "The multicolumn belt derivation (beltFromSectionEntries, actions.ts) now also measures infoPad {top, side, bottom} (median card's info box vs the union of its content descendants, each in [0,60], at least one >= 4) and cardBg (the median card's recorded backgroundColor, validated as a non-transparent rgb/rgba literal). Both emit on preview + Liquid under absence gates (no distilled rule for that property). FeetyFirst derives {25,25,25} + rgb(255,255,255); with the background restored both sides pick the card as the media frame and the module flips PASS. Tests: tests/build58-multicolumn-info.test.ts (4).",
+ "status": "registered"
+}

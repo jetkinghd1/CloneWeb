@@ -1,0 +1,12 @@
+{
+ "id": "b58-media-checks-context",
+ "kind": "measurement",
+ "source": "Build 58 manifest B3 (Stage 3 report 185 vs the eye pass on the same page)",
+ "discoveredBuild": 58,
+ "originStore": "CloudSole (report 185)",
+ "blindnessType": "a probe that never scrolls judges lazy media by its unloaded state, and a video check that ignores the source's interaction model fails a clone for matching the source: click-to-play is a behaviour, not a defect",
+ "incident": "Report 185 failed 2/26 images (the buy-box variant slides, lazy-loaded below the fold the probe never reached) and 1 video (autoplay-marked, currentTime static) — while the eye pass on the same page showed the first image sharp and the video carrying the source-style play button, i.e. click-to-play on both sides.",
+ "enforcedByCheckId": "parity_videos",
+ "mechanism": "(1) Probe scroll-through (client/src/verification-probe.ts): run() opens with a stepped scroll pass over the whole page (viewport steps, returns to top so rest-state measurements are unaffected) BEFORE the decode race and every media verdict. (2) Videos check (client/src/verification.ts): a non-advancing autoplay-marked clone video is VERIFIED_FAIL only when the source expects ambient playback; when the manifest's videos are ALL non-playing at rest, the waiting clone matches source behaviour and passes with that evidence stated. No source evidence, a playing source, or a mixed source keep the strict FAIL; the muted/playsInline attribute branch is untouched. Tests: tests/build58-media-checks.test.ts (6, incl. the probe source contract).",
+ "status": "registered"
+}

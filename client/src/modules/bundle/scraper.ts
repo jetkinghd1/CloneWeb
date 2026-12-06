@@ -459,13 +459,32 @@ function extractQuantityBreaks(html: string): BundleData | null {
     // Nested variant pickers inside the tier card (per-tier size /
     // colour selects some widgets render).
     const nestedVariants: string[] = [];
+    // Build 58 (A2): keep the SELECT GROUPS too — the distinct
+    // <select> option lists in encounter order (the widget
+    // repeats the same selects once per pair; identical lists
+    // dedupe to one group). The renderer recreates compact
+    // select rows from these instead of flattening every
+    // option into wrapping chips.
+    const nestedVariantGroups: { options: string[]; selected: string }[] = [];
     const selectRe = /<select\b[^>]*>([\s\S]*?)<\/select>/gi;
     let sm: RegExpExecArray | null;
     while ((sm = selectRe.exec(body)) !== null) {
-      const opts = [...(sm[1] ?? "").matchAll(/<option\b[^>]*>([\s\S]*?)<\/option>/gi)]
-        .map((o) => bundleTextOf(o[1] ?? ""))
+      const optMatches = [
+        ...(sm[1] ?? "").matchAll(/<option\b([^>]*)>([\s\S]*?)<\/option>/gi),
+      ];
+      const opts = optMatches
+        .map((o) => bundleTextOf(o[2] ?? ""))
         .filter(Boolean);
       nestedVariants.push(...opts);
+      if (opts.length === 0) continue;
+      const selIdx = optMatches.findIndex((o) => /\bselected\b/i.test(o[1] ?? ""));
+      const selected =
+        (selIdx >= 0 ? bundleTextOf(optMatches[selIdx]![2] ?? "") : "") ||
+        opts[0]!;
+      const sig = opts.join("\u0001");
+      if (!nestedVariantGroups.some((g) => g.options.join("\u0001") === sig)) {
+        nestedVariantGroups.push({ options: opts, selected });
+      }
     }
     const giftEl = elementsByClassSubstring(body, "gift")[0] ?? null;
     const discountPct = pctFromBadge
@@ -486,6 +505,8 @@ function extractQuantityBreaks(html: string): BundleData | null {
       unitSuffix: price?.rest ?? "",
       giftBar: giftEl ? bundleTextOf(giftEl.inner) : "",
       nestedVariants,
+      nestedVariantGroups:
+        nestedVariantGroups.length > 0 ? nestedVariantGroups : undefined,
       selected: key ? checkedByKey.get(key) === true : false,
     });
   }

@@ -122,6 +122,7 @@
       present: false,
       slideCount: 0,
       clickChangesMedia: false,
+      clickAttempted: false,
       sticky: false,
       thumbnails: false,
       countVia: "none",
@@ -395,11 +396,70 @@
         /* thumbnails unmeasured — leave false */
       }
       if (result.present && main && dots.length > 1) {
-        var before = main.currentSrc || main.getAttribute("src") || "";
+        // Build 58 (B1): the click test records the gallery's
+        // full state signature, not only the main image's
+        // src. Track-based galleries (Dawn slider, Splide)
+        // answer a dot click by moving the TRACK — the main
+        // <img> is slide 1 and its src never changes — so
+        // the old src-only test read "no change" on every
+        // such source while the clone-side probe (which
+        // also compares the track transform + the active
+        // control) read "changed": parity_gallery failed
+        // VERIFIED_FAIL on all four benchmark stores
+        // (reports 183-186) for a measurement asymmetry.
+        // clickAttempted separates "the click ran" from
+        // "no clickable control existed" — the parity
+        // layer treats the latter as UNVERIFIED
+        // (probe_limit), never a FAIL.
+        var stateSig = function () {
+          var parts = [main.currentSrc || main.getAttribute("src") || ""];
+          try {
+            var track = null;
+            var cands = root ? root.querySelectorAll("*") : [];
+            for (var ci = 0; ci < cands.length && !track; ci++) {
+              var cs = getComputedStyle(cands[ci]);
+              if (
+                cs.transform &&
+                cs.transform !== "none" &&
+                cands[ci].getBoundingClientRect().width >=
+                  (main.getBoundingClientRect().width || 0)
+              ) {
+                track = cands[ci];
+              }
+            }
+            parts.push(track ? getComputedStyle(track).transform : "");
+            var sc = main;
+            var scrollSig = "";
+            for (var si2 = 0; si2 < 8 && sc; si2++) {
+              sc = sc.parentElement;
+              if (sc && sc.scrollWidth > sc.clientWidth + 4) {
+                scrollSig = String(sc.scrollLeft);
+                break;
+              }
+            }
+            parts.push(scrollSig);
+            var active = -1;
+            for (var di = 0; di < dots.length; di++) {
+              var dcs = String(dots[di].className || "");
+              if (
+                dots[di].getAttribute("aria-current") === "true" ||
+                /(^|\s)(active|selected|is-active)(\s|$)/.test(dcs)
+              ) {
+                active = di;
+                break;
+              }
+            }
+            parts.push(String(active));
+          } catch (e4) {
+            /* signature stays src-only */
+          }
+          return parts.join("|");
+        };
+        var beforeSig = stateSig();
+        result.clickAttempted = true;
         dots[1].click();
         return sleep(600).then(function () {
-          var after = main.currentSrc || main.getAttribute("src") || "";
-          result.clickChangesMedia = after !== before;
+          result.clickChangesMedia = stateSig() !== beforeSig;
           return result;
         });
       }
@@ -1758,6 +1818,7 @@
             present: false,
             slideCount: 0,
             clickChangesMedia: false,
+            clickAttempted: false,
             sticky: false,
             countVia: "none",
           },
