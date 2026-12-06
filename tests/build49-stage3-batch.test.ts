@@ -7,6 +7,17 @@ import {
   type SourceBehaviorManifest,
 } from "../client/src/verification";
 
+// Build 57 (W1): manifest-scale tests derive over the FULL
+// production geometry maps (1600-2400 entries) after a cold
+// transpile of the multi-MB actions module. Measured on the
+// canonical tree: 7.4s cold vs 0.3s warm for the same test —
+// the 5s bun default is a cold-start artifact under parallel
+// load, not a hang. These tests get a NAMED timeout; every
+// other test keeps the 5s default as the hang detector.
+const HEAVY_TEST_TIMEOUT_MS = 30_000;
+const heavy = (name: string, fn: () => unknown) =>
+  test(name, fn as never, HEAVY_TEST_TIMEOUT_MS);
+
 describe("Build 49 · B49-1 — shopifyProductJson manifest mapping", () => {
   test("a 2.0.4-shaped manual-capture payload derives the field from rawV2 (variants present -> no P0 block)", () => {
     const manifest = {
@@ -55,7 +66,7 @@ describe("Build 49 · B49-1 — shopifyProductJson manifest mapping", () => {
     expect(locks).toBeNull();
   });
 
-  test("the REAL stored FeetyFirst manifest (report 141) no longer blocks", () => {
+  heavy("the REAL stored FeetyFirst manifest (report 141) no longer blocks", () => {
     const db = new Database("app.db", { readonly: true });
     const row = db
       .query("SELECT manifest_json FROM source_manifests WHERE url=?")
@@ -146,7 +157,7 @@ describe("Build 49 · B49-3 — RAW_TEMPLATE_LEAK split (probe self-count remove
 });
 
 describe("Build 49 · B49-2/B49-5b — gallery count re-derived at verify time (buy-box scope)", () => {
-  test("the four production maps derive their true slide sets", () => {
+  heavy("the four production maps derive their true slide sets", () => {
     const db = new Database("app.db", { readonly: true });
     const expected: Record<string, number> = {
       "https://feetyfirst.com/products/cloud-insoles": 8,
@@ -214,7 +225,7 @@ describe("Build 49 · B49-4 — visible-text leak classes", () => {
     expect(actionsSrc).toContain("expandTierTokens");
   });
 
-  test("the REAL Steppillow draft rebuild carries expanded tier labels", async () => {
+  heavy("the REAL Steppillow draft rebuild carries expanded tier labels", async () => {
     const db = new Database("app.db", { readonly: true });
     const row = db.query("SELECT manifest_json FROM source_manifests WHERE url=?")
       .get("https://steppillow.com/products/steppillow-insoles") as { manifest_json: string } | null;
@@ -328,7 +339,7 @@ describe("Build 49 · B49-7 — repeater media binding (srcset is the template i
     expect(String(itemSrcsets[2])).toContain("erik.jpg");
   });
 
-  test("ratchet shape: the real draft 153 reviews carry 5 distinct avatar files", () => {
+  heavy("ratchet shape: the real draft 153 reviews carry 5 distinct avatar files", () => {
     const db = new Database("app.db", { readonly: true });
     const row = db.query("SELECT form_json FROM analyses WHERE id=153").get() as { form_json: string } | null;
     expect(row).not.toBeNull();
@@ -376,7 +387,7 @@ describe("Build 49 · B49-8/B49-9 — Steppillow buy-box order, dedupe, countdow
     expect(/data-cd|countdown-clone|cd-/i.test(html)).toBe(true);
   });
 
-  test("the REAL Steppillow rebuild: buy box keyed first, hero section stamped once", async () => {
+  heavy("the REAL Steppillow rebuild: buy box keyed first, hero section stamped once", async () => {
     const db = new Database("app.db", { readonly: true });
     const row = db.query("SELECT manifest_json FROM source_manifests WHERE url=?")
       .get("https://steppillow.com/products/steppillow-insoles") as { manifest_json: string } | null;
@@ -513,7 +524,7 @@ describe("Build 49 · B49-12/B49-13 — icon recreation + flattened size grid", 
     expect(classifyIconImg("https://cdn.example/check_1check.png", "800", "800")).toBeNull();
   });
 
-  test("the REAL FeetyFirst rebuild: size chart rows parsed, disclosure prose kept clean", async () => {
+  heavy("the REAL FeetyFirst rebuild: size chart rows parsed, disclosure prose kept clean", async () => {
     const db = new Database("app.db", { readonly: true });
     const row = db.query("SELECT manifest_json FROM source_manifests WHERE url=?")
       .get("https://feetyfirst.com/products/cloud-insoles") as { manifest_json: string } | null;
@@ -533,7 +544,7 @@ describe("Build 49 · B49-12/B49-13 — icon recreation + flattened size grid", 
 });
 
 describe("Build 49 · B49-14 — announcement bar from a bare timer cluster", () => {
-  test("the REAL Stepprs rebuild gains a preserved announcement_bar section", async () => {
+  heavy("the REAL Stepprs rebuild gains a preserved announcement_bar section", async () => {
     const db = new Database("app.db", { readonly: true });
     const row = db.query("SELECT manifest_json FROM source_manifests WHERE url=?")
       .get("https://stepprs.com/products/massage") as { manifest_json: string } | null;

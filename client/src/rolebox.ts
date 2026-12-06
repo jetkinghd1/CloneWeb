@@ -71,6 +71,12 @@ export interface RoleBoxSection {
   items?: { count: number; axis: "x" | "y"; w: number; h: number };
   heading?: { x: number; y: number; w: number };
   cta?: { x: number; y: number; w: number };
+  /** Build 57 (WS1, Gemini Phase-Invariant Carousel Matching):
+   *  the heading/cta position is expressed in the box of the
+   *  repeating item (slide) that carries it, not the section
+   *  box — the two frames are never mixed in one comparison. */
+  headingLocal?: boolean;
+  ctaLocal?: boolean;
 }
 
 export const ROLEBOX_THRESHOLDS = {
@@ -280,7 +286,7 @@ export function measureRoleBoxes(doc: any): RoleBoxSection[] {
     if (!visible(sec)) continue;
     const sr = rect(sec);
     if (sr.width < 40) continue;
-    const headingEl = headingOf(sec);
+    let headingEl = headingOf(sec);
     const headingHash = headingEl ? hash(headingEl.textContent || "") : "";
     let sectionId = "";
     let node: any = sec;
@@ -295,6 +301,7 @@ export function measureRoleBoxes(doc: any): RoleBoxSection[] {
       viewportWidth: vw,
       moduleAR: sr.height / sr.width,
     };
+    const keyFromHash = !sectionId && !!headingHash;
     const moduleId = sec.getAttribute ? sec.getAttribute("data-csp-module") : null;
     if (moduleId) rb.moduleId = moduleId;
     if (sectionId) rb.sectionId = sectionId;
@@ -416,8 +423,34 @@ export function measureRoleBoxes(doc: any): RoleBoxSection[] {
       }
     }
     // repeating items role: a container with >= 3 visible,
-    // similarly-sized children; count those intersecting the
-    // section box.
+    // similarly-sized children. Build 57 (WS1 — Gemini's
+    // Phase-Invariant Carousel Matching, laws 1+2): the count
+    // is taken over the slides occupying the ACTIVE window,
+    // never the raw phase the capture froze: (1) loop-clone
+    // children are excluded on BOTH sides (a library clone
+    // duplicates a real slide's identity; counting it double
+    // counts), and (2) a child counts when the majority of
+    // its width sits inside the container's CLIP box — the
+    // nearest overflow-clipping ancestor (the carousel
+    // viewport), falling back to the section box. A window
+    // resting at any phase holds the same number of
+    // majority-visible slides (the per-view count); the old
+    // any-sliver-in-the-section count moved with the phase
+    // (Steppillow ba0cbde4: the source's is-prev slide sat
+    // fully outside the track yet inside the wide section —
+    // 5 vs the clone's rested 4 for the identical slide set).
+    let itemsContainer: any = null;
+    let countedKids: any[] = [];
+    function isLoopCloneEl(el: any): boolean {
+      if (!el) return false;
+      if (el.getAttribute && (el.getAttribute("aria-hidden") === "true" || el.getAttribute("data-clone") !== null && el.getAttribute("data-clone") !== "")) return true;
+      const toks = String(el.className || "").split(/\s+/);
+      for (let t = 0; t < toks.length; t++) {
+        const tok = toks[t];
+        if (tok && (tok === "cloned" || tok === "swiper-slide-duplicate" || tok === "slick-cloned" || tok.endsWith("--clone"))) return true;
+      }
+      return false;
+    }
     const containers = sec.querySelectorAll("div,ul,ol");
     for (let i = 0; i < containers.length; i++) {
       const c = containers[i];
@@ -430,19 +463,89 @@ export function measureRoleBoxes(doc: any): RoleBoxSection[] {
       if (med < 30) continue;
       const similar = kids.filter((k: any) => Math.abs(rect(k).width - med) / med < 0.3);
       if (similar.length < 3) continue;
-      let count = 0;
-      for (let k = 0; k < similar.length; k++) {
-        const kr = rect(similar[k]);
-        if (kr.right > sr.left + 4 && kr.left < sr.right - 4) count++;
+      // clip box: the container ITSELF first (a scrollable
+      // list — Dawn's product__media-list runs overflow:auto
+      // — clips its slides to its own box), then the nearest
+      // clipping ancestor (the carousel track). Any of
+      // hidden/clip/auto/scroll makes the element a window
+      // its children are visible through.
+      let clipR: any = sr;
+      let anc: any = c;
+      while (anc && anc !== sec) {
+        const acs = doc.defaultView.getComputedStyle(anc);
+        const clips = (v: string) => v === "hidden" || v === "clip" || v === "auto" || v === "scroll";
+        if (clips(acs.overflowX) || clips(acs.overflow)) {
+          clipR = rect(anc);
+          break;
+        }
+        anc = anc.parentElement;
       }
+      countedKids = [];
+      for (let k = 0; k < similar.length; k++) {
+        const kid = similar[k];
+        if (isLoopCloneEl(kid)) continue;
+        const kr = rect(kid);
+        if (kr.width < 2) continue;
+        const inside = Math.max(0, Math.min(kr.right, clipR.right) - Math.max(kr.left, clipR.left));
+        if (inside >= kr.width * 0.5) countedKids.push(kid);
+      }
+      itemsContainer = c;
       const first = norm(rect(similar[0]));
-      rb.items = { count: count, axis: "x", w: first.w, h: first.h };
+      rb.items = { count: countedKids.length, axis: "x", w: first.w, h: first.h };
       break;
     }
     // heading + cta roles
+    // Build 57 (WS1, law 3 — Slide-Local Role Normalization):
+    // a heading that lives inside the items container belongs
+    // to a slide; when the initial pick sits in an UNCOUNTED
+    // slide (a loop clone or an off-window neighbour — the
+    // Stepprs d62fc14a poison: the clone's pick landed on the
+    // is-prev slide's heading), re-pick the first eligible
+    // heading inside a COUNTED slide, and express the role in
+    // that slide's own box. The window's phase then cancels:
+    // identical card layouts carry their heading at identical
+    // slide-local coordinates on both sides. Headings outside
+    // the items container (section titles) are untouched.
+    const countedHostOf = (el: any): any => {
+      if (!el || !itemsContainer) return null;
+      for (let k = 0; k < countedKids.length; k++) {
+        if (countedKids[k] === el || (countedKids[k].contains && countedKids[k].contains(el))) return countedKids[k];
+      }
+      return null;
+    };
+    if (headingEl && itemsContainer && itemsContainer.contains(headingEl) && !countedHostOf(headingEl)) {
+      let repicked: any = null;
+      for (let k = 0; k < countedKids.length && !repicked; k++) {
+        const hs = countedKids[k].querySelectorAll("h1,h2,h3");
+        for (let j = 0; j < hs.length; j++) {
+          const h = hs[j];
+          if (!visible(h)) continue;
+          const hr = rect(h);
+          if (vw > 0 && (hr.right <= 0 || hr.left >= vw)) continue;
+          repicked = h;
+          break;
+        }
+      }
+      if (repicked) {
+        headingEl = repicked;
+        const finalHash = hash(headingEl.textContent || "");
+        if (finalHash && finalHash !== rb.headingHash) {
+          rb.headingHash = finalHash;
+          if (keyFromHash) rb.key = finalHash;
+        }
+      }
+    }
     if (headingEl) {
-      const hb = norm(rect(headingEl));
-      rb.heading = { x: hb.x, y: hb.y, w: hb.w };
+      const host = countedHostOf(headingEl);
+      if (host) {
+        const hr = rect(headingEl);
+        const kr = rect(host);
+        rb.heading = { x: (hr.left - kr.left) / kr.width, y: (hr.top - kr.top) / kr.height, w: hr.width / kr.width };
+        rb.headingLocal = true;
+      } else {
+        const hb = norm(rect(headingEl));
+        rb.heading = { x: hb.x, y: hb.y, w: hb.w };
+      }
     }
     const ctas = sec.querySelectorAll("a,button,input");
     // Primary-CTA semantics (build-36 Mục A, completed by
@@ -482,9 +585,31 @@ export function measureRoleBoxes(doc: any): RoleBoxSection[] {
       return true;
     }
     let ctaPick: any = null;
-    for (let i = 0; i < ctas.length && !ctaPick; i++) {
-      const el = ctas[i];
-      if (!ctaUsable(el)) continue;
+    // Build 57 (WS3): within each preference step the pick
+    // is the LARGEST qualifying control, not the first in
+    // document order. A /cart/add form holds many controls
+    // (quantity icons, wishlist toggles) and the first
+    // empty-type button inside Steppillow's form is a 23px
+    // icon at the column's top-right — first-pick made the
+    // source's "primary CTA" that icon while the clone
+    // (whose ATC is a text-matched anchor) picked its real
+    // ATC, failing the role on position alone. "Primary"
+    // is the dominant conversion control: largest area
+    // wins, document order breaks ties.
+    function pickLargest(qualifies: (el: any) => boolean): any {
+      let best: any = null;
+      let bestArea = -1;
+      for (let i = 0; i < ctas.length; i++) {
+        const el = ctas[i];
+        if (!qualifies(el)) continue;
+        const r = rect(el);
+        const area = r.width * r.height;
+        if (area > bestArea) { best = el; bestArea = area; }
+      }
+      return best;
+    }
+    ctaPick = pickLargest((el) => {
+      if (!ctaUsable(el)) return false;
       let form: any = null;
       let n = el;
       while (n && n !== sec) {
@@ -492,19 +617,13 @@ export function measureRoleBoxes(doc: any): RoleBoxSection[] {
         n = n.parentElement;
       }
       const type = String((el.getAttribute && el.getAttribute("type")) || "").toLowerCase();
-      if (form && (String((el.getAttribute && el.getAttribute("name")) || "") === "add" || type === "submit" || type === "")) ctaPick = el;
+      return !!(form && (String((el.getAttribute && el.getAttribute("name")) || "") === "add" || type === "submit" || type === ""));
+    });
+    if (!ctaPick) {
+      ctaPick = pickLargest((el) => ctaUsable(el) && String((el.getAttribute && el.getAttribute("name")) || "") === "add");
     }
     if (!ctaPick) {
-      for (let i = 0; i < ctas.length && !ctaPick; i++) {
-        const el = ctas[i];
-        if (ctaUsable(el) && String((el.getAttribute && el.getAttribute("name")) || "") === "add") ctaPick = el;
-      }
-    }
-    if (!ctaPick) {
-      for (let i = 0; i < ctas.length && !ctaPick; i++) {
-        const el = ctas[i];
-        if (ctaUsable(el) && /add to cart|buy now/i.test(String(el.textContent || ""))) ctaPick = el;
-      }
+      ctaPick = pickLargest((el) => ctaUsable(el) && /add to cart|buy now/i.test(String(el.textContent || "")));
     }
     if (!ctaPick) {
       for (let i = 0; i < ctas.length && !ctaPick; i++) {
@@ -519,8 +638,16 @@ export function measureRoleBoxes(doc: any): RoleBoxSection[] {
       }
     }
     if (ctaPick) {
-      const cb = norm(rect(ctaPick));
-      rb.cta = { x: cb.x, y: cb.y, w: cb.w };
+      const host = countedHostOf(ctaPick);
+      if (host) {
+        const cr3 = rect(ctaPick);
+        const kr2 = rect(host);
+        rb.cta = { x: (cr3.left - kr2.left) / kr2.width, y: (cr3.top - kr2.top) / kr2.height, w: cr3.width / kr2.width };
+        rb.ctaLocal = true;
+      } else {
+        const cb = norm(rect(ctaPick));
+        rb.cta = { x: cb.x, y: cb.y, w: cb.w };
+      }
     }
     out.push(rb);
     if (out.length >= 24) break;
@@ -819,13 +946,22 @@ export function diffRoleBoxes(sourceIn: RoleBoxSection[], cloneIn: RoleBoxSectio
     // heading / cta
     if (s.heading && !c.heading) push("heading", "missing_clone", "source heading missing in clone");
     else if (s.heading && c.heading) {
-      if (Math.abs(s.heading.y - c.heading.y) > T.controls || Math.abs(s.heading.x - c.heading.x) > T.controls)
-        push("heading", "fail", `heading pos (${s.heading.x.toFixed(2)},${s.heading.y.toFixed(2)})→(${c.heading.x.toFixed(2)},${c.heading.y.toFixed(2)})`);
+      // Build 57 (WS1): slide-local and section-relative
+      // frames are different coordinate systems — a mismatch
+      // means one side's heading sits in a slide and the
+      // other's does not (a structural drift), never a
+      // number to average away.
+      if (!!s.headingLocal !== !!c.headingLocal)
+        push("heading", "fail", `heading frame mismatch: ${s.headingLocal ? "slide-local" : "section"} vs ${c.headingLocal ? "slide-local" : "section"} — one side's heading is carried by a slide, the other's is not`);
+      else if (Math.abs(s.heading.y - c.heading.y) > T.controls || Math.abs(s.heading.x - c.heading.x) > T.controls)
+        push("heading", "fail", `heading pos (${s.heading.x.toFixed(2)},${s.heading.y.toFixed(2)})→(${c.heading.x.toFixed(2)},${c.heading.y.toFixed(2)})${s.headingLocal ? " (slide-local)" : ""}`);
     }
     if (s.cta && !c.cta) push("primaryCta", "missing_clone", "source CTA missing in clone");
     else if (s.cta && c.cta) {
-      if (Math.abs(s.cta.y - c.cta.y) > T.controls || Math.abs(s.cta.x - c.cta.x) > T.controls)
-        push("primaryCta", "fail", `cta pos (${s.cta.x.toFixed(2)},${s.cta.y.toFixed(2)})→(${c.cta.x.toFixed(2)},${c.cta.y.toFixed(2)})`);
+      if (!!s.ctaLocal !== !!c.ctaLocal)
+        push("primaryCta", "fail", `cta frame mismatch: ${s.ctaLocal ? "slide-local" : "section"} vs ${c.ctaLocal ? "slide-local" : "section"} — one side's CTA is carried by a slide, the other's is not`);
+      else if (Math.abs(s.cta.y - c.cta.y) > T.controls || Math.abs(s.cta.x - c.cta.x) > T.controls)
+        push("primaryCta", "fail", `cta pos (${s.cta.x.toFixed(2)},${s.cta.y.toFixed(2)})→(${c.cta.x.toFixed(2)},${c.cta.y.toFixed(2)})${s.ctaLocal ? " (slide-local)" : ""}`);
     }
   }
   return entries;

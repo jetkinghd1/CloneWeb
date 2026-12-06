@@ -1700,8 +1700,8 @@
    "id": "B56-CAROUSEL-ANCHORS",
    "class": "B",
    "page": "Stepprs d62fc14a heading · Steppillow ba0cbde4 items",
-   "status": "OPEN",
-   "title": "Two carousel verdicts the capture itself cannot arbitrate: (1) d62fc14a's source heading anchor is a slide title inside the source's frozen autoplay window — the clone picks a heading (post aria fix) but at a different window position (0.18,0.62)->(-0.04,0.68); the capture's geometry map and HTML snapshot froze different windows. (2) ba0cbde4 (autoplay, loop=false): the map counts 5 items (window at idx>=1) while the same capture's HTML froze the list at translateX(0) (4 items at rest) — the clone follows the HTML record. Both recorded as capture-state divergences, NOT renderer defects; a probed capture (BehaviorProbe) or a non-autoplay source state would re-arbitrate. No threshold was loosened."
+   "status": "CODE_COMMITTED",
+   "title": "RESOLVED in Build 57 (WS1): the heading-anchor failure was window-phase divergence, closed by Phase-Invariant Carousel Matching (slide-local heading normalization in the shared probe) — d62fc14a + ba0cbde4 flipped on the witness with zero regressions. Original note: carousel heading anchors measured against the frozen capture window rather than the slide's own box."
   },
   {
    "id": "B56-BAR-SCAN",
@@ -1729,7 +1729,7 @@
    "class": "B",
    "page": "FeetyFirst 073f59a8 · CloudSole 02d88229",
    "status": "OPEN",
-   "title": "Remainder of the multicolumn belt (case b56-multicolumn-belt): the wrapper formation belt landed and moduleBox drift improved on both modules (41->29%, 41->25%) but neither flipped — the remaining delta is the inner .media element's own ratio formation (Dawn's media padding modifier), plus a source CTA the clone's 02d88229 section does not carry. Build 57."
+   "title": "STILL OPEN after Build 57: the WS2 belts attach (wrapper + media frame) and the overflow guard is :where(), but 073f59a8 (drift 29%) and 02d88229 (drift 25% + the card-family cta gap) do not flip — the remaining formation lives in the card component's inner boxes, the same family as B57-CARD-FRAME. Original note: multicolumn wrapper belt improves but does not flip the frame predicates."
   },
   {
    "id": "B56-FAQ-REST-DEADIR",
@@ -1756,22 +1756,92 @@
    "id": "B56-FORMATION-CARDS",
    "class": "B",
    "page": "CloudSole c046b9b9 (featured_collection_zRKRx7)",
-   "status": "OPEN",
-   "title": "Measured, dispositioned to Build 57: the clone's featured-collection cards render 453px columns vs the source's 340 (the section's grid escapes its page-width constraint in the clone) and card__media forms at 0 width with the img at 0x0 — so the module's mediaFrame + CTA read missing_clone and its box drifts 41%. Needs its own formation round (grid constraint + card media formation), not a belt tweak. Case: Build 56 scope ledger G-FORMATION."
+   "status": "CODE_COMMITTED",
+   "title": "PARTIALLY RESOLVED in Build 57 (WS2): the Contained-Frame Belt clears the moduleBox predicate (slider 1200, cards 340, section 1060 vs 1061). Remaining mediaFrame + primaryCta are the card-component formation family — see B57-CARD-FRAME. Original note: CloudSole featured-collection cards formed at 453px in an unconstrained wrapper with 0x0 card media."
   },
   {
    "id": "B56-BUYBOX-RESIDUALS",
    "class": "B",
    "page": "Stepprs 783757c3 · Steppillow 8ba92a95 · FeetyFirst 9716d5e0",
-   "status": "OPEN",
-   "title": "Buy-box archetype residuals after R3: Steppillow 8ba92a95's moduleBox flipped but primaryColumns (0.53->0.42), gallery items (2->3) and CTA position ((0.83,0.11)->(0.52,0.73)) still fail; Stepprs 783757c3 fails moduleBox/columns/CTA; FeetyFirst 9716d5e0 fails on all roles (items 8->2, frameAR 0.36->1.09 — a portrait-media buy box the slide derivation does not cover). The buy-box assembly's internal layout (content-column block order, gallery peek count, CTA anchor) is Build 57 material; R3's measured slide geometry stands."
+   "status": "CODE_COMMITTED",
+   "title": "PARTIALLY RESOLVED in Build 57 (WS3): the slide derivation itself was broken by the dual sec-spelling join (Steppillow/Stepprs derived null since Build 56) — fixed, all three stores derive; the column gap is measured (gapPx) and the columns predicate passes on both stores; the source CTA pick was calibrated (largest qualifying control). Remaining: 783757c3 moduleBox (info-column content mass below the ATC) and 8ba92a95 primaryCta (bundle tier-row layout inside the bundle construct) — see B57-BUYBOX-COMPOSITION. Original note: buy-box archetype residuals after the R3 slide restoration."
   },
   {
    "id": "B56-FOOTER-HEIGHT",
    "class": "B",
    "page": "Stepprs 0db03f3b",
+   "status": "CODE_COMMITTED",
+   "title": "RESOLVED in Build 57 (WS2): the 26% drift was not the columns box — deriveFooterNewsPads returned {0,0} on the real map because its content set included the section's full-bleed inner wrapper; with section-covering entries excluded the pads derive {40,52} and the clone renders the newsletter section at 244px vs the source's 247 (moduleBox clears). Original note: R4's split-footer restoration renders the two boxes with measured newsletter pads, but the module's H/W drifted 26% (source 0.15 vs clone 0.11)."
+  },
+  {
+   "id": "B57-PHASE-INVARIANCE",
+   "class": "A",
+   "page": "Stepprs d62fc14a / Steppillow ba0cbde4",
+   "status": "CODE_COMMITTED",
+   "title": "Carousel rest state is a frozen window phase: the probe now counts majority-visible real slides inside the clip window, excludes loop clones, and expresses slide-carried headings/CTAs slide-local (frame mismatches FAIL). Both cases flipped on the WS1 witness, zero regressions. Case b57-phase-invariant-matching."
+  },
+  {
+   "id": "B57-BELT-REACHABILITY",
+   "class": "A",
+   "page": "CloudSole c046b9b9 (general: all preserved sections)",
+   "status": "CODE_COMMITTED",
+   "title": "Structural belts must be REACHABLE, not just emitted: no distilled-CSS suppression gate (values are the measured boxes), belt selectors exclude the sanitizer-stripped reveal vocabulary, and the belt blockifies custom-element frames (an inline <slider-component> ignores width/max-width). Plus the Tier-B overflow guard at :where() zero-specificity. Case b57-structural-belts."
+  },
+  {
+   "id": "B57-DERIVATION-KEYS",
+   "class": "A",
+   "page": "Steppillow + Stepprs buy boxes / Stepprs footer",
+   "status": "CODE_COMMITTED",
+   "title": "Map-keyed derivations joined on raw sec spellings and unfiltered content sets: deriveBuyBoxSlide null on dual-spelling maps (fixed via normalized section identity + measured gapPx), deriveFooterNewsPads {0,0} from a full-bleed wrapper (fixed via content-set exclusion). Both failures were invisible because null/{0,0} are legitimate unmeasured answers — real-map regression tests added. Case b57-buybox-derivation-keys."
+  },
+  {
+   "id": "B57-CTA-PICK",
+   "class": "A",
+   "page": "all sections (probe)",
+   "status": "CODE_COMMITTED",
+   "title": "The probe's primary-CTA pick took the FIRST qualifying control per preference step; a /cart/add form's first empty-type button can be a 23px icon (Steppillow's source pick). Within each step the LARGEST qualifying control now wins, document order breaking ties. Case b57-buybox-derivation-keys."
+  },
+  {
+   "id": "B57-CARD-FRAME",
+   "class": "B",
+   "page": "CloudSole c046b9b9 + 02d88229 / FeetyFirst 073f59a8",
    "status": "OPEN",
-   "title": "R4's split-footer restoration renders the two boxes with measured newsletter pads (now also under the witness via the fidelity fix), but the module's H/W still drifts 26% (source 0.15 vs clone 0.11) — the columns box's height formation differs. Recorded for Build 57 with the footer case b55c-r4-footer-split."
+   "title": "Card-component formation family: the clone's card media measures 0x0 because .card__media's width formation lives in the <link>ed component-card.css the clone never loads (.card__inner forms, .card__media collapses), and block-rendered cards carry no title <a> for the CTA pick. This is the parameterized card-grid construct the Gemini ruling's post-57 pivot names (strike 3 for the formation/multicolumn family after Builds 54/56/57) — NOT another belt layer."
+  },
+  {
+   "id": "B57-BUYBOX-COMPOSITION",
+   "class": "B",
+   "page": "Stepprs 783757c3 / Steppillow 8ba92a95 / FeetyFirst 9716d5e0",
+   "status": "OPEN",
+   "title": "Buy-box composition remainders after WS3's parameterization: Stepprs' info column is ~360px shorter below the ATC (content composition; its CTA failure is the downstream symptom), Steppillow's bundle tiers render 125px rows vs the source's 78px (tier text layout inside the bundle construct), FeetyFirst's buy box is an app-slot with a 1966px thumbnail-rail media column (items 5->1) — the post-57 Tier-A buy-box construct candidate."
+  },
+  {
+   "id": "B57-RICHTEXT-DROPPED",
+   "class": "B",
+   "page": "CloudSole edeaad5e",
+   "status": "OPEN",
+   "title": "A heading-only rich_text section produces no clone unit: the draft carries no detected module and no preserved section for rich_text_66XWU6, so the banner's heading is absorbed into a neighbouring section's box (moduleBox + heading-pos fail). Extraction-side gap for the next extraction round."
+  },
+  {
+   "id": "B57-ANNOUNCEMENT-SLIDESHOW",
+   "class": "B",
+   "page": "FeetyFirst announcement bar",
+   "status": "OPEN",
+   "title": "Slideshow-shaped announcement bars (Dawn slideshow-component in the header-group, data-autoplay) produce no bar IR: no preserved section, no announcement fields — the WS4 rotator has nothing to bind to on current captures. Extraction candidate for Build 58."
+  },
+  {
+   "id": "B57-FLAKE-TIMEOUT",
+   "class": "A",
+   "page": "verification plane (verify:unit)",
+   "status": "CODE_COMMITTED",
+   "title": "Manifest-scale tests timed out at the 5s bun default under parallel load (cold transpile + full-map derivations; 7.4s cold vs 0.3s warm on the canonical tree). W1: a named 30s HEAVY_TEST_TIMEOUT_MS on exactly those tests in build49-stage3-batch + wave2-singlepath; the 5s default remains the hang detector for everything else."
+  },
+  {
+   "id": "B57-COLOR-ORACLE",
+   "class": "A",
+   "page": "shared COLOR_HEX (client + server mirrors)",
+   "status": "CODE_COMMITTED",
+   "title": "W2: the sample page's proper-name colourways (freedom/spooky/santa) removed from both mirror tables; unmeasured names resolve to the neutral fallback, measured page hexes still win. Case b57-color-table-oracle."
   }
  ],
  "headlineScoreRule": "The 0-100 headline score is RETIRED as a quality claim. Pages report SHIP_STATUS (BLOCKED | IN_PROGRESS | CLONE_READY), locked sections X/N, P0 hard blockers, and open ledger defects (docs/qa/scoreboard.md).",

@@ -161,14 +161,15 @@
   {
    "checkId": "behavior.variant_gallery_sync",
    "surface": "interactive_dom_delta",
-   "status": "registered_build57",
+   "status": "active",
    "label": "Đổi biến thể (màu/size) đưa ảnh đại diện của biến thể lên gallery",
-   "policy": "Registered from the Build 54 eye pass (case b54-b1-variant-gallery-sync). Build 56 scope note: the Tier-A archetype gallery already syncs measured per-color sets (build 10); the open half is the PRESERVED (Dawn/app-widget) buy box, whose variant widgets differ per theme — moved to Build 57 with the BehaviorProbe color-fallback facts as its measurement base.",
+   "policy": "Build 57: the preserved-surface half is built — VARIANT_GALLERY_SCRIPT (client/src/export.ts, emitted by both surfaces via sectionHasVariantGallery) rebuilds the wiring from the section's own surviving data: the form's [name=id] control -> the embedded product JSON's variant featured_media -> the [data-media-id] gallery item (track transform or scroll); missing data -> no-op. The Tier-A archetype half (measured per-color sets) was already active since build 10. No benchmark draft currently carries a preserved buy box (all __main regions are Tier-A-claimed), so the lock is synthetic-tested and activates on the first preserved buy box a capture brings; Stage-3 parity on a probed capture remains the acceptance path.",
    "applicabilityFn": "sourceHasVariantFeaturedMedia — product JSON variants carry featured_media AND the page renders a variant picker.",
-   "verifyFn": "Build 56.",
-   "sabotageFn": "Build 56.",
+   "verifyFn": "VARIANT_GALLERY_SCRIPT + sectionHasVariantGallery (client/src/export.ts, client/src/shopify-export.ts); archetype: galleryColorSets; unit: tests/build57-behavior-bindings.test.ts",
+   "sabotageFn": "tests/build57-behavior-bindings.test.ts: gate counterfactuals (media ids without a variant surface, and vice versa, emit no controller)",
    "enforcedCases": [
-    "b54-b1-variant-gallery-sync"
+    "b54-b1-variant-gallery-sync",
+    "b57-preserved-behavior-bindings"
    ]
   },
   {
@@ -187,14 +188,15 @@
   {
    "checkId": "behavior.marquee_motion_fill",
    "surface": "interactive_dom_delta",
-   "status": "registered_build57",
+   "status": "active",
    "label": "Marquee chạy liên tục (vị trí chữ khác nhau ở t và t+2s) và lặp đủ phủ >=2x khung nhìn",
-   "policy": "Registered from the Build 54 eye pass (case b54-b3-marquee-motion-fill). Build 56 scope note: not built this round — the archetype marquee loop is frozen-correct; preserved-section marquee motion/fill and the FeetyFirst announcement rotator remain open (case b56-marquee-remainder).",
+   "policy": "Build 57: the archetype marquee keeps its seamless 2-group loop and gains the MEASURED runtime fill — the real group is measured in the browser, cloned to an even count spanning >= 2x the strip, and the animation is re-timed from the measured half-track at ~135px/s (the build-time 9.6px/char estimate undershoots at small measured fonts). Preserved-section marquee motion remains unbuilt (no benchmark capture carries one); the FeetyFirst announcement rotator is dispositioned — its bar is a header-group slideshow-component and extraction produces no bar IR for slideshow-shaped bars (Build 58 candidate).",
    "applicabilityFn": "sourceHasMarquee — the manifest/draft records marquee strips.",
-   "verifyFn": "Build 56.",
-   "sabotageFn": "Build 56.",
+   "verifyFn": "marqueeStripHtml runtime fill (client/src/export.ts); unit: tests/build57-behavior-bindings.test.ts",
+   "sabotageFn": "tests/build57-behavior-bindings.test.ts: the strip must ship the fill (scrollWidth measurement + animationDuration re-time) alongside the 2-group loop",
    "enforcedCases": [
-    "b54-b3-marquee-motion-fill"
+    "b54-b3-marquee-motion-fill",
+    "b57-preserved-behavior-bindings"
    ]
   },
   {
@@ -215,7 +217,7 @@
    "surface": "interactive_dom_delta",
    "status": "registered_build57",
    "label": "Countdown: tồn tại trong DOM là chưa đủ — phải NHÌN THẤY trong khung hình, đúng vị trí neo của nguồn",
-   "policy": "Registered from the Build 54 eye pass (case b54-b5-countdown-visibility). Build 56 scope note: the drawer-promotion half of B55-CD is CLOSED with evidence (no page countdown module is created from closed-drawer evidence on the vault path; the drawer timer stays drawer-scoped). The presence half is UNVERIFIED on current captures — the sensor, the page text and the eye pass disagree (Stepprs buy-box timer vs sensor present=false; FeetyFirst sensor textAt0 is a variant-JSON grab) — it waits for BehaviorProbe-era captures, Build 57.",
+   "policy": "Registered from the Build 54 eye pass (case b54-b5-countdown-visibility). Build 56 scope note: the drawer-promotion half of B55-CD is CLOSED with evidence (no page countdown module is created from closed-drawer evidence on the vault path; the drawer timer stays drawer-scoped). Build 57 scope note: the presence half remains UNVERIFIED_MISSING_FIELD on all four benchmark drafts — no current capture carries BehaviorProbe evidence, and presence is never fabricated; it closes via Two-Source Agreement when a Companion 2.1.0 capture lands at the owner's test pass on the Build 57 publish.",
    "applicabilityFn": "sourceHasCountdown — the manifest records a countdown construct (evidence must be a rendered timer, never a variant-JSON fragment — see the case).",
    "verifyFn": "Build 56.",
    "sabotageFn": "Build 56.",

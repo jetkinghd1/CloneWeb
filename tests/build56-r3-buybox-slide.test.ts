@@ -16,7 +16,7 @@ describe("Build 56 · R3(restored) — deriveBuyBoxSlide", () => {
       entry("product__media-item slider__slide", "s-main", [78, 193, 715, 653]),
     ];
     expect(deriveBuyBoxSlide(map as never)).toEqual({
-      w: 715, h: 653, mediaPct: 55, contentW: 1300,
+      w: 715, h: 653, mediaPct: 55, contentW: 1300, gapPx: 0,
     });
   });
 
@@ -27,7 +27,7 @@ describe("Build 56 · R3(restored) — deriveBuyBoxSlide", () => {
       entry("product__media-item", "s-main", [100, 0, 400, 300]),
     ];
     expect(deriveBuyBoxSlide(map as never)).toEqual({
-      w: 400, h: 300, mediaPct: 40, contentW: 1000,
+      w: 400, h: 300, mediaPct: 40, contentW: 1000, gapPx: 0,
     });
   });
 
