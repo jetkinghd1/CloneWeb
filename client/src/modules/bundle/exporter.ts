@@ -87,6 +87,14 @@ export function bundleCustomLiquid(
     `${S} .csp-bundle-variants{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}`,
     `${S} .csp-bundle-variants span{border:1px solid #d5dbe1;color:#5b6672;font-size:11.5px;font-weight:600;padding:2px 8px;border-radius:999px}`,
     `${S} .csp-bundle-variants span:first-child{border-color:#1c1c1e;color:#1c1c1e}`,
+    // Build 58 (A2): the source quantity-breaks construct
+    // renders its nested pickers as compact <select> rows —
+    // recreate that formation (one row, groups side by side)
+    // instead of flattening every option into wrapping
+    // chips, which doubled the tier cards' height.
+    `${S} .csp-bundle-variants--selects{display:flex;flex-wrap:nowrap;gap:6px;width:100%;padding:0 14px 8px 40px;margin-top:-2px;box-sizing:border-box}`,
+    `${S} .csp-bundle-select{height:23px;max-width:50%;font-size:12.5px;font-weight:600;color:#1c1c1e;background:#fff;border:1px solid #d5dbe1;border-radius:6px;padding:0 4px;box-sizing:border-box}`,
+    `${S} .csp-bundle-tier:has(> .csp-bundle-variants--selects) .csp-bundle-main{padding:8px 14px}`,
     // The price typography lives on the price BLOCK (the
     // element the editor treats as the price part), not only
     // on the <strong> inside it — the strong inherits it.
@@ -119,7 +127,26 @@ export function bundleCustomLiquid(
               : ""
           }</span>`
         : "";
-      return `<button type="button" class="csp-bundle-tier${i === sel ? " is-selected" : ""}" data-bundle-tier data-csp-block="details:tier-${i}" aria-pressed="${i === sel}">${floating}<span class="csp-bundle-main"><span style="display:flex;align-items:center;gap:8px;min-width:0"><span class="csp-bundle-radio" aria-hidden="true"></span><span><span class="csp-bundle-title" data-bundle-part="title">${esc(t.title)}</span>${
+      // Build 58 (A2): a tier whose source pickers are
+      // <select>s renders as a div (interactive content
+      // cannot nest inside a <button>) with a compact
+      // select row under its main row.
+      const groups = t.nestedVariantGroups ?? [];
+      const hasSelects = groups.length > 0;
+      const openTag = hasSelects
+        ? `<div role="button" tabindex="0" class="csp-bundle-tier${i === sel ? " is-selected" : ""}" data-bundle-tier data-csp-block="details:tier-${i}" aria-pressed="${i === sel}">`
+        : `<button type="button" class="csp-bundle-tier${i === sel ? " is-selected" : ""}" data-bundle-tier data-csp-block="details:tier-${i}" aria-pressed="${i === sel}">`;
+      const selectsHtml = hasSelects
+        ? `<span class="csp-bundle-variants csp-bundle-variants--selects">${groups
+            .map(
+              (g) =>
+                `<select class="csp-bundle-select" data-bundle-variant-select aria-label="Variant">${g.options
+                  .map((o) => `<option${o === g.selected ? " selected" : ""}>${esc(o)}</option>`)
+                  .join("")}</select>`,
+            )
+            .join("")}</span>`
+        : "";
+      return `${openTag}${floating}<span class="csp-bundle-main"><span style="display:flex;align-items:center;gap:8px;min-width:0"><span class="csp-bundle-radio" aria-hidden="true"></span><span><span class="csp-bundle-title" data-bundle-part="title">${esc(t.title)}</span>${
         t.discountBadge
           ? `<span class="csp-bundle-save">${esc(t.discountBadge)}</span>`
           : ""
@@ -128,10 +155,10 @@ export function bundleCustomLiquid(
           ? `<span class="csp-bundle-sub">${esc(t.subtitle)}</span>`
           : ""
       }${
-        t.nestedVariants.length > 0
+        !hasSelects && t.nestedVariants.length > 0
           ? `<span class="csp-bundle-variants">${t.nestedVariants.map((v) => `<span>${esc(v)}</span>`).join("")}</span>`
           : ""
-      }</span></span>${priceHtml}</span>${t.giftBar ? `<span class="csp-bundle-gift">${esc(t.giftBar)}</span>` : ""}</button>`;
+      }</span></span>${priceHtml}</span>${selectsHtml}${t.giftBar ? `<span class="csp-bundle-gift">${esc(t.giftBar)}</span>` : ""}${hasSelects ? "</div>" : "</button>"}`;
     })
     .join("");
   const headerHtml = data.header
@@ -184,7 +211,7 @@ export function bundleCustomLiquid(
   // bundle script wrote the total directly, the size picker
   // never followed tier changes, and a remounted sticky
   // showed the initial selection forever.
-  const script = `<script>(function(){var r=document.currentScript.parentElement;if(!r)return;var prices=${JSON.stringify(priceTable)};var sizes=${JSON.stringify(sizeTable)};var ts=r.querySelectorAll('[data-bundle-tier]');var state={tier:${sel},size:sizes[${sel}]||"",revision:0};var subs=[];function projection(){var pr=prices[state.tier]||{p:"",c:""};return{tier:state.tier,priceText:pr.p,compareText:pr.c,sizeText:state.size,revision:state.revision};}function paint(){ts.forEach(function(x,xi){var on=xi===state.tier;x.classList.toggle('is-selected',on);x.setAttribute('aria-pressed',on?'true':'false');});r.setAttribute('data-csp-selected-tier',String(state.tier));var tp=r.querySelector('[data-bundle-total-price]');var pr=prices[state.tier];if(tp&&pr&&pr.p)tp.textContent=pr.p;}function emit(){var p=projection();for(var i=0;i<subs.length;i++){try{subs[i](p);}catch(e){}}document.dispatchEvent(new CustomEvent('csp:bundle-tier-change',{detail:p}));}function select(tier,size){if(typeof tier==='number')state.tier=tier;if(typeof size==='string'&&size)state.size=size;if(typeof tier==='number'&&sizes[tier])state.size=sizes[tier];state.revision++;paint();emit();}window.__cspPurchase={selectTier:function(i){select(i);},selectSize:function(sz){select(undefined,sz);},current:projection,subscribe:function(fn){subs.push(fn);fn(projection());},revision:function(){return state.revision;}};ts.forEach(function(b,bi){b.addEventListener('click',function(){window.__cspPurchase.selectTier(bi);});});document.addEventListener('csp:color-change',function(e){var d=e&&e.detail;if(!d||!d.name||!d.label)return;var needle=(String(d.label)+':').toLowerCase();r.querySelectorAll('.csp-bundle-variants span').forEach(function(s){var t=s.textContent;var i=t.toLowerCase().indexOf(needle);if(i<0)return;var v=i+needle.length;var end=t.indexOf('\\u00B7',v);if(end<0)end=t.length;var seg=t.slice(v,end);var trimmed=seg.trim();if(!trimmed)return;s.textContent=t.slice(0,v)+seg.replace(trimmed,String(d.name))+t.slice(end);});});emit();})();</script>`;
+  const script = `<script>(function(){var r=document.currentScript.parentElement;if(!r)return;var prices=${JSON.stringify(priceTable)};var sizes=${JSON.stringify(sizeTable)};var ts=r.querySelectorAll('[data-bundle-tier]');var state={tier:${sel},size:sizes[${sel}]||"",revision:0};var subs=[];function projection(){var pr=prices[state.tier]||{p:"",c:""};return{tier:state.tier,priceText:pr.p,compareText:pr.c,sizeText:state.size,revision:state.revision};}function paint(){ts.forEach(function(x,xi){var on=xi===state.tier;x.classList.toggle('is-selected',on);x.setAttribute('aria-pressed',on?'true':'false');});var st=ts[state.tier];if(st&&state.size){st.querySelectorAll('select[data-bundle-variant-select]').forEach(function(sl){for(var oi=0;oi<sl.options.length;oi++){if(sl.options[oi].text===state.size){sl.selectedIndex=oi;break;}}});}r.setAttribute('data-csp-selected-tier',String(state.tier));var tp=r.querySelector('[data-bundle-total-price]');var pr=prices[state.tier];if(tp&&pr&&pr.p)tp.textContent=pr.p;}function emit(){var p=projection();for(var i=0;i<subs.length;i++){try{subs[i](p);}catch(e){}}document.dispatchEvent(new CustomEvent('csp:bundle-tier-change',{detail:p}));}function select(tier,size){if(typeof tier==='number')state.tier=tier;if(typeof size==='string'&&size)state.size=size;if(typeof tier==='number'&&sizes[tier])state.size=sizes[tier];state.revision++;paint();emit();}window.__cspPurchase={selectTier:function(i){select(i);},selectSize:function(sz){select(undefined,sz);},current:projection,subscribe:function(fn){subs.push(fn);fn(projection());},revision:function(){return state.revision;}};ts.forEach(function(b,bi){b.addEventListener('click',function(){window.__cspPurchase.selectTier(bi);});if(b.tagName!=='BUTTON'){b.addEventListener('keydown',function(e){if(e.key==='Enter'||e.key===' '){e.preventDefault();window.__cspPurchase.selectTier(bi);}});}});document.addEventListener('csp:color-change',function(e){var d=e&&e.detail;if(!d||!d.name||!d.label)return;var needle=(String(d.label)+':').toLowerCase();r.querySelectorAll('.csp-bundle-variants span').forEach(function(s){var t=s.textContent;var i=t.toLowerCase().indexOf(needle);if(i<0)return;var v=i+needle.length;var end=t.indexOf('\\u00B7',v);if(end<0)end=t.length;var seg=t.slice(v,end);var trimmed=seg.trim();if(!trimmed)return;s.textContent=t.slice(0,v)+seg.replace(trimmed,String(d.name))+t.slice(end);});});emit();})();</script>`;
   return `${authorityNotice}<div id="${esc(scope)}" class="csp-bundle" data-csp-bundle data-csp-selected-tier="${sel}"><style>${css}</style>${headerHtml}<div class="csp-bundle-tiers${anyFloating ? " has-floating" : ""}">${tiersHtml}</div>${totalHtml}${script}</div>`;
 }
 

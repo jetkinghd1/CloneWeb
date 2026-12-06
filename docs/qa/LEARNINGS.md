@@ -47,15 +47,8 @@ If this file and the ledger disagree, the ledger wins.
   ratio (>=80% of text/media leaves at effective opacity >=0.15,
   non-clipped) — replaces the boolean any-one-leaf paint test for
   the unpainted-section class; dual-polarity sabotage in CAL-8.
-- [behavior.variant_gallery_sync] case b54-b1 — check is Build 56.
-- [behavior.accordion_rest_state] case b54-b2 — check is Build 56.
-- [behavior.marquee_motion_fill] case b54-b3 — check is Build 56.
-- [behavior.sticky_bar_lifecycle] case b54-b4 — check is Build 56.
-- [behavior.countdown_visible_placement] case b54-b5 — Build 56.
-- Cases b54-b7 / b54-l4 / b54-l5 are registered with their
-  enforcement limits stated in-file (render inventory + per-item
-  media distinctness + render dedupe complete in Build 56);
-  b54-l1 rides [parity_geometry] + Build 55 baking.
+- [behavior.variant_gallery_sync] case b54-b1, [behavior.accordion_rest_state] case b54-b2, [behavior.marquee_motion_fill] case b54-b3, [behavior.sticky_bar_lifecycle] case b54-b4, [behavior.countdown_visible_placement] case b54-b5 — checks landed in Build 56.
+- Cases b54-b7 / b54-l4 / b54-l5 are registered with their enforcement limits stated in-file (render inventory + per-item media distinctness + render dedupe complete in Build 56); b54-l1 rides [parity_geometry] + Build 55 baking.
 - [parity_geometry] case b55c-r1 — a fallback belt must be
   gated per-piece on the section's own CSS and sit at zero
   specificity; a blanket belt overrides/distorts real rules.
@@ -76,3 +69,11 @@ If this file and the ledger disagree, the ledger wins.
 - [parity_geometry] Map-keyed derivations must join on the normalized section identity (shopify-section-/MainProduct- spellings) and exclude section-covering wrappers from offset math — null and {0,0} are also the legitimate unmeasured answers, so only real-map tests catch the poison (b57-buybox-derivation-keys).
 - [behavior.variant_gallery_sync] Preserved interactive markup needs its wiring rebuilt from the section's own surviving data ([name=id] -> embedded product JSON -> [data-media-id]); no surviving data, no behavior (b57-preserved-behavior-bindings).
 - [parity_visual_semantics] A shared name->value table must never carry one page's proper names: unmeasured names resolve neutral, measured page data still wins (b57-color-table-oracle).
+## Build 58 — constructs, counting scope, mobile
+- [parity_geometry] A card's formation can live in a LINKED component stylesheet the clone never loads: recreate it from measured geometry (card-frame construct + anchor-preserving leaf binding, b58-card-frame); a belt must also carry the card's INTERNAL formation (info padding + background — the probe's frame-climb is background-sensitive, b58-multicolumn-info-belt) and accordion summary formation (b58-accordion-belt, no distilled-CSS absence gate — foreign rules false-gate it).
+- [parity_geometry] A heading that is its own section's only content must be SUNK by the heading mapping, never assigned — otherwise coverage claims the section for the wrong module and the strip is never preserved (b58-solo-strip).
+- [parity_gallery] A verdict is only as sound as the probe's action model: the source click test must record a state signature (track transform / scroll / active dot), and a click never dispatched is UNVERIFIED probe_limit, never a judged false (b58-gallery-probe-limit).
+- [parity_visual_semantics] Both sides of a comparison must count the SAME set: at-rest DOM media (no window culling — live rects and adapter page coordinates disagree by construction), form controls are never cards, loop clones never count at any stage (b58-region-counting-scope); gallery_variant_scope compares at-rest vs at-rest (b58-gallery-variant-scope).
+- [parity_videos] Judge media in context: the probe scrolls through before verdicts (lazy media), and a non-advancing clone video PASSES when the source is click-to-play at rest (b58-media-checks-context).
+- [visual.section_effective_paint] Rest STATES are not paint defects: <option> leaves, closed custom-theme disclosure panels (<90% of section text + a painted sibling), and off-window row items are exempt — each bounded so the real collapse class still fails (b58-effective-paint-states).
+- [mobile.scroll_through_fidelity] A dedicated 380x768 scroll-through gate exists because the desktop witness is blind to mobile formation (b58-mobile-fidelity-gate): the bake must diff box properties into its mobile layer (b58-bake-mobile-box-diff), and a leaf's binding key must not depend on its own text length (b58-short-label-key).

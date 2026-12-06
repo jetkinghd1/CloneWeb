@@ -1,0 +1,12 @@
+{
+ "id": "b58-card-frame",
+ "kind": "layout",
+ "source": "Build 58 manifest A1 (Stage 3 report 185 + eye pass 2026-12-06)",
+ "discoveredBuild": 58,
+ "originStore": "CloudSole (c046b9b9) — Dawn featured-collection cards",
+ "blindnessType": "a card's media formation can live entirely in a LINKED component stylesheet the clone never loads; the distilled section CSS then contains no sizing rule for the frame, and text-level CSS inspection cannot tell the formation is missing — the card renders as a 0-height media stack with its title anchor eaten by leaf binding",
+ "incident": "CloudSole FBW cards rendered as empty dark blocks: .card__media static 0x340, img 0x0, zero anchors — the parameterizer's heading/text branches replaced a leaf's whole children with the placeholder, eating Dawn's sole-child <a class=full-unstyled-link> title link, and component-card.css (which forms the absolute media stack) is never loaded by the clone.",
+ "enforcedByCheckId": "parity_geometry",
+ "mechanism": "Two shared mechanisms. (1) Anchor-preserving leaf binding (preservation.ts): a text/heading leaf whose content is a sole-child anchor writes the placeholder INSIDE the anchor; per-item hrefs bind as a real url setting <id>__href; an anchor is transplanted into the template when a sibling item carries one the template lacks; the renderer unwraps an anchor whose substituted href is empty. (2) Card-frame construct: deriveCardFramesBySection measures the repeating absolute media stack (>=3 imgs, >=2 distinct absolute layers, positioned host) into cardFrame IR {hostCls, frameCls, mediaCls, w, h, objectFit}; cardFrameCss recreates the formation (host aspect-ratio, frame+media absolute inset 0, img fill) on preview + Liquid. Guards: frame != media layer (excludes single-layer multicolumn circles), host must be positioned. Clone after: img/.media/.card__media all 340x340, per-item product hrefs live; c046b9b9 flipped FAIL->PASS in the unbaked witness block. Counterfactuals in tests/build58-card-frame.test.ts (11 tests). Remainder recorded in the ledger: card price/rating component formation (clone .card 562 vs source 462) is the same linked-sheet family but a different component — a follow-up construct, not chased here.",
+ "status": "registered"
+}

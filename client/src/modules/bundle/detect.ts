@@ -1480,6 +1480,7 @@ function modelTierFromData(
     unitSuffix: t.unitSuffix,
     giftBar: t.giftBar,
     nestedVariants: t.nestedVariants,
+    nestedVariantGroups: t.nestedVariantGroups,
     selected: t.selected,
     inferredPrice: t.inferredPrice === true,
     priceConfirmed: t.priceConfirmed === true,

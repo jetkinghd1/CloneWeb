@@ -16,6 +16,13 @@ import { formatPriceDisplay } from "../../price-format";
 // unit_suffix, gift_bar, nested_variants) so a value keeps the same
 // name from the source page's markup all the way to the export.
 
+/** One nested <select> picker inside a tier card: its full
+ *  option list + the option the source shows chosen. */
+export interface NestedVariantGroup {
+  options: string[];
+  selected: string;
+}
+
 export interface BundleTierData {
   /** Units in the tier ("2" for "2 Pairs"). */
   qty: number;
@@ -43,6 +50,15 @@ export interface BundleTierData {
   /** Variant option labels nested INSIDE the tier card (a per-tier
    *  size/colour picker some widgets render); [] = none. */
   nestedVariants: string[];
+  /** Build 58 (A2): the tier's nested pickers as SELECT groups
+   *  (the source quantity-breaks construct renders one <select>
+   *  per option group, repeated per pair; the groups are the
+   *  distinct selects in encounter order). Present only when
+   *  the source's pickers are <select> elements — the renderer
+   *  then recreates compact select rows instead of flattening
+   *  every option into wrapping chips (Steppillow: clone tier
+   *  rows 125px vs the source card's 79px). */
+  nestedVariantGroups?: NestedVariantGroup[];
   /** The tier the source widget pre-selects (its checked radio). */
   selected: boolean;
   /** True when `price` was INFERRED by the guard-railed formula
@@ -262,6 +278,7 @@ export interface BundleFormShape {
     unitSuffix?: string;
     giftBar?: string;
     nestedVariants?: string[];
+    nestedVariantGroups?: NestedVariantGroup[];
     selected?: boolean;
     inferredPrice?: boolean;
     priceConfirmed?: boolean;
@@ -387,6 +404,12 @@ export function bundleDataFromForm(form: BundleFormShape): BundleData {
       nestedVariants: collapseRepeatedPeriod(
         (t.nestedVariants ?? []).filter((v) => v.trim()),
       ),
+      nestedVariantGroups: (t.nestedVariantGroups ?? [])
+        .filter((g) => (g.options ?? []).length > 0)
+        .map((g) => ({
+          options: [...g.options],
+          selected: g.selected || g.options[0]!,
+        })),
       selected: t.selected === true,
       inferredPrice: t.inferredPrice === true,
       priceConfirmed: t.priceConfirmed === true,
@@ -677,6 +700,7 @@ export function modelTierData(t: BundleModelTier): BundleTierData {
     unitSuffix: t.unitSuffix,
     giftBar: t.giftBar,
     nestedVariants: t.nestedVariants,
+    nestedVariantGroups: t.nestedVariantGroups,
     selected: t.selected,
     inferredPrice: t.inferredPrice === true,
     priceConfirmed: t.priceConfirmed === true,
@@ -786,6 +810,9 @@ export function bundleFormPatchFromModel(model: BundleModel): BundleFormPatch {
       unitSuffix: tier.unitSuffix,
       giftBar: tier.giftBar,
       nestedVariants: [...tier.nestedVariants],
+      nestedVariantGroups: tier.nestedVariantGroups
+        ? tier.nestedVariantGroups.map((g) => ({ options: [...g.options], selected: g.selected }))
+        : undefined,
       selected: tier.selected,
       inferredPrice: tier.inferredPrice === true,
       priceConfirmed: tier.priceConfirmed === true,

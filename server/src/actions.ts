@@ -194,6 +194,11 @@ const bundleTier = z.object({
   unitSuffix: z.string().default(""),
   giftBar: z.string().default(""),
   nestedVariants: z.array(z.string()).default([]),
+  // Build 58 (A2): the tier's nested <select> groups (see
+  // BundleTierData.nestedVariantGroups).
+  nestedVariantGroups: z
+    .array(z.object({ options: z.array(z.string()), selected: z.string() }))
+    .optional(),
   selected: z.boolean().default(false),
   // Inferred-price guardrail flags (detection pipeline): a price the
   // pipeline INFERRED by formula instead of scraping carries
@@ -802,6 +807,8 @@ export const formDraftSchema = z.object({
   countdownGateStatus: z.string().default(""),
   countdownDiagReason: z.string().default(""),
   countdownWarnings: z.array(z.string()).default([]),
+  // Build 58 (A3): named extraction-completeness warnings.
+  extractionWarnings: z.array(z.string()).default([]),
   // --- Wave 0 coverage / hydration (component-library architecture
   // + FeetyFirst addendum). coverageJson is the JSON summary of the
   // Page Coverage Reconciler run for this page ({score, assignments,
@@ -902,6 +909,14 @@ export const formDraftSchema = z.object({
             widthPct: z.number(),
             w: z.number(),
             h: z.number(),
+            infoPad: z
+              .object({
+                top: z.number(),
+                side: z.number(),
+                bottom: z.number(),
+              })
+              .optional(),
+            cardBg: z.string().optional(),
           })
           .nullable()
           .optional(),
@@ -920,9 +935,44 @@ export const formDraftSchema = z.object({
           })
           .nullable()
           .optional(),
+        // Build 58 (A3): named completeness warnings.
+        extractionWarnings: z.array(z.string()).optional(),
+        // Build 58 (A6): measured strip belt.
+        stripBelt: z
+          .object({
+            w: z.number(),
+            h: z.number(),
+            frameCls: z.string(),
+            frameW: z.number(),
+            headingCls: z.string(),
+          })
+          .nullable()
+          .optional(),
+        // Build 58 (A5b): measured accordion formation.
+        accordionBelt: z
+          .object({
+            summaryH: z.number(),
+            padY: z.number(),
+            titleCls: z.string(),
+          })
+          .nullable()
+          .optional(),
+        // Build 58 (A1): measured card media stack.
+        cardFrame: z
+          .object({
+            hostCls: z.string(),
+            frameCls: z.string(),
+            mediaCls: z.string(),
+            w: z.number(),
+            h: z.number(),
+            objectFit: z.string(),
+          })
+          .nullable()
+          .optional(),
         // Build 56 (G-CAROUSEL): measured Splide config.
         carousel: z
           .object({
+            slideCount: z.number().optional(),
             perViewDesktop: z.number(),
             perViewMobile: z.number(),
             perMoveDesktop: z.number(),
@@ -4182,6 +4232,114 @@ export function extractPageHeadings(html: string): PageHeading[] {
 // plain document order for whatever heading-bearing modules remain
 // (intro → difference → features → use_cases → expert). FAQ
 // questions and anything inside the buy box never take part.
+/** Headings that head a quote/testimonial area: the content
+ *  following the heading (up to the next heading) carries
+ *  quote-card markup or an author attribution line. The
+ *  mapping consumes these as sinks so a positional fill can
+ *  never hand a quote-area heading to an unrelated module
+ *  (the FeetyFirst "Comfort That Shows Up Daily" -> intro
+ *  case). Shared by the inventory path and — since Build 58
+ *  (A6) — the draft paths, which previously computed no
+ *  sinks at all and borrowed exactly such a heading for the
+ *  intro (CloudSole: "Testimonials"). */
+export function quoteAreaSinkHeadings(
+  html: string,
+  headings: PageHeading[],
+  contentStart: number,
+): string[] {
+  const out: string[] = [];
+  const sortedHeads = headings
+    .filter((h) => h.offset >= contentStart)
+    .sort((a, b) => a.offset - b.offset);
+  for (let i = 0; i < sortedHeads.length; i++) {
+    const h = sortedHeads[i];
+    if (!h) continue;
+    const end = Math.min(
+      sortedHeads[i + 1]?.offset ?? html.length,
+      h.offset + 4000,
+    );
+    const window = html.slice(h.offset, end);
+    if (
+      /class="[^"]*(?:testimonial|quote-card|review-card|review-item)/i.test(
+        window,
+      ) ||
+      /[A-Z][a-z]+ [A-Z][a-z]+ \| [A-Z]/.test(htmlToText(window))
+    ) {
+      out.push(h.text);
+    }
+  }
+  return out;
+}
+
+/** Build 58 (A6): headings that are the SOLE substantive
+ *  content of their own shopify-section — a heading-only
+ *  strip (Dawn rich_text with one heading and nothing else:
+ *  no media, no controls, no other text). Such a heading
+ *  heads its own strip; it is not a spare heading for
+ *  another module. Returns the solo headings' texts so the
+ *  mapping can consume them as sinks (the strip itself is
+ *  then preserved by Tier B at its own position, with its
+ *  own geometry — CloudSole's "JUST ADD CLOUDSOLE" strip,
+ *  1439x76, was being handed to the intro module, which
+ *  rendered it as a phantom heading-only intro at the top
+ *  of the page while the strip itself vanished). */
+export function soloSectionHeadingTexts(
+  html: string,
+  headings: PageHeading[],
+): string[] {
+  const tagRe = /<(\/?)([a-zA-Z][a-zA-Z0-9-]*)\b([^>]*)>/g;
+  const VOID = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]);
+  type Frame = { name: string; start: number; isSection: boolean };
+  const stack: Frame[] = [];
+  const spans: { start: number; end: number }[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = tagRe.exec(html)) !== null) {
+    const closing = (m[1] ?? "") === "/";
+    const name = (m[2] ?? "").toLowerCase();
+    const attrs = m[3] ?? "";
+    if (closing) {
+      for (let i = stack.length - 1; i >= 0; i--) {
+        if (stack[i]!.name === name) {
+          const frame = stack[i]!;
+          stack.length = i;
+          if (frame.isSection) spans.push({ start: frame.start, end: m.index + m[0].length });
+          break;
+        }
+      }
+      continue;
+    }
+    const isSection =
+      /\bid="shopify-section-/.test(attrs) ||
+      /\bclass="[^"]*\bshopify-section\b/.test(attrs);
+    if (!VOID.has(name) && !/\/\s*>$/.test(m[0])) {
+      stack.push({ name, start: m.index, isSection });
+    } else if (isSection) {
+      spans.push({ start: m.index, end: m.index + m[0].length });
+    }
+  }
+  const out: string[] = [];
+  for (const span of spans) {
+    const inner = headings.filter((h) => h.offset > span.start && h.offset < span.end);
+    if (inner.length !== 1) continue;
+    const slice = html.slice(span.start, span.end);
+    if (/<(img|video|button|form|input|select|textarea)\b/i.test(slice)) continue;
+    const text = normHeadingText(
+      slice
+        // Dawn sections embed per-section <style> blocks
+        // (padding rules) — CSS text is not content.
+        .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+        .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+        .replace(/<[^>]*>/g, " ")
+        .replace(/&nbsp;/gi, " ")
+        .replace(/&amp;/gi, "&")
+        .replace(/&quot;/gi, '"')
+        .replace(/&#0?39;|&apos;/gi, "'"),
+    );
+    if (text && text === normHeadingText(inner[0]!.text)) out.push(inner[0]!.text);
+  }
+  return out;
+}
+
 export function mapHeadingsToModules(
   headings: PageHeading[],
   opts: {
@@ -4190,6 +4348,8 @@ export function mapHeadingsToModules(
     knownTexts: Partial<Record<string, string>>;
     faqTexts?: readonly string[];
     faqOffset?: number;
+    sinkHeadings?: readonly string[];
+    soloHeadings?: readonly string[];
   },
 ): Map<string, PageHeading> {
   return mapHeadingsDetailed(headings, opts).map;
@@ -4244,6 +4404,12 @@ export function mapHeadingsDetailed(
      *  can never hand a quote-area heading to an unrelated module
      *  (FeetyFirst: "Comfort That Shows Up Daily" → intro). */
     sinkHeadings?: readonly string[];
+    /** Build 58 (A6): headings that head their own
+     *  heading-only section (soloSectionHeadingTexts).
+     *  Consumed unconditionally at the sink step — never
+     *  assigned to any module, not even testimonials: the
+     *  strip renders as itself via Tier B preservation. */
+    soloHeadings?: readonly string[];
   },
 ): { map: Map<string, PageHeading>; firm: Set<string> } {
   const out = new Map<string, PageHeading>();
@@ -4358,6 +4524,18 @@ export function mapHeadingsDetailed(
     } else {
       used.add(h);
     }
+  }
+  // 2d. Solo-section sinks (Build 58, A6): a heading that is
+  // its own section's only content is consumed here — after
+  // the firm verbatim/construct claims above (a construct
+  // that owns the heading outright still wins) and before
+  // step 3's positional fill, which must never borrow it.
+  for (const text of opts.soloHeadings ?? []) {
+    if (!text?.trim()) continue;
+    const h = candidates.find(
+      (x) => !used.has(x) && normHeadingText(x.text) === normHeadingText(text),
+    );
+    if (h) used.add(h);
   }
   // 3. Document order for the rest — bounded by the modules
   // already placed: a leftover heading may only fill a module when
@@ -7225,6 +7403,7 @@ function basicDraft(facts: ShopifyFacts): FormDraft {
     countdownGateStatus: "",
     countdownDiagReason: "",
     countdownWarnings: [],
+    extractionWarnings: [],
     coverageJson: "",
     evidenceJson: "",
     timingJson: "",
@@ -8137,6 +8316,7 @@ export function applyBundleModelToDraft(
       unitSuffix: t.unitSuffix,
       giftBar: t.giftBar,
       nestedVariants: collapseRepeatedPeriod(t.nestedVariants ?? []),
+      nestedVariantGroups: t.nestedVariantGroups,
       selected: t.selected,
       inferredPrice: t.inferredPrice === true,
       priceConfirmed: t.priceConfirmed === true,
@@ -8518,27 +8698,7 @@ export function buildSourceInventory(
     // attribution line heads the testimonials area — evidence the
     // mapping consumes as a sink claim (see mapHeadingsDetailed).
     const contentStart = mainSectionEnd(html);
-    const sinkHeadings: string[] = [];
-    const sortedHeads = pageHeadings
-      .filter((h) => h.offset >= contentStart)
-      .sort((a, b) => a.offset - b.offset);
-    for (let i = 0; i < sortedHeads.length; i++) {
-      const h = sortedHeads[i];
-      if (!h) continue;
-      const end = Math.min(
-        sortedHeads[i + 1]?.offset ?? html.length,
-        h.offset + 4000,
-      );
-      const window = html.slice(h.offset, end);
-      if (
-        /class="[^"]*(?:testimonial|quote-card|review-card|review-item)/i.test(
-          window,
-        ) ||
-        /[A-Z][a-z]+ [A-Z][a-z]+ \| [A-Z]/.test(htmlToText(window))
-      ) {
-        sinkHeadings.push(h.text);
-      }
-    }
+    const sinkHeadings = quoteAreaSinkHeadings(html, pageHeadings, contentStart);
     const detailed = mapHeadingsDetailed(pageHeadings, {
       contentStart,
       detected: inv.sections,
@@ -8552,6 +8712,7 @@ export function buildSourceInventory(
       faqTexts: [...questions],
       faqOffset: faqQuestionsOffset(html, [...questions]),
       sinkHeadings,
+      soloHeadings: soloSectionHeadingTexts(html, pageHeadings),
     });
     inv.headingRecords = headingRecordsForModules(html, detailed.map, {
       stylesheets,
@@ -8731,6 +8892,39 @@ function collapseRepeatedPeriod(list: string[]): string[] {
     if (tiles) return list.slice(0, period);
   }
   return list;
+}
+
+/** Build 58 (A3): real (non-clone) slides in a preserved
+ *  section's html — the extraction-completeness measure. */
+export function countRenderedSlides(html: string): number {
+  let n = 0;
+  for (const m of (html ?? "").matchAll(/<li\b[^>]*class="([^"]*)"/g)) {
+    const toks = (m[1] ?? "").split(/\s+/).filter(Boolean);
+    if (!toks.includes("splide__slide")) continue;
+    if (toks.some((t) => t.endsWith("--clone"))) continue;
+    n++;
+  }
+  return n;
+}
+
+/** Build 58 (A3): the named shortfall warning for a
+ *  preserved carousel whose rendered slides fall short of
+ *  the source DOM count recorded at extraction
+ *  (CarouselConfig.slideCount). Null when the counts agree
+ *  or no count was recorded — the coverage guarantee: a
+ *  lost slide is a named warning on the draft, never a
+ *  silent drop. */
+export function carouselSlideShortfall(p: {
+  id: string;
+  sourceSectionId?: string;
+  html: string;
+  carousel?: { slideCount?: number };
+}): string | null {
+  const expected = p.carousel?.slideCount;
+  if (!expected || expected <= 0) return null;
+  const rendered = countRenderedSlides(p.html ?? "");
+  if (rendered >= expected) return null;
+  return `carousel_slide_shortfall:${p.sourceSectionId ?? p.id}: preserved ${rendered} of ${expected} source slides`;
 }
 
 export function applyCoverageToDraft(
@@ -9575,6 +9769,58 @@ export function applyCoverageToDraft(
           p.mediaFrameBelt = sb.mediaFrame;
       }
     } catch { /* belt is additive */ }
+    // Build 58 (A1): the card-frame construct — attach the
+    // measured absolute media stack to sections that render
+    // repeater items (the stack lives inside those items).
+    try {
+      const cardFrames = deriveCardFramesBySection(fullMap);
+      for (const p of preservedSections) {
+        if (!p.sourceSectionId) continue;
+        const cf = cardFrames.get(p.sourceSectionId);
+        if (cf && (p.blocks ?? []).length > 0) p.cardFrame = cf;
+      }
+    } catch { /* construct is additive */ }
+    // Build 58 (A6): the strip belt — ultra-low-AR
+    // heading-only sections keep their measured formation.
+    try {
+      const strips = deriveStripBeltsBySection(fullMap);
+      for (const p of preservedSections) {
+        if (!p.sourceSectionId) continue;
+        const sb = strips.get(p.sourceSectionId);
+        if (sb) p.stripBelt = sb;
+      }
+    } catch { /* belt is additive */ }
+    // Build 58 (A5b): the accordion belt — DETAILS/SUMMARY
+    // sections keep their measured summary formation.
+    try {
+      const accordions = deriveAccordionBeltsBySection(fullMap);
+      for (const p of preservedSections) {
+        if (!p.sourceSectionId) continue;
+        const ab = accordions.get(p.sourceSectionId);
+        // The rows may live in the block group's item
+        // template (shell sections) rather than the
+        // section's own html.
+        if (
+          ab &&
+          (/<details\b/i.test(p.html) ||
+            (p.blocks ?? []).some((b) => /<details\b/i.test(b.itemHtml ?? "")))
+        )
+          p.accordionBelt = ab;
+      }
+    } catch { /* belt is additive */ }
+    // Build 58 (A3): the carousel completeness cross-check
+    // (runs with or without a geometry map — the reference
+    // count was recorded at extraction).
+    for (const p of preservedSections) {
+      const w = carouselSlideShortfall(p);
+      if (w) {
+        p.extractionWarnings = [...(p.extractionWarnings ?? []), w];
+        draft.extractionWarnings = [
+          ...((draft as { extractionWarnings?: string[] }).extractionWarnings ?? []),
+          w,
+        ];
+      }
+    }
   }
   // Build 49 (B49-8): the buy-box pair never earns a
   // domIndex from region claims — Tier A detects it from the
@@ -12043,6 +12289,22 @@ export function buildDeterministicDraft(
     },
     faqTexts: faqQuestions,
     faqOffset: faqQuestionsOffset(html, faqQuestions),
+    sinkHeadings: quoteAreaSinkHeadings(
+      html,
+      pageHeadings,
+      mainSectionEnd(html),
+    ),
+    // Build 58 (A6) scoping: the solo sink protects a strip
+    // section that a preservation stage will own — that
+    // stage exists only on the Companion-capture path
+    // (browser_snapshot). On the bare deterministic path
+    // (pasted/fetched HTML, no coverage) the strip's text
+    // has no other home than the intro module, and the
+    // R5-era contract pins it there (g-round Residual 1).
+    soloHeadings:
+      inputSource === "browser_snapshot"
+        ? soloSectionHeadingTexts(html, pageHeadings)
+        : [],
   });
   const designTokens = extractDesignTokens(html);
   draft.designTokens = designTokens;
@@ -14336,7 +14598,13 @@ export function deriveFooterNewsPads(
  *  a per-store constant. */
 function beltFromSectionEntries(
   inSec: GeometryEntry[],
-): { widthPct: number; w: number; h: number } | null {
+): {
+  widthPct: number;
+  w: number;
+  h: number;
+  infoPad?: { top: number; side: number; bottom: number };
+  cardBg?: string;
+} | null {
   const cards = inSec
     .filter((e) => (e.cls ?? "").split(/\s+/).includes("multicolumn-card"))
     .sort((a, b) => a.nid - b.nid);
@@ -14352,21 +14620,98 @@ function beltFromSectionEntries(
   }
   if (pairs.length === 0) return null;
   pairs.sort((a, b) => a.ratio - b.ratio);
-  const mid = pairs[Math.floor(pairs.length / 2)]!;
+  const midIdx = Math.floor(pairs.length / 2);
+  const mid = pairs[midIdx]!;
   if (mid.ratio < 0.4 || mid.ratio > 0.98) return null;
   const ar = mid.w / mid.h;
   if (ar < 0.3 || ar > 3) return null;
-  return {
+  const belt: {
+    widthPct: number;
+    w: number;
+    h: number;
+    infoPad?: { top: number; side: number; bottom: number };
+    cardBg?: string;
+  } = {
     widthPct: Math.round(mid.ratio * 1000) / 10,
     w: Math.round(mid.w),
     h: Math.round(mid.h),
   };
+  // Build 58 (A5a): the card INFO box's measured padding —
+  // the same missing component stylesheet also carried
+  // .multicolumn-card__info's padding (FeetyFirst: 25px on
+  // every side), without which the clone's card content
+  // runs full-bleed and the card's box (the probe's media
+  // frame for this section shape) loses its ratio
+  // (frameAR 0.65 -> 0.58, report 186). Measured from the
+  // median card's info entry vs the union of its content
+  // descendants' boxes; emitted only when the distilled
+  // CSS carries no info padding rule (same absence gate
+  // as the wrapper belt).
+  const infos = inSec
+    .filter((e) => (e.cls ?? "").split(/\s+/).includes("multicolumn-card__info"))
+    .sort((a, b) => a.nid - b.nid);
+  const info = infos[midIdx];
+  if (info?.rect) {
+    const byNid = new Map(inSec.map((e) => [e.nid, e] as const));
+    const content = inSec.filter((e) => {
+      if (!e.rect || e.rect[2] <= 0 || e.rect[3] <= 0) return false;
+      let cur: GeometryEntry | undefined = e;
+      while (cur?.parentNid) {
+        if (cur.parentNid === info.nid) return true;
+        cur = byNid.get(cur.parentNid);
+      }
+      return false;
+    });
+    if (content.length > 0) {
+      const [, iy, iw, ih] = info.rect;
+      const cx0 = Math.min(...content.map((e) => e.rect![0]));
+      const cy0 = Math.min(...content.map((e) => e.rect![1]));
+      const cx1 = Math.max(...content.map((e) => e.rect![0] + e.rect![2]));
+      const cy1 = Math.max(...content.map((e) => e.rect![1] + e.rect![3]));
+      const top = Math.round(cy0 - iy);
+      const bottom = Math.round(iy + ih - cy1);
+      const side = Math.round((iw - (cx1 - cx0)) / 2);
+      const ok = (v: number) => v >= 0 && v <= 60;
+      if (ok(top) && ok(bottom) && ok(side) && (top >= 4 || bottom >= 4 || side >= 4)) {
+        belt.infoPad = { top, side, bottom };
+      }
+    }
+  }
+  // Build 58 (A5a, second half): the card's measured
+  // BACKGROUND. The source card paints white (the scheme's
+  // card background, from the same lost component sheet);
+  // the clone's card is transparent — which also breaks
+  // the geometry probe's frame climb symmetry: frameOf
+  // climbs into an ancestor wider than the media only when
+  // it carries a box style (background/border/clip), so the
+  // source's media frame is the CARD while the clone's
+  // stopped at the image wrapper (frameAR 0.65 vs 0.90 on
+  // mismatched frames). Restoring the measured background
+  // restores both the visual formation and the like-for-
+  // like frame pick.
+  const midCard = cards[midIdx];
+  const bg = (midCard?.styles as { backgroundColor?: string } | undefined)
+    ?.backgroundColor;
+  if (
+    bg &&
+    /^rgba?\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*(?:,\s*(?:0(?:\.\d+)?|1(?:\.0+)?)\s*)?\)$/.test(bg) &&
+    !/^rgba\(\s*0\s*,\s*0\s*,\s*0\s*,\s*0\s*\)$/.test(bg)
+  ) {
+    belt.cardBg = bg;
+  }
+  return belt;
 }
 
 export function deriveMulticolumnBelt(
   map: GeometryEntry[],
   sourceSectionId: string | undefined,
-): { widthPct: number; w: number; h: number } | null {
+): {
+  widthPct: number;
+  w: number;
+  h: number;
+  infoPad?: { top: number; side: number; bottom: number };
+  cardBg?: string;
+} | null {
   if (!sourceSectionId || !Array.isArray(map) || map.length === 0) return null;
   return beltFromSectionEntries(
     map.filter((e) => mapSecMatches(e.sec, sourceSectionId)),
@@ -14380,7 +14725,16 @@ export function deriveMulticolumnBelt(
  *  tests past their timeouts under full-suite load. */
 export function deriveMulticolumnBeltsBySection(
   map: GeometryEntry[],
-): Map<string, { widthPct: number; w: number; h: number }> {
+): Map<
+  string,
+  {
+    widthPct: number;
+    w: number;
+    h: number;
+    infoPad?: { top: number; side: number; bottom: number };
+    cardBg?: string;
+  }
+> {
   const bySec = new Map<string, GeometryEntry[]>();
   if (Array.isArray(map)) {
     for (const e of map) {
@@ -14391,7 +14745,16 @@ export function deriveMulticolumnBeltsBySection(
       else bySec.set(key, [e]);
     }
   }
-  const out = new Map<string, { widthPct: number; w: number; h: number }>();
+  const out = new Map<
+    string,
+    {
+      widthPct: number;
+      w: number;
+      h: number;
+      infoPad?: { top: number; side: number; bottom: number };
+      cardBg?: string;
+    }
+  >();
   for (const [key, entries] of bySec) {
     const belt = beltFromSectionEntries(entries);
     if (belt) out.set(key, belt);
@@ -14555,6 +14918,285 @@ export function deriveStructuralBeltsBySection(
   for (const [key, entries] of bySec) {
     const belts = structuralBeltsFromSection(entries, vw, descendantCount);
     if (belts.contained || belts.mediaFrame) out.set(key, belts);
+  }
+  return out;
+}
+
+export interface StripBelt {
+  /** Source section box (px). */
+  w: number;
+  h: number;
+  /** The heading's same-width ancestor frame (class chain). */
+  frameCls: string;
+  frameW: number;
+  /** The solo heading's own class chain. */
+  headingCls: string;
+}
+
+/** Build 58 (A6): the strip belt — an ultra-low-AR section
+ *  (AR <= 0.12) whose entire content is ONE heading (a Dawn
+ *  rich_text strip). Its formation is two measured facts
+ *  the distilled CSS loses: the heading's frame is a
+ *  measured max-width (Dawn's 78rem blocks column, resolved
+ *  against the source's 10px root — the clone's 16px root
+ *  and the lost component rule let it sprawl to the full
+ *  container width), and the heading carries NO vertical
+ *  margin in the source (its box IS the section's content
+ *  box) while the clone's un-reset UA heading margin adds
+ *  ~0.83em above and below — on CloudSole's strip that was
+ *  the section's entire 66px excess (142 vs 76). Guards:
+ *  exactly one heading entry, no media/control entries
+ *  (anchors INSIDE the heading excepted), the heading at
+ *  least half the section's height (a heading floating in
+ *  margin space does not qualify). */
+export function deriveStripBeltsBySection(
+  map: GeometryEntry[],
+): Map<string, StripBelt> {
+  const out = new Map<string, StripBelt>();
+  if (!Array.isArray(map) || map.length === 0) return out;
+  const bySec = new Map<string, GeometryEntry[]>();
+  for (const e of map) {
+    if (!e.sec) continue;
+    const key = e.sec.replace(/^shopify-section-/, "");
+    const arr = bySec.get(key);
+    if (arr) arr.push(e);
+    else bySec.set(key, [e]);
+  }
+  for (const [key, inSec] of bySec) {
+    const root = inSec.find((e) => e.secSelf && e.rect);
+    if (!root?.rect) continue;
+    const [, , sw, sh] = root.rect;
+    if (sw < 600 || sh / sw > 0.12) continue;
+    const headings = inSec.filter(
+      (e) => /^H[1-3]$/.test(e.tag ?? "") && e.rect && e.rect[2] > 0 && e.rect[3] > 0,
+    );
+    if (headings.length !== 1) continue;
+    const heading = headings[0]!;
+    if (heading.rect![3] < sh * 0.5) continue;
+    const byNid = new Map(inSec.map((e) => [e.nid, e] as const));
+    const isDescOfHeading = (e: GeometryEntry): boolean => {
+      let cur: GeometryEntry | undefined = e;
+      while (cur) {
+        if (cur.nid === heading.nid) return true;
+        cur = cur.parentNid ? byNid.get(cur.parentNid) : undefined;
+      }
+      return false;
+    };
+    const hasForeign = inSec.some(
+      (e) =>
+        e.rect &&
+        e.rect[2] > 0 &&
+        /^(IMG|VIDEO|BUTTON|FORM|INPUT|SELECT|TEXTAREA|A)$/.test(e.tag ?? "") &&
+        !isDescOfHeading(e),
+    );
+    if (hasForeign) continue;
+    // Frame: climb the heading's parent chain while the
+    // parent shares the heading's width (the same-box
+    // chain); the outermost classed ancestor is the frame.
+    let frame: GeometryEntry | null = null;
+    let cur: GeometryEntry | undefined = heading;
+    while (cur?.parentNid) {
+      const parent = byNid.get(cur.parentNid);
+      if (!parent?.rect) break;
+      if (Math.abs(parent.rect[2] - heading.rect![2]) > 2) break;
+      if ((parent.cls ?? "").trim()) frame = parent;
+      cur = parent;
+    }
+    if (!frame?.rect) continue;
+    const frameCls = beltCls((frame.cls ?? "").trim());
+    const headingCls = beltCls((heading.cls ?? "").trim());
+    if (!frameCls || !headingCls) continue;
+    out.set(key, {
+      w: Math.round(sw),
+      h: Math.round(sh),
+      frameCls,
+      frameW: Math.round(frame.rect[2]),
+      headingCls,
+    });
+  }
+  return out;
+}
+
+export interface AccordionBelt {
+  /** Median measured summary height (px). */
+  summaryH: number;
+  /** Measured vertical padding of the summary (px). */
+  padY: number;
+  /** The summary title's class chain. */
+  titleCls: string;
+}
+
+/** Build 58 (A5b): the accordion belt — a preserved
+ *  section whose rows are DETAILS/SUMMARY pairs (Dawn
+ *  collapsible-content / FAQ). The summary's formation
+ *  (display:flex + vertical padding, the title's margin
+ *  reset) lives in component-accordion.css, a LINKED
+ *  stylesheet the clone never loads: the clone's summary
+ *  falls back to block layout, its children stack, the
+ *  un-reset title margins land, and every row grows
+ *  (FeetyFirst: 79 vs the measured 50; the section's
+ *  moduleBox drifted 33%). Derived only when the map
+ *  RECORDS the summary as flex — never invented. */
+export function deriveAccordionBeltsBySection(
+  map: GeometryEntry[],
+): Map<string, AccordionBelt> {
+  const out = new Map<string, AccordionBelt>();
+  if (!Array.isArray(map) || map.length === 0) return out;
+  const bySec = new Map<string, GeometryEntry[]>();
+  for (const e of map) {
+    if (!e.sec) continue;
+    const key = e.sec.replace(/^shopify-section-/, "");
+    const arr = bySec.get(key);
+    if (arr) arr.push(e);
+    else bySec.set(key, [e]);
+  }
+  for (const [key, inSec] of bySec) {
+    const summaries = inSec.filter(
+      (e) =>
+        e.tag === "SUMMARY" &&
+        e.rect &&
+        e.rect[3] >= 30 &&
+        e.rect[3] <= 90 &&
+        (e.styles as { display?: string } | undefined)?.display === "flex",
+    );
+    if (summaries.length < 3) continue;
+    const hs = summaries.map((e) => e.rect![3]).sort((a, b) => a - b);
+    const summaryH = Math.round(hs[Math.floor(hs.length / 2)]!);
+    // Title: the heading entry inside the median summary.
+    const med = summaries[Math.floor(summaries.length / 2)]!;
+    const kids = inSec.filter((e) => e.parentNid === med.nid && e.rect);
+    const title = kids.find((e) => /^H[1-6]$/.test(e.tag ?? ""));
+    if (!title?.rect) continue;
+    const padY = Math.round((summaryH - title.rect[3]) / 2);
+    if (padY < 4 || padY > 40) continue;
+    const titleCls = beltCls((title.cls ?? "").trim());
+    if (!titleCls) continue;
+    out.set(key, { summaryH, padY, titleCls });
+  }
+  return out;
+}
+
+/** Build 58 (A1 — the card-frame construct): a product
+ *  card's media stack (img + its media wrapper + frame,
+ *  all position:absolute at one measured box inside a
+ *  ratio host) is formed by the theme's LINKED component
+ *  stylesheet (Dawn's component-card.css) — a file the
+ *  clone never loads, so in the clone the frame collapses
+ *  to width 0 and every card image measures 0x0 (report
+ *  185; Build 57's B57-CARD-FRAME). The construct recreates
+ *  that formation from the measured boxes: per section,
+ *  find the repeating absolute media stack (>= 3 imgs
+ *  sharing one frame/host class chain), and record the
+ *  chain + the measured media box. Pure measurement —
+ *  class tokens + px boxes off the map, no store or
+ *  section identity. */
+export interface CardFrame {
+  hostCls: string;
+  frameCls: string;
+  mediaCls: string;
+  w: number;
+  h: number;
+  objectFit: string;
+}
+
+export function deriveCardFramesBySection(
+  map: GeometryEntry[],
+): Map<string, CardFrame> {
+  const out = new Map<string, CardFrame>();
+  if (!Array.isArray(map) || map.length === 0) return out;
+  const bySec = new Map<string, GeometryEntry[]>();
+  for (const e of map) {
+    if (!e.sec) continue;
+    const key = e.sec.replace(/^shopify-section-/, "");
+    const arr = bySec.get(key);
+    if (arr) arr.push(e);
+    else bySec.set(key, [e]);
+  }
+  const sameBox = (
+    a: [number, number, number, number],
+    b: [number, number, number, number],
+  ) =>
+    Math.abs(a[0] - b[0]) <= 2 &&
+    Math.abs(a[1] - b[1]) <= 2 &&
+    Math.abs(a[2] - b[2]) <= 2 &&
+    Math.abs(a[3] - b[3]) <= 2;
+  for (const [key, entries] of bySec) {
+    const byNid = new Map(entries.map((e) => [e.nid, e]));
+    const stacks = new Map<
+      string,
+      { frame: CardFrame; count: number; ws: number[]; hs: number[] }
+    >();
+    for (const img of entries) {
+      if (img.tag !== "IMG" || !img.rect) continue;
+      if (img.rect[2] < 60 || img.rect[3] < 60) continue;
+      if (img.styles?.position !== "absolute") continue;
+      const media = byNid.get(img.parentNid);
+      if (!media || !media.rect || !sameBox(media.rect, img.rect)) continue;
+      // Climb the absolute stack: ancestors at the SAME box
+      // with position absolute. The first ancestor that is
+      // bigger or not absolute ends the stack — it is the
+      // ratio host whose box the stack fills.
+      let frame: GeometryEntry = media;
+      let cur: GeometryEntry | undefined = media;
+      while (cur) {
+        const parent = byNid.get(cur.parentNid);
+        if (!parent || !parent.rect) break;
+        if (
+          sameBox(parent.rect, img.rect) &&
+          parent.styles?.position === "absolute"
+        ) {
+          frame = parent;
+          cur = parent;
+          continue;
+        }
+        break;
+      }
+      const host = byNid.get(frame.parentNid);
+      if (!host || !host.rect || !host.cls) continue;
+      // A REAL stack has at least two distinct absolute
+      // layers (frame above the media wrapper) and a
+      // POSITIONED host for the frame's inset:0 to fill.
+      // A single-layer media (Dawn multicolumn's circle
+      // crop, formed by the multicolumn belt) is not this
+      // construct — an absolute inset:0 there would escape
+      // its static wrapper and break the layout.
+      if (frame.nid === media.nid) continue;
+      const hostPos = host.styles?.position ?? "";
+      if (!["relative", "absolute", "fixed", "sticky"].includes(hostPos))
+        continue;
+      const hostCls = beltCls(host.cls);
+      const frameCls = beltCls(frame.cls ?? "");
+      const mediaCls = beltCls(media.cls ?? "");
+      if (!hostCls || !frameCls || !mediaCls) continue;
+      const sig = `${hostCls}|${frameCls}|${mediaCls}`;
+      const fitRaw = img.styles?.objectFit ?? "";
+      const rec: CardFrame = {
+        hostCls,
+        frameCls,
+        mediaCls,
+        w: Math.round(img.rect[2]),
+        h: Math.round(img.rect[3]),
+        objectFit: MEDIA_FIT_OK.has(fitRaw) ? fitRaw : "cover",
+      };
+      const hit = stacks.get(sig);
+      if (hit) {
+        hit.count += 1;
+        hit.ws.push(img.rect[2]);
+        hit.hs.push(img.rect[3]);
+      } else {
+        stacks.set(sig, { frame: rec, count: 1, ws: [img.rect[2]], hs: [img.rect[3]] });
+      }
+    }
+    let best: { frame: CardFrame; count: number; ws: number[]; hs: number[] } | null = null;
+    for (const st of stacks.values()) {
+      if (st.count >= 3 && (!best || st.count > best.count)) best = st;
+    }
+    if (best) {
+      const med = (xs: number[]) => Math.round([...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]!);
+      best.frame.w = med(best.ws);
+      best.frame.h = med(best.hs);
+      out.set(key, best.frame);
+    }
   }
   return out;
 }
@@ -15883,6 +16525,12 @@ export const Actions = {
             pageHtml,
             draft.faqs.map((f) => f.q),
           ),
+          sinkHeadings: quoteAreaSinkHeadings(
+            pageHtml,
+            headings,
+            mainSectionEnd(pageHtml),
+          ),
+          soloHeadings: soloSectionHeadingTexts(pageHtml, headings),
         });
         const highlights: Record<string, string> = {};
         for (const [mod, h] of mapped) {

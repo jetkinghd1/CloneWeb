@@ -1,0 +1,12 @@
+{
+ "id": "b58-bake-mobile-box-diff",
+ "kind": "layout",
+ "source": "Build 58 D3(a) (D2 diagnostic verdict + d3probe/d3css chain, Stepprs sec-region-42)",
+ "discoveredBuild": 58,
+ "originStore": "Stepprs multicolumn carousel section (sec-region-42) at 380px",
+ "blindnessType": "an asymmetric emitter: the bake's base layer emitted desktop-resolved box values (padding/margin/max-width) unconditionally while the mobile layer was forbidden from emitting those same properties, so no mobile correction could ever exist — the desktop inset (margin 120px x2 + padding 50px x2) survived at 380px and left 40px of content width",
+ "incident": "Stepprs mobile showed 'Improve Posture' as a 0px-wide letter column: the centered wrapper's desktop-computed margins (120px each side — the resolved form of margin:auto at 1440px) were baked as unconditional base rules; at 380px, 380 - 240 - 100 = 40px remained for the grid, whose own mobile correction (0.5fr x2) dutifully split 40px into 10px columns. The D2 stepped-scroll diagnostic proved the squeeze exists at rest before any scroll (static formation), refuting the lazy-expansion transition in-sandbox.",
+ "enforcedByCheckId": "mobile.scroll_through_fidelity",
+ "mechanism": "buildBakedCss (server/src/baking.ts) now diffs the box properties between the desktop and mobile measures over the UNION of keys: padding, margin (only when it contains no 'auto' — mirroring the base layer's exclusion, because a centered wrapper's computed margin at 1440 IS the resolved 120px while at 390 the same auto margins compute to 0, which is exactly the correction) and max-width; a property present only on desktop emits its zero form ('0px 0px 0px 0px' / 'max-width: none') in the @media (max-width:767px) layer. Tests: tests/build58-bake-box-diff.test.ts (4, incl. identical-box -> no @media at all). After the fix the Stepprs/CloudSole/Steppillow squeezed classes disappeared from the mobile gate.",
+ "status": "registered"
+}

@@ -1,0 +1,12 @@
+{
+ "id": "b58-carousel-slide-count",
+ "kind": "extraction",
+ "source": "Build 58 manifest A3 (Stage 3 report 183 region_content_identity dispute)",
+ "discoveredBuild": 58,
+ "originStore": "Stepprs (image_slider_fAEw6n) — 'Built for All Purposes'",
+ "blindnessType": "a pipeline can silently drop items between the source DOM and the preserved section, and no downstream check can distinguish a drop from a smaller source — the count must be recorded at extraction and cross-checked at draft build",
+ "incident": "Report 183 counted source 10 cards vs clone 7 for the Stepprs use-case carousel. The capture itself holds exactly 7 real slides (23 LIs, 16 of them --clone) and only the 7 use-case assets exist anywhere in it — the clone's 7 was extraction-faithful and the '10' was a source-side counting artifact (fixed under B2). The mechanism gap was real regardless: nothing would have surfaced an actual in-pipeline drop.",
+ "enforcedByCheckId": "parity_visual_semantics",
+ "mechanism": "processCarousel records CarouselConfig.slideCount = the list's element-children count AFTER loop-clone removal; applyCoverageToDraft cross-checks every preserved carousel (carouselSlideShortfall: rendered slide count vs recorded count) and a shortfall lands as the NAMED warning carousel_slide_shortfall:<section>: preserved X of Y source slides on the section's extractionWarnings AND the draft's extractionWarnings (zod-carried end to end). Real-data check on the 2.1.0 captures: Stepprs 7/4/5, Steppillow 4/7/4/1, zero warnings — the mechanism is armed, not firing. Tests: tests/build58-carousel-count.test.ts (4).",
+ "status": "registered"
+}

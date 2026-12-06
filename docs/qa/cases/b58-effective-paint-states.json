@@ -1,0 +1,12 @@
+{
+ "id": "b58-effective-paint-states",
+ "kind": "measurement",
+ "source": "Build 58 D3 (mobile gate paint flags; closes the B55-PAINT-FP FAQ half)",
+ "discoveredBuild": 58,
+ "originStore": "CloudSole FAQ (sec-region-38) / Steppillow buy box / FeetyFirst testimonial row / CloudSole FBW slider",
+ "blindnessType": "effective paint counted three rest STATES as defects: <option> leaves (native popup UI, no page box), closed disclosure panels of the custom-theme shape (a display:none wrapper beside a painted header row — the native <details> exemption did not recognize it), and off-window row items whose window clipper sits above the section root",
+ "incident": "Mobile gate paint flags: Steppillow buy box 50/80 (the unpainted were <option> elements inside the bundle's per-pair selects), CloudSole FAQ 16/28 (answer text inside DIV.ques-desc{display:none} under a painted 350x102 header row — the B55-PAINT-FP CloudSole half, finally mechanism-identified: a custom questions construct, not <details>), FeetyFirst testimonial cards and CloudSole FBW cards clipped to zero as off-window slider items.",
+ "enforcedByCheckId": "visual.section_effective_paint",
+ "mechanism": "Three candidacy/predicate corrections in client/src/effective-paint.ts, each bounded so the collapse class cannot match: (1) OPTION/OPTGROUP join the candidacy skip list — an option has no page box by platform design. (2) Display:none-panel exemption: a leaf whose first display:none ancestor holds <90% of the section's text AND has a painted-area sibling outside the panel is a closed STATE (the FeetyFirst print-rule shape — a wrapper holding ~the whole section — still fails by name). (3) Off-window row-item exemption: a leaf with real area and full effective opacity whose ONLY failure is horizontal clipping to zero by an overflow ancestor (vertical overlap required), with a bounded climb 3 ancestors above the section root to reach the preserved-scope window clipper, is a carousel/scroll-row item outside its window — the source clips the same items at rest. Squeezed leaves sit INSIDE their container (never fully outside it) and height-0 wrappers fail hasArea first, so the C1 collapse class still fails. FeetyFirst's page went fully PASS in the mobile gate after these landed.",
+ "status": "registered"
+}

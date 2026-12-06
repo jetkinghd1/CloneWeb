@@ -1,0 +1,12 @@
+{
+ "id": "b58-gallery-variant-scope",
+ "kind": "measurement",
+ "source": "Build 58 manifest B4 (Stage 3 report 183 gallery_variant_scope FAIL)",
+ "discoveredBuild": 58,
+ "originStore": "Stepprs buy box",
+ "blindnessType": "a scope check is only as sound as the set definition feeding it: gallery_variant_scope compared the clone's full at-rest media set against a source set that the old window-culled scan had already shrunk to the visible window, so a faithful clone read as carrying foreign media",
+ "incident": "Report 183 failed gallery_variant_scope (freedom/halloween/christmas hero images 'outside the selected variant set') while parity_gallery on the same report read slide counts 12=12 — the source gallery at rest contains all 12 slides of every colour; the 'foreign' keys were foreign only to the culled 7-key source set.",
+ "enforcedByCheckId": "parity_visual_semantics",
+ "mechanism": "Audit verdict: NO logic change in the sub-check — since B2 both semantic scans produce the at-rest DOM set, so the comparison IS at-rest vs at-rest. The block comment + PASS detail now state the at-rest definition (a source that variant-filters would have to be measured, not assumed; a display:none-filtered gallery already reads as its filtered set through vis()). Verdict-layer tests pin the semantics: full at-rest set PASS, subset PASS, one foreign key FAIL. Tests: tests/build58-gallery-variant-scope.test.ts (3).",
+ "status": "registered"
+}

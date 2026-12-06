@@ -1642,8 +1642,8 @@
    "id": "B55-PAINT-FP",
    "class": "B",
    "page": "CloudSole sec-region-38 / Stepprs sec-region-67 (effective-paint measure)",
-   "status": "OWNER_DEFERRED",
-   "title": "visual.section_effective_paint counts deliberately-clipped widget leaves as unpainted: CloudSole's FAQ section scores 0.57 and Stepprs' testimonial section 0.66-0.77, but every unpainted leaf measured has effOpacity 1.00 and clipped=true — FAQ answers inside closed accordion panels and testimonial cards on off-track carousel slides. The measure's exemption set (unopened DIALOG, aria-hidden subtree, closed DETAILS outside SUMMARY) is narrower than the Build 55 spec's own condition-3 definition of deliberately-closed widgets (which also names aria-expanded=false regions and inactive tab/slides). Not a render defect: the source pages clip the same leaves at rest. Disposition: next learning-layer round — align the measure's exemptions with condition 3 or make the threshold source-relative (clone ratio vs the same section's source-replay ratio). The check's RED polarity is unaffected (FeetyFirst's wholesale display:none sections are not inside any closed widget and still fail by name). || Build 56 progress: the CAROUSEL half is neutralized — measureEffectivePaint now exempts leaves on slides sitting <25% inside their track's clip box (case b56-paint-carousel-exemption; the signature cannot mask the collapse class, which has no slide/track structure). The FAQ-panel half (CloudSole sec-region-38) stays open: its signature genuinely collides with the height-0 collapse defect; it waits for probe-measured disclosure rest state. || Final Build 56 witness: Stepprs sec-region-67 no longer fails (exemption works); two carousel sections remain just under the 0.80 floor as INFO (Stepprs sec-region-42 @0.79, Steppillow sec-region-43 @0.70 — partially-clipped in-window leaves), recorded as Build 57 residuals alongside the panel half; FeetyFirst paint 0 failing (the exit criterion) holds.",
+   "status": "CODE_COMMITTED",
+   "title": "visual.section_effective_paint counts deliberately-clipped widget leaves as unpainted: CloudSole's FAQ section scores 0.57 and Stepprs' testimonial section 0.66-0.77, but every unpainted leaf measured has effOpacity 1.00 and clipped=true — FAQ answers inside closed accordion panels and testimonial cards on off-track carousel slides. The measure's exemption set (unopened DIALOG, aria-hidden subtree, closed DETAILS outside SUMMARY) is narrower than the Build 55 spec's own condition-3 definition of deliberately-closed widgets (which also names aria-expanded=false regions and inactive tab/slides). Not a render defect: the source pages clip the same leaves at rest. Disposition: next learning-layer round — align the measure's exemptions with condition 3 or make the threshold source-relative (clone ratio vs the same section's source-replay ratio). The check's RED polarity is unaffected (FeetyFirst's wholesale display:none sections are not inside any closed widget and still fail by name). || Build 56 progress: the CAROUSEL half is neutralized — measureEffectivePaint now exempts leaves on slides sitting <25% inside their track's clip box (case b56-paint-carousel-exemption; the signature cannot mask the collapse class, which has no slide/track structure). The FAQ-panel half (CloudSole sec-region-38) stays open: its signature genuinely collides with the height-0 collapse defect; it waits for probe-measured disclosure rest state. || Final Build 56 witness: Stepprs sec-region-67 no longer fails (exemption works); two carousel sections remain just under the 0.80 floor as INFO (Stepprs sec-region-42 @0.79, Steppillow sec-region-43 @0.70 — partially-clipped in-window leaves), recorded as Build 57 residuals alongside the panel half; FeetyFirst paint 0 failing (the exit criterion) holds. — Build 58 D3: OPTION/OPTGROUP candidacy skip + display:none-panel exemption (the CloudSole FAQ half: a custom .ques-desc construct, not <details>) + off-window row-item exemption (case b58-effective-paint-states). The two INFO residuals just under the 0.80 floor (Stepprs sec-region-42 @0.79, Steppillow sec-region-43/44 @0.70) remain recorded, not chased.",
    "deferredTo": "Build 57",
    "deferReason": "Build 55C assessed the fold-in: the two false-positive shapes (closed FAQ answer panels clipped by a collapsed wrapper; off-track carousel slides clipped by their track) share their exact signature with a real collapse defect (a height-0 overflow-hidden wrapper from a broken rule — the B55-PAINT family), so a structural clip-exemption would mask the class the gate exists to catch. Needs a disclosure/carousel-aware exemption designed with the Build 56 behavior constructs, not a threshold change."
   },
@@ -1805,22 +1805,22 @@
    "id": "B57-CARD-FRAME",
    "class": "B",
    "page": "CloudSole c046b9b9 + 02d88229 / FeetyFirst 073f59a8",
-   "status": "OPEN",
-   "title": "Card-component formation family: the clone's card media measures 0x0 because .card__media's width formation lives in the <link>ed component-card.css the clone never loads (.card__inner forms, .card__media collapses), and block-rendered cards carry no title <a> for the CTA pick. This is the parameterized card-grid construct the Gemini ruling's post-57 pivot names (strike 3 for the formation/multicolumn family after Builds 54/56/57) — NOT another belt layer."
+   "status": "CODE_COMMITTED",
+   "title": "Card-component formation family: the clone's card media measures 0x0 because .card__media's width formation lives in the <link>ed component-card.css the clone never loads (.card__inner forms, .card__media collapses), and block-rendered cards carry no title <a> for the CTA pick. This is the parameterized card-grid construct the Gemini ruling's post-57 pivot names (strike 3 for the formation/multicolumn family after Builds 54/56/57) — NOT another belt layer. — Build 58 A1+A5a: anchor-preserving leaf binding + card-frame construct + multicolumn info belt; c046b9b9 and 073f59a8 flip PASS (cases b58-card-frame, b58-multicolumn-info-belt). Remainder (card price/rating component formation) split out as B58-CARD-INFO-FORMATION."
   },
   {
    "id": "B57-BUYBOX-COMPOSITION",
    "class": "B",
    "page": "Stepprs 783757c3 / Steppillow 8ba92a95 / FeetyFirst 9716d5e0",
-   "status": "OPEN",
-   "title": "Buy-box composition remainders after WS3's parameterization: Stepprs' info column is ~360px shorter below the ATC (content composition; its CTA failure is the downstream symptom), Steppillow's bundle tiers render 125px rows vs the source's 78px (tier text layout inside the bundle construct), FeetyFirst's buy box is an app-slot with a 1966px thumbnail-rail media column (items 5->1) — the post-57 Tier-A buy-box construct candidate."
+   "status": "CODE_COMMITTED",
+   "title": "Buy-box composition remainders after WS3's parameterization: Stepprs' info column is ~360px shorter below the ATC (content composition; its CTA failure is the downstream symptom), Steppillow's bundle tiers render 125px rows vs the source's 78px (tier text layout inside the bundle construct), FeetyFirst's buy box is an app-slot with a 1966px thumbnail-rail media column (items 5->1) — the post-57 Tier-A buy-box construct candidate. — Build 58 A2: bundle select-group construct (block 513 -> 409, tiers at source row height; case b58-bundle-select-groups). The non-bundle remainders (variant-picker height, below-ATC unextracted sub-rows) split out as B58-BUYBOX-COMPOSITION-FAMILY."
   },
   {
    "id": "B57-RICHTEXT-DROPPED",
    "class": "B",
    "page": "CloudSole edeaad5e",
-   "status": "OPEN",
-   "title": "A heading-only rich_text section produces no clone unit: the draft carries no detected module and no preserved section for rich_text_66XWU6, so the banner's heading is absorbed into a neighbouring section's box (moduleBox + heading-pos fail). Extraction-side gap for the next extraction round."
+   "status": "CODE_COMMITTED",
+   "title": "A heading-only rich_text section produces no clone unit: the draft carries no detected module and no preserved section for rich_text_66XWU6, so the banner's heading is absorbed into a neighbouring section's box (moduleBox + heading-pos fail). Extraction-side gap for the next extraction round. — Build 58 A6: solo-section sink + strip belt; the strip is preserved and edeaad5e flips PASS (case b58-solo-strip)."
   },
   {
    "id": "B57-ANNOUNCEMENT-SLIDESHOW",
@@ -1842,6 +1842,97 @@
    "page": "shared COLOR_HEX (client + server mirrors)",
    "status": "CODE_COMMITTED",
    "title": "W2: the sample page's proper-name colourways (freedom/spooky/santa) removed from both mirror tables; unmeasured names resolve to the neutral fallback, measured page hexes still win. Case b57-color-table-oracle."
+  },
+  {
+   "id": "B58-CARD-INFO-FORMATION",
+   "class": "B",
+   "page": "shared card component (Dawn card-information family)",
+   "status": "OPEN",
+   "title": "Card price/rating rows still stack taller than the source (CloudSole clone .card 562 vs source 462; LI/section boxes correct): the price/rating components' formation is the same linked-stylesheet family as A1's card frame but a DIFFERENT component. Follow-up construct for a later build (split from B57-CARD-FRAME at Build 58 A1)."
+  },
+  {
+   "id": "B58-BUYBOX-COMPOSITION-FAMILY",
+   "class": "B",
+   "page": "Tier-A buy box (Stepprs + Steppillow)",
+   "status": "OPEN",
+   "title": "Buy-box composition family (split from B57-BUYBOX-COMPOSITION at Build 58 A2): (a) variant-picker height — clone Color 63 + Shoe Size 155 = 218 vs source variant-selects block 138 on Steppillow; (b) below-ATC unextracted sub-rows on Stepprs (~360px: payment-badges 34, review-items strip 124, urgency line 33, second icon-with-text row 83, Judge.me rating line 23 — none exist anywhere in the clone; Tier-A extraction coverage, not a composition parameter). 783757c3 + 8ba92a95's residual primaryCta delta live here."
+  },
+  {
+   "id": "B58-LOGO-ASPECT",
+   "class": "A",
+   "page": "preserved sections — images inside table cells",
+   "status": "CODE_COMMITTED",
+   "title": "A4: images inside table/comparison cells stretched by builder box rules (object-fit: fill default) — guardTableCellImages pins object-fit:contain inline on both surfaces (case b58-table-image-ratio)."
+  },
+  {
+   "id": "B58-CAROUSEL-SHORTFALL",
+   "class": "A",
+   "page": "preservation — carousel slide accounting",
+   "status": "CODE_COMMITTED",
+   "title": "A3: carousel slide counts are recorded at extraction (post loop-clone removal) and cross-checked at draft build; a shortfall surfaces as the named warning carousel_slide_shortfall:<section> on section + draft — never a silent drop (case b58-carousel-slide-count)."
+  },
+  {
+   "id": "B58-GALLERY-PROBE-LIMIT",
+   "class": "A",
+   "page": "parity_gallery — Companion capture + verdict",
+   "status": "CODE_COMMITTED",
+   "title": "B1: the source gallery click test measured only the main image src (track galleries always read 'no change') and an undispatched click still produced a judged false — capture now records a full state signature + clickAttempted; the verdict is UNVERIFIED probe_limit when the source action was never executable (case b58-gallery-probe-limit)."
+  },
+  {
+   "id": "B58-REGION-COUNTING",
+   "class": "A",
+   "page": "parity_visual_semantics — semantic scan, both sides",
+   "status": "CODE_COMMITTED",
+   "title": "B2: region counting scope unified — at-rest DOM media set on both sides (window culling removed), <=64px media are chrome, form controls are never cards, loop clones never count at any stage (case b58-region-counting-scope). Remainders: Steppillow's container-less 9th buy-box slide (adapter parent linkage); CloudSole FBW clone fingerprint identity (distinct 12 vs source 8 at equal raw counts)."
+  },
+  {
+   "id": "B58-MEDIA-CHECKS-CONTEXT",
+   "class": "A",
+   "page": "verification probe + images/videos checks",
+   "status": "CODE_COMMITTED",
+   "title": "B3: the clone-side probe scrolls through the page before judging media (lazy loads fire), and a non-advancing clone video passes when the source is click-to-play at rest (case b58-media-checks-context)."
+  },
+  {
+   "id": "B58-MOBILE-GATE",
+   "class": "A",
+   "page": "verify suite — mobile surface",
+   "status": "CODE_COMMITTED",
+   "title": "D1: dedicated verify:mobile-fidelity gate (380x768 scroll-through, production effective-paint sampling, text integrity + containment assertions, 3 additive sabotages) registered as mobile.scroll_through_fidelity; red-first confirmed on all 4 pages. Gate 4 gains Condition 4 (mobile parity 4/4) (case b58-mobile-fidelity-gate)."
+  },
+  {
+   "id": "B58-BAKE-BOX-DIFF",
+   "class": "A",
+   "page": "server baking — dual-viewport emitter",
+   "status": "CODE_COMMITTED",
+   "title": "D3(a): the bake's mobile layer could not emit padding/margin/max-width while the base layer emitted the desktop values unconditionally — a centered wrapper's resolved 120px margins left 40px of content at 380px (the C1 letter-columns). buildBakedCss now diffs the box over the union of keys into the @media layer (case b58-bake-mobile-box-diff)."
+  },
+  {
+   "id": "B58-SHORT-LABEL-KEY",
+   "class": "A",
+   "page": "preservation — leaf binding key space",
+   "status": "CODE_COMMITTED",
+   "title": "D3(c): one logical leaf was keyed at two depths by text length (block at >=12 chars, inner inline element below) — short comparison-row labels (Cushioning/Breathable/Costs) read '' and rendered empty. collectShortTextLeaves now keys inline-only blocks at the block level (case b58-short-label-key)."
+  },
+  {
+   "id": "B58-PAINT-STATES",
+   "class": "A",
+   "page": "client effective-paint measure",
+   "status": "CODE_COMMITTED",
+   "title": "D3: effective paint counted three rest states as defects — <option> leaves, closed custom-theme disclosure panels, off-window row items. Candidacy skip + bounded panel exemption (<90% of section text + painted sibling) + row-item exemption with a bounded above-root climb (case b58-effective-paint-states)."
+  },
+  {
+   "id": "B58-BA-DIVIDER-MOBILE",
+   "class": "A",
+   "page": "client export — before/after construct",
+   "status": "CODE_COMMITTED",
+   "title": "D3/C6: the Before/After divider's source-faithful desktop overshoot (calc(100% + 50px), ~50px below the frame) is clipped at mobile only: divider height:100% + wrap padding-bottom:0 below 768px; the desktop construct (frozen) is untouched. Mobile gate divider assertion: 50px overhang -> 0. Freeze-golden note: the frozen difference module's mobile heights (html390 563, canvasMobile 548) encoded the overshoot itself; rebaselined surgically to 513/498 (exactly the removed 50px) after the mobile gate verified the fix — desktop golden values untouched and still passing."
+  },
+  {
+   "id": "B58-FBW-MOBILE-PAINT",
+   "class": "B",
+   "page": "CloudSole FBW / featured-collection (sec-region-39) at 380px",
+   "status": "OPEN",
+   "title": "Mobile gate paint 88/137 (64%) on CloudSole's FBW section: card content (rating/price rows) is clipped VERTICALLY by its own grid item at 380px — LI.grid__item measures 245 tall while the card inside measures 444 (UL flex/wrap 742 = 3 rows). No height rule for the item exists in the distilled CSS; the formation difference vs the source's mobile slider is narrowed but NOT resolved after three probe directions (EP state exemptions, above-root clip climb, distilled-rule hunt) — stopped per pivot discipline, NOT loosened. Desktop witness passes the module (A1). Candidate for the next build: compare the bake's 390px replay formation of this section against the clone's (item height + card flow) and recreate the differing construct. The mobile gate stays honestly RED on this one section until then."
   }
  ],
  "headlineScoreRule": "The 0-100 headline score is RETIRED as a quality claim. Pages report SHIP_STATUS (BLOCKED | IN_PROGRESS | CLONE_READY), locked sections X/N, P0 hard blockers, and open ledger defects (docs/qa/scoreboard.md).",

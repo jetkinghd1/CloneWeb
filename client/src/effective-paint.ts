@@ -99,7 +99,14 @@ export function measureEffectivePaint(): EffectivePaintSection[] {
         cel.tagName === "STYLE" ||
         cel.tagName === "SCRIPT" ||
         cel.tagName === "NOSCRIPT" ||
-        cel.tagName === "TEMPLATE"
+        cel.tagName === "TEMPLATE" ||
+        // Build 58 (D3): an <option> has no page box of
+        // its own — it renders inside the browser's native
+        // dropdown popup. Counting options as leaves made
+        // every select-bearing buy box (the bundle's
+        // per-pair selectors) read ~40% unpainted.
+        cel.tagName === "OPTION" ||
+        cel.tagName === "OPTGROUP"
       )
         continue;
       const isMedia =
@@ -160,6 +167,45 @@ export function measureEffectivePaint(): EffectivePaintSection[] {
             ownCs.overflow === "hidden"
           )
             exempt = true;
+        }
+        // Build 58 (D3): a closed disclosure panel that a
+        // custom theme represents as display:none (e.g.
+        // CloudSole's .ques-desc answers) is the same STATE
+        // as a closed <details> — not meant to paint at
+        // rest. The signature that separates a panel from a
+        // wholesale-hidden section: the display:none element
+        // is a proper sub-part of the section (it holds
+        // <90% of the section's text) and the section
+        // carries real-area content outside it (the header
+        // row paints). A display:none wrapper holding ~the
+        // whole section is the print-rule shape and still
+        // fails by name below.
+        if (!exempt) {
+          let panel: Element | null = null;
+          let cur3: Element | null = cel;
+          while (cur3 && cur3 !== root.el) {
+            if (win.getComputedStyle(cur3 as HTMLElement).display === "none") {
+              panel = cur3;
+              break;
+            }
+            cur3 = cur3.parentElement;
+          }
+          if (panel) {
+            const secText = String(root.el.textContent || "").length;
+            const panelText = String(panel.textContent || "").length;
+            if (secText > 0 && panelText < secText * 0.9) {
+              const outside = root.el.querySelectorAll("*");
+              for (let oi = 0; oi < outside.length; oi++) {
+                const oel = outside[oi] as HTMLElement;
+                if (panel.contains(oel) || oel === panel) continue;
+                const or2 = oel.getBoundingClientRect();
+                if (or2.width >= 8 && or2.height >= 8) {
+                  exempt = true;
+                  break;
+                }
+              }
+            }
+          }
         }
         // Build 56 (B55-PAINT-FP, carousel half): a leaf on
         // a carousel slide that sits (nearly) wholly
@@ -246,6 +292,44 @@ export function measureEffectivePaint(): EffectivePaintSection[] {
       const hasArea = cr.width >= 8 && cr.height >= 8;
       const painted =
         !vetoed && !clipped && hasArea && effOpacity >= EFFECTIVE_PAINT_OPACITY_FLOOR;
+      // Build 58 (D3): off-window ROW ITEM exemption. A
+      // leaf with real area and full effective opacity
+      // whose only failure is being clipped to zero
+      // HORIZONTALLY by an overflow ancestor — while
+      // vertically overlapping that ancestor — is a
+      // carousel / scroll-row item outside its window;
+      // the source clips the same items at rest. The
+      // Build 56 exemption required slide-class tokens;
+      // scroll-snap rows and plain-track sliders carry
+      // none (FeetyFirst's testimonial row, CloudSole's
+      // FBW slider at 380px). The collapse class cannot
+      // match: squeezed leaves sit INSIDE their container
+      // (never fully outside it), and height-0 wrappers
+      // fail hasArea first.
+      if (!painted && clipped && !vetoed && hasArea && effOpacity >= EFFECTIVE_PAINT_OPACITY_FLOOR) {
+        let rowItem = false;
+        let cur4: Element | null = cel.parentElement;
+        // The window clipper may sit ABOVE the section
+        // root (the preserved-scope wrapper clips every
+        // section to the page column) — allow a bounded
+        // climb past the root; the veto walk above stays
+        // root-bounded by design.
+        let aboveRoot = 0;
+        while (cur4 && !rowItem) {
+          const cs4 = win.getComputedStyle(cur4 as HTMLElement);
+          if (cs4.overflowX === "hidden" || cs4.overflowX === "clip" || cs4.overflow === "hidden" || cs4.overflow === "clip") {
+            const ar4 = (cur4 as HTMLElement).getBoundingClientRect();
+            const outsideX = cr.right <= ar4.left || cr.left >= ar4.right;
+            const overlapY = cr.bottom > ar4.top && cr.top < ar4.bottom;
+            if (outsideX && overlapY) rowItem = true;
+          }
+          if (cur4 === root.el) aboveRoot++;
+          else if (aboveRoot > 0) aboveRoot++;
+          if (aboveRoot > 3) break;
+          cur4 = cur4.parentElement;
+        }
+        if (rowItem) continue;
+      }
       leaves.push({
         tag: cel.tagName.toLowerCase(),
         text: text.slice(0, 48),

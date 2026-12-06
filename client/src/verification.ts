@@ -505,6 +505,11 @@ export interface SourceBehaviorManifest {
      *  app-side from rawV2 at verify time (versioned). */
     derivedVia?: string;
     clickChangesMedia: boolean;
+    /** Build 58 (B1): the source-side dot click was actually
+     *  dispatched (Companion 2.1.0+). Absent/false means the
+     *  click test never ran (no dots found) — a "no change"
+     *  reading is then a probe limit, not a measurement. */
+    clickAttempted?: boolean;
     /** Source media column pinned (position:sticky ancestor),
      *  recorded by Companion 1.3.1+; absent on older manifests. */
     sticky?: boolean;
@@ -752,6 +757,11 @@ export type UnverifiedReason =
   // verdict is UNVERIFIED, never a FAIL, and the clone keeps
   // its countdown block.
   | "capture_suspect"
+  // Build 58 (B1): the probe could not execute the action
+  // it needed on the source side (e.g. the gallery dot
+  // click never ran) — the comparison is indeterminate,
+  // UNVERIFIED, never a FAIL.
+  | "probe_limit"
   // Build 48 (Q2, Carbon ruling 2026-12-03): a capture that
   // never recorded the field a gate reads reports
   // UNVERIFIED_MISSING_FIELD(<field>) for THAT gate only —
@@ -1683,13 +1693,36 @@ export function computeVerificationReport(input: {
         needsCodeFix: true,
       });
     } else if (playBad.length > 0) {
-      push({
-        ...def("videos"),
-        state: "VERIFIED_FAIL",
-        evidence: `${playBad.length} video autoplay không chạy (currentTime không tiến sau ~1,3s)`,
-        selector: `video[${playBad[0]!.index}]`,
-        needsCodeFix: true,
-      });
+      // Build 58 (B3): click-to-play parity. A clone video
+      // that waits at rest is a defect only when the SOURCE
+      // plays ambiently. When the source's videos are all
+      // click-to-play (none playing at rest in the capture)
+      // and the clone's video likewise sits paused waiting
+      // for a click, the behaviour MATCHES the source —
+      // report 185 failed CloudSole's video for not
+      // advancing while the source's own player is a
+      // click-to-play surface (eye pass: source-style play
+      // button, parity_videos PASS on playing state).
+      // Without source video evidence the strict reading
+      // stands.
+      const srcVideos = input.manifest?.videos ?? [];
+      const srcClickToPlay =
+        srcVideos.length > 0 && srcVideos.every((v) => !v.playing);
+      if (srcClickToPlay) {
+        push({
+          ...def("videos"),
+          state: "VERIFIED_PASS",
+          evidence: `${playBad.length} video chờ lượt bấm trên clone — khớp hành vi nguồn (video nguồn cũng không tự phát, chỉ chạy khi bấm)`,
+        });
+      } else {
+        push({
+          ...def("videos"),
+          state: "VERIFIED_FAIL",
+          evidence: `${playBad.length} video autoplay không chạy (currentTime không tiến sau ~1,3s)`,
+          selector: `video[${playBad[0]!.index}]`,
+          needsCodeFix: true,
+        });
+      }
     } else {
       push({
         ...def("videos"),
@@ -2331,16 +2364,40 @@ function computeParityChecks(
     // When the source count came from deduped slides it had
     // no pagination control to click — the click comparison
     // only binds when the source actually had dots.
-    const clickOk =
+    const clickExcused =
       manifest.gallery.countVia === "slides" ||
-      manifest.gallery.countVia === "media" ||
+      manifest.gallery.countVia === "media";
+    const clickOk =
+      clickExcused ||
       manifest.gallery.clickChangesMedia === t.gallery.clickChangesMedia;
-    out.push({
-      id: "parity_gallery",
-      label: "Parity · gallery",
-      state: countOk && clickOk ? "VERIFIED_PASS" : "VERIFIED_FAIL",
-      evidence: `Slide nguồn ${manifest.gallery.slideCount} · clone ${t.gallery.slideCount} · bấm đổi media: nguồn ${manifest.gallery.clickChangesMedia}, clone ${t.gallery.clickChangesMedia}`,
-    });
+    // Build 58 (B1): source "no change" is a measurement
+    // only when the click was actually dispatched on the
+    // source. When it never ran (no dots, or a pre-B1
+    // capture without the flag) and the clone DID change,
+    // the comparison is indeterminate: UNVERIFIED
+    // probe_limit — never VERIFIED_FAIL (reports 183-186
+    // failed all four stores on exactly this pattern).
+    const clickIndeterminate =
+      !clickExcused &&
+      !manifest.gallery.clickChangesMedia &&
+      t.gallery.clickChangesMedia &&
+      manifest.gallery.clickAttempted !== true;
+    if (clickIndeterminate && countOk) {
+      out.push({
+        id: "parity_gallery",
+        label: "Parity · gallery",
+        state: "UNVERIFIED",
+        reason: "probe_limit",
+        evidence: `Slide nguồn ${manifest.gallery.slideCount} · clone ${t.gallery.slideCount} · bấm đổi media: nguồn chưa đo được (click không thực thi được trên nguồn), clone ${t.gallery.clickChangesMedia}`,
+      });
+    } else {
+      out.push({
+        id: "parity_gallery",
+        label: "Parity · gallery",
+        state: countOk && clickOk ? "VERIFIED_PASS" : "VERIFIED_FAIL",
+        evidence: `Slide nguồn ${manifest.gallery.slideCount} · clone ${t.gallery.slideCount} · bấm đổi media: nguồn ${manifest.gallery.clickChangesMedia}, clone ${t.gallery.clickChangesMedia}`,
+      });
+    }
   }
   // accordions — Handoff 3A: per-region scoped counts on both
   // sides (FAQ region vs buy-box disclosure regions are
@@ -2779,8 +2836,14 @@ function computeParityChecks(
         }
       }
       // 4 — gallery_variant_scope: scoped slide counts equal
-      // AND every visible clone buy-box media identity belongs
-      // to the source's visible set (no merged variants).
+      // AND every clone buy-box media identity belongs to
+      // the source gallery's media set AT REST (Build 58
+      // B4: what the source gallery's DOM holds before any
+      // interaction — all variants' slides included; the
+      // scanner's buy-box media set is exactly that set on
+      // both sides since B2). Only a clone key OUTSIDE the
+      // at-rest set is foreign; a source that variant-filters
+      // would have to be measured, not assumed.
       {
         const countEq =
           manifest.gallery.slideCount === t.gallery.slideCount;
@@ -2803,7 +2866,7 @@ function computeParityChecks(
               ? `số slide nguồn ${manifest.gallery.slideCount} ≠ clone ${t.gallery.slideCount} (phạm vi biến thể lệch)`
               : foreign.length > 0
                 ? `media ngoài tập biến thể đang chọn: ${foreign.slice(0, 4).join(", ")}`
-                : `gallery clone = đúng tập media đang hiển thị của nguồn (${cloneBB.mediaKeys.length} media)`,
+                : `gallery clone nằm trong tập media tại điểm nghỉ của nguồn (${cloneBB.mediaKeys.length} media)`,
           });
         }
       }

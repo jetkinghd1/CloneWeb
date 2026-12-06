@@ -49,6 +49,9 @@ export interface BundleTierForm {
   unitSuffix?: string;
   giftBar?: string;
   nestedVariants?: string[];
+  /** Build 58 (A2): the tier's nested <select> groups, when
+   *  the source widget's pickers are <select> elements. */
+  nestedVariantGroups?: { options: string[]; selected: string }[];
   selected?: boolean;
   // Inferred-price guardrail flags from the detection pipeline:
   // an inferred price renders "Estimated — verify" until the user
@@ -151,6 +154,11 @@ export interface PreservedSectionForm {
     widthPct: number;
     w: number;
     h: number;
+    /** Build 58 (A5a): the card info box's measured
+     *  padding (same lost component stylesheet). */
+    infoPad?: { top: number; side: number; bottom: number };
+    /** Build 58 (A5a): the card's measured background. */
+    cardBg?: string;
   } | null;
   /** Build 57 (WS2): measured contained wrapper (class
    *  tokens + px width) whose distilled CSS lost its
@@ -165,11 +173,49 @@ export interface PreservedSectionForm {
     h: number;
     objectFit: string;
   } | null;
+  /** Build 58 (A1): the measured card media stack (host /
+   *  frame / media class chains + the media's px box) whose
+   *  formation lives in a linked component stylesheet the
+   *  clone never loads — see deriveCardFramesBySection in
+   *  server/src/actions.ts. */
+  cardFrame?: {
+    hostCls: string;
+    frameCls: string;
+    mediaCls: string;
+    w: number;
+    h: number;
+    objectFit: string;
+  } | null;
+  /** Build 58 (A6): the strip belt — an ultra-low-AR
+   *  heading-only section's measured formation (frame
+   *  max-width + the solo heading's margin-free box); see
+   *  deriveStripBeltsBySection in server/src/actions.ts. */
+  stripBelt?: {
+    w: number;
+    h: number;
+    frameCls: string;
+    frameW: number;
+    headingCls: string;
+  } | null;
+  /** Build 58 (A5b): the accordion belt — a DETAILS/
+   *  SUMMARY section's measured summary formation; see
+   *  deriveAccordionBeltsBySection in
+   *  server/src/actions.ts. */
+  accordionBelt?: {
+    summaryH: number;
+    padY: number;
+    titleCls: string;
+  } | null;
+  /** Build 58 (A3): named completeness warnings for this
+   *  section (carousel slide shortfall). */
+  extractionWarnings?: string[];
   /** Build 56 (G-CAROUSEL): measured Splide carousel
    *  configuration (server/src/preservation.ts
    *  CarouselConfig) — the construct's present flag +
    *  parameters. Absent = no measured carousel. */
   carousel?: {
+    /** Build 58 (A3): real slides in the source DOM. */
+    slideCount?: number;
     perViewDesktop: number;
     perViewMobile: number;
     perMoveDesktop: number;
@@ -666,6 +712,11 @@ export interface CloneForm {
   countdownGateStatus?: string;
   countdownDiagReason?: string;
   countdownWarnings?: string[];
+  /** Build 58 (A3): named extraction-completeness warnings
+   *  (e.g. a carousel region whose preserved slides fall
+   *  short of the source DOM count) — surfaced on the
+   *  draft, never silently dropped. */
+  extractionWarnings?: string[];
   // Wave 0 coverage / hydration / generic-capture results carried
   // from the analysis draft (all optional, same rule as above).
   // coverageJson is the Library Coverage payload as a JSON string:
@@ -3666,6 +3717,12 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
         unitSuffix: t.unitSuffix ?? "",
         giftBar: t.giftBar ?? "",
         nestedVariants: t.nestedVariants ?? [],
+        nestedVariantGroups: t.nestedVariantGroups
+          ? t.nestedVariantGroups.map((g) => ({
+              options: [...(g.options ?? [])],
+              selected: g.selected ?? "",
+            }))
+          : undefined,
         selected: t.selected ?? false,
         inferredPrice: t.inferredPrice ?? false,
         priceConfirmed: t.priceConfirmed ?? false,
@@ -3770,6 +3827,7 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
     countdownGateStatus: wd.countdownGateStatus ?? base.countdownGateStatus,
     countdownDiagReason: wd.countdownDiagReason ?? base.countdownDiagReason,
     countdownWarnings: wd.countdownWarnings ?? base.countdownWarnings,
+    extractionWarnings: wd.extractionWarnings ?? base.extractionWarnings,
     sectionDomOrder: wd.sectionDomOrder ?? base.sectionDomOrder,
     sectionSourceIds: wd.sectionSourceIds ?? base.sectionSourceIds,
     coverageJson: wd.coverageJson ?? base.coverageJson,
