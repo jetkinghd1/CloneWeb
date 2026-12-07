@@ -1257,6 +1257,7 @@ function parameterizeTree(
     icon?: boolean,
   ) => string | null,
   placeholder: (id: string) => string = SETTING_PLACEHOLDER,
+  iconFontClasses?: ReadonlySet<string>,
 ): void {
   walk(
     root,
@@ -1316,7 +1317,7 @@ function parameterizeTree(
             "Text",
             text,
             placeholder,
-            iconLigatureLeaf(el, text) || undefined,
+            iconLigatureLeaf(el, text, iconFontClasses) || undefined,
           );
           if (ph) el.children = [ph];
         }
@@ -1426,7 +1427,38 @@ function anchorAccessors(el: El): Pick<BoundLeaf, "anchor"> {
  *  icon-font class (material-symbols* / material-icons /
  *  material-icon). Prose never matches: it fails the name shape
  *  or carries no icon class. */
-function iconLigatureLeaf(el: El, text: string): boolean {
+const ICON_FONT_FAMILY_RE =
+  /material symbols|material icons|fontawesome|font awesome|icomoon|lucide|phosphor/i;
+
+// Build 59 (WS2/D1, Gemini Q3): classes that the section's
+// own CSS binds to an icon font-family — the detection route
+// for themes whose icon elements carry a CUSTOM class (no
+// material-* name) while the font does the pictogram work.
+export function iconFontClassesFromCss(
+  cssTexts: (string | { url?: string; css?: string })[],
+): ReadonlySet<string> {
+  const out = new Set<string>();
+  for (const t of cssTexts) {
+    const css = typeof t === "string" ? t : (t?.css ?? "");
+    for (const block of css.split("}")) {
+      const brace = block.indexOf("{");
+      if (brace < 0) continue;
+      const decls = block.slice(brace + 1);
+      const ff = /font-family\s*:\s*([^;}]+)/i.exec(decls);
+      if (!ff || !ICON_FONT_FAMILY_RE.test(ff[1]!)) continue;
+      for (const m of block.slice(0, brace).matchAll(/\.([a-zA-Z0-9_-]+)/g)) {
+        out.add(m[1]!);
+      }
+    }
+  }
+  return out;
+}
+
+function iconLigatureLeaf(
+  el: El,
+  text: string,
+  iconFontClasses?: ReadonlySet<string>,
+): boolean {
   if (!/^[a-z][a-z0-9_]{1,40}$/.test(text)) return false;
   const hasIconClass = (e: El): boolean =>
     (attrOf(e, "class") || "")
@@ -1435,17 +1467,28 @@ function iconLigatureLeaf(el: El, text: string): boolean {
         (t) =>
           t === "material-icon" ||
           t.startsWith("material-symbols") ||
-          t.startsWith("material-icons"),
+          t.startsWith("material-icons") ||
+          (iconFontClasses?.has(t) ?? false),
       );
-  if (hasIconClass(el)) return true;
+  const hasIconFontStyle = (e: El): boolean => {
+    const style = attrOf(e, "style") || "";
+    const ff = /font-family\s*:\s*([^;]+)/i.exec(style);
+    return !!ff && ICON_FONT_FAMILY_RE.test(ff[1]!);
+  };
+  if (hasIconClass(el) || hasIconFontStyle(el)) return true;
   const visit = (e: El): boolean =>
     e.children.some(
-      (c) => typeof c !== "string" && (hasIconClass(c) || visit(c)),
+      (c) =>
+        typeof c !== "string" &&
+        (hasIconClass(c) || hasIconFontStyle(c) || visit(c)),
     );
   return visit(el);
 }
 
-function collectBoundLeaves(root: El): BoundLeaf[] {
+function collectBoundLeaves(
+  root: El,
+  iconFontClasses?: ReadonlySet<string>,
+): BoundLeaf[] {
   const out: BoundLeaf[] = [];
   const visit = (el: El, steps: string[]): void => {
     const key = steps.join("/");
@@ -1596,7 +1639,7 @@ function collectBoundLeaves(root: El): BoundLeaf[] {
             else el.children = [ph];
           },
           ...anchorAccessors(el),
-          icon: iconLigatureLeaf(el, text) || undefined,
+          icon: iconLigatureLeaf(el, text, iconFontClasses) || undefined,
         });
         return;
       }
@@ -1623,7 +1666,10 @@ function collectBoundLeaves(root: El): BoundLeaf[] {
 // their values VARY across the group's items (variance-bound
 // binding): a label identical on every card is shared chrome
 // and stays literal; a value that differs per card is data.
-function collectShortTextLeaves(root: El): BoundLeaf[] {
+function collectShortTextLeaves(
+  root: El,
+  iconFontClasses?: ReadonlySet<string>,
+): BoundLeaf[] {
   const out: BoundLeaf[] = [];
   const visit = (el: El, steps: string[]): void => {
     const key = steps.join("/");
@@ -1659,7 +1705,7 @@ function collectShortTextLeaves(root: El): BoundLeaf[] {
             if (a) a.children = [ph];
             else el.children = [ph];
           },
-          icon: iconLigatureLeaf(el, text) || undefined,
+          icon: iconLigatureLeaf(el, text, iconFontClasses) || undefined,
         });
         return;
       }
@@ -1679,7 +1725,7 @@ function collectShortTextLeaves(root: El): BoundLeaf[] {
           write: (ph) => {
             el.children = [ph];
           },
-          icon: iconLigatureLeaf(el, text) || undefined,
+          icon: iconLigatureLeaf(el, text, iconFontClasses) || undefined,
         });
         return;
       }
@@ -1970,6 +2016,9 @@ export function buildPreservedSection(args: {
   const root = parseHtml(sanitized.html);
   recreateIconImages(root);
   const distilled = distillSectionCss(args.cssTexts, root, sectionId);
+  // Build 59 (WS2/D1): icon-font classes from the section's
+  // own CSS, for the ligature detection's font-family route.
+  const iconFontClasses = iconFontClassesFromCss(args.cssTexts);
   const animations: AnimationRecord[] = [
     ...sanitized.animations,
     ...distilled.animations,
@@ -2021,7 +2070,7 @@ export function buildPreservedSection(args: {
     let templateLeaves: BoundLeaf[] = [];
     parsed.forEach((el, i) => {
       if (!el) return;
-      const leaves = collectBoundLeaves(el);
+      const leaves = collectBoundLeaves(el, iconFontClasses);
       if (leaves.length > templateLeaves.length) {
         templateLeaves = leaves;
         templateIdx = i;
@@ -2037,10 +2086,10 @@ export function buildPreservedSection(args: {
       // leaf (its node receives the placeholder).
       if (capped.length < 12 && parsed.length >= 3) {
         const perItemShort = parsed.map((el) =>
-          el ? new Map(collectShortTextLeaves(el).map((l) => [l.key, l.read()])) : new Map<string, string>(),
+          el ? new Map(collectShortTextLeaves(el, iconFontClasses).map((l) => [l.key, l.read()])) : new Map<string, string>(),
         );
         const templateShort = new Map(
-          collectShortTextLeaves(templateEl).map((l) => [l.key, l]),
+          collectShortTextLeaves(templateEl, iconFontClasses).map((l) => [l.key, l]),
         );
         const mainKeys = new Set(capped.map((l) => l.key));
         const candidates: { leaf: BoundLeaf; distinct: number }[] = [];
@@ -2112,7 +2161,7 @@ export function buildPreservedSection(args: {
         // sit below its threshold) — reading only the main
         // collector left every item's short-text value "" and
         // the rendered cards lost their names entirely.
-        const boundLeaves = collectBoundLeaves(el);
+        const boundLeaves = collectBoundLeaves(el, iconFontClasses);
         const byKey = new Map(boundLeaves.map((l) => [l.key, l.read()]));
         const hrefByKey = new Map<string, string>();
         for (const l of boundLeaves) {
@@ -2123,7 +2172,7 @@ export function buildPreservedSection(args: {
           if (at && !anchorAttrsByKey.has(l.key)) anchorAttrsByKey.set(l.key, at);
         }
         hrefByItem.push(hrefByKey);
-        for (const l of collectShortTextLeaves(el)) {
+        for (const l of collectShortTextLeaves(el, iconFontClasses)) {
           if (!byKey.has(l.key)) byKey.set(l.key, l.read());
         }
         for (const l of collectVaryingAttrLeaves(el)) {
@@ -2195,7 +2244,7 @@ export function buildPreservedSection(args: {
     }
   }
 
-  parameterizeTree(root, makeSetting);
+  parameterizeTree(root, makeSetting, SETTING_PLACEHOLDER, iconFontClasses);
 
   // Dominant color → one color setting; its occurrences in the
   // distilled CSS become the placeholder so the exported <style>

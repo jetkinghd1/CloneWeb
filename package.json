@@ -9,7 +9,7 @@
     "build": "bun run build:server && bun run build:client",
     "build:server": "cd server && bun build ./src/actions.ts --target=bun --outfile=./dist/actions.js",
     "build:client": "bun ./client/build.mjs",
-    "verify": "bun scripts/lease-guard.mjs && bun run verify:unit && bun run verify:oracle && bun run verify:roundtrip && bun run verify:ui && bun run verify:tick && bun run verify:intro && bun run verify:ambient && bun run verify:single && bun run verify:probe && bun run verify:calibrations && bun run verify:wizard && bun run verify:settle && bun run verify:layout && bun run verify:rolebox && bun run verify:preservation && npm run verify:freeze && bun run verify:canvasbridge && bun run verify:mobile",
+    "verify": "bun scripts/lease-guard.mjs && bun run verify:unit && bun run verify:oracle && bun run verify:roundtrip && bun run verify:ui && bun run verify:tick && bun run verify:intro && bun run verify:ambient && bun run verify:single && bun run verify:probe && bun run verify:calibrations && bun run verify:wizard && bun run verify:settle && bun run verify:layout && bun run verify:rolebox && bun run verify:preservation && npm run verify:freeze && bun run verify:canvasbridge && bun run verify:package && bun run verify:mobile",
     "verify:unit": "bun scripts/lease-guard.mjs && bun run typecheck && bun test tests/",
     "verify:ui": "HATCH_SPACES_BUILD_DRIVER=1 bun ./client/build.mjs && bun scripts/verify-run.mjs && bun scripts/verify-delete-button.mjs",
     "verify:tick": "bun scripts/verify-countdown-tick.mjs",
@@ -32,7 +32,8 @@
     "verify:rolebox": "bun scripts/verify-rolebox.mjs",
     "verify:preservation": "bun scripts/verify-preservation.mjs",
     "verify:calibrations": "bun scripts/verify-calibrations.mjs",
-    "verify:mobile": "bun scripts/verify-mobile-fidelity.mjs"
+    "verify:mobile": "bun scripts/verify-mobile-fidelity.mjs",
+    "verify:package": "bun scripts/verify-package.mjs"
   },
   "dependencies": {
     "@hatch/space-sdk": "file:/opt/hatch/skills/spaces/ts-runtime/dist/space-sdk.tgz",

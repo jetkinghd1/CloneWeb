@@ -1052,3 +1052,323 @@ export function validateReportAccounting(report: {
     return `verdict tallies ${JSON.stringify(counts)} disagree with accounting ${JSON.stringify(ac)}`;
   return null;
 }
+
+// ---------------------------------------------------------------------
+// Build 59 (WS1, Gemini Q1 ruling): ONE reconciled geometry
+// evaluator. The formal Stage-3 report (client/verification.ts)
+// and the witness CLI (scripts/verify-vault-differential.mjs)
+// both call evaluateRoleBoxGeometry — same diff, same
+// exemption classification, same eligibility filter
+// (denominator lock), same verdict records. The measurement
+// basis is locked to the capture: when the two sides'
+// viewport widths differ by more than 1px the evaluation
+// ABORTS (VERIFY_ABORTED: viewport_mismatch) — a harness
+// defect, never a product verdict: every module reports
+// UNVERIFIED and no PASS/FAIL is issued on a skewed basis
+// (report 187's FeetyFirst moduleBox FAILs were exactly
+// this: source boxes at 1456 vs clone boxes at 2048).
+// ---------------------------------------------------------------------
+
+export interface RoleBoxGeomEntry {
+  sec?: string;
+  tag: string;
+  cls?: string;
+  secSelf?: boolean;
+  rect: [number, number, number, number];
+  styles?: { display?: string; visibility?: string };
+}
+
+/** Build 55C (R6b): source-contract evidence that a section
+ *  is a third-party app mount (a <product-recommendations>
+ *  element, a review-app class) — moved here from
+ *  verification.ts so the shared evaluator owns the whole
+ *  exemption classification. */
+export function sourceSectionAppSlotEvidence(
+  entries: { sec?: string; tag: string; cls?: string }[],
+): boolean {
+  for (const e of entries) {
+    if (/related-products|product-recommendations/.test(e.sec ?? ""))
+      return true;
+    if (e.tag === "PRODUCT-RECOMMENDATIONS") return true;
+    if (
+      /jdgm|loox|okendo|yotpo|shopify-app-block|app[-_]?widget/.test(
+        e.cls ?? "",
+      )
+    )
+      return true;
+  }
+  return false;
+}
+
+/** Build 55C (R6b, Gemini Option C semantics): is the
+ *  source media frame FORMED by a <video> element — such a
+ *  frame's height depends on the video's intrinsic
+ *  dimensions, which the static capture does not record:
+ *  the pair is UNVERIFIED_MISSING_FIELD, never a clone FAIL
+ *  and never a PASS. Moved here from verification.ts. */
+export function videoFormedSourceFrame(
+  media: { frameW: number; frameAR: number } | null | undefined,
+  secWidth: number,
+  entries: { tag: string; rect: [number, number, number, number] }[],
+): boolean {
+  if (!media || !(secWidth > 0)) return false;
+  const frameWpx = media.frameW * secWidth;
+  const frameHpx = frameWpx / media.frameAR;
+  if (!(frameWpx > 0) || !(frameHpx > 0)) return false;
+  const frameArea = frameWpx * frameHpx;
+  return entries.some((e) => {
+    if (e.tag !== "VIDEO") return false;
+    const area = e.rect[2] * e.rect[3];
+    if (area < frameArea * 0.55) return false;
+    const ar = e.rect[2] / e.rect[3];
+    return Math.abs(ar - media.frameAR) / media.frameAR <= 0.15;
+  });
+}
+
+export type RoleBoxExemptReason =
+  | "EXEMPT_CONTINUOUS_TICKER"
+  | "EXEMPT_DYNAMIC_SLOT";
+
+export interface RoleBoxEvaluation {
+  /** True when the two sides were measured on different
+   *  viewport bases (>1px apart): no verdict is honest. */
+  aborted: boolean;
+  sourceViewportWidth: number | null;
+  cloneViewportWidth: number | null;
+  diffs: RoleDiffEntry[];
+  exemptDiffs: RoleDiffEntry[];
+  badKeys: string[];
+  unpairedKeys: string[];
+  missingFieldKeys: string[];
+  exemptReasonOf: (d: RoleDiffEntry) => RoleBoxExemptReason | null;
+  records: ModuleVerdictRecord[];
+  accounting: ReportAccounting;
+  state: "VERIFIED_PASS" | "VERIFIED_FAIL" | "UNVERIFIED" | "VERIFY_ABORTED";
+  passCount: number;
+  judgedBadCount: number;
+}
+
+function modalViewportWidth(boxes: RoleBoxSection[]): number | null {
+  if (boxes.length === 0) return null;
+  const counts = new Map<number, number>();
+  for (const b of boxes) {
+    if (b.viewportWidth > 0)
+      counts.set(b.viewportWidth, (counts.get(b.viewportWidth) ?? 0) + 1);
+  }
+  let best: number | null = null;
+  let bestN = 0;
+  for (const [w, n] of counts) {
+    if (n > bestN) {
+      best = w;
+      bestN = n;
+    }
+  }
+  return best;
+}
+
+export function evaluateRoleBoxGeometry(
+  srcBoxes: RoleBoxSection[],
+  cloneBoxes: RoleBoxSection[],
+  geomMap: RoleBoxGeomEntry[] = [],
+): RoleBoxEvaluation {
+  const sourceViewportWidth = modalViewportWidth(srcBoxes);
+  const cloneViewportWidth = modalViewportWidth(cloneBoxes);
+  const aborted =
+    sourceViewportWidth !== null &&
+    cloneViewportWidth !== null &&
+    Math.abs(sourceViewportWidth - cloneViewportWidth) > 1;
+  const noExempt = (): RoleBoxExemptReason | null => null;
+  if (aborted) {
+    // VERIFY_ABORTED: every module UNVERIFIED, accounting
+    // still reconciles (eligible = total, all unverified).
+    const records: ModuleVerdictRecord[] = srcBoxes.map((sb) => ({
+      key: sb.key,
+      sectionId: sb.sectionId,
+      verdict: "UNVERIFIED",
+      failedPredicates: [],
+      sourceModule: { ar: sb.moduleAR, viewportWidth: sb.viewportWidth },
+      cloneModule: null,
+      roles: [],
+    }));
+    return {
+      aborted: true,
+      sourceViewportWidth,
+      cloneViewportWidth,
+      diffs: [],
+      exemptDiffs: [],
+      badKeys: [],
+      unpairedKeys: [],
+      missingFieldKeys: [],
+      exemptReasonOf: noExempt,
+      records,
+      accounting: {
+        totalSourceSections: srcBoxes.length,
+        eligible: srcBoxes.length,
+        exempt: 0,
+        passed: 0,
+        failed: 0,
+        unverified: srcBoxes.length,
+      },
+      state: "VERIFY_ABORTED",
+      passCount: 0,
+      judgedBadCount: 0,
+    };
+  }
+  const diffs = diffRoleBoxes(srcBoxes, cloneBoxes);
+  const srcByKey = new Map(srcBoxes.map((b) => [b.key, b]));
+  const cloneByHash = new Map(
+    cloneBoxes
+      .filter((b) => b.headingHash)
+      .map((b) => [b.headingHash, b] as const),
+  );
+  const srcIndexByKey = new Map(srcBoxes.map((b, i) => [b.key, i]));
+  const geomSections = geomMap.filter(
+    (e) =>
+      e.secSelf &&
+      e.rect[2] >= 40 &&
+      e.styles?.display !== "none" &&
+      e.styles?.visibility !== "hidden",
+  );
+  const linkedSection = (
+    sb: RoleBoxSection,
+  ): { secEntry: RoleBoxGeomEntry | undefined; entries: RoleBoxGeomEntry[] } => {
+    const idx = srcIndexByKey.get(sb.key);
+    const secEntry = idx != null ? geomSections[idx] : undefined;
+    if (!secEntry?.sec) return { secEntry: undefined, entries: [] };
+    return {
+      secEntry,
+      entries: geomMap.filter((e) => e.sec === secEntry.sec),
+    };
+  };
+  const exemptReasonOf = (d: RoleDiffEntry): RoleBoxExemptReason | null => {
+    const s = srcByKey.get(d.key);
+    if (!s) return null;
+    if (s.appSlot) return "EXEMPT_DYNAMIC_SLOT";
+    if (/related-products/.test(s.key + " " + (s.sectionId ?? "")))
+      return "EXEMPT_DYNAMIC_SLOT";
+    if (sourceSectionAppSlotEvidence(linkedSection(s).entries))
+      return "EXEMPT_DYNAMIC_SLOT";
+    if (d.role === "repeatingItems") {
+      const c = cloneByHash.get(s.headingHash);
+      if (
+        /ticker/.test(s.key + " " + (s.sectionId ?? "")) ||
+        (c && c.moduleId === "trust_marquee")
+      )
+        return "EXEMPT_CONTINUOUS_TICKER";
+    }
+    return null;
+  };
+  const exemptDiffs = diffs.filter((d) => exemptReasonOf(d) !== null);
+  const judged = diffs.filter((d) => exemptReasonOf(d) === null);
+  const bad = judged.filter(
+    (d) => d.status === "fail" || d.status === "missing_clone",
+  );
+  const unpaired = judged.filter((d) => d.status === "unpaired");
+  const badKeySet = new Set(bad.map((d) => d.key));
+  const unpairedKeys = [...new Set(unpaired.map((d) => d.key))];
+  const exemptKeys = new Set(exemptDiffs.map((d) => d.key));
+  const missingFieldKeySet = new Set<string>();
+  for (const key of [...badKeySet]) {
+    const keyBad = bad.filter((d) => d.key === key);
+    if (!keyBad.some((d) => d.role === "mediaFrame")) continue;
+    const sb = srcByKey.get(key);
+    if (!sb) continue;
+    const { secEntry, entries } = linkedSection(sb);
+    if (
+      secEntry &&
+      videoFormedSourceFrame(sb.media, secEntry.rect[2], entries)
+    ) {
+      missingFieldKeySet.add(key);
+      badKeySet.delete(key);
+    }
+  }
+  const badKeys = [...badKeySet];
+  const missingFieldKeys = [...missingFieldKeySet];
+  const positional =
+    srcBoxes.length === cloneBoxes.length ? cloneBoxes : null;
+  const records: ModuleVerdictRecord[] = srcBoxes.map((sb, i) => {
+    const cb =
+      cloneByHash.get(sb.headingHash) ??
+      (positional ? positional[i] : undefined);
+    const keyDiffs = diffs.filter((d) => d.key === sb.key);
+    const verdict: ModuleVerdictRecord["verdict"] = exemptKeys.has(sb.key)
+      ? "EXEMPT"
+      : missingFieldKeySet.has(sb.key)
+        ? "UNVERIFIED"
+        : badKeySet.has(sb.key)
+          ? "FAIL"
+          : unpairedKeys.includes(sb.key)
+            ? "UNVERIFIED"
+            : "PASS";
+    return {
+      key: sb.key,
+      sectionId: sb.sectionId,
+      verdict,
+      ...(verdict === "EXEMPT"
+        ? {
+            exemptReason:
+              keyDiffs
+                .map((d) => exemptReasonOf(d))
+                .find((r) => r !== null) ?? undefined,
+          }
+        : {}),
+      ...(missingFieldKeySet.has(sb.key)
+        ? { missingField: "videoIntrinsicDimensions" }
+        : {}),
+      failedPredicates: keyDiffs
+        .filter((d) => d.status === "fail" || d.status === "missing_clone")
+        .map((d) => d.role),
+      sourceModule: { ar: sb.moduleAR, viewportWidth: sb.viewportWidth },
+      cloneModule: cb
+        ? { ar: cb.moduleAR, viewportWidth: cb.viewportWidth }
+        : null,
+      roles: keyDiffs.map((d) => ({
+        role: d.role,
+        state: d.status,
+        detail: d.detail,
+      })),
+    };
+  });
+  const tally = { PASS: 0, FAIL: 0, UNVERIFIED: 0, EXEMPT: 0 };
+  for (const r of records) tally[r.verdict]++;
+  const accounting: ReportAccounting = {
+    totalSourceSections: srcBoxes.length,
+    eligible: srcBoxes.length - tally.EXEMPT,
+    exempt: tally.EXEMPT,
+    passed: tally.PASS,
+    failed: tally.FAIL,
+    unverified: tally.UNVERIFIED,
+  };
+  const judgedBadCount = bad.filter(
+    (d) => !missingFieldKeySet.has(d.key),
+  ).length;
+  const state =
+    judgedBadCount > 0
+      ? "VERIFIED_FAIL"
+      : unpaired.length > 0 || missingFieldKeySet.size > 0
+        ? "UNVERIFIED"
+        : "VERIFIED_PASS";
+  const passCount = srcBoxes.filter(
+    (s) =>
+      !badKeySet.has(s.key) &&
+      !unpairedKeys.includes(s.key) &&
+      !exemptKeys.has(s.key) &&
+      !missingFieldKeySet.has(s.key),
+  ).length;
+  return {
+    aborted: false,
+    sourceViewportWidth,
+    cloneViewportWidth,
+    diffs,
+    exemptDiffs,
+    badKeys,
+    unpairedKeys,
+    missingFieldKeys,
+    exemptReasonOf,
+    records,
+    accounting,
+    state,
+    passCount,
+    judgedBadCount,
+  };
+}

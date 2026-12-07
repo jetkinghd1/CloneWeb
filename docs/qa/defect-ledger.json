@@ -1996,6 +1996,34 @@
    "page": "FeetyFirst multicolumn_7DGKjf (073f59a8) + collapsible_content_iEAzWW (c6f375e7), report 187 parity_geometry",
    "status": "CLOSED_INVALID",
    "title": "Report 187's two FeetyFirst moduleBox FAILs are a measurement width-basis skew, not a clone formation defect — measured and closed as invalid. The report's own moduleVerdicts record source AR at viewportWidth 1456 (the capture width) vs clone AR at viewportWidth 2048 (the formal probe's render width). Both modules are full-bleed with viewport-invariant heights, so AR scales by exactly the basis ratio 1456/2048 = 0.711. Rebuilt-clone measurements (current code): multicolumn source AR 0.3393 (H~494) vs clone @1456 AR 0.3440 (1456x501, drift +1.4%) and clone @2048 AR 0.2446 = 0.3440 x 0.711 exactly; collapsible source AR 0.3192 (H~465) vs clone @1456 AR 0.3368 (1456x490, drift +5.5%) and clone @2048 AR 0.2394 = 0.3368 x 0.711 exactly. At matched basis both modules sit well inside the 20% moduleARDrift threshold. Report 187's clone ARs (0.2091 / 0.2542) also diverge from the fresh @2048 measurements in opposite directions (render-condition noise on top of the basis term). No clone code changed and no threshold touched; the formal-vs-witness accounting reconciliation (one evaluator locked to capturedViewport) remains Main's open item from the 2026-12-07 Gemini ruling — this entry is the per-item measured evidence for it."
+  },
+  {
+   "id": "B59-RECONCILED-GEOMETRY-EVALUATOR",
+   "build": 59,
+   "class": "A",
+   "status": "CODE_COMMITTED",
+   "title": "Formal Stage-3 geometry measured clone role boxes at the bridge page's width (2048) against source boxes at the capture width (1456) — every full-bleed module's H/W ratio auto-flattened 19–29% (report 187's two FeetyFirst FAILs were exactly 0.711× basis skew), while the witness ran a second, divergent accounting (denominators 23 vs 24). Fix (Gemini Q1 ruling): ONE shared evaluator evaluateRoleBoxGeometry() in client/src/rolebox.ts — diff + exemption classification + missing-field rule + verdict records + accounting, moved verbatim from the formal block; client/src/verification.ts parity_geometry calls it, and the witness CLI (scripts/verify-vault-differential.mjs B54/B55 blocks) takes verdicts AND its eligibility skip from the same function (denominator lock). Basis lock: when the two sides' modal viewport widths differ by >1px the evaluation ABORTS (state UNVERIFIED, reason viewport_mismatch — a verification-plane defect, never a product verdict; every module UNVERIFIED, accounting reconciles). New gate scripts/verify-package.mjs (chain gate 19): no-src DOM assertion at capture basis + 1920px container-width sanity + D1 icon-width check + D4b flow-clearance. Tests: tests/build59-ws1-evaluator.test.ts (matched verdicts, 1456-vs-2048 abort, denominator lock, ±1px tolerance)."
+  },
+  {
+   "id": "B59-ASSEMBLER-SRCLESS-IMG-HARDFAIL",
+   "build": 59,
+   "class": "A",
+   "status": "CODE_COMMITTED",
+   "title": "D5 choke point (Gemini Q5): the package assembler shipped HTML carrying <img> elements with no resolved src (report 190's four src=\"\" images reached the artifact because only downstream checks noticed). Fix: buildLocalPreviewFiles (client/src/shopify-export.ts) hard-fails (ok:false, named error) when the final index.html contains any <img> without a src attribute or with src=\"\" — fail-closed at assembly, with verify:package as the DOM-level twin. The extractor resolution chain it protects (observedCurrentSrc || img[src] || firstUrl(srcset) || data-src || firstUrl(data-srcset) || picture source) was verified present across the sanitizer's promotion rules, and the variant featured-media fallback chain (featured_image.src -> featured_media.preview_image.src -> featured_media.src) in the color-media derivation. No crop fallback (Q5 exclusion honored)."
+  },
+  {
+   "id": "B59-ICON-DETECTION-FONT-FAMILY",
+   "build": 59,
+   "class": "A",
+   "status": "CODE_COMMITTED",
+   "title": "D1 detection extension (Gemini Q3): F1's ligature typing keyed on material-* class names only, so a theme binding an icon font to a CUSTOM class (or an inline font-family) would still bind the ligature as text. Fix (server/src/preservation.ts): iconFontClassesFromCss collects classes that the section's own CSS binds to an icon font-family (material symbols/icons, fontawesome, icomoon, lucide, phosphor); iconLigatureLeaf additionally fires on those classes and on an inline style font-family match, on the element or an inline descendant; the set is threaded through parameterizeTree and the bound/short-text collectors. Tests: tests/build59-f1-icon-ligature.test.ts WS2/D1 block (CSS-bound custom class types the leaf; inline Font Awesome style types it; a text-font binding does NOT — counterfactual). The ruling's geometry route is enforced as the verify:package D1 check: square-captured icon nodes (near-square, <=64px, ligature text, from the geometry map) must not render as clone text wider than 1.6x the source box (Stepprs 15 nodes, Steppillow 13 nodes — all glyphs)."
+  },
+  {
+   "id": "B59-CARDSIGNATURE-HREF",
+   "build": 59,
+   "class": "B",
+   "status": "CODE_COMMITTED",
+   "title": "D8 signature completion (Gemini Q4): the shared content-tuple deduplicator (one serialized semantic scan computing BOTH sides; B52-B8 cardsDistinct by text+media fingerprint, B58-B2 loop-clone exclusion) lacked the href component of cardSignature = hash(normHeading, normBodyPrefix, canonicalMediaKey, normHref). Fix (client/src/parity-probes.ts): the card fingerprint now includes the member's first non-# anchor href, normalized — it can only split false collisions (same text+media, different link = different logical card), never merge distinct content. Measured non-items, recorded for the record: blanket aria-hidden stripping before counting was NOT adopted (inactive carousel slides legitimately carry aria-hidden on the source; the targeted loop-clone exclusion is the correct form), and no 8-card schema ceiling exists in the card pipeline (both observed 8-counts carry measured mechanisms: B59-MEDIA-FRAME-BELT-EXCLUSIVITY and B59-GALLERY-OVERLAY-CHROME); repeating cards already emit as OS 2.0 template blocks[] via the block-group mechanism."
   }
  ],
  "headlineScoreRule": "The 0-100 headline score is RETIRED as a quality claim. Pages report SHIP_STATUS (BLOCKED | IN_PROGRESS | CLONE_READY), locked sections X/N, P0 hard blockers, and open ledger defects (docs/qa/scoreboard.md).",

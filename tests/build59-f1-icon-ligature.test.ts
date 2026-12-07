@@ -70,3 +70,47 @@ describe("Build 59 F1 — icon ligature binding", () => {
     expect(ligatureIconSvg("not_a_real_icon_name")).toContain('data-csp-icon="material:not_a_real_icon_name"');
   });
 });
+
+describe("Build 59 WS2/D1 — icon detection font-family routes (Gemini Q3)", () => {
+  const rail = (spanAttrs: string, css: string[]) =>
+    buildPreservedSection({
+      sectionId: "sec-icons-ff",
+      rawHtml:
+        `<div class="icon-bar"><ul class="splide__list">` +
+        ["star", "bolt", "eco"]
+          .map(
+            (icon, i) =>
+              `<li class="splide__slide"><div class="icon-bar-card">` +
+              `<div class="icon-bar-card__icon"><span ${spanAttrs}>${icon}</span></div>` +
+              `<div class="multicolumn-card__info"><h3>Title ${i}</h3><div class="rte"><p>Body text number ${i} here.</p></div></div>` +
+              `</div></li>`,
+          )
+          .join("") +
+        `</ul></div>`,
+      sourceOrigin: "https://example.com",
+      cssTexts: css,
+    });
+  const iconTyped = (sec: ReturnType<typeof rail>) => {
+    const group = (sec.blocks ?? [])[0];
+    return (group?.settings ?? []).some((s) => s.icon);
+  };
+
+  test("custom class bound by section CSS to an icon font-family types the leaf", () => {
+    const sec = rail(`class="glyph"`, [
+      `.glyph { font-family: "Material Symbols Outlined"; font-size: 24px; }`,
+    ]);
+    expect(iconTyped(sec)).toBe(true);
+  });
+
+  test("inline style font-family (Font Awesome) types the leaf", () => {
+    const sec = rail(`style="font-family: 'Font Awesome 6 Free'"`, []);
+    expect(iconTyped(sec)).toBe(true);
+  });
+
+  test("counterfactual: custom class bound to a TEXT font does NOT type the leaf", () => {
+    const sec = rail(`class="glyph"`, [
+      `.glyph { font-family: "Helvetica Neue", sans-serif; }`,
+    ]);
+    expect(iconTyped(sec)).toBe(false);
+  });
+});

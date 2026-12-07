@@ -2583,6 +2583,28 @@ export async function buildLocalPreviewFiles(
     ? html.replace("</head>", `${metaScript}\n</head>`)
     : `${metaScript}\n${html}`;
 
+  // Build 59 (WS2/D5, Gemini Q5 ruling): the assembler is
+  // the choke point — a package whose HTML carries an <img>
+  // with no src attribute or an empty src is a HARD build
+  // error, never a shipped artifact (report 190's four
+  // src="" images are the scar). The DOM-level twin of this
+  // assertion runs in verify:package.
+  {
+    const imgTags = html.match(/<img\b[^>]*>/gi) ?? [];
+    const srcless = imgTags.filter((t) => {
+      const m = /\ssrc\s*=\s*("([^"]*)"|'([^']*)')/i.exec(t);
+      return !m || (m[2] ?? m[3] ?? "") === "";
+    });
+    if (srcless.length > 0) {
+      return {
+        ok: false,
+        errors: [
+          `Assembler: ${srcless.length} <img> không có src đã giải quyết trong index.html — build dừng (D5 fail-closed).`,
+        ],
+      };
+    }
+  }
+
   const enc = new TextEncoder();
   const files: LocalPreviewFile[] = [
     { path: "index.html", data: enc.encode(html) },

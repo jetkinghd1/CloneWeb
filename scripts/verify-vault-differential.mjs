@@ -15,7 +15,7 @@ import { vaultArgsFromManifest } from "../client/src/vault-contract.ts";
 import { parseVaultPayload, draftFromVaultPayload, deriveBuyBoxSlide, deriveFooterNewsPads } from "../server/src/actions.ts";
 import { blankForm, applyDraft, modulesFromDetected } from "../client/src/clone-shared.ts";
 import { buildLocalPreviewFiles } from "../client/src/shopify-export.ts";
-import { measureRoleBoxes, diffRoleBoxes, validateReportAccounting } from "../client/src/rolebox.ts";
+import { measureRoleBoxes, diffRoleBoxes, validateReportAccounting, evaluateRoleBoxGeometry } from "../client/src/rolebox.ts";
 import { deriveRoleBoxesFromGeometry } from "../client/src/geometry-adapter.ts";
 import { deriveManifestFields, computeVerificationReport } from "../client/src/verification.ts";
 import { bakePreservedSections } from "../server/src/baking.ts";
@@ -241,18 +241,23 @@ for (const [pat, url] of pages) {
     const cloneBoxes = await pg.evaluate(() => window.__measure(document));
     await browser.close();
     server.stop();
-    const diffs = diffRoleBoxes(srcBoxes, cloneBoxes);
-    const bad = new Set(diffs.filter((d) => d.status === "fail" || d.status === "missing_clone").map((d) => d.key));
-    const unpaired = new Set(diffs.filter((d) => d.status === "unpaired").map((d) => d.key));
+    // Build 59 (WS1): the witness is a local CLI caller of
+    // the SAME evaluator the formal report uses — verdicts
+    // and the eligibility filter (denominator lock) come
+    // from evaluateRoleBoxGeometry, never a local
+    // re-derivation; stored verdicts remain only the
+    // flip/regression baseline.
+    const evaluation = evaluateRoleBoxGeometry(srcBoxes, cloneBoxes, man.rawV2.elementGeometryMap ?? []);
+    const verdictNow = new Map(evaluation.records.map((r) => [r.key, r.verdict]));
     const flips = [];
     const regressions = [];
     let elig = 0;
     let passed = 0;
     for (const b of srcBoxes) {
       const was = storedVerdicts.get(b.key) ?? "ABSENT";
-      if (was === "EXEMPT") continue;
+      const now = verdictNow.get(b.key) ?? "ABSENT";
+      if (now === "EXEMPT") continue;
       elig++;
-      const now = bad.has(b.key) ? "FAIL" : unpaired.has(b.key) ? "UNVERIFIED" : "PASS";
       if (now === "PASS") passed++;
       if (was !== "PASS" && now === "PASS") flips.push(b.key);
       if (was === "PASS" && now !== "PASS") regressions.push(b.key);
@@ -359,18 +364,19 @@ for (const [pat, url] of pages) {
     if (pat === "%feetyfirst%") {
       check("B55 FeetyFirst unpainted sections 6/10 -> 0", paintFails.length === 0, `${paintFails.length} failing`);
     }
-    const diffs = diffRoleBoxes(srcBoxes, cloneBoxes);
-    const bad = new Set(diffs.filter((d) => d.status === "fail" || d.status === "missing_clone").map((d) => d.key));
-    const unpaired = new Set(diffs.filter((d) => d.status === "unpaired").map((d) => d.key));
+    // Build 59 (WS1): same shared evaluator as the B54
+    // block and the formal report (denominator lock).
+    const evaluation = evaluateRoleBoxGeometry(srcBoxes, cloneBoxes, raw.elementGeometryMap ?? []);
+    const verdictNow = new Map(evaluation.records.map((r) => [r.key, r.verdict]));
     const flips = [];
     const regressions = [];
     let elig = 0;
     let passed = 0;
     for (const b of srcBoxes) {
       const was = storedVerdicts.get(b.key) ?? "ABSENT";
-      if (was === "EXEMPT") continue;
+      const now = verdictNow.get(b.key) ?? "ABSENT";
+      if (now === "EXEMPT") continue;
       elig++;
-      const now = bad.has(b.key) ? "FAIL" : unpaired.has(b.key) ? "UNVERIFIED" : "PASS";
       if (now === "PASS") passed++;
       if (was !== "PASS" && now === "PASS") flips.push(b.key);
       if (was === "PASS" && now !== "PASS") regressions.push(b.key);
