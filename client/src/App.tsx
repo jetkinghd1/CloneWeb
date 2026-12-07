@@ -2040,7 +2040,14 @@ export function App() {
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
       <SafeAreaTopScrim backgroundColor="var(--bg)" />
       <main className="mx-auto max-w-[1440px] px-4 pb-16 pt-6 sm:px-6">
-        {devMode && <AutopilotBar analysisId={currentAnalysisId} />}
+        {/* The AutopilotBar carries the presence heartbeat +
+            the functional Sync/Verify controls, so it must
+            ALWAYS mount — gating it behind Dev Mode (UI round
+            P1) silently killed the heartbeat in normal mode
+            and blocked every verification queue (found
+            2026-12-07, stamp 63 fix). Telemetry TEXT inside
+            the bar is the only part Dev Mode should gate. */}
+        <AutopilotBar analysisId={currentAnalysisId} />
         {/* Headline + analyzer */}
         <div className="max-w-3xl">
           <h1 className="font-display text-3xl font-black leading-tight tracking-tight sm:text-4xl">
