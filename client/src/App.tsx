@@ -12,7 +12,6 @@ import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
 import { api } from "./api";
 import { AutopilotBar } from "./autopilot";
-import { useDevMode } from "./dev-mode";
 import { flushReportOutbox } from "./report-outbox";
 import { acquireWork } from "./work-arbiter";
 import {
@@ -1185,9 +1184,10 @@ function relativeTimeVi(iso: string, now: number): string {
 
 export function App() {
   const queryClient = useQueryClient();
-  // UI Round P1: telemetry (Autopilot/benchmark bar, pipeline
-  // diagnostics) renders only in Dev Mode (?dev=1 / Ctrl+Shift+D).
-  const devMode = useDevMode();
+  // UI Round P1 originally gated telemetry behind Dev Mode;
+  // the AutopilotBar mount is no longer gated (stamp 63 fix —
+  // the gate killed the presence heartbeat). See the mount
+  // site below.
   const [showTechDetails, setShowTechDetails] = useState(false);
   const [form, setForm] = useState<CloneForm>(() => insoleAirSample());
   const [modules, setModules] = useState<ModuleState[]>(() => defaultModules());
