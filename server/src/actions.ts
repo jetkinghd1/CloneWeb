@@ -36,8 +36,14 @@ import {
 import {
   deriveRoleBoxesFromGeometry,
   deriveSemanticScanFromGeometry,
+  selectPrimaryGallerySlides,
   topLevelSectionSequence,
 } from "../../client/src/geometry-adapter";
+import {
+  playbackModeFromFact,
+  type VideoPlaybackMode,
+  type VideoProbeFact,
+} from "../../client/src/video-playback";
 import {
   MANIFEST_JSON_MAX_CHARS,
   vaultPayloadViolation,
@@ -275,6 +281,13 @@ export type DraftVideo = z.infer<typeof draftVideo>;
 const draftVideoPlayer = z.object({
   src: z.string().default(""),
   poster: z.string().default(""),
+  // Build 60 (B60-2): the source's OBSERVED playback mode
+  // (Gemini ruling, Option A) — carried through instead of
+  // the pipeline's old {src, poster}-only reduction, which
+  // threw the behavior away. Absent when the capture holds
+  // no probe video facts (verification then reports the
+  // mode UNVERIFIED_MISSING_FIELD, never a guess).
+  playbackMode: z.enum(["ambient_autoplay", "click_to_play"]).optional(),
 });
 
 export type DraftVideoPlayer = z.infer<typeof draftVideoPlayer>;
@@ -14029,7 +14042,7 @@ export const VAULT_TTL_MS = 14 * 24 * 3600 * 1000;
 /** A presence heartbeat older than this is not presence. */
 export const PRESENCE_STALE_MS = 30_000;
 /** The Companion floor the preflight enforces (Frozen Companion 2.0). */
-export const PREFLIGHT_COMPANION_FLOOR = "2.1.0";
+export const PREFLIGHT_COMPANION_FLOOR = "2.1.1";
 
 export interface VaultPayload {
   schema: string;
@@ -14081,6 +14094,12 @@ export interface VaultPayload {
    *  amendment, Carbon Q2 — no mathematical rescaling: Gate 4
    *  measures the clone in a harness iframe at exactly this
    *  size). */
+  /** Build 60 (B60-2): the capture's per-video OBSERVED
+   *  rest-state facts (Companion captureVideos), in page
+   *  DOM order. Absent on captures that predate the field
+   *  — video playback modes then stay unstamped and
+   *  verification reports UNVERIFIED_MISSING_FIELD. */
+  videos?: VideoProbeFact[] | null;
   capturedViewport?: { innerWidth: number; innerHeight: number };
   mirror?: { mirrored: number; failed: number; at: string };
 }
@@ -14116,6 +14135,11 @@ export function parseVaultPayload(json: string): VaultPayload | null {
         p.behaviorProbe && typeof p.behaviorProbe === "object"
           ? (p.behaviorProbe as VaultPayload["behaviorProbe"])
           : null,
+      videos: Array.isArray(p.videos)
+        ? (p.videos.filter(
+            (v) => v && typeof v === "object",
+          ) as VideoProbeFact[])
+        : null,
       capturedViewport:
         p.capturedViewport &&
         typeof p.capturedViewport.innerWidth === "number"
@@ -14135,8 +14159,9 @@ export function parseVaultPayload(json: string): VaultPayload | null {
 /** Build 51 (B5): the buy-box gallery cluster's FILE SET,
  *  derived from the capture's geometry map with the same
  *  scope rules the verify-time source count uses
- *  (client geometry-adapter's gallery-scope/v1, mirrored
- *  here because the adapter is client-side): scope = the
+ *  (client geometry-adapter's gallery-scope/v2 — the
+ *  selection itself is the SHARED selectPrimaryGallerySlides,
+ *  imported from the adapter): scope = the
  *  product form's section + its shopify-section wrapper;
  *  cluster = the highest ancestor of the widest in-scope
  *  media entry that does not contain the form; files =
@@ -14209,76 +14234,18 @@ export function galleryClusterFiles(
     root = anc;
   }
   if (!root) return null;
-  const rootNid = root.nid;
-  // Build 59 (F8): overlay chrome is not a slide. A trust
-  // badge / watermark graphic repeats INSIDE every slide
-  // container (Steppillow: the same 143x48 badge file in
-  // all 8 slides of a 715px rail) — the file collection
-  // swept it in as a 9th gallery image and, sitting first
-  // in DOM order, it became the gallery's first slide
-  // (report 189: region cards source 8 vs clone 9). A file
-  // is overlay chrome when it appears under >=2 DISTINCT
-  // slide containers of the rail AND every instance is
-  // small next to the rail's dominant media (<50% of the
-  // widest in-rail width): slide media live in exactly one
-  // container each at full rail size, so a duplicated
-  // full-size slide is never excluded.
-  const inRoot = media.filter((m) =>
-    ancestorsOf(m).some((a) => a.nid === rootNid),
-  );
-  const railWidest = inRoot.reduce((a, b) => (width(b) > width(a) ? b : a), inRoot[0]!);
-  const railW = railWidest ? width(railWidest) : 0;
-  // Slide cells = the rail's full-size media entries (each
-  // slide medium is its own cell). An overlay instance's
-  // CENTER lands inside a slide cell; the badge's 8
-  // instances land in 8 distinct cells. (Tree containers
-  // cannot express this: the climb's root is the whole
-  // media column, so every entry shares one "container".)
-  const cells = inRoot.filter((m) => railW > 0 && width(m) >= railW * 0.5);
-  const cellOf = (m: GalleryGeomEntry): number => {
-    if (!Array.isArray(m.rect)) return -1;
-    const cx = m.rect[0] + m.rect[2] / 2;
-    const cy = m.rect[1] + m.rect[3] / 2;
-    for (const c of cells) {
-      if (c.nid === m.nid || !Array.isArray(c.rect)) continue;
-      if (
-        cx >= c.rect[0] && cx <= c.rect[0] + c.rect[2] &&
-        cy >= c.rect[1] && cy <= c.rect[1] + c.rect[3]
-      )
-        return c.nid;
-    }
-    return -1;
-  };
-  const cellsOf = new Map<string, Set<number>>();
-  const maxWidthOf = new Map<string, number>();
-  for (const m of inRoot) {
-    const key = fileKeyOf(m.src!);
-    if (!key) continue;
-    let set = cellsOf.get(key);
-    if (!set) {
-      set = new Set<number>();
-      cellsOf.set(key, set);
-    }
-    const cell = cellOf(m);
-    if (cell >= 0) set.add(cell);
-    maxWidthOf.set(key, Math.max(maxWidthOf.get(key) ?? 0, width(m)));
-  }
-  // A file that owns slide cells (full-size instances) is
-  // slide content even when duplicated; a small file whose
-  // instances spread across >=2 cells is overlay chrome.
-  const isOverlayChrome = (key: string): boolean =>
-    (cellsOf.get(key)?.size ?? 0) >= 2 &&
-    railW > 0 &&
-    (maxWidthOf.get(key) ?? 0) < railW * 0.5;
-  const files: string[] = [];
-  const seen = new Set<string>();
-  for (const m of inRoot) {
-    const key = fileKeyOf(m.src!);
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
-    if (isOverlayChrome(key)) continue;
-    files.push(key);
-  }
+  // Build 60 (B60-1): the file set is the SHARED slide
+  // selection (selectPrimaryGallerySlides in the client
+  // geometry adapter — the same ontology the verifier's
+  // source count uses, measured independently on its own
+  // surface). It subsumes the Build 59 (F8) overlay-chrome
+  // exclusion: a trust badge stamped inside every slide
+  // (Steppillow: the same 143x48 file in all 8 slides of a
+  // 715px rail) is chrome, never a slide — and now the
+  // verifier agrees (report 192's 9!=8 was this side at 8
+  // against the verifier's URL-dedup 9).
+  const slides = selectPrimaryGallerySlides(root, map);
+  const files = slides.map((sl) => fileKeyOf(sl.src));
   return files.length >= 2 ? files : null;
 }
 
@@ -14414,6 +14381,52 @@ export function deriveFeatureMediaAspect(
   return Math.round(mid * 1000) / 1000;
 }
 
+/** Build 60 (B60-2): stamp the capture's observed video
+ *  playback modes onto the draft's video nodes. Pairing is
+ *  by page DOM order: extractVideoPlayers enumerates the
+ *  renderedHtml's <video> elements in the same order the
+ *  Companion's captureVideos recorded the facts. Tier-A
+ *  players carry the mode on the IR record; preserved
+ *  sections get a data-csp-playback stamp on the <video>
+ *  tag itself (matched by playable-file key), which both
+ *  renderers normalize through applyVideoPlaybackContract.
+ *  No facts -> no stamps (legacy rendering; verification
+ *  reports the missing field). */
+export function stampVideoPlaybackModes(draft: FormDraft, payload: VaultPayload, pageUrl: string): void {
+  const facts = payload.videos;
+  if (!Array.isArray(facts) || facts.length === 0) return;
+  const enumerated = extractVideoPlayers(payload.renderedHtml, pageUrl);
+  const modeByKey = new Map<string, VideoPlaybackMode>();
+  enumerated.forEach((p, i) => {
+    const fact = facts[i];
+    if (!fact || !p.src) return;
+    const k = fileKeyOf(p.src);
+    if (k && !modeByKey.has(k)) modeByKey.set(k, playbackModeFromFact(fact));
+  });
+  (draft.videoPlayers ?? []).forEach((p, i) => {
+    const fact = facts[i];
+    if (fact && p.src) p.playbackMode = playbackModeFromFact(fact);
+  });
+  if (modeByKey.size === 0) return;
+  for (const section of draft.preservedSections ?? []) {
+    if (!/<video\b/i.test(section.html)) continue;
+    section.html = section.html.replace(
+      /<video\b([^>]*)>([\s\S]*?)<\/video>/gi,
+      (whole, attrs: string, body: string) => {
+        if (/data-csp-playback/i.test(attrs)) return whole;
+        const raw =
+          attrs.match(/\s(?:data-src|src)=["']([^"']+)["']/i)?.[1] ??
+          body.match(/<source[^>]*\s(?:data-src|src)=["']([^"']+)["']/i)?.[1] ??
+          "";
+        const resolved = raw ? (resolveUrl(raw.trim(), pageUrl) ?? raw.trim()) : "";
+        const mode = resolved ? modeByKey.get(fileKeyOf(resolved)) : undefined;
+        if (!mode) return whole;
+        return `<video data-csp-playback="${mode}"${attrs}>${body}</video>`;
+      },
+    );
+  }
+}
+
 export function draftFromVaultPayload(
   payload: VaultPayload,
   url: string,
@@ -14511,6 +14524,11 @@ export function draftFromVaultPayload(
       );
     } catch { /* keep the html verdict */ }
   }
+  // Build 60 (B60-2): stamp observed video playback modes
+  // (facts -> IR) before the gallery scoping and the gate.
+  try {
+    stampVideoPlaybackModes(draft, payload, url);
+  } catch { /* unstamped: legacy rendering stands */ }
   // Build 51 (B5): scope the gallery to the buy-box
   // cluster's displayed file set (see galleryClusterFiles):
   // in-cluster files become the gallery in cluster order,

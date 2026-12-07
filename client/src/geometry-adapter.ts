@@ -411,7 +411,201 @@ export function deriveCountdownFromTickDeltas(deltas: TickDelta[]): {
  *  likewise). Returns null when no product form / no media
  *  cluster can be established — the stored count then stands.
  */
-export const GALLERY_DERIVATION_VERSION = "gallery-scope/v1";
+export const GALLERY_DERIVATION_VERSION = "gallery-scope/v2";
+
+/** The canonical media identity for gallery counting: the
+ *  file key (lowercased basename, query stripped) — the
+ *  same identity the extractor's file set uses, so both
+ *  sides of the parity comparison dedupe identically. */
+export function canonicalGalleryMediaKey(u: string): string {
+  const path = (String(u || "").split("?")[0] ?? "").toLowerCase();
+  const file = path.slice(path.lastIndexOf("/") + 1);
+  return file || path;
+}
+
+/** Structural minimum of a geometry entry for gallery
+ *  selection (GeometryEntry satisfies it; the server's
+ *  mirrored entry shape does too). */
+export interface GalleryGeometryEntry {
+  nid: number;
+  parentNid: number;
+  tag: string;
+  cls?: string;
+  sec?: string;
+  secSelf?: boolean;
+  src?: string;
+  rect?: readonly number[] | [number, number, number, number];
+}
+
+export interface GallerySlideSelection {
+  key: string;
+  src: string;
+  nid: number;
+}
+
+/** Build 60 (B60-1, Gemini ruling 2026-12-07): THE gallery
+ *  slide ontology — one pure function both the extractor
+ *  (draft gallery file set) and the verifier (source slide
+ *  count) call, each measuring independently on its own
+ *  surface. Report 192's Steppillow 9!=8 was ontology drift:
+ *  F8 taught the EXTRACTOR that a trust badge stamped inside
+ *  every slide is overlay chrome, while the verifier still
+ *  counted distinct URLs under the cluster root (8 media +
+ *  1 badge = 9). The clone's 8 was correct.
+ *
+ *  What a slide IS, measured on the four production maps —
+ *  two evidence forms, one selection:
+ *  (a) CELL form (Stepprs 12, Steppillow 8): every slide
+ *      renders at full size in the track — a CELL is a
+ *      candidate at >= 0.50 of the reference width W_ref,
+ *      and each cell candidate is a primary (stacked
+ *      slides sharing one box still count individually;
+ *      same-key renditions collapse in the dedup).
+ *  (b) STRIP form (CloudSole 7, FeetyFirst 8): only the
+ *      active slide renders full-size; the remaining slides
+ *      exist ONLY as thumbnails in the gallery's thumbnail
+ *      strip. Those loose members are slide records too:
+ *      any non-chrome candidate inside the cluster that is
+ *      not a cell rendition joins the selection (its key
+ *      dedupes against the cell it duplicates).
+ *  Overlay chrome (generalized F8) is excluded before
+ *  either form counts: a media key whose instances are ALL
+ *  sub-primary (major-axis ratio max(w/W_ref, h/H_ref)
+ *  < 0.50) is chrome when its instances' centers land in
+ *  >= 2 distinct cells OR inside a cell owned by a
+ *  different key (a badge stamped over a real slide); a
+ *  key owning a cell is never chrome. Loop clones never
+ *  become primaries. The selection is deduped by canonical
+ *  key in rail (document) order. */
+export function selectPrimaryGallerySlides(
+  root: GalleryGeometryEntry,
+  map: GalleryGeometryEntry[],
+): GallerySlideSelection[] {
+  if (!root || !Array.isArray(map) || map.length === 0) return [];
+  const byNid = new Map<number, GalleryGeometryEntry>();
+  for (const e of map) byNid.set(e.nid, e);
+  const orderOf = new Map<number, number>();
+  map.forEach((e, i) => orderOf.set(e.nid, i));
+  const ancestorsOf = (e: GalleryGeometryEntry): GalleryGeometryEntry[] => {
+    const chain: GalleryGeometryEntry[] = [];
+    let cur: GalleryGeometryEntry | undefined = e;
+    const guard = new Set<number>();
+    while (cur && !guard.has(cur.nid)) {
+      guard.add(cur.nid);
+      chain.push(cur);
+      cur = cur.parentNid ? byNid.get(cur.parentNid) : undefined;
+    }
+    return chain;
+  };
+  const wOf = (e: GalleryGeometryEntry): number => Number(e.rect?.[2] ?? 0);
+  const hOf = (e: GalleryGeometryEntry): number => Number(e.rect?.[3] ?? 0);
+  const centerOf = (e: GalleryGeometryEntry): [number, number] => [
+    Number(e.rect?.[0] ?? 0) + wOf(e) / 2,
+    Number(e.rect?.[1] ?? 0) + hOf(e) / 2,
+  ];
+  const inside = (pt: [number, number], e: GalleryGeometryEntry): boolean =>
+    pt[0] >= Number(e.rect?.[0] ?? 0) &&
+    pt[0] <= Number(e.rect?.[0] ?? 0) + wOf(e) &&
+    pt[1] >= Number(e.rect?.[1] ?? 0) &&
+    pt[1] <= Number(e.rect?.[1] ?? 0) + hOf(e);
+  // Ancestors strictly between e and the cluster root
+  // (the walk stops AT the root: signals above the root —
+  // e.g. the product container's product--thumbnail_slider
+  // layout class — describe the page, not this gallery).
+  const belowRoot = (e: GalleryGeometryEntry): GalleryGeometryEntry[] => {
+    const out: GalleryGeometryEntry[] = [];
+    for (const a of ancestorsOf(e)) {
+      if (a.nid === e.nid) continue;
+      if (a.nid === root.nid) break;
+      out.push(a);
+    }
+    return out;
+  };
+  const cloneMarked = (e: GalleryGeometryEntry): boolean =>
+    /clone/i.test(e.cls || "") || belowRoot(e).some((a) => /clone/i.test(a.cls || ""));
+  const candidates = map.filter(
+    (e) =>
+      (e.tag === "IMG" || e.tag === "VIDEO") &&
+      !!e.src &&
+      wOf(e) >= 16 &&
+      hOf(e) >= 16 &&
+      ancestorsOf(e).some((a) => a.nid === root.nid),
+  );
+  if (candidates.length === 0) return [];
+  const wRef = Math.max(...candidates.map(wOf));
+  const hRef = Math.max(...candidates.map(hOf));
+  if (wRef <= 0) return [];
+  const isCell = (e: GalleryGeometryEntry): boolean => wOf(e) >= wRef * 0.5;
+  const cells = candidates.filter((e) => isCell(e) && !cloneMarked(e));
+  const cellOf = (e: GalleryGeometryEntry): GalleryGeometryEntry | null => {
+    const pt = centerOf(e);
+    let best: GalleryGeometryEntry | null = null;
+    for (const c of cells) {
+      if (inside(pt, c)) {
+        if (!best || wOf(c) * hOf(c) < wOf(best) * hOf(best)) best = c;
+      }
+    }
+    return best;
+  };
+  // Overlay chrome: group every candidate by canonical key.
+  const byKey = new Map<string, GalleryGeometryEntry[]>();
+  for (const e of candidates) {
+    const k = canonicalGalleryMediaKey(e.src!);
+    const arr = byKey.get(k) ?? [];
+    arr.push(e);
+    byKey.set(k, arr);
+  }
+  const cellKeys = new Set(cells.map((c) => canonicalGalleryMediaKey(c.src!)));
+  const chromeKeys = new Set<string>();
+  for (const [k, instances] of byKey) {
+    if (cellKeys.has(k)) continue;
+    const allSmall = instances.every(
+      (e) => Math.max(wOf(e) / wRef, hRef > 0 ? hOf(e) / hRef : 0) < 0.5,
+    );
+    if (!allSmall) continue;
+    const touched = new Set<number>();
+    let hosted = false;
+    for (const e of instances) {
+      const cell = cellOf(e);
+      if (!cell) continue;
+      touched.add(cell.nid);
+      if (canonicalGalleryMediaKey(cell.src!) !== k) hosted = true;
+    }
+    if (touched.size >= 2 || hosted) chromeKeys.add(k);
+  }
+  // (a) one primary per cell: every cell candidate IS a
+  // primary — stacked slides share one box at rest (the
+  // Build 49 counterfactual: two distinct full-size media
+  // in the same rect are two slides, not one), and
+  // same-key renditions of one slide (a VIDEO and its
+  // poster IMG carry the same media identity) collapse in
+  // the key dedup below.
+  const picked = new Map<string, GalleryGeometryEntry>();
+  for (const e of cells) {
+    const k = canonicalGalleryMediaKey(e.src!);
+    if (chromeKeys.has(k) || picked.has(k)) continue;
+    picked.set(k, e);
+  }
+  // (b) loose members: a non-chrome candidate that is
+  // not a cell rendition is a slide record in its own
+  // right. This is how strip galleries record most of
+  // their slides (CloudSole/FeetyFirst thumbnails — one
+  // key duplicates the active cell and dedupes away) and
+  // how mixed-size rails record their smaller slides
+  // (the Build 51 B5 fixture's loose 100px slide). Media
+  // inside a cell that is not the cell's own rendition
+  // was already judged by the chrome rule above; media
+  // outside the cluster root is never a candidate.
+  for (const e of candidates) {
+    const k = canonicalGalleryMediaKey(e.src!);
+    if (chromeKeys.has(k) || picked.has(k)) continue;
+    picked.set(k, e);
+  }
+  return [...picked.values()]
+    .sort((a, b) => (orderOf.get(a.nid) ?? 0) - (orderOf.get(b.nid) ?? 0))
+    .map((e) => ({ key: canonicalGalleryMediaKey(e.src!), src: e.src!, nid: e.nid }));
+}
+
 export function deriveGalleryFromGeometry(
   map: GeometryEntry[],
 ): { slideCount: number; countVia: string } | null {
@@ -470,10 +664,12 @@ export function deriveGalleryFromGeometry(
   // form: everything above it is the buy-box grid (media
   // column + info column with the form), everything below
   // it inside the media column is gallery (track + lightbox
-  // + thumbnail strip — one file set, deduped by normalized
-  // URL). Measured on the four production maps: Stepprs 12,
-  // Steppillow 9, CloudSole 7, FeetyFirst 8 — each the
-  // page's true slide set.
+  // + thumbnail strip). Measured on the four production
+  // maps (Build 60 shared selection): Stepprs 12,
+  // Steppillow 8, CloudSole 7, FeetyFirst 8 — each the
+  // page's true slide set. (The pre-B60 URL-dedup count
+  // read Steppillow as 9: it counted the trust badge
+  // stamped inside every slide as a slide.)
   const formAncestors = new Set(ancestorsOf(form).map((a) => a.nid));
   let root: GeometryEntry | null = null;
   for (const anc of ancestorsOf(widest)) {
@@ -482,6 +678,13 @@ export function deriveGalleryFromGeometry(
     root = anc;
   }
   if (root) {
+    // Build 60 (B60-1): the count is the SHARED slide
+    // selection (selectPrimaryGallerySlides) — the same
+    // ontology the extractor's file set uses, so a badge
+    // stamped inside every slide no longer counts as a
+    // slide on this side either (Steppillow 9 -> 8).
+    const slides = selectPrimaryGallerySlides(root, map);
+    if (slides.length > 0) return { slideCount: slides.length, countVia: "geometry-scope" };
     const n = distinct(mediaUnder(root));
     if (n > 0) return { slideCount: n, countVia: "geometry-scope" };
   }

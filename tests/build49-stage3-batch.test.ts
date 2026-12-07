@@ -163,7 +163,11 @@ describe("Build 49 · B49-2/B49-5b — gallery count re-derived at verify time (
       "https://feetyfirst.com/products/cloud-insoles": 8,
       "https://stepprs.com/products/massage": 12,
       "https://shopcloudsole.com/products/cloudsole-insoles": 7,
-      "https://steppillow.com/products/steppillow-insoles": 9,
+      // Build 60 (B60-1): 8, not 9 — the 9th "slide" was
+      // the trust badge stamped inside every slide,
+      // counted by the pre-B60 URL-dedup derivation; the
+      // shared selection excludes it as overlay chrome.
+      "https://steppillow.com/products/steppillow-insoles": 8,
     };
     for (const [url, want] of Object.entries(expected)) {
       const row = db.query("SELECT manifest_json FROM source_manifests WHERE url=?").get(url) as { manifest_json: string } | null;
@@ -171,7 +175,7 @@ describe("Build 49 · B49-2/B49-5b — gallery count re-derived at verify time (
       const m = JSON.parse(row!.manifest_json) as SourceBehaviorManifest;
       const derived = deriveManifestFields(m)!;
       expect(derived.gallery.slideCount).toBe(want);
-      expect(derived.gallery.derivedVia).toBe("gallery-scope/v1");
+      expect(derived.gallery.derivedVia).toBe("gallery-scope/v2");
     }
   });
 

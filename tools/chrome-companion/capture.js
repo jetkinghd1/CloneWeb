@@ -22,7 +22,7 @@
   // the app can fail closed on a stale capture
   // (BLOCKED_STALE_COMPANION_CAPTURE). COMPANION_VERSION must
   // equal manifest.json's "version".
-  var COMPANION_VERSION = "2.1.0";
+  var COMPANION_VERSION = "2.1.1";
   var PROBE_CONTRACT_VERSION = "2.1";
 
   function sleep(ms) {
@@ -113,6 +113,13 @@
           hasProgressBar: !!v.controls || !!customChrome,
           hasVolumeControl: !!v.controls || !!volumeChrome,
           startsWithSound: !v.muted && !v.paused,
+          // Build 60 (B60-2, Companion 2.1.1): explicit IDL
+          // rest-state fields — the playback-mode oracle
+          // reads these, never attribute guesses.
+          playingAtRest: !v.paused && !v.ended && v.readyState >= 2,
+          effectiveMuted: !!v.muted,
+          effectiveLoop: !!v.loop,
+          controlsVisible: !!v.controls,
         };
       });
   }

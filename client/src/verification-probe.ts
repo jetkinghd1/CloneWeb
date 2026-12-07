@@ -143,6 +143,7 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
     gallery: {
       present: false,
       slideCount: 0,
+      dotCount: 0,
       activeBefore: -1,
       activeAfter: -1,
       mediaBefore: "",
@@ -544,6 +545,12 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
               muted: !!v.muted,
               playsInline: !!v.playsInline,
               autoplay: v.hasAttribute("autoplay"),
+              // Build 60 (B60-2): the IDL playback contract,
+              // recorded at rest — attributes alone lie both
+              // ways, the observed state is the oracle.
+              loop: !!v.loop,
+              controls: !!v.controls,
+              videoWidth: v.videoWidth || 0,
               paused: !!v.paused,
               readyState: v.readyState || 0,
               t0: Number((v.currentTime || 0).toFixed(2)),
@@ -1012,6 +1019,144 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
         // the gallery itself changes: the active control and the
         // track transform. Pagination may be dots or thumbnails.
         return Promise.resolve(videosT1).then(function () {
+          // Build 60 (B60-2): OBSERVED playback-mode step
+          // (Gemini Build 60 ruling, Option A). For each of
+          // the first videos: an ambient-stamped (or
+          // autoplay) video must be OBSERVED playing in
+          // view under its IDL contract; a click-to-play
+          // video must rest paused at 0 with a visible
+          // trigger and START when activated. Attributes
+          // alone never decide — a sabotage that pauses
+          // the element (attributes intact) must fail.
+          return step("videos-mode", function () {
+            const modeRecs = telemetry.videos.slice(0, 6);
+            const advanceOf = function (el: any, ms: number) {
+              const tA = el.currentTime || 0;
+              return sleep(ms).then(function () {
+                const tB = el.currentTime || 0;
+                return {
+                  adv: tB - tA,
+                  wrapped: !el.paused && tA > 0.5 && tB < tA,
+                };
+              });
+            };
+            const runOne = function (idx: number): any {
+              if (idx >= modeRecs.length) return null;
+              const rec = modeRecs[idx];
+              let v = markedVideos[rec.index] || null;
+              if (!v || !v.isConnected) {
+                v = doc.querySelectorAll("video")[rec.index] || null;
+              }
+              if (!v) return runOne(idx + 1);
+              const stamped = v.getAttribute
+                ? v.getAttribute("data-csp-playback")
+                : null;
+              const isAmbient =
+                stamped === "ambient_autoplay" || v.hasAttribute("autoplay");
+              rec.loop = !!v.loop;
+              rec.controls = !!v.controls;
+              rec.videoWidth = v.videoWidth || 0;
+              if (isAmbient) {
+                try { v.scrollIntoView({ block: "center" }); } catch (e) {}
+                const idlOk =
+                  !!v.muted && !!v.loop && !v.controls && !!v.playsInline;
+                const judge = function () {
+                  return (
+                    idlOk &&
+                    (v.readyState || 0) >= 2 &&
+                    (v.videoWidth || 0) > 0 &&
+                    !v.paused
+                  );
+                };
+                // The ruling's window: the observed condition
+                // must hold WITHIN 1500ms of viewport entry.
+                // Sampling retries inside that window (a cold
+                // decoder under load is not a playback defect;
+                // the thresholds themselves never move).
+                return sleep(300).then(function () {
+                  const attempt = function (n: number): any {
+                    return advanceOf(v, 300).then(function (r: any) {
+                      const ok = judge() && (r.adv >= 0.05 || r.wrapped);
+                      if (ok) {
+                        rec.observedAmbient = true;
+                        return runOne(idx + 1);
+                      }
+                      if (n < 2) {
+                        return sleep(150).then(function () {
+                          return attempt(n + 1);
+                        });
+                      }
+                      if (idlOk && doc.visibilityState === "hidden") {
+                        // ONE muted play() handshake is allowed
+                        // to prove decoding when the tab is
+                        // hidden (autoplay may be policy-held).
+                        try {
+                          v.muted = true;
+                          const pr = v.play();
+                          if (pr && pr.catch) pr.catch(function () {});
+                        } catch (e) {}
+                        return sleep(400).then(function () {
+                          return advanceOf(v, 300).then(function (r2: any) {
+                            rec.observedAmbient =
+                              judge() && (r2.adv >= 0.05 || r2.wrapped);
+                            return runOne(idx + 1);
+                          });
+                        });
+                      }
+                      rec.observedAmbient = false;
+                      return runOne(idx + 1);
+                    });
+                  };
+                  return attempt(0);
+                });
+              }
+              // click-to-play: rest state + visible trigger
+              // + a simulated activation that starts it.
+              rec.observedAmbient = false;
+              rec.restPaused = !!v.paused && (v.currentTime || 0) === 0;
+              let trigger: any = null;
+              if (!v.controls) {
+                let host = v.parentElement;
+                for (let up = 0; up < 3 && host && !trigger; up++) {
+                  trigger = host.querySelector
+                    ? host.querySelector("[data-video-play], button, .csp-play")
+                    : null;
+                  host = host.parentElement;
+                }
+              }
+              rec.triggerVisible =
+                !!v.controls ||
+                !!(
+                  trigger &&
+                  trigger.getClientRects &&
+                  trigger.getClientRects().length > 0
+                );
+              const container = v.closest
+                ? v.closest("[data-click-video]") || v.parentElement
+                : v.parentElement;
+              if (trigger) {
+                try { trigger.click(); } catch (e) {}
+              } else {
+                try {
+                  const pr2 = v.play();
+                  if (pr2 && pr2.catch) pr2.catch(function () {});
+                } catch (e) {}
+              }
+              return sleep(700).then(function () {
+                let nv = v;
+                if (!nv.isConnected && container && container.querySelector) {
+                  nv = container.querySelector("video") || nv;
+                }
+                rec.clickStarted =
+                  !!nv &&
+                  !nv.paused &&
+                  ((nv.readyState || 0) >= 2 || (nv.currentTime || 0) > 0);
+                return runOne(idx + 1);
+              });
+            };
+            return runOne(0);
+          });
+        }).then(function () {
           return step("gallery", function () {
           const dots = Array.prototype.slice.call(
             doc.querySelectorAll("[data-gallery-dot]"),
@@ -1020,6 +1165,7 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
             doc.querySelectorAll("[data-gallery-thumb]"),
           );
           const controls = dots.length > 0 ? dots : thumbs;
+          telemetry.gallery.dotCount = dots.length;
           if (controls.length === 0) return null;
           telemetry.gallery.present = true;
           telemetry.gallery.slideCount = controls.length;
