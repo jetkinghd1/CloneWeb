@@ -65,6 +65,9 @@ import {
   slideSelfFormed,
   structuralBeltCss,
   cardFrameCss,
+  cardRailBeltCss,
+  carouselMobileReformCss,
+  iconBarBeltCss,
   stripBeltCss,
   accordionBeltCss,
   VARIANT_GALLERY_SCRIPT,
@@ -919,7 +922,7 @@ function featuresSection(
 // expressions, and a generated {% schema %} (≤25 settings,
 // Shopify-legal types). Image settings render the mirrored asset
 // by default and the editor's pick when one is set.
-const CAROUSEL_SCRIPT_LIQUID = `<script>(function(){var s=document.currentScript;var root=s&&s.parentElement;if(!root)return;var comp=root.querySelector("splide-component");if(!comp)return;var list=comp.querySelector(".splide__list");if(!list)return;var kids=[];for(var i=0;i<list.children.length;i++){var ch=list.children[i];if(/--clone/.test(String(ch.className||""))){ch.style.display="none";}else{kids.push(ch);}}if(kids.length===0)return;for(var q=0;q<kids.length;q++){kids[q].removeAttribute("aria-hidden");}function num(n,d){var v=parseFloat(comp.getAttribute(n));return isFinite(v)&&v>0?v:d;}var perM=num("data-slides-mobile",1),perD=num("data-slides-desktop",1);var move=num("data-per-move-desktop",1);var loop=comp.getAttribute("data-type")==="loop";var destroy=comp.getAttribute("data-destroy-desktop")==="true";var idx=0;function mobile(){return window.matchMedia("(max-width: 749px)").matches;}function active(){return !(destroy&&!mobile());}function per(){return mobile()?perM:perD;}function maxI(){return Math.max(0,kids.length-Math.ceil(per()));}function stride(){if(kids.length>1){var d=kids[1].offsetLeft-kids[0].offsetLeft;if(d>0)return d;}return kids.length?kids[0].offsetWidth:0;}var base=0,phase=0;if(loop&&active()&&kids.length>=2){var pc=Math.min(kids.length,Math.ceil(per()));for(var a=kids.length-pc;a<kids.length;a++){var c1=kids[a].cloneNode(true);c1.classList.add("splide__slide--clone");c1.setAttribute("aria-hidden","true");c1.removeAttribute("id");list.insertBefore(c1,list.firstChild);}for(var b=0;b<pc;b++){var c2=kids[b].cloneNode(true);c2.classList.add("splide__slide--clone");c2.setAttribute("aria-hidden","true");c2.removeAttribute("id");list.appendChild(c2);}base=pc*(stride()||0);}var dotsBox=comp.querySelector(".splide__pagination");function paintDots(){if(!dotsBox)return;var m=maxI();if(dotsBox.children.length!==m+1){dotsBox.innerHTML="";for(var k=0;k<=m;k++){(function(k){var b=document.createElement("button");b.type="button";b.setAttribute("aria-label","Go to slide "+(k+1));b.addEventListener("click",function(){go(k);});dotsBox.appendChild(b);})(k);}}for(var j=0;j<dotsBox.children.length;j++){var on=j===idx;dotsBox.children[j].classList.toggle("is-active",on);dotsBox.children[j].style.opacity=on?"1":"0.35";}}function go(n){var m=maxI();if(loop){idx=((n%(m+1))+(m+1))%(m+1);}else{idx=Math.max(0,Math.min(m,n));}list.style.transform="translateX("+(-(base+phase+idx*stride()))+"px)";paintDots();}var prev=comp.querySelector(".splide__arrow--prev"),next=comp.querySelector(".splide__arrow--next");if(prev){prev.removeAttribute("disabled");prev.addEventListener("click",function(e){e.preventDefault();go(idx-move);});}if(next){next.removeAttribute("disabled");next.addEventListener("click",function(e){e.preventDefault();go(idx+move);});}window.addEventListener("resize",function(){go(idx);});var off=parseFloat(comp.getAttribute("data-csp-initial-offset"))||0;if(off>0&&stride()>0){phase=off%stride();go(Math.floor(off/stride()));}else{go(0);}if(comp.getAttribute("data-autoplay")==="true"){var t=setInterval(function(){if(active())go(idx+move);},num("data-autoplay-speed",5)*1000);comp.addEventListener("pointerdown",function(){clearInterval(t);},{once:true});}})();</script>`;
+const CAROUSEL_SCRIPT_LIQUID = `<script>(function(){var s=document.currentScript;var root=s&&s.parentElement;if(!root)return;var comp=root.querySelector("splide-component");if(!comp)return;var list=comp.querySelector(".splide__list");if(!list)return;var kids=[];for(var i=0;i<list.children.length;i++){var ch=list.children[i];if(/--clone/.test(String(ch.className||""))){ch.style.display="none";}else{kids.push(ch);}}if(kids.length===0)return;for(var q=0;q<kids.length;q++){kids[q].removeAttribute("aria-hidden");}function num(n,d){var v=parseFloat(comp.getAttribute(n));return isFinite(v)&&v>0?v:d;}var perM=num("data-slides-mobile",1),perD=num("data-slides-desktop",1);var move=num("data-per-move-desktop",1);var loop=comp.getAttribute("data-type")==="loop";var destroy=comp.getAttribute("data-destroy-desktop")==="true";var idx=0;function mobile(){return window.matchMedia("(max-width: 749px)").matches;}function active(){return !(destroy&&!mobile());}function per(){return mobile()?perM:perD;}function maxI(){return Math.max(0,kids.length-Math.ceil(per()));}function stride(){if(kids.length>1){var d=kids[1].offsetLeft-kids[0].offsetLeft;if(d>0)return d;}return kids.length?kids[0].offsetWidth:0;}var base=0,phase=0;if(loop&&active()&&kids.length>=2){var pc=Math.min(kids.length,Math.ceil(per()));for(var a=kids.length-pc;a<kids.length;a++){var c1=kids[a].cloneNode(true);c1.classList.add("splide__slide--clone");c1.setAttribute("aria-hidden","true");c1.removeAttribute("id");list.insertBefore(c1,list.firstChild);}for(var b=0;b<pc;b++){var c2=kids[b].cloneNode(true);c2.classList.add("splide__slide--clone");c2.setAttribute("aria-hidden","true");c2.removeAttribute("id");list.appendChild(c2);}base=pc*(stride()||0);}var dotsBox=comp.querySelector(".splide__pagination");function paintDots(){if(!dotsBox)return;var m=maxI();if(dotsBox.children.length!==m+1){dotsBox.innerHTML="";for(var k=0;k<=m;k++){(function(k){var b=document.createElement("button");b.type="button";b.setAttribute("aria-label","Go to slide "+(k+1));b.addEventListener("click",function(){go(k);});dotsBox.appendChild(b);})(k);}}for(var j=0;j<dotsBox.children.length;j++){var on=j===idx;dotsBox.children[j].classList.toggle("is-active",on);dotsBox.children[j].style.opacity=on?"1":"0.35";}}function go(n){var m=maxI();if(loop){idx=((n%(m+1))+(m+1))%(m+1);}else{idx=Math.max(0,Math.min(m,n));}list.style.transform="translateX("+(-(base+phase+idx*stride()))+"px)";paintDots();}var prev=comp.querySelector(".splide__arrow--prev"),next=comp.querySelector(".splide__arrow--next");if(prev){prev.removeAttribute("disabled");prev.addEventListener("click",function(e){e.preventDefault();go(idx-move);});}if(next){next.removeAttribute("disabled");next.addEventListener("click",function(e){e.preventDefault();go(idx+move);});}window.addEventListener("resize",function(){go(idx);});var off=parseFloat(comp.getAttribute("data-csp-initial-offset"))||0;if(off>0&&stride()>0){phase=mobile()?0:off%stride();go(Math.floor(off/stride()));}else{go(0);}if(comp.getAttribute("data-autoplay")==="true"){var t=setInterval(function(){if(active())go(idx+move);},num("data-autoplay-speed",5)*1000);comp.addEventListener("pointerdown",function(){clearInterval(t);},{once:true});}})();</script>`;
 
 // Build 59 (F1): an icon-typed setting exports as a Liquid
 // case over its possible names — the recreated SVG per name,
@@ -1035,7 +1038,8 @@ function preservedSectionLiquid(
     typeof p.sourceRemPx === "number"
       ? ` data-source-rem="${p.sourceRemPx}px"`
       : "";
-  const bakedCss = (p.bakedCss ?? "").replace(/\[\[csp-(?:set|block):[\w-]+\]\]/g, "");
+  // Build 62 (WS-E): baking killed — legacy bakedCss is
+  // never emitted (see preservedSectionHtml in export.ts).
   // Build 56 (G-CAROUSEL): the measured Splide construct —
   // the same scoped CSS + vanilla runtime the preview
   // surface emits (identical in preview + Liquid). The
@@ -1056,9 +1060,12 @@ function preservedSectionLiquid(
             `#${scope} .splide__track{overflow:hidden}` +
             `#${scope} .splide__list{transition:transform .5s ease;will-change:transform}` +
             `#${scope} .splide__pagination{list-style:none}`;
+          // Build 62 (WS-C): identical mobile re-formation
+          // as the preview surface (shared helper).
+          const reform = carouselMobileReformCss(scope, c);
           return c.destroyDesktop
-            ? `@media (max-width: 749px){${minimal}}`
-            : minimal;
+            ? `@media (max-width: 749px){${minimal}}` + reform
+            : minimal + reform;
         }
         const basis = (per: number, gap: number) =>
           `flex:0 0 calc((100% - ${Math.max(0, Math.round(gap * (per - 1)))}px) / ${per});min-width:0`;
@@ -1088,6 +1095,8 @@ function preservedSectionLiquid(
   // Build 58 (A1): the card-frame construct, same helper as
   // the preview surface.
   const cardFrameCssText = cardFrameCss(`csp-sec-${p.id}`, p, cleanHtml);
+  const cardRailCssText = cardRailBeltCss(`csp-sec-${p.id}`, p);
+  const iconBarCssText = iconBarBeltCss(`csp-sec-${p.id}`, p);
   const stripBeltCssText = stripBeltCss(`csp-sec-${p.id}`, p, cleanHtml);
   const accordionBeltCssText = accordionBeltCss(`csp-sec-${p.id}`, p, cleanHtml, cleanCss);
   // Build 56 (G-COMPONENT-CSS): the multicolumn wrapper
@@ -1123,7 +1132,7 @@ function preservedSectionLiquid(
   // preview surface (preservedSectionHtml).
   cleanHtml = applyVideoPlaybackContract(cleanHtml);
   const liquid = `<div id="csp-sec-${p.id}" data-preserved-section="${p.id}"${remAttr}>
-<style>${cleanCss}${cleanCss.trim() ? "\n" : ""}${guard}${bakedCss.trim() ? `\n${bakedCss}` : ""}${carouselCss ? `\n${carouselCss}` : ""}${multicolumnWrapperCss ? `\n${multicolumnWrapperCss}` : ""}${multicolumnInfoPadCss ? `\n${multicolumnInfoPadCss}` : ""}${multicolumnCardBgCss ? `\n${multicolumnCardBgCss}` : ""}${structuralCss ? `\n${structuralCss.replace(/^<style>|<\/style>$/g, "")}` : ""}${cardFrameCssText ? `\n${cardFrameCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}${stripBeltCssText ? `\n${stripBeltCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}${accordionBeltCssText ? `\n${accordionBeltCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}</style>
+<style>${cleanCss}${cleanCss.trim() ? "\n" : ""}${guard}${carouselCss ? `\n${carouselCss}` : ""}${multicolumnWrapperCss ? `\n${multicolumnWrapperCss}` : ""}${multicolumnInfoPadCss ? `\n${multicolumnInfoPadCss}` : ""}${multicolumnCardBgCss ? `\n${multicolumnCardBgCss}` : ""}${structuralCss ? `\n${structuralCss.replace(/^<style>|<\/style>$/g, "")}` : ""}${cardFrameCssText ? `\n${cardFrameCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}${iconBarCssText ? `\n${iconBarCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}${cardRailCssText ? `\n${cardRailCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}${stripBeltCssText ? `\n${stripBeltCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}${accordionBeltCssText ? `\n${accordionBeltCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}</style>
 ${cleanHtml}${carouselScript}${variantGalleryScript}
 </div>
 ${schemaJson(schema)}`;

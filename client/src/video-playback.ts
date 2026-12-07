@@ -86,14 +86,33 @@ export function videoHtmlContractsFromHtml(
     const deferredOpen =
       before.lastIndexOf("<deferred-media") >
       before.lastIndexOf("</deferred-media>");
+    // Build 62 (audit-20261207-verify-unit-red): a lazy-load
+    // wrapper can DECLARE the contract itself — Shrine's
+    // <internal-video data-autoplay="true"
+    // data-no-play-btn="true"> wraps an ambient video whose
+    // <video> tag carries no autoplay attribute, and its
+    // fallback play button is visibility:hidden. Reading
+    // that hidden button as a play overlay inverted the
+    // mode to click_to_play (the Steppillow unit red: the
+    // wrapper's own declarations are the contract).
+    const wrapperAutoplay = /data-autoplay\s*=\s*["']true["']/i.test(before);
+    const wrapperNoPlayBtn = /data-no-play-btn\s*=\s*["']true["']/i.test(before);
     const overlayBtn =
-      /<button[^>]*(aria-label|class|data-[a-z-]*)=["'][^"']*play/i.test(after) &&
-      !/<video\b/i.test(after);
+      !/<video\b/i.test(after) &&
+      [...after.matchAll(/<button\b[^>]*>/gi)].some((b) => {
+        const tag = b[0];
+        if (/(aria-label|class|data-[a-z-]*)=["'][^"']*play/i.test(tag) === false)
+          return false;
+        // A hidden fallback button is not a visible trigger.
+        if (/style\s*=\s*["'][^"']*(visibility\s*:\s*hidden|display\s*:\s*none)/i.test(tag))
+          return false;
+        return true;
+      });
     out.push({
-      autoplay: /\bautoplay(\s|=|>)/i.test(attrs),
+      autoplay: /\bautoplay(\s|=|>)/i.test(attrs) || wrapperAutoplay,
       muted: /\bmuted(\s|=|>)/i.test(attrs),
       controls: /\bcontrols(\s|=|>)/i.test(attrs),
-      hasPlayOverlay: deferredOpen || overlayBtn,
+      hasPlayOverlay: !wrapperNoPlayBtn && (deferredOpen || overlayBtn),
     });
     prevEnd = re.lastIndex;
     if (out.length >= 12) break;

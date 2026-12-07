@@ -163,6 +163,24 @@ export interface PreservedSectionForm {
     /** Build 58 (A5a): the card's measured background. */
     cardBg?: string;
   } | null;
+  /** Build 62 (WS-B): the icon_bar construct's measured
+   *  formation — see deriveIconBarBeltsBySection in
+   *  server/src/actions.ts. */
+  iconBarBelt?: {
+    cols: number;
+    cardW: number;
+    gapPx: number;
+    glyphPx: number;
+  } | null;
+  /** Build 62 (WS-C): the card_rail construct's measured
+   *  formation — see deriveCardRailBeltsBySection in
+   *  server/src/actions.ts. */
+  cardRailBelt?: {
+    cols: number;
+    cardW: number;
+    gapPx: number;
+    trackCls: string;
+  } | null;
   /** Build 57 (WS2): measured contained wrapper (class
    *  tokens + px width) whose distilled CSS lost its
    *  max-width — see deriveStructuralBeltsBySection in
@@ -224,6 +242,10 @@ export interface PreservedSectionForm {
     perMoveDesktop: number;
     gapDesktopPx: number;
     gapMobilePx: number;
+    /** Build 62 (WS-C): measured track side padding per
+     *  breakpoint (see preservation.ts CarouselConfig). */
+    sidePaddingDesktopPx?: number;
+    sidePaddingMobilePx?: number;
     autoplay: boolean;
     autoplayMs: number;
     initialOffsetPx: number;

@@ -19,6 +19,10 @@ import { privileged } from "@space/privileged";
 import * as schema from "./schema";
 import { BUILD_ID as SERVER_BUILD_ID } from "../../client/src/build-info";
 import {
+  draftProvenanceBlockers,
+  pinnedCaptureBlocker,
+} from "../../client/src/stage3-pins";
+import {
   detectBundle,
   detectBundleFootprint,
 } from "../../client/src/modules/bundle/detect";
@@ -648,6 +652,11 @@ export const formDraftSchema = z.object({
   // snapshot. 0 / "" = not vault-built.
   vaultCaptureId: z.number().int().min(0).default(0),
   vaultCapturedAt: z.string().max(64).default(""),
+  // Build 62 (WS-A): the build that created this draft
+  // (BUILD_ID at creation). Stage 3 asserts it equals the
+  // live build — a draft from an older build is a stale
+  // ghost, never silently judged. "" on older drafts.
+  createdBuildId: z.string().max(64).default(""),
   // The source bundle widget's literal Total label (price
   // stripped), measured visible-at-rest by the Companion.
   bundleTotalLabel: z.string().default(""),
@@ -940,6 +949,29 @@ export const formDraftSchema = z.object({
           })
           .nullable()
           .optional(),
+        // Build 62 (WS-B): the icon_bar construct's measured
+        // formation (see deriveIconBarBeltsBySection).
+        iconBarBelt: z
+          .object({
+            cols: z.number(),
+            cardW: z.number(),
+            gapPx: z.number(),
+            glyphPx: z.number(),
+          })
+          .nullable()
+          .optional(),
+        // Build 62 (WS-C): the card_rail construct's
+        // measured formation (see
+        // deriveCardRailBeltsBySection).
+        cardRailBelt: z
+          .object({
+            cols: z.number(),
+            cardW: z.number(),
+            gapPx: z.number(),
+            trackCls: z.string(),
+          })
+          .nullable()
+          .optional(),
         // Build 57 (WS2): measured structural belts (see
         // deriveStructuralBeltsBySection).
         containedFrameBelt: z
@@ -998,6 +1030,8 @@ export const formDraftSchema = z.object({
             perMoveDesktop: z.number(),
             gapDesktopPx: z.number(),
             gapMobilePx: z.number(),
+            sidePaddingDesktopPx: z.number().optional(),
+            sidePaddingMobilePx: z.number().optional(),
             autoplay: z.boolean(),
             autoplayMs: z.number(),
             initialOffsetPx: z.number(),
@@ -1016,6 +1050,13 @@ export const formDraftSchema = z.object({
               type: z.enum(["text", "richtext", "image_picker", "url", "color"]),
               label: z.string(),
               value: z.string(),
+              // Build 62 (WS-B readout): the icon flag MUST
+              // live in the write-path schema — zod strips
+              // undeclared keys, and its absence here deleted
+              // every extracted icon flag at serializeDraft
+              // (the stamp-67 Stepprs Difference text-icons
+              // mechanism). Type-level twins already carry it.
+              icon: z.boolean().optional(),
             }),
           )
           .default([]),
@@ -1030,6 +1071,10 @@ export const formDraftSchema = z.object({
                     id: z.string(),
                     type: z.enum(["text", "richtext", "image_picker", "url", "color"]),
                     label: z.string(),
+                    // Build 62 (WS-B readout): same strip trap
+                    // as the section settings above — repeater
+                    // icon leaves (item icon flags) died here.
+                    icon: z.boolean().optional(),
                   }),
                 )
                 .default([]),
@@ -1492,6 +1537,12 @@ export type FormDraft = z.infer<typeof formDraftSchema>;
 // diagnostics) so a save that cannot reopen fails the build,
 // not the user's analysis.
 export function serializeDraft(draft: FormDraft): string {
+  // Build 62 (WS-A): provenance stamping at the single write
+  // path — a draft persisted without a creator build claims
+  // the build that first persists it; a draft that already
+  // carries one keeps it verbatim (editor re-saves must not
+  // launder an old draft into a new build's provenance).
+  if (!draft.createdBuildId) draft.createdBuildId = SERVER_BUILD_ID;
   const validated = formDraftSchema.parse(draft);
   return JSON.stringify(validated);
 }
@@ -7494,6 +7545,7 @@ function basicDraft(facts: ShopifyFacts): FormDraft {
     cloneabilityTriggers: [],
     vaultCaptureId: 0,
     vaultCapturedAt: "",
+    createdBuildId: "",
     reviews: [],
     stats: [],
     expertName: "",
@@ -10000,6 +10052,44 @@ export function applyCoverageToDraft(
         if (!p.sourceSectionId) continue;
         const belt = belts.get(p.sourceSectionId);
         if (belt) p.multicolumnBelt = belt;
+      }
+    } catch { /* belt is additive */ }
+    // Build 62 (WS-B): the icon_bar construct — measured
+    // formation for sections whose repeater group carries
+    // a glyph slot (icon-flagged leaf) with ≥3 items. The
+    // geometry signature alone never stamps: the draft
+    // must actually hold the glyph-slot group the belt
+    // will re-form.
+    try {
+      const iconBars = deriveIconBarBeltsBySection(fullMap);
+      for (const p of preservedSections) {
+        if (!p.sourceSectionId) continue;
+        const belt = iconBars.get(p.sourceSectionId);
+        if (!belt) continue;
+        const hasGlyphGroup = (p.blocks ?? []).some(
+          (g) =>
+            (g.items ?? []).length >= 3 &&
+            (g.settings ?? []).some((s) => s.icon),
+        );
+        if (hasGlyphGroup) p.iconBarBelt = belt;
+      }
+    } catch { /* belt is additive */ }
+    // Build 62 (WS-C): the card_rail construct — measured
+    // formation for sections holding a repeater group of
+    // ≥3 items, excluding carousel sections (the carousel
+    // construct owns slider tracks, including their
+    // mobile re-formation).
+    try {
+      const rails = deriveCardRailBeltsBySection(fullMap);
+      for (const p of preservedSections) {
+        if (!p.sourceSectionId) continue;
+        if (p.carousel) continue;
+        const belt = rails.get(p.sourceSectionId);
+        if (!belt) continue;
+        const hasCardGroup = (p.blocks ?? []).some(
+          (g) => (g.items ?? []).length >= 3,
+        );
+        if (hasCardGroup) p.cardRailBelt = belt;
       }
     } catch { /* belt is additive */ }
     // Build 57 (WS2): the structural belts — contained
@@ -15192,6 +15282,269 @@ export function deriveMulticolumnBeltsBySection(
   return out;
 }
 
+/** Build 62 (WS-B — Gemini pivot ruling 2026-12-07): the
+ *  icon_bar construct's measurement. An icon bar is a
+ *  STRUCTURAL signature, never a theme class: ≥3 sibling
+ *  card subtrees of near-equal size, each containing a
+ *  compact square glyph leaf (≤64px, near-square) and a
+ *  heading. The belt carries the measured desktop formation
+ *  (columns from the first row's distinct positions, card
+ *  width, gap, glyph size) so the renderer can rebuild the
+ *  formation with our own grid when the source's formation
+ *  depended on a JS slider the clone does not run (Stepprs
+ *  Difference: source 4×245px in a Splide row; the preserved
+ *  clone stacked the cards full-width). Pure geometry —
+ *  any page with this shape measures the same way. */
+export interface IconBarBelt {
+  cols: number;
+  cardW: number;
+  gapPx: number;
+  glyphPx: number;
+}
+
+export function deriveIconBarBeltsBySection(
+  map: GeometryEntry[],
+): Map<string, IconBarBelt> {
+  const bySec = new Map<string, GeometryEntry[]>();
+  if (Array.isArray(map)) {
+    for (const e of map) {
+      if (!e.sec) continue;
+      const key = e.sec.replace(/^shopify-section-/, "");
+      const arr = bySec.get(key);
+      if (arr) arr.push(e);
+      else bySec.set(key, [e]);
+    }
+  }
+  const out = new Map<string, IconBarBelt>();
+  const median = (xs: number[]): number => {
+    const s = [...xs].sort((a, b) => a - b);
+    return s[Math.floor(s.length / 2)] ?? 0;
+  };
+  for (const [key, entries] of bySec) {
+    const byParent = new Map<number, GeometryEntry[]>();
+    const byNid = new Map<number, GeometryEntry>();
+    for (const e of entries) {
+      byNid.set(e.nid, e);
+      if (typeof e.parentNid === "number") {
+        const arr = byParent.get(e.parentNid);
+        if (arr) arr.push(e);
+        else byParent.set(e.parentNid, [e]);
+      }
+    }
+    const descendants = (rootNid: number): GeometryEntry[] => {
+      const acc: GeometryEntry[] = [];
+      const queue = [rootNid];
+      while (queue.length > 0) {
+        const nid = queue.shift()!;
+        for (const child of byParent.get(nid) ?? []) {
+          acc.push(child);
+          queue.push(child.nid);
+        }
+      }
+      return acc;
+    };
+    let best: IconBarBelt | null = null;
+    let bestCount = 0;
+    for (const siblings of byParent.values()) {
+      const withRect = siblings.filter(
+        (e) => e.rect && e.rect[2] >= 120 && e.rect[3] >= 60,
+      );
+      if (withRect.length < 3) continue;
+      const medW = median(withRect.map((e) => e.rect![2]));
+      const medH = median(withRect.map((e) => e.rect![3]));
+      const cards = withRect.filter(
+        (e) =>
+          Math.abs(e.rect![2] - medW) <= medW * 0.12 &&
+          Math.abs(e.rect![3] - medH) <= medH * 0.3,
+      );
+      if (cards.length < 3) continue;
+      const glyphSizes: number[] = [];
+      let qualified = 0;
+      for (const card of cards) {
+        const sub = descendants(card.nid);
+        const glyph = sub.find((e) => {
+          if (!e.rect) return false;
+          const [, , w, h] = e.rect;
+          return (
+            w >= 12 &&
+            w <= 64 &&
+            h >= 12 &&
+            h <= 64 &&
+            Math.abs(w - h) <= Math.max(6, w * 0.2)
+          );
+        });
+        const heading = sub.find(
+          (e) =>
+            /^h[234]$/.test((e.tag ?? "").toLowerCase()) &&
+            (e.text ?? "").trim().length > 0,
+        );
+        if (glyph && heading) {
+          qualified++;
+          glyphSizes.push(glyph.rect![2]);
+        }
+      }
+      if (qualified < 3 || qualified < cards.length * 0.75) continue;
+      const minY = Math.min(...cards.map((e) => e.rect![1]));
+      const firstRow = cards
+        .filter((e) => Math.abs(e.rect![1] - minY) <= 6)
+        .sort((a, b) => a.rect![0] - b.rect![0]);
+      const gaps: number[] = [];
+      for (let i = 1; i < firstRow.length; i++) {
+        const prev = firstRow[i - 1]!.rect!;
+        const cur = firstRow[i]!.rect!;
+        gaps.push(Math.max(0, cur[0] - (prev[0] + prev[2])));
+      }
+      if (qualified > bestCount) {
+        bestCount = qualified;
+        best = {
+          cols: firstRow.length,
+          cardW: Math.round(medW),
+          gapPx: gaps.length > 0 ? Math.round(median(gaps)) : 0,
+          glyphPx: Math.round(median(glyphSizes)),
+        };
+      }
+    }
+    if (best) out.set(key, best);
+  }
+  return out;
+}
+
+/** Build 62 (WS-C — Gemini pivot ruling 2026-12-07): the
+ *  card_rail construct's measurement. A card rail is a
+ *  structural signature: ≥3 sibling cards of near-equal
+ *  size carrying media + a heading, laid out in ROWS that
+ *  fit their container (an overflowing single row is a
+ *  slider track — the carousel construct owns it, never
+ *  this belt). The belt carries the measured desktop
+ *  formation + the track's class chain so the renderer can
+ *  enforce the construct's mobile law (≥260px cards at
+ *  ≤767px) on grid formations whose distilled CSS keeps
+ *  desktop columns at phone width (CloudSole FBW: 180px
+ *  cards, badges and prices wrapping into each other). */
+export interface CardRailBelt {
+  cols: number;
+  cardW: number;
+  gapPx: number;
+  trackCls: string;
+}
+
+export function deriveCardRailBeltsBySection(
+  map: GeometryEntry[],
+): Map<string, CardRailBelt> {
+  const bySec = new Map<string, GeometryEntry[]>();
+  if (Array.isArray(map)) {
+    for (const e of map) {
+      if (!e.sec) continue;
+      const key = e.sec.replace(/^shopify-section-/, "");
+      const arr = bySec.get(key);
+      if (arr) arr.push(e);
+      else bySec.set(key, [e]);
+    }
+  }
+  const out = new Map<string, CardRailBelt>();
+  const median = (xs: number[]): number => {
+    const s = [...xs].sort((a, b) => a - b);
+    return s[Math.floor(s.length / 2)] ?? 0;
+  };
+  for (const [key, entries] of bySec) {
+    const byParent = new Map<number, GeometryEntry[]>();
+    const byNid = new Map<number, GeometryEntry>();
+    for (const e of entries) {
+      byNid.set(e.nid, e);
+      if (typeof e.parentNid === "number") {
+        const arr = byParent.get(e.parentNid);
+        if (arr) arr.push(e);
+        else byParent.set(e.parentNid, [e]);
+      }
+    }
+    const descendants = (rootNid: number): GeometryEntry[] => {
+      const acc: GeometryEntry[] = [];
+      const queue = [rootNid];
+      while (queue.length > 0) {
+        const nid = queue.shift()!;
+        for (const child of byParent.get(nid) ?? []) {
+          acc.push(child);
+          queue.push(child.nid);
+        }
+      }
+      return acc;
+    };
+    let best: CardRailBelt | null = null;
+    let bestCount = 0;
+    for (const [parentNid, siblings] of byParent) {
+      const parent = byNid.get(parentNid);
+      if (!parent?.rect) continue;
+      const withRect = siblings.filter(
+        (e) => e.rect && e.rect[2] >= 120 && e.rect[3] >= 80,
+      );
+      if (withRect.length < 3) continue;
+      const medW = median(withRect.map((e) => e.rect![2]));
+      const medH = median(withRect.map((e) => e.rect![3]));
+      const cards = withRect.filter(
+        (e) =>
+          Math.abs(e.rect![2] - medW) <= medW * 0.15 &&
+          Math.abs(e.rect![3] - medH) <= medH * 0.35,
+      );
+      if (cards.length < 3) continue;
+      let qualified = 0;
+      for (const card of cards) {
+        const sub = descendants(card.nid);
+        const hasMedia = sub.some((e) => e.hm || /^(img|video|picture)$/i.test(e.tag ?? ""));
+        const hasHeading = sub.some(
+          (e) =>
+            /^h[234]$/.test((e.tag ?? "").toLowerCase()) &&
+            (e.text ?? "").trim().length > 0,
+        );
+        if (hasMedia && hasHeading) qualified++;
+      }
+      if (qualified < 3 || qualified < cards.length * 0.75) continue;
+      // Rows-fit test: every card at the first row's y, and
+      // their combined width must fit the parent — an
+      // overflowing single row is a slider track.
+      const minY = Math.min(...cards.map((e) => e.rect![1]));
+      const firstRow = cards
+        .filter((e) => Math.abs(e.rect![1] - minY) <= 6)
+        .sort((a, b) => a.rect![0] - b.rect![0]);
+      const rowWidth =
+        firstRow.length > 0
+          ? firstRow[firstRow.length - 1]!.rect![0] +
+            firstRow[firstRow.length - 1]!.rect![2] -
+            firstRow[0]!.rect![0]
+          : 0;
+      if (rowWidth > parent.rect[2] * 1.1) continue;
+      const gaps: number[] = [];
+      for (let i = 1; i < firstRow.length; i++) {
+        const prev = firstRow[i - 1]!.rect!;
+        const cur = firstRow[i]!.rect!;
+        gaps.push(Math.max(0, cur[0] - (prev[0] + prev[2])));
+      }
+      // The geometry map's class strings are length-capped
+      // at capture — a long chain's tail token arrives
+      // truncated ("...standard g") and a selector built
+      // from it can never match. The belt keeps only the
+      // first three tokens: distinctive inside one
+      // section's scope, and always whole.
+      const trackCls = beltCls((parent.cls ?? "").trim())
+        .split(/\s+/)
+        .filter(Boolean)
+        .slice(0, 3)
+        .join(" ");
+      if (!trackCls) continue;
+      if (qualified > bestCount) {
+        bestCount = qualified;
+        best = {
+          cols: firstRow.length,
+          cardW: Math.round(medW),
+          gapPx: gaps.length > 0 ? Math.round(median(gaps)) : 0,
+          trackCls,
+        };
+      }
+    }
+    if (best) out.set(key, best);
+  }
+  return out;
+}
+
 /** Build 57 (WS2 — Gemini ruling 2026-12-06): Tier-B
  *  structural belts, derived from the geometry map in ONE
  *  pass, outer-to-inner. Two measured formations the
@@ -20378,6 +20731,15 @@ export const Actions = {
           `VAULT_EXPIRED: capture của ${args.url} đã hết hạn 14 ngày — hãy Sync lại.`,
         );
       }
+      // Build 62 (WS-A): pinned-capture assertion — a
+      // benchmark URL builds Stage-3 drafts ONLY from its
+      // pinned capture generation; a re-Sync that replaced
+      // the generation blocks here, never silently swaps.
+      const pinBlocker = pinnedCaptureBlocker(args.url, {
+        id: row.id,
+        capturedAt: row.capturedAt.toISOString(),
+      });
+      if (pinBlocker) throw new Error(pinBlocker);
       const payload = parseVaultPayload(row.payloadJson);
       if (!payload) {
         throw new Error(
@@ -20410,46 +20772,21 @@ export const Actions = {
           draft.footerNewsPads = null;
         }
       }
-      // Build 55: Dual-Viewport Structural Baking —
-      // replay the capture (renderedHtml + cssBundle, no
-      // recapture) at 1440 + 390, neutralize reveal
-      // states, and bake the computed layout into each
-      // preserved section. Baking is an enrichment: any
-      // failure leaves the draft exactly as the
-      // deterministic path built it.
-      try {
-        // The bake itself runs on the host behind the
-        // bakeSections privileged contract: it drives
-        // Playwright, and the action sandbox forbids the
-        // dynamic module load that used to pull in ./baking
-        // from here.
-        const { results: baked } = await ctx.executePrivileged(
-          privileged.bakeSections,
-          {
-            renderedHtml: payload.renderedHtml,
-            cssBundle: payload.cssBundle,
-            sections: (draft.preservedSections ?? []).map((p) => ({
-              id: p.id,
-              sourceSectionId: p.sourceSectionId,
-              html: p.html,
-            })),
-            geometryMap: payload.elementGeometryMap as unknown as { sec?: string; tag: string; rect: [number, number, number, number] }[],
-          },
-        );
-        const byId = new Map(baked.map((b) => [b.sectionId, b]));
-        for (const p of draft.preservedSections ?? []) {
-          const b = byId.get(p.id);
-          if (!b) continue;
-          p.bakedCss = b.bakedCss;
-          p.bakeHits = b.bakeHits;
-          p.neutralizedCount = b.neutralizedCount;
-        }
-      } catch {
-        // Unbaked draft (status quo ante) — never break
-        // draft creation on a baking failure.
-      }
+      // Build 62 (WS-E — Gemini pivot ruling 2026-12-07):
+      // Computed-Layout Baking is KILLED. The baked witness
+      // lost to unbaked three builds running (18/23 vs
+      // 20/23), and the ruling promotes measurement-fed
+      // MODELED constructs (icon_bar / card_rail /
+      // stats_band) over replaying computed layout. Unbaked
+      // preserved replay is now the ONLY preserved mode:
+      // no bakeSections call runs here, drafts carry no
+      // bakedCss, and both render surfaces ignore any
+      // bakedCss a legacy draft still holds (the schema
+      // field stays so old drafts reopen, per the
+      // degrade-never-throw rule).
       draft.vaultCaptureId = row.id;
       draft.vaultCapturedAt = row.capturedAt.toISOString();
+      draft.createdBuildId = SERVER_BUILD_ID;
       // Drafts inherit the vault snapshot's stored verdict
       // (Carbon Q5) — never a fresh path evaluation. Build 48
       // (B9b): inheritance is only valid under the CURRENT
@@ -20578,16 +20915,25 @@ export const Actions = {
         }
       }
       const gate = staticGate3(draft, source, sourceSectionSeq);
+      // Build 62 (WS-A): provenance is a readiness blocker —
+      // a draft not built from the pinned capture on the
+      // live build never reaches Stage 3 judgement.
+      const provBlockers = draftProvenanceBlockers(
+        row.url,
+        draft,
+        SERVER_BUILD_ID,
+      );
+      const allBlockers = [...gate.blockers, ...provBlockers];
       return {
         capturedViewport,
-        ready: gate.blockers.length === 0 && source !== null,
+        ready: allBlockers.length === 0 && source !== null,
         reason:
           source === null
             ? "no_vault_source"
-            : gate.blockers.length === 0
+            : allBlockers.length === 0
               ? ""
               : "static_gate3_blockers",
-        blockers: gate.blockers,
+        blockers: allBlockers,
         checks: gate.checks,
       };
     },

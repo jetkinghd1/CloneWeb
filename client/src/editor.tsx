@@ -3109,10 +3109,22 @@ export function EditorView({
         onSettled?.({ measured: false, reason: "package_build_failed" });
         return;
       }
+      // Build 62 (WS-A): the formal Stage-3 route measures
+      // through the capturedViewport emulator — the manifest's
+      // own captured viewport sizes the verify frame, so the
+      // clone is judged on the capture's basis, not the tab's.
+      const manifestVp = (
+        manifest as unknown as {
+          viewport?: { w?: number; h?: number };
+        } | null
+      )?.viewport;
       const files = buildVerificationFiles(
         built.files,
         runId,
         LOCAL_PREVIEW_BRIDGE_BASE,
+        manifestVp && manifestVp.w && manifestVp.h
+          ? { innerWidth: manifestVp.w, innerHeight: manifestVp.h }
+          : null,
       );
       const pushed = await pushVerificationToBridge(files, runId);
       if (!pushed.ok) {

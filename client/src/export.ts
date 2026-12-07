@@ -1955,6 +1955,27 @@ export const slideSelfFormed = (html: string): boolean =>
   /<[^>]*class="[^"]*splide__slide[^"]*"[^>]*style="[^"]*(?:margin-right|width)\s*:/.test(html) ||
   /<[^>]*style="[^"]*(?:margin-right|width)\s*:[^"]*"[^>]*class="[^"]*splide__slide/.test(html);
 
+/** Build 62 (WS-C): the mobile re-formation for
+ *  self-formed carousel tracks — shared verbatim by the
+ *  preview (CAROUSEL_CSS) and Liquid surfaces so both
+ *  emit identical CSS for the same section. */
+export const carouselMobileReformCss = (
+  scopeId: string,
+  c: NonNullable<import("./clone-shared").PreservedSectionForm["carousel"]>,
+): string => {
+  const perM = c.perViewMobile > 0 ? c.perViewMobile : 1;
+  const gapM = Math.max(0, Math.round(c.gapMobilePx));
+  const spM = Math.max(0, Math.round(c.sidePaddingMobilePx ?? 0));
+  return (
+    `@media (max-width: 749px){` +
+    (spM > 0
+      ? `#${scopeId} .splide__track{padding-right:${spM}px!important}`
+      : "") +
+    `#${scopeId} .splide__slide{width:calc((100% - ${Math.round(gapM * (perM - 1))}px) / ${perM})!important;margin-right:${gapM}px!important}` +
+    `#${scopeId} .splide__slide:last-child{margin-right:0!important}}`
+  );
+};
+
 const CAROUSEL_CSS = (
   scopeId: string,
   c: NonNullable<import("./clone-shared").PreservedSectionForm["carousel"]>,
@@ -1974,7 +1995,21 @@ const CAROUSEL_CSS = (
       `#${scopeId} .splide__track{overflow:hidden}` +
       `#${scopeId} .splide__list{transition:transform .5s ease;will-change:transform}` +
       `#${scopeId} .splide__pagination{list-style:none}`;
-    return c.destroyDesktop ? `@media (max-width: 749px){${minimal}}` : minimal;
+    // Build 62 (WS-C): a self-formed track's inline styles
+    // are the DESKTOP formation frozen at capture (Stepprs
+    // testimonials: width calc(50% − 20px), margin-right
+    // 40px — the source's JS re-forms it at mobile, the
+    // clone has no such JS, so at 380px the cards squeezed
+    // to 95px columns with 1258px-tall text). The measured
+    // mobile config (perViewMobile / gapMobilePx, read off
+    // the source's own data attributes at extraction)
+    // re-forms the slides at ≤749px; !important because the
+    // frozen formation is inline. Desktop is untouched —
+    // the inline desktop formation stands there.
+    const mobileReform = carouselMobileReformCss(scopeId, c);
+    return c.destroyDesktop
+      ? `@media (max-width: 749px){${minimal}}` + mobileReform
+      : minimal + mobileReform;
   }
   const basis = (per: number, gap: number) =>
     `flex:0 0 calc((100% - ${Math.max(0, Math.round(gap * (per - 1)))}px) / ${per});min-width:0`;
@@ -1998,7 +2033,17 @@ const CAROUSEL_CSS = (
         `}`
     : core + mobile;
 };
-const CAROUSEL_SCRIPT = `<script>(function(){var s=document.currentScript;var root=s&&s.parentElement;if(!root)return;var comp=root.querySelector("splide-component");if(!comp)return;var list=comp.querySelector(".splide__list");if(!list)return;var kids=[];for(var i=0;i<list.children.length;i++){var ch=list.children[i];if(/--clone/.test(String(ch.className||""))){ch.style.display="none";}else{kids.push(ch);}}if(kids.length===0)return;for(var q=0;q<kids.length;q++){kids[q].removeAttribute("aria-hidden");}function num(n,d){var v=parseFloat(comp.getAttribute(n));return isFinite(v)&&v>0?v:d;}var perM=num("data-slides-mobile",1),perD=num("data-slides-desktop",1);var move=num("data-per-move-desktop",1);var loop=comp.getAttribute("data-type")==="loop";var destroy=comp.getAttribute("data-destroy-desktop")==="true";var idx=0;function mobile(){return window.matchMedia("(max-width: 749px)").matches;}function active(){return !(destroy&&!mobile());}function per(){return mobile()?perM:perD;}function maxI(){return Math.max(0,kids.length-Math.ceil(per()));}function stride(){if(kids.length>1){var d=kids[1].offsetLeft-kids[0].offsetLeft;if(d>0)return d;}return kids.length?kids[0].offsetWidth:0;}var base=0,phase=0;if(loop&&active()&&kids.length>=2){var pc=Math.min(kids.length,Math.ceil(per()));for(var a=kids.length-pc;a<kids.length;a++){var c1=kids[a].cloneNode(true);c1.classList.add("splide__slide--clone");c1.setAttribute("aria-hidden","true");c1.removeAttribute("id");list.insertBefore(c1,list.firstChild);}for(var b=0;b<pc;b++){var c2=kids[b].cloneNode(true);c2.classList.add("splide__slide--clone");c2.setAttribute("aria-hidden","true");c2.removeAttribute("id");list.appendChild(c2);}base=pc*(stride()||0);}var dotsBox=comp.querySelector(".splide__pagination");function paintDots(){if(!dotsBox)return;var m=maxI();if(dotsBox.children.length!==m+1){dotsBox.innerHTML="";for(var k=0;k<=m;k++){(function(k){var b=document.createElement("button");b.type="button";b.setAttribute("aria-label","Go to slide "+(k+1));b.addEventListener("click",function(){go(k);});dotsBox.appendChild(b);})(k);}}for(var j=0;j<dotsBox.children.length;j++){var on=j===idx;dotsBox.children[j].classList.toggle("is-active",on);dotsBox.children[j].style.opacity=on?"1":"0.35";}}function go(n){var m=maxI();if(loop){idx=((n%(m+1))+(m+1))%(m+1);}else{idx=Math.max(0,Math.min(m,n));}list.style.transform="translateX("+(-(base+phase+idx*stride()))+"px)";paintDots();}var prev=comp.querySelector(".splide__arrow--prev"),next=comp.querySelector(".splide__arrow--next");if(prev){prev.removeAttribute("disabled");prev.addEventListener("click",function(e){e.preventDefault();go(idx-move);});}if(next){next.removeAttribute("disabled");next.addEventListener("click",function(e){e.preventDefault();go(idx+move);});}window.addEventListener("resize",function(){go(idx);});var off=parseFloat(comp.getAttribute("data-csp-initial-offset"))||0;if(off>0&&stride()>0){phase=off%stride();go(Math.floor(off/stride()));}else{go(0);}if(comp.getAttribute("data-autoplay")==="true"){var t=setInterval(function(){if(active())go(idx+move);},num("data-autoplay-speed",5)*1000);comp.addEventListener("pointerdown",function(){clearInterval(t);},{once:true});}})();</script>`;
+// Build 62 (WS-C): the captured initial offset is a
+// DESKTOP-formation quantity — its within-slide phase
+// (off % stride) reproduces the source's frozen scroll
+// position only at the capture formation. At mobile the
+// source's own JS rests on a slide boundary, so the
+// runtime applies phase 0 there (the slide INDEX still
+// carries over); a desktop phase at the mobile stride
+// rested the Stepprs testimonials track mid-slide, with
+// card text clipped at the viewport edge (mobile-fidelity
+// CONTAIN). Identical logic in CAROUSEL_SCRIPT_LIQUID.
+const CAROUSEL_SCRIPT = `<script>(function(){var s=document.currentScript;var root=s&&s.parentElement;if(!root)return;var comp=root.querySelector("splide-component");if(!comp)return;var list=comp.querySelector(".splide__list");if(!list)return;var kids=[];for(var i=0;i<list.children.length;i++){var ch=list.children[i];if(/--clone/.test(String(ch.className||""))){ch.style.display="none";}else{kids.push(ch);}}if(kids.length===0)return;for(var q=0;q<kids.length;q++){kids[q].removeAttribute("aria-hidden");}function num(n,d){var v=parseFloat(comp.getAttribute(n));return isFinite(v)&&v>0?v:d;}var perM=num("data-slides-mobile",1),perD=num("data-slides-desktop",1);var move=num("data-per-move-desktop",1);var loop=comp.getAttribute("data-type")==="loop";var destroy=comp.getAttribute("data-destroy-desktop")==="true";var idx=0;function mobile(){return window.matchMedia("(max-width: 749px)").matches;}function active(){return !(destroy&&!mobile());}function per(){return mobile()?perM:perD;}function maxI(){return Math.max(0,kids.length-Math.ceil(per()));}function stride(){if(kids.length>1){var d=kids[1].offsetLeft-kids[0].offsetLeft;if(d>0)return d;}return kids.length?kids[0].offsetWidth:0;}var base=0,phase=0;if(loop&&active()&&kids.length>=2){var pc=Math.min(kids.length,Math.ceil(per()));for(var a=kids.length-pc;a<kids.length;a++){var c1=kids[a].cloneNode(true);c1.classList.add("splide__slide--clone");c1.setAttribute("aria-hidden","true");c1.removeAttribute("id");list.insertBefore(c1,list.firstChild);}for(var b=0;b<pc;b++){var c2=kids[b].cloneNode(true);c2.classList.add("splide__slide--clone");c2.setAttribute("aria-hidden","true");c2.removeAttribute("id");list.appendChild(c2);}base=pc*(stride()||0);}var dotsBox=comp.querySelector(".splide__pagination");function paintDots(){if(!dotsBox)return;var m=maxI();if(dotsBox.children.length!==m+1){dotsBox.innerHTML="";for(var k=0;k<=m;k++){(function(k){var b=document.createElement("button");b.type="button";b.setAttribute("aria-label","Go to slide "+(k+1));b.addEventListener("click",function(){go(k);});dotsBox.appendChild(b);})(k);}}for(var j=0;j<dotsBox.children.length;j++){var on=j===idx;dotsBox.children[j].classList.toggle("is-active",on);dotsBox.children[j].style.opacity=on?"1":"0.35";}}function go(n){var m=maxI();if(loop){idx=((n%(m+1))+(m+1))%(m+1);}else{idx=Math.max(0,Math.min(m,n));}list.style.transform="translateX("+(-(base+phase+idx*stride()))+"px)";paintDots();}var prev=comp.querySelector(".splide__arrow--prev"),next=comp.querySelector(".splide__arrow--next");if(prev){prev.removeAttribute("disabled");prev.addEventListener("click",function(e){e.preventDefault();go(idx-move);});}if(next){next.removeAttribute("disabled");next.addEventListener("click",function(e){e.preventDefault();go(idx+move);});}window.addEventListener("resize",function(){go(idx);});var off=parseFloat(comp.getAttribute("data-csp-initial-offset"))||0;if(off>0&&stride()>0){phase=mobile()?0:off%stride();go(Math.floor(off/stride()));}else{go(0);}if(comp.getAttribute("data-autoplay")==="true"){var t=setInterval(function(){if(active())go(idx+move);},num("data-autoplay-speed",5)*1000);comp.addEventListener("pointerdown",function(){clearInterval(t);},{once:true});}})();</script>`;
 
 const PRESERVED_MEDIA_SCRIPT = `<script>(function(){var s=document.currentScript;var root=s&&s.parentElement;if(!root)return;function wire(b){if(/arrow|prev|next|swiper-button/i.test(b.className||""))return;var card=b.parentElement,vid=null;while(card&&root.contains(card)){var v=card.querySelector("video");if(v){vid=v;break;}card=card.parentElement;}if(!vid)return;function paint(){var playing=!vid.paused&&!vid.ended;b.style.opacity=playing?"0":"";b.style.pointerEvents=playing?"none":"";}function toggle(ev){if(ev)ev.preventDefault();if(vid.paused){var pr=vid.play();if(pr&&pr.catch)pr.catch(function(){});}else{vid.pause();}paint();}b.addEventListener("click",toggle);vid.addEventListener("click",toggle);vid.addEventListener("play",paint);vid.addEventListener("pause",paint);vid.addEventListener("ended",paint);paint();}var btns=root.querySelectorAll("button");for(var i=0;i<btns.length;i++){wire(btns[i]);}})();</script>`;
 
@@ -2507,9 +2552,9 @@ export function ligatureIconSvg(name: string): string {
  *      so ordinary one-word labels stay text. */
 export function replaceMaterialLigatures(html: string): string {
   const withClassRule = html.replace(
-    /<(span|i)(\s[^>]*class="[^"]*(?:material-symbols|material-icons)[^"]*"[^>]*)>\s*([a-z][a-z0-9_]*)\s*<\/\1>/gi,
-    (_m, _tag: string, attrs: string, name: string) =>
-      `<span${attrs}>${materialIconSvg(name.toLowerCase())}</span>`,
+    /<([a-z][a-z0-9]*)(\s[^>]*class="[^"]*(?:material-symbols|material-icons)[^"]*"[^>]*)>\s*([a-z][a-z0-9_]*)\s*<\/\1>/gi,
+    (_m, tag: string, attrs: string, name: string) =>
+      `<${tag}${attrs}>${materialIconSvg(name.toLowerCase())}</${tag}>`,
   );
   return withClassRule.replace(
     /<([a-z][a-z0-9]*)(\s[^>]*)?>\s*([a-z][a-z0-9]*_[a-z0-9_]+)\s*<\/\1>/gi,
@@ -2651,6 +2696,61 @@ export function stripBeltCss(
     if (head) css += `#${scopeId} ${head}{margin-top:0;margin-bottom:0}`;
   }
   return `<style>${css}</style>`;
+}
+
+/** Build 62 (WS-B): the icon_bar construct's CSS — the
+ *  glyph-size pin ONLY. Dual-viewport readout on the real
+ *  Stepprs capture (correct production path, geometry map
+ *  present) showed the card formation is ALREADY held by
+ *  the section's own slider grid (desktop 4×245px at the
+ *  source x positions; 380px 2-col) — an earlier stacked
+ *  reading came from a scratch path that dropped the
+ *  geometry map, and wrapping the items in a second grid
+ *  demonstrably crushed the cards (245px → 31px). The one
+ *  real residual defect: the recreated SVG glyph sizes at
+ *  1.6em of the local font context (~26px) while the
+ *  source's icon font paints its measured box (50px).
+ *  The belt pins the glyph to the measured box. Formation
+ *  parameters (cols/cardW/gap) stay in the belt as the
+ *  construct's measurement record and the witness's
+ *  comparison basis; they are not re-imposed as CSS. */
+export function iconBarBeltCss(
+  scopeId: string,
+  p: PreservedSectionForm,
+): string {
+  const b = p.iconBarBelt;
+  if (!b) return "";
+  const glyph = Math.max(12, Math.round(b.glyphPx));
+  return `<style>#${scopeId} svg[data-csp-icon]{width:${glyph}px;height:${glyph}px}</style>`;
+}
+
+/** Build 62 (WS-C): the card_rail construct's mobile law.
+ *  A measured multi-column card grid keeps its desktop
+ *  columns in the distilled CSS at phone width — Dawn's
+ *  grid has no JS-free reason to collapse, so cards land
+ *  at 110–180px and badges/prices wrap into each other
+ *  (CloudSole FBW at 380px, stamp-67 eye pass). The
+ *  construct's law: at ≤767px a card is at least 260px
+ *  wide or the rail stacks — with a 380px viewport and
+ *  ordinary section padding only a single column satisfies
+ *  it. The rule targets the MEASURED track (its captured
+ *  class chain, the structural-belts pattern) inside this
+ *  section's scope only, and only when the desktop
+ *  formation actually has ≥2 columns. */
+export function cardRailBeltCss(
+  scopeId: string,
+  p: PreservedSectionForm,
+): string {
+  const b = p.cardRailBelt;
+  if (!b || b.cols < 2) return "";
+  const track = beltClassSelector(b.trackCls);
+  if (!track) return "";
+  return (
+    `<style>@media (max-width:767px){` +
+    `#${scopeId} ${track}{grid-template-columns:minmax(0,1fr)!important}` +
+    `#${scopeId} ${track}>*{width:100%!important;max-width:100%!important;flex-basis:100%!important}` +
+    `}</style>`
+  );
 }
 
 /** Build 58 (A5b): the accordion belt's CSS — a preserved
@@ -2964,18 +3064,15 @@ export function preservedSectionHtml(
     p.surfaceBg && !new RegExp(`#${scopeId}\\s*\\{[^}]*background`).test(css)
       ? `<style>#${scopeId}{background:${p.surfaceBg}}</style>`
       : "";
-  // Build 55: baked structural CSS (Dual-Viewport Baking)
-  // emits AFTER the distilled sheet so its measured layout
-  // wins ties on the properties it covers; identical in
-  // the Liquid export (preservedSectionLiquid).
-  const bakedStyle = p.bakedCss?.trim()
-    ? `<style>${p.bakedCss}</style>`
-    : "";
+  // Build 62 (WS-E): Computed-Layout Baking is KILLED —
+  // a legacy draft's bakedCss is never emitted again;
+  // unbaked preserved replay is the only preserved mode
+  // (identical in the Liquid export).
   // Build 60 (B60-2): stamped videos take their measured
   // playback contract (ambient vs click-to-play) — the
   // same normalization the Liquid export applies.
   html = applyVideoPlaybackContract(html);
-  return `<div class="csp-preserved-scope" id="${scopeId}" data-preserved-section="${esc(p.id)}" data-csp-module="${esc(moduleAttr)}"${srcSecAttr}${remAttr}>${css.trim() ? `<style>${css}</style>` : ""}${bakedStyle}${surfaceBelt}${buttonBelt}${multicolumnBelt}${multicolumnWrapperBelt}${multicolumnInfoPadBelt}${multicolumnCardBgBelt}${structuralBelts}${cardFrameCss(scopeId, p, html)}${stripBeltCss(scopeId, p, html)}${accordionBeltCss(scopeId, p, html, css)}${dawnMediaBelt}<style>${preservedOverflowGuardCss(scopeId)}</style>${isLibrarySlider && !carouselCfg ? `<style>${PRESERVED_SLIDER_CSS(scopeId)}</style>` : ""}${carouselCfg ? `<style>${CAROUSEL_CSS(scopeId, carouselCfg, slideSelfFormed(html))}</style>` : ""}${isGenericSlider ? `<style>${PRESERVED_GENERIC_SLIDER_CSS(scopeId)}</style>` : ""}${html}${carouselCfg ? CAROUSEL_SCRIPT : isLibrarySlider ? PRESERVED_SLIDER_SCRIPT : ""}${isGenericSlider ? PRESERVED_GENERIC_SLIDER_SCRIPT : ""}${hasPlayableMedia ? PRESERVED_MEDIA_SCRIPT : ""}${sectionHasVariantGallery(html) ? VARIANT_GALLERY_SCRIPT : ""}${needsFontFallback ? PRESERVED_FONT_FALLBACK_SCRIPT : ""}${isBar ? ANNOUNCEMENT_HYDRATION_SCRIPT : ""}</div>`;
+  return `<div class="csp-preserved-scope" id="${scopeId}" data-preserved-section="${esc(p.id)}" data-csp-module="${esc(moduleAttr)}"${srcSecAttr}${remAttr}>${css.trim() ? `<style>${css}</style>` : ""}${surfaceBelt}${buttonBelt}${multicolumnBelt}${multicolumnWrapperBelt}${multicolumnInfoPadBelt}${multicolumnCardBgBelt}${structuralBelts}${cardFrameCss(scopeId, p, html)}${iconBarBeltCss(scopeId, p)}${cardRailBeltCss(scopeId, p)}${stripBeltCss(scopeId, p, html)}${accordionBeltCss(scopeId, p, html, css)}${dawnMediaBelt}<style>${preservedOverflowGuardCss(scopeId)}</style>${isLibrarySlider && !carouselCfg ? `<style>${PRESERVED_SLIDER_CSS(scopeId)}</style>` : ""}${carouselCfg ? `<style>${CAROUSEL_CSS(scopeId, carouselCfg, slideSelfFormed(html))}</style>` : ""}${isGenericSlider ? `<style>${PRESERVED_GENERIC_SLIDER_CSS(scopeId)}</style>` : ""}${html}${carouselCfg ? CAROUSEL_SCRIPT : isLibrarySlider ? PRESERVED_SLIDER_SCRIPT : ""}${isGenericSlider ? PRESERVED_GENERIC_SLIDER_SCRIPT : ""}${hasPlayableMedia ? PRESERVED_MEDIA_SCRIPT : ""}${sectionHasVariantGallery(html) ? VARIANT_GALLERY_SCRIPT : ""}${needsFontFallback ? PRESERVED_FONT_FALLBACK_SCRIPT : ""}${isBar ? ANNOUNCEMENT_HYDRATION_SCRIPT : ""}</div>`;
 }
 
 /** Build 48 (B1): the captured flow as ENTRIES — generic

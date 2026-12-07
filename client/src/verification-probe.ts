@@ -2010,15 +2010,116 @@ export function buildVerificationFiles(
   files: LocalPreviewFile[],
   runId: string,
   bridgeBase: string,
+  capturedViewport?: { innerWidth: number; innerHeight: number } | null,
 ): LocalPreviewFile[] {
   const enc = new TextEncoder();
   const dec = new TextDecoder();
-  return files.map((f) => {
-    if (f.path !== "index.html") return f;
+  if (
+    !capturedViewport ||
+    !(capturedViewport.innerWidth > 0) ||
+    !(capturedViewport.innerHeight > 0)
+  ) {
+    return files.map((f) => {
+      if (f.path !== "index.html") return f;
+      const html = dec.decode(f.data);
+      return {
+        path: f.path,
+        data: enc.encode(injectVerificationProbe(html, runId, bridgeBase)),
+      };
+    });
+  }
+  // Build 62 (WS-A): the capturedViewport emulator is now the
+  // FORMAL Stage-3 surface — the same surface npm run verify's
+  // witness uses (Gemini pivot ruling: one shared surface, no
+  // witness-only plumbing). index.html becomes the emulator
+  // HOST: it sizes an iframe to the capture's own viewport
+  // (scrollbar-compensated, asserted within 1px) and the
+  // package — probe included — runs INSIDE the frame, so the
+  // probe measures the clone at the captured basis instead of
+  // the raw tab width (the stamp-67 VERIFY_ABORTED class:
+  // clone 1467 vs capture 1454). Every package file moves
+  // under pkg/ so relative asset paths resolve inside the
+  // frame exactly as they did at the package root.
+  const moved: LocalPreviewFile[] = files.map((f) => {
+    if (f.path !== "index.html") return { path: `pkg/${f.path}`, data: f.data };
     const html = dec.decode(f.data);
     return {
-      path: f.path,
+      path: "pkg/index.html",
       data: enc.encode(injectVerificationProbe(html, runId, bridgeBase)),
     };
   });
+  moved.push({
+    path: "index.html",
+    data: enc.encode(
+      emulatorHostPage(capturedViewport.innerWidth, capturedViewport.innerHeight),
+    ),
+  });
+  return moved;
+}
+
+/** The emulator host page for the formal verify route (Build
+ *  62 WS-A). Self-contained: a dark stage, a viewport toggle
+ *  ([Captured W×H] / [Mobile 380×768] — ?vp=mobile starts in
+ *  mobile), an inner-size readout, and the sizing loop that
+ *  compensates the frame's scrollbar delta until the frame's
+ *  inner size equals the target within 1px (the same
+ *  algorithm the witness harness proved in Build 61 WS1). */
+export function emulatorHostPage(capturedW: number, capturedH: number): string {
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stage-3 verify · captured-viewport emulator</title>
+<link rel="icon" href="data:,">
+<style>
+  html,body{margin:0;padding:0;background:#18181b;color:#e4e4e7;font:13px/1.45 system-ui,sans-serif}
+  #bar{position:sticky;top:0;z-index:10;display:flex;gap:8px;align-items:center;padding:8px 12px;background:#27272a;border-bottom:1px solid #3f3f46}
+  #bar button{background:#3f3f46;color:#e4e4e7;border:1px solid #52525b;border-radius:6px;padding:4px 10px;cursor:pointer}
+  #bar button[aria-pressed="true"]{background:#7c3aed;border-color:#7c3aed;color:#fff}
+  #stage{display:flex;justify-content:center;padding:16px}
+  #csp-verify-frame{border:1px solid #52525b;background:#fff;box-shadow:0 8px 40px rgba(0,0,0,.5)}
+  #readout{opacity:.85}
+</style></head>
+<body>
+<div id="bar">
+  <strong>Stage-3 verify</strong>
+  <button id="btn-captured" type="button">Captured ${capturedW}×${capturedH}</button>
+  <button id="btn-mobile" type="button">Mobile 380×768</button>
+  <span id="readout">…</span>
+</div>
+<div id="stage"><iframe id="csp-verify-frame" src="./pkg/index.html" title="verify package"></iframe></div>
+<script>
+(function(){
+  var CAPTURED={w:${capturedW},h:${capturedH}};
+  var MOBILE={w:380,h:768};
+  var frame=document.getElementById("csp-verify-frame");
+  var readout=document.getElementById("readout");
+  var btnC=document.getElementById("btn-captured");
+  var btnM=document.getElementById("btn-mobile");
+  var target=(new URLSearchParams(location.search).get("vp")==="mobile")?MOBILE:CAPTURED;
+  function mark(){btnC.setAttribute("aria-pressed",String(target===CAPTURED));btnM.setAttribute("aria-pressed",String(target===MOBILE));}
+  function fit(){
+    var tries=0;
+    function step(){
+      tries++;
+      var iw=0,ih=0;
+      try{iw=frame.contentWindow.innerWidth;ih=frame.contentWindow.innerHeight;}catch(e){}
+      readout.textContent="frame inner: "+iw+"×"+ih+" · target "+target.w+"×"+target.h+(Math.abs(iw-target.w)<=1&&Math.abs(ih-target.h)<=1?" ✓":" …");
+      if((Math.abs(iw-target.w)>1||Math.abs(ih-target.h)>1)&&tries<6){
+        var dw=target.w-iw, dh=target.h-ih;
+        var w=(parseInt(frame.style.width,10)||target.w)+dw;
+        var h=(parseInt(frame.style.height,10)||target.h)+dh;
+        frame.style.width=w+"px"; frame.style.height=h+"px";
+        setTimeout(step,60);
+      }
+    }
+    frame.style.width=target.w+"px"; frame.style.height=target.h+"px";
+    setTimeout(step,60);
+  }
+  btnC.addEventListener("click",function(){target=CAPTURED;mark();fit();});
+  btnM.addEventListener("click",function(){target=MOBILE;mark();fit();});
+  frame.addEventListener("load",function(){fit();});
+  mark(); fit();
+})();
+</script>
+</body></html>`;
 }
