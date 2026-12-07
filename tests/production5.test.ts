@@ -609,11 +609,18 @@ describe("4 · Editor preview surface", () => {
     expect(src).toContain("pushCanvasPackage");
     expect(src).toContain("pollCanvasEvents");
     expect(src).toContain("postCanvasState");
-    expect(src).toContain("data-canvas-panel");
+    // UI Round P0 (2026-12-07, user decision 2B): the center
+    // column is the bridge page in an iframe; the old status
+    // card (data-canvas-panel) retired — the popover badge and
+    // the iframe carry the surface now.
+    expect(src).toContain("Canvas — trang cầu nối");
     expect(src).not.toContain("ShadowPreviewHost");
     expect(src).not.toContain("buildShadowPreview");
     expect(src).not.toContain("scanCanvasMedia");
-    expect(src).not.toContain("<iframe");
+    // UI Round P0 (2B): an iframe IS back — but it frames the
+    // bridge-served page at its real http origin; the asset-
+    // bridging machinery the old ban targeted stays banned.
+    expect(src).toContain("<iframe");
     expect(src).not.toContain("srcDoc={");
     expect(src).not.toContain("postToIframe");
     expect(src).not.toContain("requestAsset");
@@ -662,7 +669,9 @@ describe("4 · Editor preview surface", () => {
     expect(src).toContain("postCanvasState");
     expect(src).not.toContain("ShadowPreviewHost");
     expect(src).not.toContain("canvasW");
-    expect(src).not.toContain("<iframe");
+    // UI Round P0 (2B): the toggle now also resizes the framed
+    // bridge page itself (mobile = 390px frame).
+    expect(src).toContain('device === "mobile" ? 390 : "100%"');
     expect(src).not.toContain("srcDoc={");
     expect(bridge).toContain("max-width:375px");
     expect(bridge).toContain(".csp-page");
@@ -704,7 +713,8 @@ describe("5 · Dashboard & Version History", () => {
     expect(editor).toContain("Version History");
     expect(editor).toContain("saveSnapshot");
     expect(editor).toContain("getSnapshot");
-    expect(editor).toContain("Export to Shopify (.zip)");
+    // UI Round P2: the export action is Vietnamese chrome now.
+    expect(editor).toContain("Xuất (.zip)");
     expect(editor).toContain("Brand & Store Settings");
     expect(editor).toContain("Replace All");
   });

@@ -412,10 +412,13 @@ describe("tree eyes — nested blocks carry visibility ids", () => {
       (n) => n.kind === "content" && n.moduleId === "faq",
     );
     expect(faqContent?.blockId).toBe("faq:content");
-    expect(byId("details:group")?.blockId).toBe("details:group");
-    expect(byId("details:group-header")?.blockId).toBe(
-      "details:group-header",
-    );
+    // UI Round P3 (2026-12-07) supersedes the grouped tree:
+    // the Details/Header group wrapper nodes no longer exist —
+    // the tree is two levels (Section → Block). Their block
+    // rows are direct children of the module instead.
+    expect(byId("details:group")).toBeUndefined();
+    expect(byId("details:group-header")).toBeUndefined();
+    expect(byId("details:title")?.blockId).toBe("details:title");
     expect(byId("product_details:heading")?.blockId).toBe(
       "product_details:heading",
     );

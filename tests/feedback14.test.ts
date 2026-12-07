@@ -89,10 +89,10 @@ describe("item 1 — buy box split into Gallery + Product Details sections", () 
       // Header group rows joined the block inventory on 2026-11-27:
       // every tree row now carries a blockId so it can hold the
       // visibility eye (the user's Shopify-editor parity request).
+      // UI Round P3 (2026-12-07): the Details / Header group
+      // rows are gone — blocks sit directly under the section.
       "Heading",
       "Content",
-      "Details",
-      "Header",
       "Rating",
       "Title",
       "Text",
@@ -106,10 +106,11 @@ describe("item 1 — buy box split into Gallery + Product Details sections", () 
       // dropped before; see tests/size-chart.test.ts).
       "Size Chart",
       "Bundle",
-      "Tier: 1 Pair",
-      "Tier: 2 Pairs",
-      "Tier: 3 Pairs",
-      "Tier: 5 Pairs",
+      // UI Round P3: tier rows carry the tier's OWN label.
+      "1 Pair",
+      "2 Pairs",
+      "3 Pairs",
+      "5 Pairs",
       "Buy Buttons",
       "Trust Row",
     ]);
@@ -202,16 +203,21 @@ describe("item 3 — every module = Heading section + Content section", () => {
       // TITLE_TEXT_MODULES split Content into Title + Text block
       // rows — Heading + Title + Text is their locked shape now.
       if (TITLE_TEXT_MODULES.includes(node.id)) {
-        expect(kinds, `module ${node.id} children`).toEqual([
+        expect(kinds.slice(0, 3), `module ${node.id} children`).toEqual([
           "heading",
           "block",
           "block",
         ]);
       } else {
-        expect(kinds, `module ${node.id} children`).toEqual([
+        // UI Round P3 (2026-12-07) supersedes "exactly Heading
+        // + Content": children still LEAD with Heading +
+        // Content, and every further child is a direct Block
+        // row (FAQ questions, tier rows, the Media Slider…).
+        expect(kinds.slice(0, 2), `module ${node.id} children`).toEqual([
           "heading",
           "content",
         ]);
+        for (const k of kinds.slice(2)) expect(k).toBe("block");
       }
     }
   });

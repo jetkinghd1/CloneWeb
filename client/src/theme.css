@@ -26,12 +26,17 @@
    (the user's own screenshot of Clone Studio) in both color schemes. */
 :root {
   color-scheme: dark;
-  --bg: #0b0e13;
-  --surface: #12161d;
-  --surface-alt: #171c26;
-  --text: #f4f6f8;
-  --dim: #9aa7b4;
-  --border: #232a35;
+  /* UI Round P2 (1B, user decision 2026-12-07): ONE dark zinc
+     shell for Home + Editor — 4 surface steps, 1px borders at
+     white 8%, saturated orange ONLY for the primary action +
+     the active selection mark. No pure black containers. */
+  --bg: #09090b;
+  --surface: #111113;
+  --surface-alt: #18181b;
+  --hover: #222226;
+  --text: #f4f4f5;
+  --dim: #a1a1aa;
+  --border: rgba(255, 255, 255, 0.08);
   --accent: #e4571d;
   --accent-strong: #f97316;
   /* Blocky-round design tokens (2026-11-30): the app's primary
@@ -129,9 +134,11 @@ input[type="color"] {
    the selected unit gets a strong outline (the .csp-unit-selected
    wrapper rendered by Preview) and the selected sub-block gets the
    same outline treatment. Scoped under .csp-editor-canvas so the
-   plain previews never show any of this. Selection colour and width
-   follow the shopify-theme-editor-ui skill verbatim (user decision,
-   2026-11-26): 2px solid #2563eb. */
+   plain previews never show any of this. Selection width follows the shopify-theme-editor-ui skill
+   (user decision, 2026-11-26); the colour is the shell's one
+   orange since UI Round decision 1B (2026-12-07): the active
+   selection mark is one of the two places saturated orange
+   may appear. */
 .csp-editor-canvas [data-editor-unit],
 .csp-editor-canvas [data-editor-block] {
   cursor: pointer;
@@ -141,12 +148,12 @@ input[type="color"] {
 }
 .csp-editor-canvas [data-editor-unit]:hover,
 .csp-editor-canvas [data-editor-block]:hover {
-  outline: 1px dashed rgba(37, 99, 235, 0.75);
+  outline: 1px dashed rgba(249, 115, 22, 0.75);
   outline-offset: -1px;
 }
 .csp-editor-canvas .csp-unit-selected,
 .csp-editor-canvas [data-editor-block].csp-block-selected {
-  outline: 2px solid #2563eb;
+  outline: 2px solid var(--accent-strong);
   outline-offset: -2px;
 }
 /* No label chip is painted over the selected block anymore: an
@@ -155,19 +162,17 @@ input[type="color"] {
    over the SHOE SIZE label). The selected block's name lives in
    the floating toolbar and the settings panel instead. */
 
-/* Right Inspector typography (shopify-theme-editor-ui skill,
-   step 4, as amended by the user 2026-11-27 15:22): panel text is
-   15px across the whole inspector subtree — labels, controls,
-   buttons and menus — after the user found the previous 13px too
-   small. Group headers stay 13px semibold; helper text 12px. */
+/* Right Inspector typography: 13px across the inspector subtree
+   (UI Round decision 4B, user 2026-12-07 — supersedes the
+   2026-11-27 15px call; the side-by-side mockups settled it). */
 .csp-panel {
-  font-size: 15px;
+  font-size: 13px;
 }
 .csp-panel button,
 .csp-panel input,
 .csp-panel select,
 .csp-panel textarea {
-  font-size: 15px;
+  font-size: 13px;
 }
 
 /* Settings-panel range sliders (Shopify measurements, 2026-11-26
@@ -199,7 +204,7 @@ input[type="color"] {
   height: 17px;
   margin-top: -6.5px;
   border-radius: 50%;
-  background: #202223;
+  background: #e4e4e7;
   border: none;
 }
 .csp-panel input[type="range"].csp-range::-moz-range-track {
@@ -210,7 +215,7 @@ input[type="color"] {
   width: 17px;
   height: 17px;
   border-radius: 50%;
-  background: #202223;
+  background: #e4e4e7;
   border: none;
 }
 
@@ -221,14 +226,14 @@ input[type="color"] {
    theme editor instead of the chunky OS default. */
 .csp-thin-scroll {
   scrollbar-width: thin;
-  scrollbar-color: #c9ccd1 transparent;
+  scrollbar-color: #3f3f46 transparent;
 }
 .csp-thin-scroll::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 .csp-thin-scroll::-webkit-scrollbar-thumb {
-  background: #c9ccd1;
+  background: #3f3f46;
   border-radius: 999px;
 }
 .csp-thin-scroll::-webkit-scrollbar-track {

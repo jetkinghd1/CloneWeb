@@ -95,25 +95,32 @@ describe("Mục 2 — Content rows carry their own id", () => {
     });
   }
 
-  test("gallery Content id is gallery:content and still holds Media Slider", () => {
+  test("gallery: Media Slider is a direct child of the section (UI Round P3)", () => {
     const children = byId("gallery")?.children ?? [];
-    expect(children.map((c) => c.id)).toEqual(["gallery:heading", "gallery:content"]);
-    expect(children[1]?.children?.map((c) => c.id)).toEqual(["gallery:media"]);
+    expect(children.map((c) => c.id)).toEqual([
+      "gallery:heading",
+      "gallery:content",
+      "gallery:media",
+    ]);
   });
 
-  test("product_details Content id is product_details:content and still holds the Details group", () => {
+  test("product_details: blocks are direct children of the section (UI Round P3)", () => {
     const children = byId("product_details")?.children ?? [];
-    expect(children.map((c) => c.id)).toEqual([
+    expect(children.map((c) => c.id).slice(0, 2)).toEqual([
       "product_details:heading",
       "product_details:content",
     ]);
-    expect(children[1]?.children?.map((c) => c.id)).toContain("details:group");
+    expect(children.map((c) => c.id)).toContain("details:title");
+    expect(children.map((c) => c.id)).not.toContain("details:group");
   });
 
-  test("faq Content keeps its row children under faq:content", () => {
+  test("faq rows are direct children of the faq section (UI Round P3)", () => {
     const content = (byId("faq")?.children ?? []).find((c) => c.kind === "content");
     expect(content?.id).toBe("faq:content");
-    expect(content?.children?.map((c) => c.id)).toEqual(["faq:row-0"]);
+    // UI Round P3: the row is the content node's SIBLING (a
+    // direct child of the faq section), not its child.
+    expect(content?.children).toBeUndefined();
+    expect((byId("faq")?.children ?? []).map((c) => c.id)).toContain("faq:row-0");
   });
 
   test("tree-wide invariant: no content node shares its module's id", () => {

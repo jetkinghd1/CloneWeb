@@ -298,7 +298,7 @@ try {
   // silently into the form). The "Sửa trực quan" button remains
   // the entry when the form was seeded without a card click, so
   // accept whichever surface appears first.
-  const editorBtn = page.getByRole("button", { name: /Sửa trực quan/ });
+  const editorBtn = page.getByRole("button", { name: /trình sửa trực quan/ });
   for (let i = 0; i < 40; i++) {
     if ((await page.locator("[data-rail-node]").count()) > 0) break;
     if (await editorBtn.first().isVisible().catch(() => false)) {
@@ -332,11 +332,14 @@ try {
   check("top bar is 48px tall", !!headerBox && Math.round(headerBox.height) === 48, `h=${headerBox?.height}`);
   check(
     "top bar has the More actions menu button",
-    (await page.getByRole("button", { name: "More actions" }).count()) > 0,
+    (await page.getByRole("button", { name: "Thao tác khác", exact: true }).count()) > 0,
   );
+  // UI Round P0 (2026-12-07, decision 2B) supersedes the old
+  // "export lives only in the … menu" rule: Export sits on the
+  // top bar next to Lưu now.
   check(
-    "no standalone Export button outside the … menu",
-    (await page.getByRole("menuitem", { name: /Export to Shopify/ }).count()) === 0,
+    "Export (.zip) button sits on the top bar (UI Round P0)",
+    (await page.getByRole("button", { name: "Xuất bản Shopify (.zip)" }).count()) > 0,
   );
   check(
     "top bar centre shows the green Active pill",
@@ -360,12 +363,14 @@ try {
   const canvasBg = await page
     .locator(".csp-editor-canvas")
     .evaluate((el) => getComputedStyle(el).backgroundColor);
-  check("canvas backdrop is Shopify #f1f1f1", canvasBg === "rgb(241, 241, 241)", canvasBg);
+  // UI Round 1B: the shell backdrop is the zinc --bg token.
+  check("canvas backdrop is the zinc shell bg", canvasBg === "rgb(9, 9, 11)", canvasBg);
   const panelBox = await panel.boundingBox();
   // Panel widths (user 2026-11-27 15:23): BOTH side panels are
   // 300px — equal — superseding the 272px sidebar / 320px
   // inspector of the morning shell round.
-  check("right inspector is 300px wide", !!panelBox && Math.round(panelBox.width) === 300, `w=${panelBox?.width}`);
+  // UI Round 4B: inspector 280px.
+  check("right inspector is 280px wide", !!panelBox && Math.round(panelBox.width) === 280, `w=${panelBox?.width}`);
   const sidebarWidth = await page
     .locator('[data-rail-row="product_details"]')
     .evaluate((el) => {
@@ -375,12 +380,14 @@ try {
       }
       return n ? n.getBoundingClientRect().width : 0;
     });
-  check("left sidebar is 300px wide", Math.round(sidebarWidth) === 300, `w=${sidebarWidth}`);
+  // UI Round 4B: tree sidebar 240px.
+  check("left sidebar is 240px wide", Math.round(sidebarWidth) === 240, `w=${sidebarWidth}`);
   // Panel fonts (user 2026-11-27 15:22): tree row text is 15px.
   const treeLabelSize = await page
-    .getByRole("button", { name: "Select module Product Details" })
+    .getByRole("button", { name: "Chọn module Product Details" })
     .evaluate((el) => getComputedStyle(el).fontSize);
-  check("sidebar tree row text is 15px", treeLabelSize === "15px", treeLabelSize);
+  // UI Round 4B: editor chrome text is 13px.
+  check("sidebar tree row text is 13px", treeLabelSize === "13px", treeLabelSize);
   const treeRowBox = await page
     .locator('[data-rail-row="product_details"]')
     .boundingBox();
@@ -397,7 +404,7 @@ try {
   // Expand the Product Details module if its children are hidden.
   const titleRow = page.locator('[data-rail-node="details:title"]');
   if (!(await titleRow.count())) {
-    const expand = page.getByRole("button", { name: "Expand Product Details" });
+    const expand = page.getByRole("button", { name: "Mở rộng Product Details" });
     if (await expand.count()) await expand.first().click();
     await page.waitForTimeout(300);
   }
@@ -405,7 +412,7 @@ try {
   // Flow 2: Product Details section panel.
   await page
     .locator('[data-rail-node="product_details"]')
-    .getByRole("button", { name: "Select module Product Details" })
+    .getByRole("button", { name: "Chọn module Product Details" })
     .click();
   await page.waitForTimeout(300);
   const pdText = await panel.innerText();
@@ -419,7 +426,8 @@ try {
   const rowBg = await page
     .locator('[data-rail-row="product_details"]')
     .evaluate((el) => getComputedStyle(el).backgroundColor);
-  check("selected tree row is the #2563eb pill", rowBg === "rgb(37, 99, 235)", rowBg);
+  // UI Round 1B: the selected pill is the orange accent.
+  check("selected tree row is the orange accent pill", rowBg === "rgb(228, 87, 29)", rowBg);
   const gateBadge = page.getByRole("button", {
     name: "Xem chi tiết đối chiếu trang gốc",
   });
@@ -444,17 +452,17 @@ try {
     clip: { x: 0, y: 0, width: 300, height: 1000 },
   });
   // Open the "…" menu once for the shell screenshot, then close it.
-  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("button", { name: "Thao tác khác", exact: true }).click();
   await page.waitForTimeout(250);
   await page.screenshot({ path: join(OUT, "12-shell-more-menu.png") });
-  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("button", { name: "Thao tác khác", exact: true }).click();
   await page.waitForTimeout(200);
 
   // Flow 3: the Title block's standard frame.
-  await titleRow.getByRole("button", { name: "Select Title" }).click();
+  await titleRow.getByRole("button", { name: "Chọn Title" }).click();
   await page.waitForTimeout(300);
   const titlePanelText = await panel.innerText();
-  for (const g of ["Content", "Layout", "Typography", "Appearance", "Padding"]) {
+  for (const g of ["Nội dung", "Layout", "Typography", "Appearance", "Padding"]) {
     check(`Title panel shows group ${g}`, titlePanelText.includes(g));
   }
   const centerBtn = panel.getByRole("button", { name: "Alignment: Center" });
@@ -509,7 +517,7 @@ try {
   // changing the schema Gap slider must reach the canvas column.
   await page
     .locator('[data-rail-node="product_details"]')
-    .getByRole("button", { name: "Select module Product Details" })
+    .getByRole("button", { name: "Chọn module Product Details" })
     .click();
   await page.waitForTimeout(300);
   const pdGapInput = panel.getByLabel("Gap (px)");
@@ -536,7 +544,7 @@ try {
   const textRow = page.locator('[data-rail-node="details:text"]');
   check("tree has a separate Text block", (await textRow.count()) > 0);
   if (await textRow.count()) {
-    await textRow.getByRole("button", { name: "Select Text" }).click();
+    await textRow.getByRole("button", { name: "Chọn Text" }).click();
     await page.waitForTimeout(300);
     const textPanelText = await panel.innerText();
     for (const g of ["Layout", "Typography", "Appearance", "Padding"]) {
@@ -557,12 +565,12 @@ try {
   // radius) update the center canvas LIVE.
   const galleryRow = page.locator('[data-rail-node="gallery:media"]');
   if (!(await galleryRow.count())) {
-    const expandGallery = page.getByRole("button", { name: "Expand Gallery" });
+    const expandGallery = page.getByRole("button", { name: "Mở rộng Gallery" });
     if (await expandGallery.count()) await expandGallery.first().click();
     await page.waitForTimeout(300);
   }
   check("tree has a Media Slider block", (await galleryRow.count()) > 0);
-  await galleryRow.getByRole("button", { name: "Select Media Slider" }).click();
+  await galleryRow.getByRole("button", { name: "Chọn Media Slider" }).click();
   await page.waitForTimeout(400);
   const galleryPanelText = await panel.innerText();
   for (const legacy of [
@@ -708,15 +716,15 @@ try {
   const bundleRow = page.locator('[data-rail-node="details:bundle"]');
   check("tree has a Bundle block", (await bundleRow.count()) > 0);
   if (await bundleRow.count()) {
-    await bundleRow.getByRole("button", { name: "Select Bundle" }).click();
+    await bundleRow.getByRole("button", { name: "Chọn Bundle" }).click();
     await page.waitForTimeout(400);
     const bundlePanelText = await panel.innerText();
     for (const label of [
-      "Accent color",
-      "Header text",
-      "Highlight badge",
+      "Màu nhấn",
+      "Chữ đầu hộp",
+      "Kiểu huy hiệu nổi bật",
       "Compare-at price",
-      "Typography",
+      "Kiểu chữ",
     ]) {
       check(
         `Bundle panel shows module-schema label ${label}`,
@@ -768,7 +776,7 @@ try {
     check(
       "tier panel shows the Typography group",
       (await panel
-        .getByRole("button", { name: "Nhóm Typography" })
+        .getByRole("button", { name: "Nhóm Kiểu chữ" })
         .count()) > 0 && (await typoTitle.count()) > 0,
     );
     const tierTitleSel = '[data-csp-block^="details:tier-"] [data-bundle-part="title"]';
@@ -781,8 +789,8 @@ try {
         .catch(() => "");
     if (await typoTitle.count()) {
       let since6d = bridgeCanvasPushes.length;
-      await typoTitle.getByLabel("Letter spacing (px)").fill("3");
-      await typoTitle.getByLabel("Line height (x)").fill("2");
+      await typoTitle.getByLabel("Giãn chữ (px)").fill("3");
+      await typoTitle.getByLabel("Chiều cao dòng (x)").fill("2");
       await expectCanvas(
         "Title letter spacing edit reaches the canvas tier title",
         since6d,
@@ -801,7 +809,7 @@ try {
           return { ok: v === "30px", detail: `lineHeight=${v}` };
         },
       );
-      const boldSwitch = typoTitle.getByRole("switch", { name: "Bold" });
+      const boldSwitch = typoTitle.getByRole("switch", { name: "Đậm" });
       since6d = bridgeCanvasPushes.length;
       await boldSwitch.click();
       await expectCanvas(
@@ -826,7 +834,7 @@ try {
       );
       const typoPrice = panel.locator('[data-bundle-typo="price"]');
       since6d = bridgeCanvasPushes.length;
-      await typoPrice.getByRole("switch", { name: "Italic" }).click();
+      await typoPrice.getByRole("switch", { name: "Nghiêng" }).click();
       await expectCanvas(
         "Price Italic edit reaches the canvas tier price",
         since6d,
@@ -855,7 +863,7 @@ try {
     const canvas = await openCanvasPage(1280);
     // Expand FAQ if its children are not rendered yet.
     if (!(await page.locator('[data-rail-node="faq:heading"]').count())) {
-      const expandFaq = page.getByRole("button", { name: "Expand FAQ" });
+      const expandFaq = page.getByRole("button", { name: "Mở rộng FAQ" });
       if (await expandFaq.count()) await expandFaq.first().click();
       await page.waitForTimeout(300);
     }
@@ -869,18 +877,19 @@ try {
     // row so the inspector populates, then read a field label and
     // an input — both must compute to 15px.
     await faqHeadingRow
-      .getByRole("button", { name: "Select Heading" })
+      .getByRole("button", { name: "Chọn Heading" })
       .click();
     await page.waitForTimeout(300);
     const panelInputSize = await panel
       .locator("input, textarea, select")
       .first()
       .evaluate((el) => getComputedStyle(el).fontSize);
-    check("inspector control text is 15px", panelInputSize === "15px", panelInputSize);
+    // UI Round 4B: inspector controls compute to 13px.
+    check("inspector control text is 13px", panelInputSize === "13px", panelInputSize);
     // Hide the FAQ heading via its eye.
     let since8 = bridgeCanvasPushes.length;
     await faqHeadingRow
-      .getByRole("button", { name: "Hide Heading" })
+      .getByRole("button", { name: "Ẩn Heading" })
       .click();
     await expectCanvas(
       "hiding FAQ Heading removes the heading from the canvas",
@@ -891,12 +900,12 @@ try {
       }),
     );
     check(
-      "the Heading row now offers Show (eye-off state)",
-      (await faqHeadingRow.getByRole("button", { name: "Show Heading" }).count()) === 1,
+      "the Heading row now offers Hiện (eye-off state)",
+      (await faqHeadingRow.getByRole("button", { name: "Hiện Heading" }).count()) === 1,
     );
     since8 = bridgeCanvasPushes.length;
     await faqHeadingRow
-      .getByRole("button", { name: "Show Heading" })
+      .getByRole("button", { name: "Hiện Heading" })
       .click();
     await expectCanvas(
       "showing FAQ Heading restores the heading on the canvas",
@@ -915,7 +924,7 @@ try {
     check("FAQ rows are on the canvas before hiding Content", faqRowsBefore > 0, `rows=${faqRowsBefore}`);
     since8 = bridgeCanvasPushes.length;
     await faqContentRow
-      .getByRole("button", { name: "Hide Content" })
+      .getByRole("button", { name: "Ẩn Content" })
       .click();
     await expectCanvas(
       "hiding FAQ Content removes the rows but keeps the heading",
@@ -929,7 +938,7 @@ try {
     );
     since8 = bridgeCanvasPushes.length;
     await faqContentRow
-      .getByRole("button", { name: "Show Content" })
+      .getByRole("button", { name: "Hiện Content" })
       .click();
     await expectCanvas(
       "showing FAQ Content restores the rows",
@@ -941,7 +950,7 @@ try {
     );
     // Spot-check a Product Details child: the Title block's eye.
     if (!(await page.locator('[data-rail-node="details:title"]').count())) {
-      const expandPd = page.getByRole("button", { name: "Expand Product Details" });
+      const expandPd = page.getByRole("button", { name: "Mở rộng Product Details" });
       if (await expandPd.count()) await expandPd.first().click();
       await page.waitForTimeout(300);
       // The Title block sits under Content → Details → Header.
@@ -958,7 +967,7 @@ try {
       (await canvas.locator('[data-csp-block="details:title"]').count()) >= 1,
     );
     since8 = bridgeCanvasPushes.length;
-    await titleRow.getByRole("button", { name: "Hide Title" }).click();
+    await titleRow.getByRole("button", { name: "Ẩn Title" }).click();
     await expectCanvas(
       "hiding the Title block removes the buy-box title from the canvas",
       since8,
@@ -968,7 +977,7 @@ try {
       }),
     );
     since8 = bridgeCanvasPushes.length;
-    await titleRow.getByRole("button", { name: "Show Title" }).click();
+    await titleRow.getByRole("button", { name: "Hiện Title" }).click();
     await expectCanvas(
       "showing the Title block restores the buy-box title",
       since8,
@@ -1000,10 +1009,10 @@ try {
     );
     const downloadPromise = page.waitForEvent("download", { timeout: 60000 });
     // Shell round: Export lives inside the Top Bar "…" menu now.
-    await page.getByRole("button", { name: "More actions" }).click();
+    await page.getByRole("button", { name: "Thao tác khác", exact: true }).click();
     await page.waitForTimeout(200);
     await page
-      .getByRole("menuitem", { name: /Export to Shopify/ })
+      .getByRole("menuitem", { name: /Xuất sang Shopify/ })
       .click();
     const download = await downloadPromise;
     const zipPath = await download.path();
@@ -1184,7 +1193,7 @@ try {
     await page.waitForTimeout(400);
     await page.getByRole("button", { name: "Vào trình chỉnh sửa" }).click();
     await page.waitForTimeout(400);
-    await page.getByRole("button", { name: /Sửa trực quan/ }).first().click();
+    await page.getByRole("button", { name: /trình sửa trực quan/ }).first().click();
     await page.waitForSelector("[data-rail-node]", { timeout: 20000 });
     await page.waitForTimeout(600);
     // Lối A: the gallery lives in the canvas package this
@@ -1218,9 +1227,9 @@ try {
     // assets/ file (stored media resolve against the harness
     // server itself; the Flow 7 https stub is still active).
     const dl2 = page.waitForEvent("download", { timeout: 60000 });
-    await page.getByRole("button", { name: "More actions" }).click();
+    await page.getByRole("button", { name: "Thao tác khác", exact: true }).click();
     await page.waitForTimeout(200);
-    await page.getByRole("menuitem", { name: /Export to Shopify/ }).click();
+    await page.getByRole("menuitem", { name: /Xuất sang Shopify/ }).click();
     const download2 = await dl2;
     const zipPath2 = await download2.path();
     const { readFileSync } = await import("node:fs");
@@ -1258,12 +1267,12 @@ try {
   try {
     const trustRow = page.locator('[data-rail-node="details:trust"]');
     if (!(await trustRow.count())) {
-      const expand = page.getByRole("button", { name: "Expand Product Details" });
+      const expand = page.getByRole("button", { name: "Mở rộng Product Details" });
       if (await expand.count()) await expand.first().click();
       await page.waitForTimeout(300);
     }
     check("tree has a Trust Row block (icon picker flow)", (await trustRow.count()) > 0);
-    await trustRow.getByRole("button", { name: /Select Trust Row/ }).click();
+    await trustRow.getByRole("button", { name: /Chọn Trust Row/ }).click();
     await page.waitForTimeout(400);
     const iconToggle = panel
       .getByRole("button", { name: /bộ chọn icon/ })
@@ -1329,22 +1338,32 @@ try {
         return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
       };
       const label = [...p.querySelectorAll("span")].find(
-        (s) => s.textContent === "Material icon name",
+        (s) => s.textContent === "Tên biểu tượng Material",
       );
       const svg = label?.parentElement?.querySelector("svg");
       if (!svg) return { ok: false, detail: "no preview svg" };
       const fg = rgb(getComputedStyle(svg).color);
-      const dist = fg
-        ? Math.abs(fg[0] - 255) + Math.abs(fg[1] - 255) + Math.abs(fg[2] - 255)
+      // UI Round 1B: visibility is measured against the glyph's
+      // ACTUAL background (the dark panel now), not assumed white.
+      let bgEl = svg.parentElement;
+      let bg = null;
+      while (bgEl && !bg) {
+        const c = rgb(getComputedStyle(bgEl).backgroundColor);
+        const a = getComputedStyle(bgEl).backgroundColor;
+        if (c && !/rgba\(\d+, \d+, \d+, 0\)/.test(a)) bg = c;
+        bgEl = bgEl.parentElement;
+      }
+      const dist = fg && bg
+        ? Math.abs(fg[0] - bg[0]) + Math.abs(fg[1] - bg[1]) + Math.abs(fg[2] - bg[2])
         : 0;
-      return { ok: dist >= 150, detail: `colour-distance vs white=${dist}` };
+      return { ok: dist >= 150, detail: `colour-distance vs panel bg=${dist}` };
     });
     check("icon name preview glyph is visible", namePreview.ok, namePreview.detail);
 
     // Picking still works end to end and stores the same id:
     // search "verified", click its tile, the panel must report
     // the selection as Verified (verified).
-    await panel.getByLabel("Search icons or type a code...").fill("verified");
+    await panel.getByLabel("Tìm biểu tượng hoặc nhập mã").fill("verified");
     await page.waitForTimeout(300);
     await panel.locator('button[aria-label="Chọn icon verified"]').click();
     await page.waitForTimeout(300);
@@ -1392,7 +1411,7 @@ try {
       route.fulfill({ status: 200, contentType: "video/mp4", body: mp4Bytes }),
     );
     const dlPromise = page.waitForEvent("download", { timeout: 60000 });
-    await page.getByRole("button", { name: "More actions" }).click();
+    await page.getByRole("button", { name: "Thao tác khác", exact: true }).click();
     await page.waitForTimeout(200);
     check(
       "… menu has the Local Preview (.zip) item",
@@ -1589,7 +1608,7 @@ try {
     // this script (it also serves the editor's canvas channel);
     // this flow counts only its own /preview posts.
     const previewBaseline = bridgePreviewPosts.length;
-    await page.getByRole("button", { name: "More actions" }).click();
+    await page.getByRole("button", { name: "Thao tác khác", exact: true }).click();
     await page.waitForTimeout(200);
     check(
       "… menu has the Mở Local Preview (1 click) item",
@@ -1637,7 +1656,7 @@ try {
       bridgeStub.closeAllConnections?.();
     });
     const fallbackDl = page.waitForEvent("download", { timeout: 60000 });
-    await page.getByRole("button", { name: "More actions" }).click();
+    await page.getByRole("button", { name: "Thao tác khác", exact: true }).click();
     await page.waitForTimeout(200);
     await page
       .getByRole("menuitem", { name: /Mở Local Preview \(1 click\)/ })

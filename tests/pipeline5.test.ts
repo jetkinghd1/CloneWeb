@@ -412,8 +412,10 @@ describe("editor follow-ups — panel cleanup + skill-verbatim editor frame (202
   });
 
   test("Edit code stays reachable from the tree context menu and the panel header menu", () => {
-    expect(editorSrc).toContain("Edit code ${header.title}");
-    expect(editorSrc).toContain("Edit code ${ctxMenu.label}");
+    // UI Round P2 (2026-12-07): chrome labels are Vietnamese —
+    // the menu entry is "Sửa code" now; reachability is the pin.
+    expect(editorSrc).toContain("Sửa code ${header.title}");
+    expect(editorSrc).toContain("Sửa code ${ctxMenu.label}");
   });
 
   test("editor frame follows the shopify-theme-editor-ui skill verbatim (user decision, 2026-11-26)", () => {
@@ -433,44 +435,50 @@ describe("editor follow-ups — panel cleanup + skill-verbatim editor frame (202
     // the user circled the dead grey space beside the canvas;
     // and (15:22) panel text is 15px, the inspector title
     // included. The skill frame otherwise stands.
+    // UI Round (2026-12-07, user decisions 1B + 4B) supersedes
+    // the 300px/light-shell figures below: ONE dark zinc shell,
+    // tree panel 240px, inspector 280px, chrome text 13px.
     expect(editorSrc).toContain("h-12 shrink-0");
-    expect(editorSrc).toContain("md:w-[300px]");
-    expect(editorSrc).toContain("lg:w-[300px]");
-    expect(editorSrc).toContain("bg-[#f1f1f1]");
+    expect(editorSrc).toContain("md:w-[240px]");
+    expect(editorSrc).toContain("lg:w-[280px]");
+    expect(editorSrc).not.toContain("bg-[#f1f1f1]");
     // Step 2 — tree rows: solid #2563eb selection (an inset pill
     // since the shell round, per the user's 15:47 measured
     // re-survey), 24px-per-level padding indent.
-    expect(editorSrc).toContain("bg-[#2563eb]");
+    // UI Round 1B: the selection pill is the orange accent now.
+    expect(editorSrc).toContain("bg-[var(--accent)]");
+    expect(editorSrc).not.toContain("bg-[#2563eb]");
     expect(editorSrc).not.toContain("bg-[#2e5bff]");
     expect(editorSrc).toContain("depth * 24");
     // Step 4 — inspector title semibold 15px (Việc 2 spec had
     // ~14px; user 2026-11-27 15:22 raised all panel text to
     // 15px), not the old 17px.
-    expect(editorSrc).toContain("text-[15px] font-semibold leading-snug");
+    // UI Round 4B: editor chrome text is 13px.
+    expect(editorSrc).toContain("text-[13px] font-semibold leading-snug");
     expect(editorSrc).not.toContain("text-[17px] font-semibold");
     // Hidden rows keep the earlier behaviour: grey italic text on
     // a transparent background.
     expect(editorSrc).not.toContain("bg-[#f1f2f3] italic");
-    expect(editorSrc).toContain("italic text-[#8a8f98]");
+    expect(editorSrc).toContain("italic text-[var(--dim)]");
     // Step 5 — the "+ Add block" popover: search input, Blocks |
     // Apps tabs, categories, hover preview pane.
-    expect(editorSrc).toContain("Search blocks");
+    expect(editorSrc).toContain("Tìm block");
     expect(editorSrc).toContain("DETAILS_BLOCK_CATEGORY");
     expect(editorSrc).toContain("BlockArt");
     // Step 4 accordions at the inspector's foot.
-    expect(editorSrc).toContain('title="Theme Settings"');
-    expect(editorSrc).toContain('title="Custom CSS"');
+    expect(editorSrc).toContain('title="Cài đặt giao diện"');
+    expect(editorSrc).toContain('title="CSS tùy chỉnh"');
   });
 
-  test("canvas selection outline + label follow the skill: 2px solid #2563eb", async () => {
+  test("canvas selection outline + label: 2px solid accent (UI Round 1B supersedes the #2563eb skill colour)", async () => {
     const themeCss = await Bun.file("client/src/theme.css").text();
-    expect(themeCss).toContain("outline: 2px solid #2563eb");
+    expect(themeCss).toContain("outline: 2px solid var(--accent-strong)");
     // Lối A (2026-11-30): the selection outline is painted by
-    // the bridge-page overlay (canvas-bridge.ts) — same
-    // 2px solid #2563eb spec, new painter (the in-shell
-    // ShadowPreviewHost retired with the in-shell canvas).
+    // the bridge-page overlay (canvas-bridge.ts) — same 2px
+    // spec; UI Round 1B (2026-12-07) moves the colour to the
+    // orange accent (#f97316 = --accent-strong).
     const overlaySrc = await Bun.file("client/src/canvas-bridge.ts").text();
-    expect(overlaySrc).toContain("2px solid #2563eb");
+    expect(overlaySrc).toContain("2px solid #f97316");
   });
 
   test("custom CSS from the inspector accordion applies live and ships in exports", () => {

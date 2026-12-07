@@ -355,19 +355,20 @@ describe("3b — Product Details inspector contents under live values", () => {
 });
 
 describe("4 — the inspector's row contract in the editor source", () => {
-  test("panel is 300px and the sidebar matches it (user 2026-11-27 15:23: both panels equal at 300px — supersedes the shell round's 320px inspector / 272px sidebar)", () => {
-    expect(editorSrc).toContain("lg:w-[300px]");
-    expect(editorSrc).toContain("md:w-[300px]");
-    expect(editorSrc).not.toContain("lg:w-[320px]");
-    expect(editorSrc).not.toContain("lg:w-[288px]");
+  test("panels are 240px tree / 280px inspector (user decision 4B, 2026-12-07 — supersedes the 2026-11-27 equal-300px call)", () => {
+    expect(editorSrc).toContain("lg:w-[280px]");
+    expect(editorSrc).toContain("md:w-[240px]");
+    expect(editorSrc).not.toContain("lg:w-[300px]");
+    expect(editorSrc).not.toContain("md:w-[300px]");
   });
   test("every schema row uses the strict 110px + 1fr grid", () => {
     // PRow, PxSlider and SizePair rows all share the one grid.
     const grids = editorSrc.match(/grid-cols-\[110px_minmax\(0,1fr\)\]/g);
     expect(grids?.length).toBeGreaterThanOrEqual(3);
     // Labels truncate instead of overlapping the control column.
-    // (Label size: 15px since the user's 2026-11-27 15:22 bump.)
-    expect(editorSrc).toContain("min-w-0 truncate text-[15px]");
+    // (Label size: 13px since user decision 4B, 2026-12-07 —
+    // supersedes the 2026-11-27 15px bump for editor chrome.)
+    expect(editorSrc).toContain("min-w-0 truncate text-[13px]");
   });
   test("numeric boxes are 56×28px with 12px text; toggle is a 32×18px pill with a 14px knob", () => {
     expect(editorSrc).toContain("h-7 min-h-0 w-14");
@@ -420,21 +421,20 @@ describe("5 — the left tree is generated from template order + block_order", (
       modules.map((m) => m.id),
     );
   });
-  test("Product Details expands section → group → blocks in block_order", () => {
+  test("Product Details expands section → blocks in block_order (UI Round P3 two-level tree)", () => {
     const pd = tree.find((n) => n.moduleId === "product_details");
     expect(pd?.label).toBe("Product Details");
-    const content = pd?.children?.find((c) => c.kind === "content");
-    const group = content?.children?.find((c) => c.id === "details:group");
-    expect(group?.label).toBe("Details");
-    const headerGroup = group?.children?.find(
-      (c) => c.id === "details:group-header",
-    );
-    expect(headerGroup?.label).toBe("Header");
-    // The header group's blocks lead the block_order (rating/title/
-    // text/price are the buy box's first blocks in the source's own
-    // order — the short description is its own Text block).
+    // UI Round P3 (2026-12-07) supersedes the grouped tree:
+    // blocks are DIRECT children of the section; the header
+    // blocks (rating/title/text/price) still lead in the
+    // source's own block_order.
     const order = detailsBlockOrder(form);
-    expect(headerGroup?.children?.map((c) => c.id)).toEqual(
+    const childIds = (pd?.children ?? []).map((c) => c.id);
+    expect(childIds.slice(0, 2)).toEqual([
+      "product_details:heading",
+      "product_details:content",
+    ]);
+    expect(childIds.slice(2, 6)).toEqual(
       order
         .filter((k) => ["rating", "title", "text", "price"].includes(k))
         .map((k) => `details:${k}`),
@@ -444,7 +444,7 @@ describe("5 — the left tree is generated from template order + block_order", (
     const flat: string[] = [];
     const walk = (ns: EditorTreeNode[] | undefined) => {
       for (const n of ns ?? []) {
-        // Tier rows are list items of the Bundle group, not
+        // Tier rows are siblings of the Bundle block, not
         // block_order entries — skip them here.
         if (n.kind === "block" && !n.id.startsWith("details:tier-")) {
           flat.push(n.id);
@@ -452,7 +452,8 @@ describe("5 — the left tree is generated from template order + block_order", (
         if (n.children) walk(n.children);
       }
     };
-    walk(group?.children);
+    // UI Round P3: blocks are direct children of the module.
+    walk(pd?.children);
     const presentBlocks = order.map((k) => `details:${k}`);
     for (const id of flat) expect(presentBlocks).toContain(id);
     const positions = flat.map((id) => presentBlocks.indexOf(id));

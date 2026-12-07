@@ -467,23 +467,24 @@ describe("item 5 — code page: file mapping, formatting, real problem counts", 
 describe("item 3 — canvas → tree sync: the ancestor path a canvas pick expands", () => {
   const tree = buildEditorTree(form, modules);
 
-  test("a details block's path walks module → content → group → block", () => {
+  test("a details block's path walks module → block (UI Round P3 two-level tree)", () => {
     const path = treePathToNode(tree, "details:title");
     expect(path).not.toBeNull();
     const ids = (path ?? []).map((n) => n.id);
     expect(ids[0]).toBe("product_details");
     expect(ids[ids.length - 1]).toBe("details:title");
-    // Every ancestor the editor must un-collapse is on the path.
-    expect(ids).toContain("details:group");
+    // UI Round P3 (2026-12-07): no group ancestors remain —
+    // the path is exactly module → block.
+    expect(ids).toEqual(["product_details", "details:title"]);
     expect((path ?? [])[0]?.moduleId).toBe("product_details");
   });
 
-  test("a bundle tier resolves through the Bundle group", () => {
+  test("a bundle tier resolves directly under the module (UI Round P3)", () => {
     const path = treePathToNode(tree, "details:tier-0");
     expect(path).not.toBeNull();
     const ids = (path ?? []).map((n) => n.id);
-    expect(ids).toContain("details:bundle");
-    expect(ids[ids.length - 1]).toBe("details:tier-0");
+    // The Bundle row is the tier's SIBLING now, not its parent.
+    expect(ids).toEqual(["product_details", "details:tier-0"]);
   });
 
   test("a bare module id resolves to the module node itself", () => {
@@ -494,12 +495,10 @@ describe("item 3 — canvas → tree sync: the ancestor path a canvas pick expan
 
   test("an FAQ row resolves under its module; unknown ids give null", () => {
     const path = treePathToNode(tree, "faq:row-0");
-    // The middle node is the Content row, which since the UI
-    // Polish founding batch (2026-11-28) carries its own id
-    // ("faq:content") instead of sharing the module's id.
+    // UI Round P3 (2026-12-07): the row is a DIRECT child of
+    // the module — no Content node sits on the path anymore.
     expect((path ?? []).map((n) => n.id)).toEqual([
       "faq",
-      "faq:content",
       "faq:row-0",
     ]);
     expect(treePathToNode(tree, "nope:missing")).toBeNull();

@@ -165,6 +165,7 @@ import { api } from "./api";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
 import { BUILD_ID } from "./build-info";
+import { useDevMode } from "./dev-mode";
 
 const FIELDS = actionFields<typeof Actions>();
 
@@ -185,7 +186,7 @@ const btnCls =
 // Top Bar buttons (shopify-theme-editor-ui skill frame): 32px tall,
 // 13px, light hover fill; the pressed state keeps a light-grey fill.
 const tbBtnCls =
-  "flex h-8 shrink-0 items-center justify-center gap-1 rounded-md px-2 text-[13px] font-medium text-[#202223] transition hover:bg-[#f1f2f3] disabled:opacity-40";
+  "flex h-8 shrink-0 items-center justify-center gap-1 rounded-md px-2 text-[13px] font-medium text-[var(--text)] transition hover:bg-[var(--hover)] disabled:opacity-40";
 const tbBtnOnCls = "bg-[#e8e9eb] hover:bg-[#e8e9eb]";
 
 function PField({
@@ -266,7 +267,7 @@ function PanelGroup({
 }) {
   const [open, setOpen] = useState(defaultOpen);
   return (
-    <div className="border-t border-[#e3e3e3] pt-3 first:border-t-0 first:pt-0">
+    <div className="border-t border-[var(--border)] pt-3 first:border-t-0 first:pt-0">
       <button
         type="button"
         aria-expanded={open}
@@ -308,7 +309,7 @@ function PRow({
       <div className="grid grid-cols-[110px_minmax(0,1fr)] items-center gap-3">
         <span
           title={label}
-          className="min-w-0 truncate text-[15px] text-[#44484c]"
+          className="min-w-0 truncate text-[13px] text-[var(--dim)]"
         >
           {label}
         </span>
@@ -317,7 +318,7 @@ function PRow({
       {info ? (
         <p
           title={info}
-          className="mt-1 truncate pl-[122px] text-[12px] leading-snug text-[#8a8f98]"
+          className="mt-1 truncate pl-[122px] text-[12px] leading-snug text-[var(--dim)]"
         >
           {info}
         </p>
@@ -349,7 +350,7 @@ function PToggle({
         disabled={disabled}
         onClick={() => onChange(!value)}
         className={`relative h-[18px] min-h-0 w-8 shrink-0 rounded-full transition ${
-          value ? "bg-[#202223]" : "bg-[#d2d5d9]"
+          value ? "bg-[var(--hover)]" : "bg-[var(--hover)]"
         } disabled:opacity-40`}
       >
         <span
@@ -398,8 +399,8 @@ function PSegmented({
             style={dense ? { fontSize: 11 } : undefined}
             className={`min-h-0 min-w-0 flex-1 truncate rounded-[7px] ${dense ? "px-0.5" : "px-2 text-xs"} font-medium transition ${
               value === o.value
-                ? "bg-white font-semibold text-[#202223] shadow-sm"
-                : "text-[#5c5f62] hover:text-[#202223]"
+                ? "bg-[var(--surface)] font-semibold text-[var(--text)] shadow-sm"
+                : "text-[#5c5f62] hover:text-[var(--text)]"
             } disabled:opacity-40`}
           >
             {o.label}
@@ -464,7 +465,7 @@ function PColor({
           value={normalizeHex(value, "#1c1c1e")}
           disabled={disabled}
           onChange={(e) => onChange(e.target.value)}
-          className="h-5 w-5 shrink-0 rounded-[4px] border border-[#d2d5d9] bg-[var(--surface-alt)] disabled:opacity-40"
+          className="h-5 w-5 shrink-0 rounded-[4px] border border-[var(--border)] bg-[var(--surface-alt)] disabled:opacity-40"
         />
         <input
           aria-label={`${label} (mã hex)`}
@@ -472,13 +473,13 @@ function PColor({
           placeholder="transparent"
           disabled={disabled}
           onChange={(e) => onChange(e.target.value)}
-          className="h-8 min-w-0 flex-1 rounded-lg border border-[#d2d5d9] bg-[var(--surface-alt)] px-2 text-xs text-[var(--text)] disabled:opacity-40"
+          className="h-8 min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface-alt)] px-2 text-xs text-[var(--text)] disabled:opacity-40"
         />
       </div>
       {value.trim() && !disabled && (
         <button
           type="button"
-          aria-label={`Clear ${label}`}
+          aria-label={`Xoá ${label}`}
           onClick={() => onChange("")}
           className="shrink-0 rounded-md border border-[var(--border)] px-2 py-1 text-xs font-semibold"
         >
@@ -517,7 +518,7 @@ function PxSlider({
     <div className="grid grid-cols-[110px_minmax(0,1fr)] items-center gap-3">
       <span
         title={label}
-        className="min-w-0 truncate text-[15px] text-[#44484c]"
+        className="min-w-0 truncate text-[13px] text-[var(--dim)]"
       >
         {label}
       </span>
@@ -546,7 +547,7 @@ function PxSlider({
             value={value}
             disabled={disabled}
             onChange={(e) => onChange(Number(e.target.value))}
-            className="h-7 min-h-0 w-14 rounded-md border border-[#d2d5d9] bg-[var(--surface-alt)] px-1.5 text-xs text-[var(--text)] disabled:opacity-40"
+            className="h-7 min-h-0 w-14 rounded-md border border-[var(--border)] bg-[var(--surface-alt)] px-1.5 text-xs text-[var(--text)] disabled:opacity-40"
           />
           <span className="text-[11px] text-[var(--dim)]">{unit}</span>
         </span>
@@ -573,7 +574,7 @@ function SizePair({
     set: (n: number) => void,
   ) => (
     <div className="grid grid-cols-[110px_minmax(0,1fr)] items-center gap-3">
-      <span className="min-w-0 truncate text-[15px] text-[#44484c]">{name}</span>
+      <span className="min-w-0 truncate text-[13px] text-[var(--dim)]">{name}</span>
       <div className="flex min-w-0 items-center gap-2">
         <input
           type="range"
@@ -596,7 +597,7 @@ function SizePair({
             max={max}
             value={value}
             onChange={(e) => set(Number(e.target.value))}
-            className="h-7 min-h-0 w-14 rounded-md border border-[#d2d5d9] bg-[var(--surface-alt)] px-1.5 text-xs text-[var(--text)]"
+            className="h-7 min-h-0 w-14 rounded-md border border-[var(--border)] bg-[var(--surface-alt)] px-1.5 text-xs text-[var(--text)]"
           />
           <span className="text-[11px] text-[var(--dim)]">px</span>
         </span>
@@ -772,7 +773,7 @@ function IconField({
       </div>
       {open && (
         <div className="mt-2 rounded-lg border border-[var(--border)] bg-[var(--surface-alt)] p-2.5">
-          <span className={pLabelCls}>Material icon name</span>
+          <span className={pLabelCls}>Tên biểu tượng Material</span>
           <div className="flex items-center gap-2">
             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)]">
               {resolved && !slot.iconImage.trim() ? (
@@ -791,7 +792,7 @@ function IconField({
               )}
             </span>
             <input
-              aria-label="Material icon name"
+              aria-label="Tên biểu tượng Material"
               className={`${pInputCls} min-w-0 flex-1 font-mono text-[13px]`}
               value={codeValue}
               placeholder="vd: local_shipping"
@@ -810,10 +811,10 @@ function IconField({
                   : "Mã này chưa có trong thư viện — gõ tiếp hoặc chọn trong lưới bên dưới."}
           </p>
           <input
-            aria-label="Search icons or type a code..."
+            aria-label="Tìm biểu tượng hoặc nhập mã"
             className={`${pInputCls} mt-2.5`}
             value={q}
-            placeholder="Search icons or type a code..."
+            placeholder="Tìm biểu tượng hoặc nhập mã..."
             spellCheck={false}
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => {
@@ -945,7 +946,7 @@ const USER_FILE_STARTER =
 
 // --- code page helpers ------------------------------------------------
 // The code-file mapping, problem counter and fallback highlighter
-// live in ./code-editor (the Edit code page component); re-exported
+// live in ./code-editor (the Sửa code page component); re-exported
 // here because the test suite imports them from this module.
 export {
   CODE_FOLDERS,
@@ -983,7 +984,7 @@ function railLabelText(label: string, selected: boolean): ReactNode {
       {label.slice(0, at)}
       <span
         className={
-          selected ? "italic text-white/75" : "italic text-[#6d7175]"
+          selected ? "italic text-white/75" : "italic text-[var(--dim)]"
         }
       >
         {" – "}
@@ -1200,7 +1201,7 @@ function BlockArt({ art }: { art: string }) {
     case "rating":
       return (
         <div>
-          <p className="text-[15px] leading-none text-[#f5a623]">★★★★★</p>
+          <p className="text-[13px] leading-none text-[#f5a623]">★★★★★</p>
           <div className={`${bar} mt-2 h-2 w-2/3`} />
         </div>
       );
@@ -1214,8 +1215,8 @@ function BlockArt({ art }: { art: string }) {
     case "price":
       return (
         <div className="flex items-baseline gap-2">
-          <span className="text-lg font-bold text-[#202223]">$29.00</span>
-          <span className="text-[13px] text-[#8a8f98] line-through">$58.00</span>
+          <span className="text-lg font-bold text-[var(--text)]">$29.00</span>
+          <span className="text-[13px] text-[var(--dim)] line-through">$58.00</span>
           <span className="rounded bg-[#fdeceb] px-1 text-[11px] font-bold text-[#b42318]">
             -50%
           </span>
@@ -1235,7 +1236,7 @@ function BlockArt({ art }: { art: string }) {
     case "colors":
       return (
         <div className="flex gap-2">
-          <span className="h-6 w-6 rounded-full bg-[#e4571d] ring-2 ring-[#2563eb] ring-offset-1" />
+          <span className="h-6 w-6 rounded-full bg-[#e4571d] ring-2 ring-[var(--accent-strong)] ring-offset-1" />
           <span className="h-6 w-6 rounded-full bg-[#1c1c1e]" />
           <span className="h-6 w-6 rounded-full bg-[#9aa7b4]" />
         </div>
@@ -1246,7 +1247,7 @@ function BlockArt({ art }: { art: string }) {
           {["M 5", "M 6", "M 7", "M 8"].map((s) => (
             <span
               key={s}
-              className="rounded-md border border-[#d2d5d9] px-2 py-1 text-[11px] font-medium text-[#202223]"
+              className="rounded-md border border-[var(--border)] px-2 py-1 text-[11px] font-medium text-[var(--text)]"
             >
               {s}
             </span>
@@ -1256,7 +1257,7 @@ function BlockArt({ art }: { art: string }) {
     case "sizechart":
       return (
         <div>
-          <p className="text-[13px] font-extrabold text-[#202223] underline underline-offset-4">
+          <p className="text-[13px] font-extrabold text-[var(--text)] underline underline-offset-4">
             SIZE CHART
           </p>
           <div className="mt-2 space-y-1">
@@ -1279,13 +1280,13 @@ function BlockArt({ art }: { art: string }) {
           {[0, 1, 2].map((i) => (
             <div
               key={i}
-              className={`flex items-center gap-2 rounded-md border px-2 py-1.5 ${i === 1 ? "border-[#2563eb] bg-[#eef4ff]" : "border-[#e3e3e3]"}`}
+              className={`flex items-center gap-2 rounded-md border px-2 py-1.5 ${i === 1 ? "border-[var(--accent-strong)] bg-[var(--surface-alt)]" : "border-[var(--border)]"}`}
             >
               <span
-                className={`h-3 w-3 rounded-full border-2 ${i === 1 ? "border-[#2563eb] bg-[#2563eb]" : "border-[#c9ced6]"}`}
+                className={`h-3 w-3 rounded-full border-2 ${i === 1 ? "border-[var(--accent-strong)] bg-[var(--accent)]" : "border-[var(--border)]"}`}
               />
               <div className={`${bar} h-2 flex-1`} />
-              <span className="text-[11px] font-semibold text-[#202223]">
+              <span className="text-[11px] font-semibold text-[var(--text)]">
                 ${29 * (i + 1)}.00
               </span>
             </div>
@@ -1298,7 +1299,7 @@ function BlockArt({ art }: { art: string }) {
           <div className="flex h-8 items-center justify-center rounded-md bg-[#e4571d] text-[12px] font-bold text-white">
             ADD TO CART
           </div>
-          <div className="flex h-8 items-center justify-center rounded-md bg-[#202223] text-[12px] font-bold text-white">
+          <div className="flex h-8 items-center justify-center rounded-md bg-[var(--hover)] text-[12px] font-bold text-white">
             BUY IT NOW
           </div>
         </div>
@@ -1308,7 +1309,7 @@ function BlockArt({ art }: { art: string }) {
         <div className="flex justify-between">
           {["🚚", "↩", "🛡"].map((g, i) => (
             <div key={i} className="flex flex-col items-center gap-1">
-              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#f1f2f3] text-[14px]">
+              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--surface-alt)] text-[14px]">
                 {g}
               </span>
               <div className={`${bar} h-1.5 w-10`} />
@@ -1318,7 +1319,7 @@ function BlockArt({ art }: { art: string }) {
       );
     case "code":
       return (
-        <div className="rounded-md bg-[#f6f6f7] p-2 font-mono text-[11px] leading-relaxed text-[#6d7175]">
+        <div className="rounded-md bg-[var(--surface-alt)] p-2 font-mono text-[11px] leading-relaxed text-[var(--dim)]">
           {"<div class=\"custom\">"}
           <br />
           &nbsp;&nbsp;{"{{ product.title }}"}
@@ -1337,11 +1338,11 @@ function BlockArt({ art }: { art: string }) {
         <div className="flex items-center gap-1.5">
           {["04", ":", "59", ":", "32"].map((t, i) =>
             t === ":" ? (
-              <span key={i} className="font-bold text-[#202223]">:</span>
+              <span key={i} className="font-bold text-[var(--text)]">:</span>
             ) : (
               <span
                 key={i}
-                className="rounded bg-[#202223] px-1.5 py-1 font-mono text-[12px] font-bold text-white"
+                className="rounded bg-[var(--hover)] px-1.5 py-1 font-mono text-[12px] font-bold text-white"
               >
                 {t}
               </span>
@@ -1352,9 +1353,9 @@ function BlockArt({ art }: { art: string }) {
       );
     case "sticky_bar":
       return (
-        <div className="flex items-center gap-2 rounded-md border border-[#e3e3e3] px-2 py-1.5">
+        <div className="flex items-center gap-2 rounded-md border border-[var(--border)] px-2 py-1.5">
           <div className={`${bar} h-2 flex-1`} />
-          <span className="text-[12px] font-bold text-[#202223]">$29.00</span>
+          <span className="text-[12px] font-bold text-[var(--text)]">$29.00</span>
           <span className="rounded-md bg-[#e4571d] px-2 py-1 text-[11px] font-bold text-white">
             BUY
           </span>
@@ -1422,7 +1423,7 @@ function VerifyCheckRow({
       ? "text-[#1d7a4f]"
       : check.state === "VERIFIED_FAIL"
         ? "text-[#b42318]"
-        : "text-[#6d7175]";
+        : "text-[var(--dim)]";
   return (
     <li className="flex items-start gap-2 py-1">
       <span aria-hidden className={`w-4 shrink-0 font-bold ${color}`}>
@@ -1436,7 +1437,7 @@ function VerifyCheckRow({
           </span>
         )}
         {check.state === "UNVERIFIED" && check.reason && (
-          <span className="block text-[12px] text-[#6d7175]">
+          <span className="block text-[12px] text-[var(--dim)]">
             Chưa kiểm chứng được —{" "}
             {UNVERIFIED_REASON_VI[check.reason] ?? check.reason}
           </span>
@@ -1447,7 +1448,7 @@ function VerifyCheckRow({
           </span>
         )}
         {check.selector && (
-          <span className="block font-mono text-[11px] text-[#6d7175]">
+          <span className="block font-mono text-[11px] text-[var(--dim)]">
             {check.selector}
           </span>
         )}
@@ -1464,6 +1465,7 @@ export function EditorView({
   onModulesChange,
   onRestore,
   onClose,
+  onOpenStoreSettings,
   analysisId,
   autoVerifyJob,
   onAutoJobStarted,
@@ -1494,6 +1496,9 @@ export function EditorView({
   // position). Optional: without it, undo falls back to patching.
   onRestore?: (form: CloneForm, modules: ModuleState[]) => void;
   onClose: () => void;
+  // UI Round P5: opens the App-level Store Settings drawer
+  // (section 01 form) without leaving the editor.
+  onOpenStoreSettings?: () => void;
 }) {
   // Selection id: a module id ("features"), a Heading sub-section
   // ("features:heading"), a details block ("details:sizes"), the
@@ -1539,6 +1544,9 @@ export function EditorView({
     moduleId: string;
     label: string;
   } | null>(null);
+  // UI Round P1: telemetry (build stamp, job internals) renders
+  // only in Dev Mode (?dev=1 or Ctrl+Shift+D).
+  const devMode = useDevMode();
   // Internal clipboard for the tree's Copy/Paste (Shopify mould):
   // Copy remembers WHICH node was copied; Paste inserts that node's
   // content where the model allows it (a tier joins the bundle, a
@@ -1547,7 +1555,7 @@ export function EditorView({
     nodeId: string;
     label: string;
   } | null>(null);
-  // "Add block before/after" on a details block: the restore picker
+  // "Thêm block phía trước/after" on a details block: the restore picker
   // opens with a target position in the details order.
   const [blockInsert, setBlockInsert] = useState<{
     targetKey: string;
@@ -1756,9 +1764,47 @@ export function EditorView({
     });
   }, [sel, device, canvasId]);
 
-  // Overlay events in: ready/heartbeat mark the canvas tab as
+  // Overlay events in: ready/heartbeat mark the canvas as
   // seen; select/focus drive the same selection state the old
-  // in-shell delegation drove.
+  // in-shell delegation drove. ONE handler serves both
+  // transports: the bridge poll (canvas tab) and — UI Round
+  // P0 — the postMessage fast path from the embedded iframe.
+  const handleCanvasEvent = useCallback(
+    (ev: {
+      type?: string;
+      stamp?: string | null;
+      version?: string;
+    }) => {
+      if (!ev) return;
+      if (ev.type === "ready" || ev.type === "heartbeat") {
+        if (typeof ev.version === "string") {
+          canvasSeenRef.current = true;
+          setCanvasOpenNotice(null);
+          setCanvasSeen({ version: ev.version, at: Date.now() });
+        }
+      } else if (ev.type === "select") {
+        const stamp = typeof ev.stamp === "string" ? ev.stamp : null;
+        if (stamp !== selRef.current) {
+          canvasSelFromRemoteRef.current = stamp;
+          setSel(stamp);
+        }
+      } else if (ev.type === "focus") {
+        const stamp = typeof ev.stamp === "string" ? ev.stamp : null;
+        if (stamp) {
+          canvasSelFromRemoteRef.current = stamp;
+          setSel(stamp);
+          setTimeout(() => {
+            document
+              .querySelector<HTMLElement>(
+                ".csp-panel input, .csp-panel textarea",
+              )
+              ?.focus();
+          }, 60);
+        }
+      }
+    },
+    [],
+  );
   useEffect(() => {
     let stopped = false;
     const tick = async () => {
@@ -1766,34 +1812,7 @@ export function EditorView({
       if (stopped || !r) return;
       canvasSeqRef.current = r.lastSeq;
       for (const rec of r.events) {
-        const ev = rec.event;
-        if (!ev) continue;
-        if (ev.type === "ready" || ev.type === "heartbeat") {
-          if (typeof ev.version === "string") {
-            canvasSeenRef.current = true;
-            setCanvasOpenNotice(null);
-            setCanvasSeen({ version: ev.version, at: Date.now() });
-          }
-        } else if (ev.type === "select") {
-          const stamp = typeof ev.stamp === "string" ? ev.stamp : null;
-          if (stamp !== selRef.current) {
-            canvasSelFromRemoteRef.current = stamp;
-            setSel(stamp);
-          }
-        } else if (ev.type === "focus") {
-          const stamp = typeof ev.stamp === "string" ? ev.stamp : null;
-          if (stamp) {
-            canvasSelFromRemoteRef.current = stamp;
-            setSel(stamp);
-            setTimeout(() => {
-              document
-                .querySelector<HTMLElement>(
-                  ".csp-panel input, .csp-panel textarea",
-                )
-                ?.focus();
-            }, 60);
-          }
-        }
+        if (rec.event) handleCanvasEvent(rec.event);
       }
     };
     void tick();
@@ -1802,7 +1821,44 @@ export function EditorView({
       stopped = true;
       clearInterval(t);
     };
-  }, [canvasId]);
+  }, [canvasId, handleCanvasEvent]);
+
+  // UI Round P0 (2B): selection events from the EMBEDDED
+  // canvas iframe. Strict validation — the message must come
+  // from the bridge origin AND from this editor's own iframe
+  // element; anything else is ignored. The bridge poll above
+  // remains the fallback transport.
+  const canvasIframeRef = useRef<HTMLIFrameElement>(null);
+  useEffect(() => {
+    const onMsg = (e: MessageEvent) => {
+      if (e.origin !== LOCAL_PREVIEW_BRIDGE_BASE) return;
+      if (!canvasIframeRef.current) return;
+      if (e.source !== canvasIframeRef.current.contentWindow) return;
+      const d = e.data as {
+        source?: string;
+        canvasId?: string;
+        event?: { type?: string; stamp?: string | null; version?: string };
+      } | null;
+      if (!d || d.source !== "csp-canvas-overlay") return;
+      if (d.canvasId !== canvasId) return;
+      if (d.event) handleCanvasEvent(d.event);
+    };
+    window.addEventListener("message", onMsg);
+    return () => window.removeEventListener("message", onMsg);
+  }, [canvasId, handleCanvasEvent]);
+  const [showCanvasStatus, setShowCanvasStatus] = useState(false);
+  const [showOverview, setShowOverview] = useState(false);
+  // The embedded iframe only gets its src AFTER the first
+  // successful push: before that the bridge may hold no canvas
+  // package (fresh bridge) and a 404 frame has no overlay to
+  // recover itself with. Explicit push actions bump the nonce
+  // to remount the frame (the overlay restores scroll +
+  // selection across reloads by design).
+  const [canvasFrameNonce, setCanvasFrameNonce] = useState(0);
+  const canvasFrameSrc =
+    canvasPush.status === "ok" || canvasSeen
+      ? `${LOCAL_PREVIEW_BRIDGE_BASE}/canvas/`
+      : "";
   // --- Shopify .zip export ------------------------------------------
   const [zipBusy, setZipBusy] = useState(false);
   // Build 43 amendment (Carbon Q7): export-staleness prompt —
@@ -2148,10 +2204,10 @@ export function EditorView({
     onPatch({ detailsOrder: moveItem(order, i, dir) });
   }
   // --- tree context-menu actions (Shopify mould) -------------------
-  // SECTION menu: Paste · Rename · Hide · Add section before ·
-  // Add section after · Edit code (no Copy/Duplicate/Remove).
+  // SECTION menu: Paste · Rename · Hide · Thêm mục phía trước ·
+  // Thêm mục phía sau · Sửa code (no Copy/Duplicate/Remove).
   // BLOCK menu: Copy · Paste · Duplicate · Rename · Hide ·
-  // Add block before · Add block after · Edit code · Remove.
+  // Thêm block phía trước · Thêm block phía sau · Sửa code · Remove.
   function copyTreeNode(nodeId: string, label: string) {
     setClipboard({ nodeId, label });
     try {
@@ -3556,7 +3612,7 @@ export function EditorView({
           );
         // No "custom" case: the only custom setting lived in the
         // universal Code group, which the panel no longer renders
-        // (see below) — an Edit code button must not be reachable
+        // (see below) — an Sửa code button must not be reachable
         // from the panel at all.
         default:
           return null;
@@ -3564,9 +3620,9 @@ export function EditorView({
     };
     // The universal "Code" group is deliberately NOT rendered in
     // the panel (user's direct order, 2026-11-26): the panel used
-    // to end with a Code group (Custom CSS / Edit code row + the
-    // show-module toggle) AND a second full-width Edit code button
-    // — two Edit code buttons in one panel. Edit code now lives
+    // to end with a Code group (Custom CSS / Sửa code row + the
+    // show-module toggle) AND a second full-width Sửa code button
+    // — two Sửa code buttons in one panel. Sửa code now lives
     // ONLY where Shopify keeps it: the tree's right-click menu and
     // the panel header's "…" menu.
     return universalGroups()
@@ -3619,7 +3675,7 @@ export function EditorView({
         return s.content ? (
           <p
             key={`note-${s.content}`}
-            className="truncate text-[11px] leading-snug text-[#8a8f98]"
+            className="truncate text-[11px] leading-snug text-[var(--dim)]"
             title={s.content}
           >
             {s.content}
@@ -3715,7 +3771,7 @@ export function EditorView({
                 <span
                   aria-hidden
                   data-shell-media-placeholder
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[#d2d5d9] bg-[#232d3d] text-xs"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[var(--border)] bg-[#232d3d] text-xs"
                 >
                   🖼
                 </span>
@@ -3728,7 +3784,7 @@ export function EditorView({
                   s.type === "image_picker" ? "Link ảnh…" : "Link video…"
                 }
                 onChange={(e) => setValue(id, e.target.value)}
-                className="h-8 min-w-0 flex-1 rounded-lg border border-dashed border-[#d2d5d9] bg-[var(--surface-alt)] px-2 text-xs text-[var(--text)] disabled:opacity-40"
+                className="h-8 min-w-0 flex-1 rounded-lg border border-dashed border-[var(--border)] bg-[var(--surface-alt)] px-2 text-xs text-[var(--text)] disabled:opacity-40"
               />
             </PRow>
           );
@@ -3754,7 +3810,7 @@ export function EditorView({
                 value={typeof cur === "number" ? cur : ""}
                 disabled={s.disabled}
                 onChange={(e) => setValue(id, Number(e.target.value))}
-                className="h-7 min-h-0 w-14 rounded-md border border-[#d2d5d9] bg-[var(--surface-alt)] px-1.5 text-xs text-[var(--text)] disabled:opacity-40"
+                className="h-7 min-h-0 w-14 rounded-md border border-[var(--border)] bg-[var(--surface-alt)] px-1.5 text-xs text-[var(--text)] disabled:opacity-40"
               />
             </PRow>
           );
@@ -3904,7 +3960,7 @@ export function EditorView({
       { key: "badge", label: "Badge" },
     ];
     return (
-      <PanelGroup title="Typography">
+      <PanelGroup title="Kiểu chữ">
         <p className="text-[11px] leading-snug text-[var(--dim)]">
           Kiểu chữ dùng chung cho mọi gói trong widget, như trang
           gốc.
@@ -3913,18 +3969,18 @@ export function EditorView({
           const s = typo[key];
           return (
             <div key={key} data-bundle-typo={key} className="space-y-2">
-              <p className="text-xs font-semibold text-[#202223]">
+              <p className="text-xs font-semibold text-[var(--text)]">
                 {label}
               </p>
               <PxSlider
-                label="Font size"
+                label="Cỡ chữ"
                 value={s.fontSizePx}
                 min={8}
                 max={40}
                 onChange={(n) => setEl(key, { fontSizePx: n })}
               />
               <PxSlider
-                label="Letter spacing"
+                label="Giãn chữ"
                 value={s.letterSpacingPx}
                 min={-2}
                 max={10}
@@ -3932,7 +3988,7 @@ export function EditorView({
                 onChange={(n) => setEl(key, { letterSpacingPx: n })}
               />
               <PxSlider
-                label="Line height"
+                label="Chiều cao dòng"
                 value={s.lineHeight}
                 min={0.8}
                 max={2.5}
@@ -3941,12 +3997,12 @@ export function EditorView({
                 onChange={(n) => setEl(key, { lineHeight: n })}
               />
               <PToggle
-                label="Bold"
+                label="Đậm"
                 value={s.bold}
                 onChange={(v) => setEl(key, { bold: v })}
               />
               <PToggle
-                label="Italic"
+                label="Nghiêng"
                 value={s.italic}
                 onChange={(v) => setEl(key, { italic: v })}
               />
@@ -4040,7 +4096,7 @@ export function EditorView({
                 <button
                   type="button"
                   onClick={submitCountdownPaste}
-                  className="w-full rounded-lg bg-[#202223] px-3 py-2 text-xs font-semibold text-white"
+                  className="w-full rounded-lg bg-[var(--hover)] px-3 py-2 text-xs font-semibold text-white"
                 >
                   Phân tích HTML đã dán
                 </button>
@@ -4088,17 +4144,17 @@ export function EditorView({
             : ""}
         </p>
         <PText
-          label="Heading"
+          label="Tiêu đề"
           value={form.countdownHeading ?? ""}
           onChange={(v) => onPatch({ countdownHeading: v })}
         />
         <PText
-          label="Subtext"
+          label="Dòng phụ"
           value={form.countdownSubtext ?? ""}
           onChange={(v) => onPatch({ countdownSubtext: v })}
         />
         <PSegmented
-          label="Layout"
+          label="Bố cục"
           value={form.countdownLayout ?? "boxed_digits"}
           options={[
             { value: "boxed_digits", label: "Boxed" },
@@ -4108,12 +4164,12 @@ export function EditorView({
           onChange={(v) => onPatch({ countdownLayout: v })}
         />
         <PText
-          label="Separator"
+          label="Dấu phân cách"
           value={form.countdownSeparator ?? ":"}
           onChange={(v) => onPatch({ countdownSeparator: v })}
         />
         <div className="space-y-2">
-          <p className="text-xs font-semibold text-[#202223]">Units</p>
+          <p className="text-xs font-semibold text-[var(--text)]">Units</p>
           {unitKinds.map(({ unit }) => {
             const cur = units.find((u) => u.unit === unit);
             return (
@@ -4135,7 +4191,7 @@ export function EditorView({
           })}
         </div>
         <PSelect
-          label="End mode"
+          label="Chế độ kết thúc"
           value={endMode}
           options={[
             { value: "fixed_datetime", label: "Fixed datetime" },
@@ -4145,10 +4201,10 @@ export function EditorView({
           onChange={(v) => onPatch({ countdownEndMode: v })}
         />
         {endMode === "fixed_datetime" && (
-          <PField label="End datetime">
+          <PField label="Thời điểm kết thúc">
             <input
               type="datetime-local"
-              aria-label="End datetime"
+              aria-label="Thời điểm kết thúc"
               className={pInputCls}
               value={(form.countdownEndIso ?? "").slice(0, 16)}
               onChange={(e) => onPatch({ countdownEndIso: e.target.value })}
@@ -4157,7 +4213,7 @@ export function EditorView({
         )}
         {endMode === "evergreen_duration" && (
           <PText
-            label="Duration (minutes)"
+            label="Thời lượng (phút)"
             value={String(
               Math.round((form.countdownDurationSec ?? 0) / 60),
             )}
@@ -4173,57 +4229,57 @@ export function EditorView({
         )}
         {endMode === "daily_reset" && (
           <PText
-            label="Daily cutoff (HH:MM)"
+            label="Giờ chốt mỗi ngày (HH:MM)"
             value={form.countdownDailyCutoff ?? ""}
             onChange={(v) => onPatch({ countdownDailyCutoff: v })}
             placeholder="23:59"
           />
         )}
         <PSelect
-          label="Expiry action"
+          label="Khi hết giờ"
           value={form.countdownExpiryAction ?? "show_zero"}
           options={[
-            { value: "hide", label: "Hide" },
-            { value: "show_zero", label: "Show 00" },
-            { value: "show_message", label: "Show message" },
-            { value: "restart", label: "Restart" },
+            { value: "hide", label: "Ẩn đồng hồ" },
+            { value: "show_zero", label: "Hiện 00" },
+            { value: "show_message", label: "Hiện thông điệp" },
+            { value: "restart", label: "Chạy lại từ đầu" },
           ]}
           onChange={(v) => onPatch({ countdownExpiryAction: v })}
         />
         {(form.countdownExpiryAction ?? "show_zero") === "show_message" && (
           <PText
-            label="Expiry message"
+            label="Thông điệp khi hết giờ"
             value={form.countdownExpiryMessage ?? ""}
             onChange={(v) => onPatch({ countdownExpiryMessage: v })}
           />
         )}
         <PColor
-          label="Box background"
+          label="Nền hộp"
           value={form.countdownBoxBg ?? ""}
           onChange={(v) => onPatch({ countdownBoxBg: v })}
         />
         <PColor
-          label="Digit color"
+          label="Màu số"
           value={form.countdownDigitColor ?? ""}
           onChange={(v) => onPatch({ countdownDigitColor: v })}
         />
         <PColor
-          label="Label color"
+          label="Màu nhãn"
           value={form.countdownLabelColor ?? ""}
           onChange={(v) => onPatch({ countdownLabelColor: v })}
         />
         <PColor
-          label="Heading color"
+          label="Màu tiêu đề"
           value={form.countdownHeadingColor ?? ""}
           onChange={(v) => onPatch({ countdownHeadingColor: v })}
         />
         <PColor
-          label="Border color"
+          label="Màu viền"
           value={form.countdownBorderColor ?? ""}
           onChange={(v) => onPatch({ countdownBorderColor: v })}
         />
         <PxSlider
-          label="Corner radius"
+          label="Bo góc"
           value={form.countdownRadius ?? 8}
           min={0}
           max={32}
@@ -4315,7 +4371,7 @@ export function EditorView({
                 <button
                   type="button"
                   onClick={submitBundlePaste}
-                  className="w-full rounded-lg bg-[#202223] px-3 py-2 text-xs font-semibold text-white"
+                  className="w-full rounded-lg bg-[var(--hover)] px-3 py-2 text-xs font-semibold text-white"
                 >
                   Phân tích HTML đã dán
                 </button>
@@ -4335,11 +4391,11 @@ export function EditorView({
           gói chỉ đổi trạng thái hiển thị; logic giá &amp; checkout
           được nối sau trên Shopify.
         </p>
-        <PField label="Accent color">
+        <PField label="Màu nhấn">
           <div className="flex items-center gap-2">
             <input
               type="color"
-              aria-label="Accent color"
+              aria-label="Màu nhấn"
               className="h-9 w-14 shrink-0 rounded-lg border border-[var(--border)] bg-[var(--surface-alt)]"
               value={normalizeHex(
                 form.bundleAccent || bundleData.tokens.accent,
@@ -4348,7 +4404,7 @@ export function EditorView({
               onChange={(e) => onPatch({ bundleAccent: e.target.value })}
             />
             <input
-              aria-label="Accent color (hex)"
+              aria-label="Màu nhấn (hex)"
               className={`${pInputCls} flex-1`}
               value={form.bundleAccent ?? ""}
               placeholder={bundleData.tokens.accent}
@@ -4357,12 +4413,12 @@ export function EditorView({
           </div>
         </PField>
         <PText
-          label="Header text"
+          label="Chữ đầu hộp"
           value={form.bundleHeader ?? ""}
           onChange={(v) => onPatch({ bundleHeader: v })}
         />
         <PSegmented
-          label="Highlight badge style"
+          label="Kiểu huy hiệu nổi bật"
           value={form.bundleBadgeStyle ?? bundleData.tokens.badgeStyle}
           options={
             BUNDLE_WIDGET_FIELDS.find((f) => f.key === "badgeStyle")
@@ -4374,11 +4430,11 @@ export function EditorView({
             })
           }
         />
-        <PField label="Corner radius">
+        <PField label="Bo góc">
           <div className="flex min-w-0 items-center gap-2">
             <input
               type="range"
-              aria-label="Corner radius"
+              aria-label="Bo góc"
               min={radiusField?.min ?? 0}
               max={radiusField?.max ?? 24}
               step={1}
@@ -4394,14 +4450,14 @@ export function EditorView({
             <span className="flex shrink-0 items-center gap-1">
               <input
                 type="number"
-                aria-label="Corner radius (px)"
+                aria-label="Bo góc (px)"
                 min={radiusField?.min ?? 0}
                 max={radiusField?.max ?? 24}
                 value={form.bundleRadius ?? bundleData.tokens.radiusPx}
                 onChange={(e) =>
                   onPatch({ bundleRadius: Number(e.target.value) })
                 }
-                className="h-7 min-h-0 w-14 rounded-md border border-[#d2d5d9] bg-[var(--surface-alt)] px-1.5 text-xs text-[var(--text)]"
+                className="h-7 min-h-0 w-14 rounded-md border border-[var(--border)] bg-[var(--surface-alt)] px-1.5 text-xs text-[var(--text)]"
               />
               <span className="text-[11px] text-[var(--dim)]">px</span>
             </span>
@@ -4433,7 +4489,7 @@ export function EditorView({
               ))}
             </div>
             <PText
-              label="Nested variants (comma-separated)"
+              label="Biến thể lồng nhau (cách nhau bằng dấu phẩy)"
               value={(t.nestedVariants ?? []).join(", ")}
               onChange={(v) =>
                 patchTierAt(i, {
@@ -4445,7 +4501,7 @@ export function EditorView({
               }
             />
             <PToggle
-              label="Pre-selected tier"
+              label="Gói chọn sẵn"
               value={t.selected === true}
               onChange={(v) =>
                 onPatch({
@@ -4674,7 +4730,7 @@ export function EditorView({
         />
         <p className="text-xs leading-relaxed text-[var(--dim)]">
           Giống trang mẫu: màu trơn (Orange, Black, Grey…) hiện ô tròn
-          màu hex đặc; màu họa tiết/chủ đề (Freedom, Spooky, Santa…)
+          màu hex đặc; màu họa tiết/chủ đề (họa tiết in, màu theo dịp lễ…)
           hiện ảnh sản phẩm của chính màu đó trong ô tròn. Bấm ô màu
           trên trang thì gallery nhảy tới ảnh của màu đó.
         </p>
@@ -4726,25 +4782,10 @@ export function EditorView({
   // --- the panel body for the current selection ----------------------
   function panelBody(): ReactNode {
     if (!sel) {
-      return (
-        <div className="space-y-3 text-sm leading-relaxed text-[var(--dim)]">
-          <p>
-            Bấm vào bất kỳ module nào trên trang để sửa tại chỗ: khung
-            mua, từng block trong khung mua (gallery, tiêu đề, giá, màu,
-            size, combo, lợi ích), từng hàng FAQ, và mọi module bên dưới.
-          </p>
-          <p>
-            Mọi thay đổi hiện ngay trên trang — không có nút Áp dụng.
-            Chỉnh sửa chạy hoàn toàn trên máy của bạn: không cần mạng,
-            không gọi AI. Chỉ khi phân tích một link MỚI app mới kết nối
-            mạng để đọc trang mẫu.
-          </p>
-          <p>
-            Module đang ẩn vẫn chọn được trong danh sách module bên trái
-            để bật lại.
-          </p>
-        </div>
-      );
+      // UI Round P5: no defensive guidance paragraphs here — the
+      // panel's empty state is the icon + one sentence rendered
+      // by the inspector shell; this body stays empty.
+      return null;
     }
 
     // Heading sub-section (every module): the heading's own text,
@@ -4785,7 +4826,7 @@ export function EditorView({
                   onClick={() => patchStyle({ align: v })}
                   className={`flex-1 rounded-lg border px-2 py-1.5 text-sm font-semibold transition ${
                     st.align === v
-                      ? "border-[#202223] bg-[#202223] text-white"
+                      ? "border-[#202223] bg-[var(--hover)] text-white"
                       : "border-[var(--border)] hover:border-[var(--accent)]"
                   }`}
                 >
@@ -4889,7 +4930,7 @@ export function EditorView({
               ))}
             </div>
             <PText
-              label="Nested variants (comma-separated)"
+              label="Biến thể lồng nhau (cách nhau bằng dấu phẩy)"
               value={(tier.nestedVariants ?? []).join(", ")}
               onChange={(v) =>
                 patchTier({
@@ -4901,7 +4942,7 @@ export function EditorView({
               }
             />
             <PToggle
-              label="Pre-selected tier"
+              label="Gói chọn sẵn"
               value={tier.selected === true}
               onChange={(v) =>
                 onPatch({
@@ -4964,7 +5005,7 @@ export function EditorView({
           // consumed live by the canvas.
           return (
             <div className="space-y-4">
-              <PanelGroup title="Content">
+              <PanelGroup title="Nội dung">
                 <PText
                   label="Product name"
                   value={form.productName}
@@ -4985,7 +5026,7 @@ export function EditorView({
         case "price":
           return (
             <div className="space-y-4">
-              <PanelGroup title="Content">{priceFields()}</PanelGroup>
+              <PanelGroup title="Nội dung">{priceFields()}</PanelGroup>
               {libraryGroups("details:price")}
             </div>
           );
@@ -5012,7 +5053,7 @@ export function EditorView({
                   {form.sizes.map((s, i) => (
                     <div key={i} className="flex items-center gap-2">
                       <input
-                        aria-label={`Size ${i + 1}`}
+                        aria-label={`Ô size ${i + 1}`}
                         className={`${pInputCls} min-w-0 flex-1`}
                         value={s}
                         onChange={(e) =>
@@ -5025,7 +5066,7 @@ export function EditorView({
                       />
                       <button
                         type="button"
-                        aria-label={`Move size ${s || i + 1} up`}
+                        aria-label={`Đưa size ${s || i + 1} lên`}
                         onClick={() =>
                           onPatch({ sizes: moveItem(form.sizes, i, -1) })
                         }
@@ -5035,7 +5076,7 @@ export function EditorView({
                       </button>
                       <button
                         type="button"
-                        aria-label={`Move size ${s || i + 1} down`}
+                        aria-label={`Đưa size ${s || i + 1} xuống`}
                         onClick={() =>
                           onPatch({ sizes: moveItem(form.sizes, i, 1) })
                         }
@@ -5045,7 +5086,7 @@ export function EditorView({
                       </button>
                       <button
                         type="button"
-                        aria-label={`Remove size ${s || i + 1}`}
+                        aria-label={`Xoá size ${s || i + 1}`}
                         onClick={() =>
                           onPatch({ sizes: removeAt(form.sizes, i) })
                         }
@@ -5060,7 +5101,7 @@ export function EditorView({
                   type="button"
                   aria-label="Thêm size"
                   onClick={() => onPatch({ sizes: addItem(form.sizes, "") })}
-                  className="mt-2 text-[13px] font-semibold text-[#2563eb]"
+                  className="mt-2 text-[13px] font-semibold text-[var(--accent-strong)]"
                 >
                   ⊕ Thêm size
                 </button>
@@ -5139,7 +5180,7 @@ export function EditorView({
                         sizeChartRows: scRows.map((r) => [...r, ""]),
                       })
                     }
-                    className="text-[13px] font-semibold text-[#2563eb]"
+                    className="text-[13px] font-semibold text-[var(--accent-strong)]"
                   >
                     ⊕ Thêm cột
                   </button>
@@ -5198,7 +5239,7 @@ export function EditorView({
                       ],
                     })
                   }
-                  className="mt-2 text-[13px] font-semibold text-[#2563eb]"
+                  className="mt-2 text-[13px] font-semibold text-[var(--accent-strong)]"
                 >
                   ⊕ Thêm dòng
                 </button>
@@ -5211,7 +5252,7 @@ export function EditorView({
                   {(form.sizeChartNotes ?? []).map((n, ni) => (
                     <div key={ni} className="flex items-start gap-2">
                       <textarea
-                        aria-label={`Size chart note ${ni + 1}`}
+                        aria-label={`Ghi chú bảng size ${ni + 1}`}
                         rows={2}
                         className={`${pInputCls} min-w-0 flex-1`}
                         value={n}
@@ -5225,7 +5266,7 @@ export function EditorView({
                       />
                       <button
                         type="button"
-                        aria-label={`Remove note ${ni + 1}`}
+                        aria-label={`Xoá ghi chú ${ni + 1}`}
                         onClick={() =>
                           onPatch({
                             sizeChartNotes: removeAt(
@@ -5243,7 +5284,7 @@ export function EditorView({
                 </div>
                 <button
                   type="button"
-                  aria-label="Add size chart note"
+                  aria-label="Thêm ghi chú bảng size"
                   onClick={() =>
                     onPatch({
                       sizeChartNotes: [
@@ -5252,7 +5293,7 @@ export function EditorView({
                       ],
                     })
                   }
-                  className="mt-2 text-[13px] font-semibold text-[#2563eb]"
+                  className="mt-2 text-[13px] font-semibold text-[var(--accent-strong)]"
                 >
                   ⊕ Add note
                 </button>
@@ -6218,7 +6259,7 @@ export function EditorView({
               label="Thêm câu hỏi"
               onClick={() => onPatch({ faqs: addItem(form.faqs, faqItem()) })}
             />
-            <PanelGroup title="Disclosures">
+            <PanelGroup title="Mục mở/đóng">
               <label className="flex cursor-pointer items-center gap-2.5 text-sm font-semibold">
                 <input
                   type="checkbox"
@@ -6250,7 +6291,7 @@ export function EditorView({
                       onClick={() => onPatch({ faqIconStyle: v })}
                       className={`flex-1 rounded-lg border px-2 py-1.5 text-sm font-semibold transition ${
                         (form.faqIconStyle ?? "caret") === v
-                          ? "border-[#202223] bg-[#202223] text-white"
+                          ? "border-[#202223] bg-[var(--hover)] text-white"
                           : "border-[var(--border)] hover:border-[var(--accent)]"
                       }`}
                     >
@@ -6587,7 +6628,7 @@ export function EditorView({
         );
       default:
         return (
-          <p className="text-[13px] leading-relaxed text-[#202223]">
+          <p className="text-[13px] leading-relaxed text-[var(--text)]">
             No customizable settings available.
           </p>
         );
@@ -6743,7 +6784,7 @@ export function EditorView({
       label: "Custom Liquid",
       category: "Custom Liquid",
       blurb:
-        "Mở trang Edit code cho Product Details để tự viết Liquid/HTML cho section này.",
+        "Mở trang Sửa code cho Product Details để tự viết Liquid/HTML cho section này.",
       art: "code",
       insert: () => {
         setAddBlockPop(false);
@@ -6857,7 +6898,7 @@ export function EditorView({
     // Row geometry per the shopify-theme-editor-ui skill (step 2)
     // as corrected by the user's measured editor study (2026-11-26
     // 15:47 re-survey, which outranks the skill text): the selected
-    // row is an INSET pill (rounded, ~8px side margins, #2563eb per
+    // row is an INSET pill (rounded, ~8px side margins, #f97316 per
     // the user's standing selection colour), nesting reads from
     // padding (10px base + 24px per level) plus 1px indentation
     // guide lines at each ancestor chevron.
@@ -6891,11 +6932,11 @@ export function EditorView({
             }}
             className={`group relative mx-2 flex h-[38px] items-center gap-1 rounded-lg pr-2 ${
               active
-                ? "bg-[#2563eb] text-white"
+                ? "bg-[var(--accent)] text-white"
                 : !enabled && present
-                  ? "italic text-[#8a8f98] hover:bg-[#f6f6f7]"
-                  : "text-[#202223] hover:bg-[#f1f2f3]"
-            } ${railDragId === node.moduleId ? "opacity-70 ring-2 ring-[#2563eb]" : ""} ${
+                  ? "italic text-[var(--dim)] hover:bg-[var(--hover)]"
+                  : "text-[var(--text)] hover:bg-[var(--hover)]"
+            } ${railDragId === node.moduleId ? "opacity-70 ring-2 ring-[var(--accent-strong)]" : ""} ${
               present ? "cursor-grab active:cursor-grabbing" : ""
             }`}
             style={pad}
@@ -6905,7 +6946,7 @@ export function EditorView({
                 key={i}
                 aria-hidden
                 className={`pointer-events-none absolute inset-y-0 w-px ${
-                  active ? "bg-white/25" : "bg-[#e9ebee]"
+                  active ? "bg-[var(--surface)]/25" : "bg-[#e9ebee]"
                 }`}
                 style={{ left: `${19 + i * 24}px` }}
               />
@@ -6914,11 +6955,11 @@ export function EditorView({
               <button
                 type="button"
                 data-rail-action
-                aria-label={`${isOpen ? "Collapse" : "Expand"} ${label}`}
+                aria-label={`${isOpen ? "Thu gọn" : "Mở rộng"} ${label}`}
                 aria-expanded={isOpen}
                 onClick={() => toggleExpand(node.moduleId)}
                 className={`flex h-6 w-[18px] shrink-0 items-center justify-center rounded transition ${
-                  active ? "text-white" : "text-[#6d7175] hover:text-[#202223]"
+                  active ? "text-white" : "text-[var(--dim)] hover:text-[var(--text)]"
                 }`}
               >
                 <ChevronIcon open={isOpen} />
@@ -6928,16 +6969,16 @@ export function EditorView({
             )}
             <span
               aria-hidden
-              className={`flex h-5 w-5 shrink-0 items-center justify-center ${active ? "text-white" : "text-[#6d7175]"}`}
+              className={`flex h-5 w-5 shrink-0 items-center justify-center ${active ? "text-white" : "text-[var(--dim)]"}`}
             >
               <SectionsIcon className="h-[18px] w-[18px]" />
             </span>
             <button
               type="button"
-              aria-label={`Select module ${label}`}
+              aria-label={`Chọn module ${label}`}
               aria-current={active || undefined}
               onClick={() => setSel(node.moduleId)}
-              className={`min-w-0 flex-1 truncate text-left text-[15px] leading-snug ${active ? "font-semibold" : "font-normal"}`}
+              className={`min-w-0 flex-1 truncate text-left text-[13px] leading-snug ${active ? "font-semibold" : "font-normal"}`}
             >
               {railLabelText(label, active)}
               {!present && <span className="text-[#d72c0d]"> · deleted</span>}
@@ -6946,15 +6987,15 @@ export function EditorView({
               <button
                 type="button"
                 data-rail-action
-                aria-label={`${enabled ? "Hide" : "Show"} ${label}`}
+                aria-label={`${enabled ? "Ẩn" : "Hiện"} ${label}`}
                 aria-pressed={!enabled}
                 onClick={() => toggleModule(node.moduleId)}
                 className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition ${
                   !enabled
-                    ? "text-[#8a8f98] opacity-100"
+                    ? "text-[var(--dim)] opacity-100"
                     : active
-                      ? "text-white opacity-100 hover:bg-white/20"
-                      : "text-[#5c5f62] opacity-0 hover:bg-[#d2d5d9] group-hover:opacity-100 focus-visible:opacity-100 [(hover:none)]:opacity-100"
+                      ? "text-white opacity-100 hover:bg-[var(--surface)]/20"
+                      : "text-[#5c5f62] opacity-0 hover:bg-[var(--hover)] group-hover:opacity-100 focus-visible:opacity-100 [(hover:none)]:opacity-100"
                 }`}
               >
                 <EyeIcon off={!enabled} />
@@ -6963,11 +7004,11 @@ export function EditorView({
               <button
                 type="button"
                 data-rail-action
-                aria-label={`Add module ${label} back`}
+                aria-label={`Thêm lại module ${label}`}
                 onClick={() => toggleModule(node.moduleId)}
-                className="shrink-0 px-1 py-1 text-[15px] font-medium text-[#2563eb] transition hover:underline"
+                className="shrink-0 px-1 py-1 text-[13px] font-medium text-[var(--accent-strong)] transition hover:underline"
               >
-                + Add
+                + Thêm
               </button>
             )}
           </div>
@@ -6981,10 +7022,10 @@ export function EditorView({
               <div style={{ paddingLeft: `${18 + (depth + 1) * 24}px` }}>
                 <button
                   type="button"
-                  aria-label="Add block"
+                  aria-label="Thêm block"
                   aria-expanded={addBlockPop}
                   onClick={() => setAddBlockPop((o) => !o)}
-                  className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[15px] font-medium text-[#2563eb] transition hover:bg-[#f1f2f3]"
+                  className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[13px] font-medium text-[var(--accent-strong)] transition hover:bg-[var(--hover)]"
                 >
                   <span aria-hidden className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-[1.5px] border-current text-[13px] font-semibold leading-none">+</span>
                   Add block
@@ -7024,10 +7065,10 @@ export function EditorView({
         }}
         className={`group relative mx-2 flex h-[38px] items-center gap-1 rounded-lg pr-2 ${
           isSel
-            ? "bg-[#2563eb] text-white"
+            ? "bg-[var(--accent)] text-white"
             : hidden || deleted
-              ? "italic text-[#8a8f98] hover:bg-[#f6f6f7]"
-              : "text-[#202223] hover:bg-[#f1f2f3]"
+              ? "italic text-[var(--dim)] hover:bg-[var(--hover)]"
+              : "text-[var(--text)] hover:bg-[var(--hover)]"
         }`}
         style={pad}
       >
@@ -7036,7 +7077,7 @@ export function EditorView({
             key={i}
             aria-hidden
             className={`pointer-events-none absolute inset-y-0 w-px ${
-              isSel ? "bg-white/25" : "bg-[#e9ebee]"
+              isSel ? "bg-[var(--surface)]/25" : "bg-[#e9ebee]"
             }`}
             style={{ left: `${19 + i * 24}px` }}
           />
@@ -7045,11 +7086,11 @@ export function EditorView({
           <button
             type="button"
             data-rail-action
-            aria-label={`${subOpen ? "Collapse" : "Expand"} ${node.label}`}
+            aria-label={`${subOpen ? "Thu gọn" : "Mở rộng"} ${node.label}`}
             aria-expanded={subOpen}
             onClick={() => toggleCollapseNode(node.id)}
             className={`flex h-6 w-[18px] shrink-0 items-center justify-center rounded transition ${
-              isSel ? "text-white" : "text-[#6d7175] hover:text-[#202223]"
+              isSel ? "text-white" : "text-[var(--dim)] hover:text-[var(--text)]"
             }`}
           >
             <ChevronIcon open={subOpen} />
@@ -7059,7 +7100,7 @@ export function EditorView({
         )}
         <span
           aria-hidden
-          className={`flex h-5 w-5 shrink-0 items-center justify-center ${isSel ? "text-white" : "text-[#6d7175]"}`}
+          className={`flex h-5 w-5 shrink-0 items-center justify-center ${isSel ? "text-white" : "text-[var(--dim)]"}`}
         >
           {node.kind === "block" ? (
             <BlockIcon className="h-[18px] w-[18px]" />
@@ -7069,10 +7110,10 @@ export function EditorView({
         </span>
         <button
           type="button"
-          aria-label={`Select ${node.label}`}
+          aria-label={`Chọn ${node.label}`}
           aria-current={isSel || undefined}
           onClick={() => setSel(node.id)}
-          className={`min-w-0 flex-1 truncate text-left text-[15px] leading-snug ${
+          className={`min-w-0 flex-1 truncate text-left text-[13px] leading-snug ${
             node.kind === "heading" || node.kind === "content" || node.kind === "group"
               ? "font-semibold"
               : "font-normal"
@@ -7086,15 +7127,15 @@ export function EditorView({
             <button
               type="button"
               data-rail-action
-              aria-label={`${hidden ? "Show" : "Hide"} ${node.label}`}
+              aria-label={`${hidden ? "Hiện" : "Ẩn"} ${node.label}`}
               aria-pressed={hidden}
               onClick={() => toggleBlockHidden(bid)}
               className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition ${
                 hidden
-                  ? "text-[#8a8f98] opacity-100"
+                  ? "text-[var(--dim)] opacity-100"
                   : isSel
-                    ? "text-white opacity-100 hover:bg-white/20"
-                    : "text-[#5c5f62] opacity-0 hover:bg-[#d2d5d9] group-hover:opacity-100 focus-visible:opacity-100 [(hover:none)]:opacity-100"
+                    ? "text-white opacity-100 hover:bg-[var(--surface)]/20"
+                    : "text-[#5c5f62] opacity-0 hover:bg-[var(--hover)] group-hover:opacity-100 focus-visible:opacity-100 [(hover:none)]:opacity-100"
               }`}
             >
               <EyeIcon off={hidden} />
@@ -7107,8 +7148,8 @@ export function EditorView({
                 onClick={() => deleteTreeNode(node)}
                 className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition ${
                   isSel
-                    ? "text-white opacity-100 hover:bg-white/20"
-                    : "text-[#5c5f62] opacity-0 hover:bg-[#d2d5d9] group-hover:opacity-100 focus-visible:opacity-100 [(hover:none)]:opacity-100"
+                    ? "text-white opacity-100 hover:bg-[var(--surface)]/20"
+                    : "text-[#5c5f62] opacity-0 hover:bg-[var(--hover)] group-hover:opacity-100 focus-visible:opacity-100 [(hover:none)]:opacity-100"
                 }`}
               >
                 <TrashIcon />
@@ -7122,7 +7163,7 @@ export function EditorView({
             data-rail-action
             aria-label={`Restore ${node.label}`}
             onClick={() => restoreBlock(bid)}
-            className="shrink-0 px-1 py-1 text-[12.5px] font-medium text-[#2563eb] transition hover:underline"
+            className="shrink-0 px-1 py-1 text-[12.5px] font-medium text-[var(--accent-strong)] transition hover:underline"
           >
             Restore
           </button>
@@ -7297,26 +7338,26 @@ export function EditorView({
           the old oversized orange + green text buttons are gone.
           All handlers are the pre-existing ones; only the chrome
           changed. */}
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-gray-200 bg-white px-3 text-[#202223]">
+      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-3 text-[var(--text)]">
         <button
           type="button"
           onClick={onClose}
           aria-label="Thoát editor — quay về form"
           title="Thoát editor"
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-base transition hover:bg-[#f1f2f3]"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-base transition hover:bg-[var(--hover)]"
         >
           ←
         </button>
         <div
-          className="hidden shrink-0 items-center gap-0.5 border-r border-[#e3e3e3] pr-2 sm:flex"
+          className="hidden shrink-0 items-center gap-0.5 border-r border-[var(--border)] pr-2 sm:flex"
           role="group"
           aria-label="Chế độ sidebar trái"
         >
           <button
             type="button"
             aria-pressed={sidebarMode === "sections"}
-            aria-label="Sections"
-            title="Sections"
+            aria-label="Các mục"
+            title="Các mục"
             onClick={() => setSidebarMode("sections")}
             className={`${tbBtnCls} w-8 px-0 ${sidebarMode === "sections" ? tbBtnOnCls : ""}`}
           >
@@ -7325,8 +7366,8 @@ export function EditorView({
           <button
             type="button"
             aria-pressed={sidebarMode === "theme"}
-            aria-label="Theme settings"
-            title="Theme settings"
+            aria-label="Cài đặt giao diện"
+            title="Cài đặt giao diện"
             onClick={() => setSidebarMode("theme")}
             className={`${tbBtnCls} w-8 px-0 ${sidebarMode === "theme" ? tbBtnOnCls : ""}`}
           >
@@ -7335,8 +7376,8 @@ export function EditorView({
           <button
             type="button"
             aria-pressed={sidebarMode === "apps"}
-            aria-label="App embeds"
-            title="App embeds"
+            aria-label="Ứng dụng nhúng"
+            title="Ứng dụng nhúng"
             onClick={() => setSidebarMode("apps")}
             className={`${tbBtnCls} w-8 px-0 ${sidebarMode === "apps" ? tbBtnOnCls : ""}`}
           >
@@ -7344,7 +7385,7 @@ export function EditorView({
           </button>
         </div>
         <div className="flex min-w-0 flex-1 items-center justify-center gap-2">
-          <span className="hidden min-w-0 truncate text-[15px] font-semibold text-[#202223] md:block">
+          <span className="hidden min-w-0 truncate text-[13px] font-semibold text-[var(--text)] md:block">
             {form.brand || "Theme"}
           </span>
           <span className="hidden shrink-0 items-center rounded-full bg-[#d3f8e3] px-2 py-0.5 text-[11px] font-semibold text-[#0c5132] md:flex">
@@ -7354,7 +7395,7 @@ export function EditorView({
             aria-label="Template đang sửa"
             value="product"
             onChange={() => {}}
-            className="h-8 max-w-[150px] truncate rounded-md border border-[#d2d5d9] bg-white px-2 text-[13px] font-medium text-[#202223] sm:max-w-[240px]"
+            className="h-8 max-w-[150px] truncate rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 text-[13px] font-medium text-[var(--text)] sm:max-w-[240px]"
           >
             <option value="product">{templateName}</option>
           </select>
@@ -7368,7 +7409,7 @@ export function EditorView({
             type="button"
             aria-pressed={device === "desktop" && !fullscreen}
             aria-label="Xem ở bề rộng Desktop"
-            title="Desktop"
+            title="Máy tính"
             onClick={() => {
               setDevice("desktop");
               setFullscreen(false);
@@ -7381,7 +7422,7 @@ export function EditorView({
             type="button"
             aria-pressed={device === "mobile" && !fullscreen}
             aria-label="Xem ở bề rộng Mobile"
-            title="Mobile"
+            title="Điện thoại"
             onClick={() => {
               setDevice("mobile");
               setFullscreen(false);
@@ -7393,8 +7434,8 @@ export function EditorView({
           <button
             type="button"
             aria-pressed={fullscreen}
-            aria-label="Xem toàn màn hình (ẩn hai sidebar)"
-            title="Fullscreen"
+            aria-label="Chế độ tập trung — ẩn hai sidebar để canvas rộng nhất"
+            title="Chế độ tập trung (Focus)"
             onClick={() => setFullscreen((f) => !f)}
             className={`${tbBtnCls} w-8 px-0 ${fullscreen ? tbBtnOnCls : ""}`}
           >
@@ -7402,16 +7443,16 @@ export function EditorView({
           </button>
         </div>
         <div
-          className="hidden shrink-0 items-center gap-0.5 border-l border-[#e3e3e3] pl-2 md:flex"
+          className="hidden shrink-0 items-center gap-0.5 border-l border-[var(--border)] pl-2 md:flex"
           role="group"
-          aria-label="Undo / Redo"
+          aria-label="Hoàn tác / Làm lại"
         >
           <button
             type="button"
             onClick={undo}
             disabled={!canUndo}
-            aria-label="Undo (Ctrl+Z)"
-            title="Undo (Ctrl+Z)"
+            aria-label="Hoàn tác (Ctrl+Z)"
+            title="Hoàn tác (Ctrl+Z)"
             className={`${tbBtnCls} w-8 px-0`}
           >
             <UndoIcon />
@@ -7420,8 +7461,8 @@ export function EditorView({
             type="button"
             onClick={redo}
             disabled={!canRedo}
-            aria-label="Redo (Ctrl+Shift+Z)"
-            title="Redo (Ctrl+Shift+Z)"
+            aria-label="Làm lại (Ctrl+Shift+Z)"
+            title="Làm lại (Ctrl+Shift+Z)"
             className={`${tbBtnCls} w-8 px-0`}
           >
             <RedoIcon />
@@ -7432,37 +7473,23 @@ export function EditorView({
           title="Mọi sửa chữa áp dụng ngay vào bản nháp trong app — không cần mạng, không dùng AI. Bấm Xuất template để lưu thành file."
           className={`hidden shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-bold lg:block ${
             saveState === "saving"
-              ? "border-[#d2d5d9] text-[#6d7175]"
+              ? "border-[var(--border)] text-[var(--dim)]"
               : "border-[#95d5b2] text-[#1d7a4f]"
           }`}
         >
           {saveState === "saving" ? "Đang lưu…" : "Đã lưu ✓"}
         </span>
-        <span
-          title="Mã bản dựng (Build Stamp): số bản · mã git của bản đang chạy trong tab này. Đối chiếu với bản live khi báo lỗi (§7b rule 10)."
-          className="hidden shrink-0 text-[10px] font-medium text-[#8a8f98] md:block"
-        >
-          build {BUILD_ID}
-        </span>
+        {devMode && (
+          <span
+            title="Mã bản dựng (Build Stamp): số bản · mã git của bản đang chạy trong tab này. Đối chiếu với bản live khi báo lỗi (§7b rule 10)."
+            className="hidden shrink-0 text-[10px] font-medium text-[var(--dim)] md:block"
+          >
+            build {BUILD_ID}
+          </span>
+        )}
         {/* (Lối A: the "Ảnh canvas" chip retired with the
             in-shell canvas — image truth now lives on the
             bridge canvas page and in the verification report.) */}
-        {/* Local Preview quick button (user feedback 2026-11-27
-            21:20: the "…" menu items were "khó tìm" — hard to find).
-            Same 1-click bridge flow as the menu item (bridge down →
-            .zip fallback), surfaced as a labelled button right next
-            to Save on wide screens; the menu items stay as they are. */}
-        <button
-          type="button"
-          onClick={() => void openLocalPreviewBridge()}
-          disabled={bridgeBusy || localBusy}
-          aria-label="Mở Local Preview (1 click) — nút nhanh cạnh Save"
-          title="Mở Local Preview (1 click) — đẩy bản xem hiện tại sang cầu nối local và tự bật tab trong Chrome của bạn (cầu nối chưa chạy thì tự tải bản .zip)"
-          className="hidden h-8 shrink-0 items-center gap-1.5 rounded-md border border-[#d2d5d9] bg-white px-2.5 text-[13px] font-semibold text-[#202223] transition hover:bg-[#f1f2f3] disabled:opacity-50 lg:flex"
-        >
-          <OpenInBrowserIcon />
-          {bridgeBusy ? "Đang mở Local Preview…" : "Local Preview"}
-        </button>
         {/* Side-by-Side Compare (Handoff 4B WS5 — Visual Audit
             Pack): 1 click opens the SOURCE page in a new tab
             and pushes the clone to the bridge (which opens its
@@ -7474,12 +7501,11 @@ export function EditorView({
           onClick={() => {
             const src = form.sourceUrl ?? "";
             if (src) window.open(src, "_blank", "noopener");
-            void openLocalPreviewBridge();
           }}
           disabled={bridgeBusy || localBusy}
           aria-label="Đối chiếu cạnh nhau — mở trang nguồn và bản clone ở hai tab"
           title="Đối chiếu cạnh nhau (Visual Audit Pack): mở trang nguồn ở tab mới + đẩy bản clone sang cầu nối để mở tab clone — so bằng mắt hai tab cạnh nhau"
-          className="hidden h-8 shrink-0 items-center gap-1.5 rounded-md border border-[#d2d5d9] bg-white px-2.5 text-[13px] font-semibold text-[#202223] transition hover:bg-[#f1f2f3] disabled:opacity-50 lg:flex"
+          className="hidden h-8 shrink-0 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 text-[13px] font-semibold text-[var(--text)] transition hover:bg-[var(--hover)] disabled:opacity-50 lg:flex"
         >
           <OpenInBrowserIcon />
           Đối chiếu
@@ -7502,28 +7528,57 @@ export function EditorView({
           aria-label="Kiểm chứng tự động qua cầu nối — xem kết quả kiểm chứng"
           aria-expanded={showVerifyPanel}
           title="Kiểm chứng tự động: bản clone được mở thật trong Chrome của bạn qua cầu nối và đo ảnh/video/countdown/gallery/accordion/giá. Cầu nối tắt thì các mục ghi chưa kiểm chứng được."
-          className="hidden h-8 shrink-0 items-center gap-1.5 rounded-md border border-[#d2d5d9] bg-white px-2.5 text-[13px] font-semibold text-[#202223] transition hover:bg-[#f1f2f3] disabled:opacity-50 lg:flex"
+          className="hidden h-8 shrink-0 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 text-[13px] font-semibold text-[var(--text)] transition hover:bg-[var(--hover)] disabled:opacity-50 lg:flex"
         >
           {verifyBusy
             ? "Đang kiểm chứng…"
             : verifyReport?.blocked
-              ? "Kiểm chứng: ⛔ BLOCKED"
+              ? devMode
+                ? "Kiểm chứng: ⛔ BLOCKED"
+                : "Kiểm chứng: ⛔ Chưa đạt — đang bị chặn"
               : verifyReport?.shipStatus === "CLONE_READY"
-                ? "Kiểm chứng: 🚀 CLONE_READY"
+                ? devMode
+                  ? "Kiểm chứng: 🚀 CLONE_READY"
+                  : "Kiểm chứng: ✓ Đạt"
                 : verifyReport?.shipStatus === "BLOCKED"
-                  ? `Kiểm chứng: ⛔ BLOCKED · ${(verifyReport.p0Blockers ?? [])[0]?.id ?? "P0"}`
+                  ? devMode
+                    ? `Kiểm chứng: ⛔ BLOCKED · ${(verifyReport.p0Blockers ?? [])[0]?.id ?? "P0"}`
+                    : "Kiểm chứng: ⛔ Chưa đạt — còn mục lỗi nặng"
                   : verifyReport
-                    ? `Kiểm chứng: ⏳ IN_PROGRESS · ✓ ${[...verifyReport.checks, ...verifyReport.parityChecks].filter((c) => c.state === "VERIFIED_PASS").length} · ✗ ${[...verifyReport.checks, ...verifyReport.parityChecks].filter((c) => c.state === "VERIFIED_FAIL").length} · ? ${[...verifyReport.checks, ...verifyReport.parityChecks].filter((c) => c.state === "UNVERIFIED").length}`
+                    ? devMode
+                      ? `Kiểm chứng: ⏳ IN_PROGRESS · ✓ ${[...verifyReport.checks, ...verifyReport.parityChecks].filter((c) => c.state === "VERIFIED_PASS").length} · ✗ ${[...verifyReport.checks, ...verifyReport.parityChecks].filter((c) => c.state === "VERIFIED_FAIL").length} · ? ${[...verifyReport.checks, ...verifyReport.parityChecks].filter((c) => c.state === "UNVERIFIED").length}`
+                      : `Kiểm chứng: ✓ ${[...verifyReport.checks, ...verifyReport.parityChecks].filter((c) => c.state === "VERIFIED_PASS").length} đạt · ✗ ${[...verifyReport.checks, ...verifyReport.parityChecks].filter((c) => c.state === "VERIFIED_FAIL").length} chưa đạt · ? ${[...verifyReport.checks, ...verifyReport.parityChecks].filter((c) => c.state === "UNVERIFIED").length} chưa kiểm chứng được`
                     : "Kiểm chứng: chưa chạy"}
+        </button>
+        {onOpenStoreSettings && (
+          <button
+            type="button"
+            onClick={onOpenStoreSettings}
+            aria-label="Mở cài đặt sản phẩm"
+            title="Cài đặt sản phẩm — link AliExpress và logo cửa hàng"
+            className="hidden h-8 shrink-0 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 text-[13px] font-semibold text-[var(--text)] transition hover:bg-[var(--hover)] md:flex"
+          >
+            ⚙ Cài đặt sản phẩm
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => void doExportZip()}
+          disabled={zipBusy}
+          aria-label="Xuất bản Shopify (.zip)"
+          title="Xuất bản Shopify (.zip) — đóng gói template OS 2.0 để tải về"
+          className="flex h-8 shrink-0 items-center rounded-md border border-[var(--border)] bg-[var(--surface-alt)] px-3 text-[13px] font-semibold text-[var(--text)] transition hover:bg-[var(--border)] disabled:opacity-50"
+        >
+          {zipBusy ? "Đang xuất…" : "Xuất (.zip)"}
         </button>
         <button
           type="button"
           onClick={() => void saveSnapshotNow()}
-          aria-label="Save — lưu snapshot phiên bản"
-          title="Save — lưu một snapshot phiên bản của dự án (xem lại ở nút Phiên bản)"
-          className="flex h-8 shrink-0 items-center rounded-md bg-[#202223] px-3 text-[13px] font-semibold text-white transition hover:bg-black"
+          aria-label="Lưu — lưu snapshot phiên bản"
+          title="Lưu — lưu một snapshot phiên bản của dự án (xem lại ở nút Phiên bản)"
+          className="btn-primary flex h-8 shrink-0 items-center px-3 text-[13px]"
         >
-          Save
+          Lưu
         </button>
         <div className="relative shrink-0">
           <button
@@ -7532,10 +7587,10 @@ export function EditorView({
               setShowMoreMenu((v) => !v);
               setShowVersions(false);
             }}
-            aria-label="More actions"
+            aria-label="Thao tác khác"
             aria-expanded={showMoreMenu}
             aria-haspopup="menu"
-            title="More actions — Phiên bản, JSON và các bản xuất"
+            title="Thao tác khác — Phiên bản, JSON và các bản xuất"
             className={`${tbBtnCls} w-8 px-0 ${showMoreMenu ? tbBtnOnCls : ""}`}
           >
             <DotsIcon />
@@ -7550,24 +7605,24 @@ export function EditorView({
               />
               <div
               role="menu"
-              aria-label="More actions — phiên bản, JSON và xuất bản"
-              className="absolute right-0 top-10 z-[96] w-[280px] rounded-xl border border-[#d2d5d9] bg-white p-1.5 text-[#202223] shadow-2xl"
+              aria-label="Thao tác khác — phiên bản, JSON và xuất bản"
+              className="absolute right-0 top-10 z-[96] w-[280px] rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1.5 text-[var(--text)] shadow-2xl"
             >
               <button
                 type="button"
                 role="menuitem"
-                aria-label="Version History — lịch sử phiên bản"
+                aria-label="Lịch sử phiên bản"
                 aria-expanded={showVersions}
                 onClick={() => {
                   setShowVersions(true);
                   setShowMoreMenu(false);
                 }}
-                className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium transition hover:bg-[#f1f2f3]"
+                className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium transition hover:bg-[var(--hover)]"
               >
                 Version History
-                <span aria-hidden className="text-[#6d7175]">›</span>
+                <span aria-hidden className="text-[var(--dim)]">›</span>
               </button>
-              <div className="mx-2 my-1 border-t border-[#e3e3e3]" />
+              <div className="mx-2 my-1 border-t border-[var(--border)]" />
               <button
                 type="button"
                 role="menuitem"
@@ -7576,7 +7631,7 @@ export function EditorView({
                   exportCopy();
                   setShowMoreMenu(false);
                 }}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium transition hover:bg-[#f1f2f3]"
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium transition hover:bg-[var(--hover)]"
               >
                 <DownloadIcon />
                 Sao chép JSON template
@@ -7589,7 +7644,7 @@ export function EditorView({
                   exportDownload();
                   setShowMoreMenu(false);
                 }}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium transition hover:bg-[#f1f2f3]"
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium transition hover:bg-[var(--hover)]"
               >
                 <DownloadIcon />
                 Xuất template JSON
@@ -7597,16 +7652,16 @@ export function EditorView({
               <button
                 type="button"
                 role="menuitem"
-                aria-label="Download Media (.zip)"
+                aria-label="Tải media (.zip)"
                 disabled={mediaBusy}
                 onClick={() => {
                   setShowMoreMenu(false);
                   void exportMediaZip();
                 }}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium transition hover:bg-[#f1f2f3] disabled:opacity-50"
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium transition hover:bg-[var(--hover)] disabled:opacity-50"
               >
                 <DownloadIcon />
-                {mediaBusy ? "Đang gom media…" : "Download Media (.zip)"}
+                {mediaBusy ? "Đang gom media…" : "Tải media (.zip)"}
               </button>
               <button
                 type="button"
@@ -7617,7 +7672,7 @@ export function EditorView({
                   setShowMoreMenu(false);
                   void openLocalPreviewBridge();
                 }}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium transition hover:bg-[#f1f2f3] disabled:opacity-50"
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium transition hover:bg-[var(--hover)] disabled:opacity-50"
               >
                 <OpenInBrowserIcon />
                 {bridgeBusy
@@ -7633,7 +7688,7 @@ export function EditorView({
                   setShowMoreMenu(false);
                   void runVerification();
                 }}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium transition hover:bg-[#f1f2f3] disabled:opacity-50"
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium transition hover:bg-[var(--hover)] disabled:opacity-50"
               >
                 <OpenInBrowserIcon />
                 {verifyBusy
@@ -7649,7 +7704,7 @@ export function EditorView({
                   setShowMoreMenu(false);
                   void exportLocalPreview();
                 }}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium transition hover:bg-[#f1f2f3] disabled:opacity-50"
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium transition hover:bg-[var(--hover)] disabled:opacity-50"
               >
                 <DownloadIcon />
                 {localBusy
@@ -7665,7 +7720,7 @@ export function EditorView({
                   setShowMoreMenu(false);
                   void exportSingleFile();
                 }}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium transition hover:bg-[#f1f2f3] disabled:opacity-50"
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium transition hover:bg-[var(--hover)] disabled:opacity-50"
               >
                 <DownloadIcon />
                 {singleBusy
@@ -7675,16 +7730,16 @@ export function EditorView({
               <button
                 type="button"
                 role="menuitem"
-                aria-label="Export to Shopify (.zip)"
+                aria-label="Xuất sang Shopify (.zip)"
                 disabled={zipBusy}
                 onClick={() => {
                   setShowMoreMenu(false);
                   void exportZip();
                 }}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] font-semibold transition hover:bg-[#f1f2f3] disabled:opacity-50"
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] font-semibold transition hover:bg-[var(--hover)] disabled:opacity-50"
               >
                 <DownloadIcon />
-                {zipBusy ? "Đang đóng gói…" : "Export to Shopify (.zip)"}
+                {zipBusy ? "Đang đóng gói…" : "Xuất sang Shopify (.zip)"}
               </button>
               </div>
             </>
@@ -7693,19 +7748,19 @@ export function EditorView({
             <div
               role="menu"
               aria-label="Danh sách snapshot phiên bản"
-              className="absolute right-0 top-10 z-[96] w-[300px] rounded-xl border border-[#d2d5d9] bg-white p-2 text-[#202223] shadow-2xl"
+              className="absolute right-0 top-10 z-[96] w-[300px] rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2 text-[var(--text)] shadow-2xl"
             >
-              <p className="px-2 py-1 text-[12px] font-bold uppercase tracking-wide text-[#6d7175]">
+              <p className="px-2 py-1 text-[12px] font-bold uppercase tracking-wide text-[var(--dim)]">
                 Version History
               </p>
               {!analysisId ? (
-                <p className="px-2 py-1 text-[13px] leading-relaxed text-[#6d7175]">
+                <p className="px-2 py-1 text-[13px] leading-relaxed text-[var(--dim)]">
                   Bản nháp này chưa gắn với dự án đã lưu nên chưa có
                   snapshot. Phân tích một link hoặc mở lại bản clone
                   đã lưu, rồi bấm Save để tạo phiên bản.
                 </p>
               ) : snapshots.length === 0 ? (
-                <p className="px-2 py-1 text-[13px] leading-relaxed text-[#6d7175]">
+                <p className="px-2 py-1 text-[13px] leading-relaxed text-[var(--dim)]">
                   Chưa có snapshot nào — bấm Save để lưu phiên bản đầu
                   tiên của dự án này.
                 </p>
@@ -7718,17 +7773,17 @@ export function EditorView({
                         role="menuitem"
                         aria-label={`Khôi phục phiên bản ${s.label}`}
                         onClick={() => void restoreVersionSnapshot(s.id)}
-                        className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-2 text-left text-[13px] transition hover:bg-[#f1f2f3]"
+                        className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-2 text-left text-[13px] transition hover:bg-[var(--hover)]"
                       >
                         <span className="min-w-0">
                           <span className="block truncate font-semibold">
                             {s.label}
                           </span>
-                          <span className="block text-[12px] text-[#6d7175]">
+                          <span className="block text-[12px] text-[var(--dim)]">
                             {new Date(s.createdAt).toLocaleString("vi-VN")}
                           </span>
                         </span>
-                        <span className="shrink-0 font-semibold text-[#2563eb]">
+                        <span className="shrink-0 font-semibold text-[var(--accent-strong)]">
                           Khôi phục
                         </span>
                       </button>
@@ -7740,7 +7795,7 @@ export function EditorView({
                 type="button"
                 onClick={() => setShowVersions(false)}
                 aria-label="Đóng danh sách phiên bản"
-                className="mt-1 w-full rounded-lg px-2 py-1.5 text-[13px] font-semibold text-[#6d7175] transition hover:bg-[#f1f2f3]"
+                className="mt-1 w-full rounded-lg px-2 py-1.5 text-[13px] font-semibold text-[var(--dim)] transition hover:bg-[var(--hover)]"
               >
                 Đóng
               </button>
@@ -7771,7 +7826,7 @@ export function EditorView({
               <>
                 <button
                   type="button"
-                  className="rounded-md bg-[#202223] px-3 py-1.5 font-semibold text-white"
+                  className="rounded-md bg-[var(--hover)] px-3 py-1.5 font-semibold text-white"
                   onClick={() => {
                     try {
                       window.sessionStorage.setItem(
@@ -7808,7 +7863,7 @@ export function EditorView({
               <>
                 <button
                   type="button"
-                  className="rounded-md bg-[#202223] px-3 py-1.5 font-semibold text-white"
+                  className="rounded-md bg-[var(--hover)] px-3 py-1.5 font-semibold text-white"
                   onClick={() => {
                     setZipStalePrompt(null);
                     void doExportZip();
@@ -7884,7 +7939,7 @@ export function EditorView({
         <div
           role="region"
           aria-label="Kết quả kiểm chứng tự động qua cầu nối"
-          className="relative z-[94] max-h-[46vh] shrink-0 overflow-y-auto border-b border-[#d2d5d9] bg-white px-4 py-2.5 text-[13px] leading-relaxed text-[#202223] shadow-sm"
+          className="relative z-[94] max-h-[46vh] shrink-0 overflow-y-auto border-b border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 text-[13px] leading-relaxed text-[var(--text)] shadow-sm"
         >
           <button
             type="button"
@@ -7897,7 +7952,7 @@ export function EditorView({
           <div className="flex flex-wrap items-center gap-2 pr-6">
             <p className="font-bold">Kiểm chứng tự động qua cầu nối</p>
             {verifyReport && (
-              <span className="text-[12px] text-[#6d7175]">
+              <span className="text-[12px] text-[var(--dim)]">
                 {new Date(verifyReport.generatedAt).toLocaleString("vi-VN")}
                 {verifyReport.bridgeOnline
                   ? " · đo thật trong Chrome của bạn"
@@ -7909,7 +7964,7 @@ export function EditorView({
               onClick={() => void runVerification()}
               disabled={verifyBusy}
               aria-label="Chạy lại kiểm chứng qua cầu nối"
-              className="rounded-md border border-[#d2d5d9] px-2 py-0.5 text-[12px] font-semibold transition hover:bg-[#f1f2f3] disabled:opacity-50"
+              className="rounded-md border border-[var(--border)] px-2 py-0.5 text-[12px] font-semibold transition hover:bg-[var(--hover)] disabled:opacity-50"
             >
               {verifyBusy ? "Đang kiểm chứng…" : "Chạy lại"}
             </button>
@@ -7917,19 +7972,19 @@ export function EditorView({
           {verifyReport?.blocked && (
             <p
               role="alert"
-              className="mt-1.5 rounded-md border border-[#b42318] bg-[#fef3f2] px-2.5 py-1.5 text-[12.5px] font-semibold text-[#b42318]"
+              className="mt-1.5 rounded-md border border-[#7a271a] bg-[#2b110d] px-2.5 py-1.5 text-[12.5px] font-semibold text-[#ffb4a8]"
             >
               {verifyReport.blocked.state === "BLOCKED_STALE_MANIFEST"
-                ? "⛔ BỊ CHẶN — MANIFEST NGUỒN ĐÃ CŨ (BLOCKED_STALE_MANIFEST): "
+                ? `⛔ BỊ CHẶN — BẢN GHI NGUỒN ĐÃ CŨ${devMode ? " (BLOCKED_STALE_MANIFEST)" : ""}: `
                 : verifyReport.blocked.state === "BLOCKED_STALE_COMPANION_CAPTURE"
-                  ? "⛔ BỊ CHẶN — BẢN GHI COMPANION ĐÃ CŨ (BLOCKED_STALE_COMPANION_CAPTURE): "
-                  : "⛔ BỊ CHẶN — LỆCH BẢN DỰNG (BLOCKED_BUILD_MISMATCH): "}
+                  ? `⛔ BỊ CHẶN — BẢN GHI COMPANION ĐÃ CŨ${devMode ? " (BLOCKED_STALE_COMPANION_CAPTURE)" : ""}: `
+                  : `⛔ BỊ CHẶN — LỆCH BẢN DỰNG${devMode ? " (BLOCKED_BUILD_MISMATCH)" : ""}: `}
               {verifyReport.blocked.detail} Kết quả lần này KHÔNG
               được tính là đạt, dù các mục bên dưới hiện gì đi nữa.
             </p>
           )}
-          {verifyReport?.captureInfo && (
-            <p className="mt-1 text-[11.5px] text-[#6d7175]">
+          {devMode && verifyReport?.captureInfo && (
+            <p className="mt-1 text-[11.5px] text-[var(--dim)]">
               Bản ghi nguồn: Companion{" "}
               {verifyReport.captureInfo.companionVersion ?? "?"} · hợp
               đồng đầu dò {verifyReport.captureInfo.probeContractVersion ?? "?"} ·
@@ -7938,17 +7993,17 @@ export function EditorView({
             </p>
           )}
           {verifyBusy && !verifyReport && (
-            <p className="mt-1 text-[12px] text-[#6d7175]">
+            <p className="mt-1 text-[12px] text-[var(--dim)]">
               Đang đóng gói bản clone, đẩy qua cầu nối và chờ đầu dò
               trong Chrome của bạn đo xong…
             </p>
           )}
           {autoJobNote && (
-            <p className="mt-1 rounded-md bg-[#eef4ff] px-2 py-1 text-[12px] font-semibold text-[#1e3a8a]">
+            <p className="mt-1 rounded-md bg-[var(--surface-alt)] px-2 py-1 text-[12px] font-semibold text-[var(--text)]">
               {autoJobNote}
             </p>
           )}
-          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[12px] text-[#6d7175]">
+          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[12px] text-[var(--dim)]">
             <span className="font-semibold">Ghép cặp kiểm chứng tự động:</span>
             {pairingDone && !pairingEditing ? (
               <>
@@ -7959,7 +8014,7 @@ export function EditorView({
                     setPairingEditing(true);
                     setPairingNote("");
                   }}
-                  className="rounded-md border border-[#d2d5d9] px-2 py-0.5 font-semibold text-[#202223] transition hover:bg-[#f1f2f3]"
+                  className="rounded-md border border-[var(--border)] px-2 py-0.5 font-semibold text-[var(--text)] transition hover:bg-[var(--hover)]"
                 >
                   Ghép cặp lại
                 </button>
@@ -7979,7 +8034,7 @@ export function EditorView({
                         setPairingNote("Không huỷ được ghép cặp — thử lại."),
                       );
                   }}
-                  className="rounded-md border border-[#d2d5d9] px-2 py-0.5 font-semibold text-[#b42318] transition hover:bg-[#fef3f2]"
+                  className="rounded-md border border-[var(--border)] px-2 py-0.5 font-semibold text-[#b42318] transition hover:bg-[#fef3f2]"
                 >
                   Huỷ ghép cặp
                 </button>
@@ -7993,7 +8048,7 @@ export function EditorView({
                   onChange={(e) => setPairingInput(e.target.value)}
                   placeholder="Mã ghép cặp (tự đặt, ≥16 ký tự)"
                   aria-label="Mã ghép cặp kiểm chứng tự động"
-                  className="w-52 rounded-md border border-[#d2d5d9] px-2 py-0.5 text-[12px] text-[#202223]"
+                  className="w-52 rounded-md border border-[var(--border)] px-2 py-0.5 text-[12px] text-[var(--text)]"
                 />
                 <button
                   type="button"
@@ -8011,7 +8066,7 @@ export function EditorView({
                         setPairingNote("Không lưu được mã — thử lại."),
                       );
                   }}
-                  className="rounded-md border border-[#d2d5d9] px-2 py-0.5 font-semibold text-[#202223] transition hover:bg-[#f1f2f3] disabled:opacity-50"
+                  className="rounded-md border border-[var(--border)] px-2 py-0.5 font-semibold text-[var(--text)] transition hover:bg-[var(--hover)] disabled:opacity-50"
                 >
                   Lưu mã
                 </button>
@@ -8019,7 +8074,7 @@ export function EditorView({
                   <button
                     type="button"
                     onClick={() => setPairingEditing(false)}
-                    className="rounded-md border border-[#d2d5d9] px-2 py-0.5 font-semibold text-[#202223] transition hover:bg-[#f1f2f3]"
+                    className="rounded-md border border-[var(--border)] px-2 py-0.5 font-semibold text-[var(--text)] transition hover:bg-[var(--hover)]"
                   >
                     Giữ mã cũ
                   </button>
@@ -8040,7 +8095,7 @@ export function EditorView({
                   the retired 0-100 headline in the control
                   plane. Counts come from docs/qa via the build
                   stamp (ratchet-info.ts). */}
-              <div className="mt-1 rounded-lg bg-[#f6f6f7] px-3 py-2 text-[12px] text-[#202223]">
+              <div className="mt-1 rounded-lg bg-[var(--surface-alt)] px-3 py-2 text-[12px] text-[var(--text)]">
                 <span className="font-bold">
                   {verifyReport.shipStatus === "CLONE_READY"
                     ? "🚀 CLONE_READY"
@@ -8056,7 +8111,7 @@ export function EditorView({
                       .join(" · ")}
                   </span>
                 )}
-                <span className="ml-2 text-[#6d7175]">
+                <span className="ml-2 text-[var(--dim)]">
                   Khoá ratchet: {RATCHET_LOCKED_SECTIONS} section ·{" "}
                   {RATCHET_LOCKED_DEFECTS} lỗi đã khoá · {RATCHET_OPEN_DEFECTS}{" "}
                   lỗi đang mở (sổ docs/qa)
@@ -8114,7 +8169,7 @@ export function EditorView({
       {exportMsg && (
         <p
           role="status"
-          className="fixed bottom-4 left-1/2 z-[95] max-w-[92vw] -translate-x-1/2 truncate rounded-full bg-[#202223] px-4 py-2 text-[13px] font-medium text-white shadow-xl"
+          className="fixed bottom-4 left-1/2 z-[95] max-w-[92vw] -translate-x-1/2 truncate rounded-full bg-[var(--hover)] px-4 py-2 text-[13px] font-medium text-white shadow-xl"
         >
           {exportMsg}
         </p>
@@ -8135,11 +8190,11 @@ export function EditorView({
             role="dialog"
             aria-modal="true"
             aria-label="Chi tiết đối chiếu trang gốc"
-            className="max-h-[80vh] w-full max-w-[520px] overflow-y-auto rounded-2xl bg-white p-5 text-[#202223] shadow-2xl"
+            className="max-h-[80vh] w-full max-w-[520px] overflow-y-auto rounded-2xl bg-[var(--surface)] p-5 text-[var(--text)] shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">
-              <p className="text-[15px] font-semibold">
+              <p className="text-[13px] font-semibold">
                 Đối chiếu trang gốc
                 {form.analysisDiff
                   ? ` — khớp ${form.analysisDiff.score}/100 · ${form.analysisDiff.rounds} vòng`
@@ -8149,18 +8204,18 @@ export function EditorView({
                 type="button"
                 onClick={() => setShowGate(false)}
                 aria-label="Đóng chi tiết đối chiếu"
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[#5c5f62] transition hover:bg-[#f1f2f3]"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[#5c5f62] transition hover:bg-[var(--hover)]"
               >
                 ✕
               </button>
             </div>
             <div className="mt-2 text-[13px] leading-relaxed">
               {coverage && (
-                <div className="mt-1.5 rounded-lg border border-[#e3e3e3] px-3 py-2">
+                <div className="mt-1.5 rounded-lg border border-[var(--border)] px-3 py-2">
                   <p className="font-semibold">
                     Độ phủ thư viện: {coverage.score.nativePct}% native
                   </p>
-                  <p className="mt-1 text-[#6d7175]">
+                  <p className="mt-1 text-[var(--dim)]">
                     Tổng {coverage.score.total} vùng · Tier 1 (native):{" "}
                     {coverage.score.tier1} · Tier 2 (generic):{" "}
                     {coverage.score.tier2} · Tier 3 (chẩn đoán):{" "}
@@ -8182,7 +8237,7 @@ export function EditorView({
                     Companion hoặc Paste Rendered HTML
                   </p>
                   {(form.suspectedScripts ?? []).length > 0 && (
-                    <p className="mt-1 text-[#6d7175]">
+                    <p className="mt-1 text-[var(--dim)]">
                       Script nghi vấn: {(form.suspectedScripts ?? []).join(", ")}
                     </p>
                   )}
@@ -8214,7 +8269,7 @@ export function EditorView({
               ))}
               {(form.sourceFlags ?? []).map((f, i) => (
                 <p key={`flag-${i}`} className="mt-1.5">
-                  <span className="mr-1 rounded bg-[#eef4ff] px-1 py-px text-[11px] font-bold text-[#175cd3]">
+                  <span className="mr-1 rounded bg-[var(--surface-alt)] px-1 py-px text-[11px] font-bold text-[#175cd3]">
                     {f.kind === "email" ? "EMAIL NGUỒN" : "THƯƠNG HIỆU NGUỒN"}
                   </span>
                   “{f.term}” trong {f.field} — hãy sửa thành thương
@@ -8222,7 +8277,7 @@ export function EditorView({
                 </p>
               ))}
               {(form.unmappedNotes ?? []).map((n, i) => (
-                <p key={`note-${i}`} className="mt-1.5 text-[#6d7175]">
+                <p key={`note-${i}`} className="mt-1.5 text-[var(--dim)]">
                   {n}
                 </p>
               ))}
@@ -8257,18 +8312,18 @@ export function EditorView({
         <nav
           aria-label={
             sidebarMode === "sections"
-              ? "Page modules — drag to reorder"
+              ? "Module của trang — kéo để sắp xếp lại"
               : sidebarMode === "theme"
-                ? "Theme settings"
-                : "App embeds"
+                ? "Cài đặt giao diện"
+                : "Ứng dụng nhúng"
           }
-          className="flex max-h-[38vh] shrink-0 flex-col border-b border-gray-200 bg-white text-[#202223] md:max-h-none md:w-[300px] md:border-b-0 md:border-r"
+          className="flex max-h-[38vh] shrink-0 flex-col border-b border-[var(--border)] bg-[var(--surface)] text-[var(--text)] md:max-h-none md:w-[240px] md:border-b-0 md:border-r"
         >
-          <div className="shrink-0 border-b border-[#e3e3e3] px-3 pb-3 pt-2.5">
-            <p className="truncate text-[15px] font-semibold text-[#202223]">
+          <div className="shrink-0 border-b border-[var(--border)] px-3 pb-3 pt-2.5">
+            <p className="truncate text-[13px] font-semibold text-[var(--text)]">
               {templateName}
             </p>
-            <div className="mt-2 flex items-center gap-2.5 rounded-lg border border-[#e3e3e3] p-2">
+            <div className="mt-2 flex items-center gap-2.5 rounded-lg border border-[var(--border)] p-2">
               {previewThumb ? (
                 <span
                   aria-hidden
@@ -8280,16 +8335,16 @@ export function EditorView({
               ) : (
                 <span
                   aria-hidden
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-[#f1f2f3] text-[#6d7175]"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-[var(--surface-alt)] text-[var(--dim)]"
                 >
                   <SectionsIcon className="h-5 w-5" />
                 </span>
               )}
               <div className="min-w-0 flex-1">
-                <p className="text-[11px] font-medium uppercase tracking-wide text-[#6d7175]">
+                <p className="text-[11px] font-medium uppercase tracking-wide text-[var(--dim)]">
                   Preview
                 </p>
-                <p className="truncate text-[15px] font-medium leading-snug text-[#202223]">
+                <p className="truncate text-[13px] font-medium leading-snug text-[var(--text)]">
                   {form.productName || "Sản phẩm"}
                 </p>
               </div>
@@ -8298,7 +8353,7 @@ export function EditorView({
                 onClick={onClose}
                 aria-label="Về form để sửa sản phẩm đang xem trước"
                 title="Sửa sản phẩm (tên, giá, ảnh) ở form"
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[#5c5f62] transition hover:bg-[#f1f2f3] hover:text-[#202223]"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-[#5c5f62] transition hover:bg-[var(--hover)] hover:text-[var(--text)]"
               >
                 <PencilIcon />
               </button>
@@ -8321,7 +8376,7 @@ export function EditorView({
                 } as React.CSSProperties
               }
             >
-              <p className="text-[13px] font-semibold text-[#202223]">
+              <p className="text-[13px] font-semibold text-[var(--text)]">
                 Brand &amp; Store Settings
               </p>
               <div className="mt-3 space-y-4">
@@ -8360,7 +8415,7 @@ export function EditorView({
                   placeholder="https://… (trống = dùng form sản phẩm native của Shopify)"
                 />
               </div>
-              <p className="mt-3 text-xs leading-relaxed text-[#6d7175]">
+              <p className="mt-3 text-xs leading-relaxed text-[var(--dim)]">
                 Áp cho toàn bộ trang clone: logo/tên thương hiệu ở đầu
                 trang và màu nhấn của nút, giá và các điểm highlight —
                 cùng các trường ở bước Branding của wizard. Nút mua
@@ -8368,8 +8423,8 @@ export function EditorView({
                 trống thì gói .zip dùng form native{" "}
                 {"{% form 'product', product %}"} của Shopify.
               </p>
-              <div className="mt-4 border-t border-[#e3e3e3] pt-3">
-                <p className="text-[13px] font-semibold text-[#202223]">
+              <div className="mt-4 border-t border-[var(--border)] pt-3">
+                <p className="text-[13px] font-semibold text-[var(--text)]">
                   Thay brand/email nguồn hàng loạt
                 </p>
                 {(form.sourceFlags ?? []).length > 0 ? (
@@ -8385,7 +8440,7 @@ export function EditorView({
                     ))}
                   </ul>
                 ) : (
-                  <p className="mt-1.5 text-xs leading-relaxed text-[#6d7175]">
+                  <p className="mt-1.5 text-xs leading-relaxed text-[var(--dim)]">
                     Không còn brand/email của trang mẫu bị gắn cờ
                     trong nội dung.
                   </p>
@@ -8395,7 +8450,7 @@ export function EditorView({
                   onClick={runReplaceAll}
                   disabled={(form.sourceFlags ?? []).length === 0}
                   aria-label="Replace All — thay toàn bộ brand và email nguồn đã gắn cờ"
-                  className="mt-2 flex h-8 w-full items-center justify-center rounded-md bg-[#202223] px-3 text-[13px] font-semibold text-white transition hover:bg-black disabled:opacity-50"
+                  className="mt-2 flex h-8 w-full items-center justify-center rounded-md bg-[var(--hover)] px-3 text-[13px] font-semibold text-white transition hover:bg-[#2e2e33] disabled:opacity-50"
                 >
                   Replace All — thay toàn bộ
                 </button>
@@ -8408,10 +8463,10 @@ export function EditorView({
             </div>
           ) : sidebarMode === "apps" ? (
             <div className="px-4 py-2">
-              <p className="text-[13px] font-semibold text-[#202223]">
+              <p className="text-[13px] font-semibold text-[var(--text)]">
                 App embeds
               </p>
-              <p className="mt-1 text-xs leading-relaxed text-[#6d7175]">
+              <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
                 Các khe chờ app trên trang clone — bật/tắt tại đây
                 giống hệt bật/tắt module trong cây Sections. App thật
                 (bundle, countdown, review) được cài trong Shopify và
@@ -8429,9 +8484,9 @@ export function EditorView({
                   return (
                     <div
                       key={id}
-                      className="flex h-[35px] items-center gap-2 text-[13px] text-[#202223]"
+                      className="flex h-[35px] items-center gap-2 text-[13px] text-[var(--text)]"
                     >
-                      <span aria-hidden className="shrink-0 text-[13px] text-[#6d7175]">
+                      <span aria-hidden className="shrink-0 text-[13px] text-[var(--dim)]">
                         ▤
                       </span>
                       <span className="min-w-0 flex-1 truncate">{label}</span>
@@ -8442,7 +8497,7 @@ export function EditorView({
                           aria-checked={st.enabled}
                           aria-label={`${st.enabled ? "Tắt" : "Bật"} ${label}`}
                           onClick={() => toggleModule(id)}
-                          className={`relative h-5 w-9 shrink-0 rounded-full transition ${st.enabled ? "bg-[#2563eb]" : "bg-[#d2d5d9]"}`}
+                          className={`relative h-5 w-9 shrink-0 rounded-full transition ${st.enabled ? "bg-[var(--accent)]" : "bg-[var(--hover)]"}`}
                         >
                           <span
                             aria-hidden
@@ -8450,7 +8505,7 @@ export function EditorView({
                           />
                         </button>
                       ) : (
-                        <span className="shrink-0 text-xs text-[#8a8f98]">
+                        <span className="shrink-0 text-xs text-[var(--dim)]">
                           chưa có trên trang
                         </span>
                       )}
@@ -8463,19 +8518,19 @@ export function EditorView({
             <>
           {headerNodes.length > 0 && (
             <>
-              <p className="flex h-[28px] items-center px-[18px] text-[13px] font-semibold text-[#202223]">
+              <p className="flex h-[28px] items-center px-[18px] text-[13px] font-semibold text-[var(--text)]">
                 Header
               </p>
               {headerNodes.map((node) => renderTreeNode(node, 0))}
             </>
           )}
-          <p className="flex h-[28px] items-center px-[18px] mt-1 text-[13px] font-semibold text-[#202223]">
+          <p className="flex h-[28px] items-center px-[18px] mt-1 text-[13px] font-semibold text-[var(--text)]">
             Template
           </p>
           {templateNodes.map((node) => renderTreeNode(node, 0))}
           <button
             type="button"
-            aria-label="Add section"
+            aria-label="Thêm mục"
             onClick={() => {
               const lastTemplate = [...modules]
                 .reverse()
@@ -8486,14 +8541,14 @@ export function EditorView({
                 lastTemplate?.id ?? modules[modules.length - 1]?.id;
               if (anchorId) setInsertAfter({ id: anchorId, where: "after" });
             }}
-            className="mt-0.5 flex items-center gap-1.5 rounded-lg py-1.5 pl-[18px] pr-2 text-left text-[15px] font-medium text-[#2563eb] transition hover:bg-[#f1f2f3]"
+            className="mt-0.5 flex items-center gap-1.5 rounded-lg py-1.5 pl-[18px] pr-2 text-left text-[13px] font-medium text-[var(--accent-strong)] transition hover:bg-[var(--hover)]"
           >
             <span aria-hidden className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-[1.5px] border-current text-[13px] font-semibold leading-none">+</span>
             Add section
           </button>
           {footerNodes.length > 0 && (
             <>
-              <p className="flex h-[28px] items-center px-[18px] mt-1 text-[13px] font-semibold text-[#202223]">
+              <p className="flex h-[28px] items-center px-[18px] mt-1 text-[13px] font-semibold text-[var(--text)]">
                 Footer
               </p>
               {footerNodes.map((node) => renderTreeNode(node, 0))}
@@ -8503,13 +8558,13 @@ export function EditorView({
           )}
           </div>
           {sidebarMode === "sections" && hasGate && (
-            <div className="shrink-0 border-t border-[#e3e3e3] px-2 py-1.5">
+            <div className="shrink-0 border-t border-[var(--border)] px-2 py-1.5">
               <button
                 type="button"
                 onClick={() => setShowGate(true)}
                 aria-label="Xem chi tiết đối chiếu trang gốc"
                 title="Đối chiếu trang gốc — bấm để xem chi tiết"
-                className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition hover:bg-[#f1f2f3]"
+                className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition hover:bg-[var(--hover)]"
               >
                 <span
                   aria-hidden
@@ -8517,7 +8572,7 @@ export function EditorView({
                     gateIssueCount > 0 ? "bg-[#d72c0d]" : "bg-[#008060]"
                   }`}
                 />
-                <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-[#202223]">
+                <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-[var(--text)]">
                   Đối chiếu trang gốc
                   {form.analysisDiff
                     ? ` — khớp ${form.analysisDiff.score}/100`
@@ -8537,20 +8592,23 @@ export function EditorView({
         </nav>
         )}
 
-        {/* Canvas panel — Lối A (2026-11-30): the clone renders
-            on the bridge-served tab, never in this document (the
-            shell refused ./blobs loads here under both in-shell
-            hosts, Stage 3 builds 17+18). This column is the
-            control plane: push status, canvas-tab status, the
-            selection action bar. The Desktop/Mobile toggle now
-            travels in the published control state — the overlay
-            squeezes the bridge page's .csp-page container to
-            375px (Canvas Rule 3 unchanged in spirit). */}
+        {/* UI Round P0 (2B, user decision 2026-12-07): the
+            bridge canvas page is EMBEDDED in the center column
+            in an iframe. The framed page is served by the bridge
+            from its own origin, so its ./blobs media resolves
+            there — this is NOT the retired in-shell canvas
+            (nothing renders in this document; Architecture D's
+            control-plane split stands). Selection arrives via
+            the overlay's postMessage fast path, bridge poll as
+            fallback. The two old status cards are gone: push
+            state lives in the strip's status popover, the Draft
+            Overview behind its toggle. Desktop/Mobile resizes
+            the iframe (100% / 390px). */}
         <div
           ref={canvasRef}
-          className="csp-editor-canvas csp-thin-scroll min-w-0 flex-1 overflow-y-auto bg-[#f1f1f1] p-3 sm:p-5"
+          className="csp-editor-canvas relative flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--bg)]"
         >
-          {form.hydrationRequired === true && (
+{form.hydrationRequired === true && (
             <div
               role="alert"
               className="mx-auto mb-3 max-w-[720px] rounded-xl border border-[#d97706] bg-[#fffbeb] px-4 py-3 text-[13px] leading-relaxed text-[#78350f] shadow"
@@ -8563,45 +8621,34 @@ export function EditorView({
               </p>
             </div>
           )}
-          {/* Canvas control panel (Lối A): the clone itself lives
-              on the bridge-served tab; this panel is the control
-              plane — push state, tab state, open/push actions. */}
-          <div
-            data-canvas-panel
-            className="mx-auto max-w-[720px] rounded-xl border border-[#d2d5d9] bg-white p-4 shadow"
-          >
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-[15px] font-bold text-[#202223]">
-                Canvas — trang cầu nối
-              </h2>
-              <span
-                role="status"
+                    <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-3 py-1.5">
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setShowCanvasStatus((v) => !v)}
+                aria-expanded={showCanvasStatus}
+                aria-label="Trạng thái canvas — bấm để xem chi tiết"
                 className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
                   canvasPush.status === "error"
-                    ? "border-[#f3b8ae] text-[#b42318]"
+                    ? "border-[#f3b8ae] text-[#f87171]"
                     : canvasPush.status === "ok"
-                      ? "border-[#95d5b2] text-[#1d7a4f]"
-                      : "border-[#d2d5d9] text-[#6d7175]"
+                      ? "border-[#95d5b2] text-[#34d399]"
+                      : "border-[var(--border)] text-[var(--dim)]"
                 }`}
               >
                 {canvasPush.status === "pushing"
-                  ? "Đang đẩy bản clone…"
+                  ? "Canvas: đang đẩy…"
                   : canvasPush.status === "ok"
-                    ? `Đã đẩy ${canvasPush.version ?? ""}`
+                    ? `Canvas: đã đẩy ${canvasPush.version ?? ""}`
                     : canvasPush.status === "error"
-                      ? "Đẩy canvas lỗi"
-                      : "Chưa đẩy"}
-              </span>
-            </div>
-            <p className="mt-1.5 text-[13px] leading-relaxed text-[#454f5b]">
-              Bản clone hiển thị trên tab canvas do cầu nối phục vụ —
-              bề mặt hiện ảnh đúng trên máy của bạn. Bấm vào module
-              trên tab canvas để chọn tại đây; sửa ở panel bên phải
-              thì bản mới tự được đẩy lên và tab canvas tự nạp lại.
-            </p>
-            <dl className="mt-3 space-y-1 text-[12.5px] leading-relaxed text-[#202223]">
+                      ? "Canvas: đẩy lỗi"
+                      : "Canvas: chưa đẩy"}
+              </button>
+              {showCanvasStatus && (
+                <div className="absolute left-0 top-8 z-30 w-[340px] rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 shadow-2xl">
+<dl className="mt-3 space-y-1 text-[12.5px] leading-relaxed text-[var(--text)]">
               <div className="flex gap-2">
-                <dt className="w-[110px] shrink-0 font-semibold text-[#6d7175]">Tab canvas</dt>
+                <dt className="w-[110px] shrink-0 font-semibold text-[var(--dim)]">Tab canvas</dt>
                 <dd>
                   {canvasSeen
                     ? canvasSeen.version === canvasPush.version
@@ -8611,21 +8658,21 @@ export function EditorView({
                 </dd>
               </div>
               <div className="flex gap-2">
-                <dt className="w-[110px] shrink-0 font-semibold text-[#6d7175]">Đang chọn</dt>
+                <dt className="w-[110px] shrink-0 font-semibold text-[var(--dim)]">Đang chọn</dt>
                 <dd>{sel ?? "— (bấm trên tab canvas hoặc chọn ở cây)"}</dd>
               </div>
               <div className="flex gap-2">
-                <dt className="w-[110px] shrink-0 font-semibold text-[#6d7175]">Chế độ xem</dt>
-                <dd>{device === "desktop" ? "Desktop" : "Mobile (trang bóp còn 375px)"}</dd>
+                <dt className="w-[110px] shrink-0 font-semibold text-[var(--dim)]">Chế độ xem</dt>
+                <dd>{device === "desktop" ? "Máy tính" : "Điện thoại (trang bóp còn 375px)"}</dd>
               </div>
             </dl>
-            {canvasPush.status === "error" && canvasPush.error && (
+{canvasPush.status === "error" && canvasPush.error && (
               <p role="alert" className="mt-2 text-[12.5px] font-medium text-[#b42318]">
                 {canvasPush.error} Kiểm tra cầu nối đang chạy và
                 Companion đã nối.
               </p>
             )}
-            {canvasOpenNotice && !canvasSeen && (
+{canvasOpenNotice && !canvasSeen && (
               <div
                 role="alert"
                 className="mt-2 rounded-lg border border-[#f5c36b] bg-[#fffaf0] px-3 py-2 text-[12.5px] leading-relaxed text-[#7a4a00]"
@@ -8646,24 +8693,126 @@ export function EditorView({
                 mới).
               </div>
             )}
-            <div className="mt-3 flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => void pushCanvas(true)}
-                className="btn-primary px-3.5 py-2 text-sm font-bold text-white"
-              >
-                Mở canvas trên cầu nối
-              </button>
-              <button
-                type="button"
-                onClick={() => void pushCanvas(false)}
-                className="rounded-lg border border-[#d2d5d9] bg-white px-3.5 py-2 text-sm font-semibold text-[#202223] hover:bg-[#f6f6f7]"
-              >
-                Đẩy bản mới nhất
-              </button>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCanvasFrameNonce((n) => n + 1);
+                        void pushCanvas(false);
+                      }}
+                      className="rounded-lg border border-[var(--border)] bg-[var(--surface-alt)] px-3 py-1.5 text-[13px] font-semibold text-[var(--text)] transition hover:bg-[var(--border)]"
+                    >
+                      Đẩy bản mới nhất
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
+            <span className="min-w-0 flex-1 truncate text-xs text-[var(--dim)]">
+              {sel ? `Đang chọn: ${sel}` : "Bấm vào một phần trên canvas để chọn"}
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowOverview((v) => !v)}
+              aria-expanded={showOverview}
+              className="rounded-lg border border-[var(--border)] bg-[var(--surface-alt)] px-3 py-1.5 text-[13px] font-semibold text-[var(--text)] transition hover:bg-[var(--border)]"
+            >
+              Tổng quan
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setCanvasFrameNonce((n) => n + 1);
+                void pushCanvas(true);
+              }}
+              className="btn-primary px-3 py-1.5 text-[13px]"
+            >
+              Mở tab canvas
+            </button>
           </div>
-          {/* Draft Overview (Architecture D, Reset 1B): the
+          <div className="relative flex min-h-0 flex-1 justify-center overflow-hidden">
+            {canvasFrameSrc ? (
+              <iframe
+                key={canvasFrameNonce}
+                ref={canvasIframeRef}
+                title="Canvas — trang cầu nối"
+                src={canvasFrameSrc}
+                className="h-full border-0 bg-white"
+                style={{ width: device === "mobile" ? 390 : "100%" }}
+              />
+            ) : (
+              <div className="flex h-full w-full items-center justify-center text-sm text-[var(--dim)]">
+                Đang đẩy bản clone lên cầu nối…
+              </div>
+            )}
+{sel && header && (
+            <div
+              role="toolbar"
+              aria-label={`Thanh công cụ nhanh cho ${header.title}`}
+              className="absolute bottom-3 left-1/2 z-20 flex -translate-x-1/2 items-center gap-0.5 rounded-lg bg-[#1f2733] px-1.5 py-1 text-white shadow-xl"
+            >
+              <span className="max-w-[200px] flex-1 truncate px-1 text-[11px] font-bold">
+                {header.title}
+              </span>
+              <button
+                type="button"
+                aria-label={`Di chuyển ${header.title} lên`}
+                onClick={() =>
+                  selModule === "details" && selBlock
+                    ? moveDetailsBlock(selBlock, -1)
+                    : moveModule(selModule, -1)
+                }
+                className="flex h-7 w-7 items-center justify-center rounded-md text-sm hover:bg-[var(--surface)]/15"
+              >
+                ↑
+              </button>
+              <button
+                type="button"
+                aria-label={`Di chuyển ${header.title} xuống`}
+                onClick={() =>
+                  selModule === "details" && selBlock
+                    ? moveDetailsBlock(selBlock, 1)
+                    : moveModule(selModule, 1)
+                }
+                className="flex h-7 w-7 items-center justify-center rounded-md text-sm hover:bg-[var(--surface)]/15"
+              >
+                ↓
+              </button>
+              {!sel.includes(":") ? (
+                <button
+                  type="button"
+                  aria-label={`Ẩn hoặc hiện ${header.title}`}
+                  onClick={() => toggleModule(sel)}
+                  className="flex h-7 w-7 items-center justify-center rounded-md text-sm hover:bg-[var(--surface)]/15"
+                >
+                  👁
+                </button>
+              ) : selBlock !== "heading" && !isSplitTitleText ? (
+                <button
+                  type="button"
+                  aria-label={`Ẩn hoặc hiện block ${header.title}`}
+                  aria-pressed={blockHidden(form, sel)}
+                  onClick={() => toggleBlockHidden(sel)}
+                  className="flex h-7 w-7 items-center justify-center rounded-md text-sm hover:bg-[var(--surface)]/15"
+                >
+                  👁
+                </button>
+              ) : null}
+              {floatDelete && (
+                <button
+                  type="button"
+                  aria-label={`Xoá ${header.title}`}
+                  onClick={floatDelete}
+                  className="flex h-7 w-7 items-center justify-center rounded-md text-sm hover:bg-[var(--surface)]/15"
+                >
+                  🗑
+                </button>
+              )}
+            </div>
+          )}
+                      {showOverview && (
+              <div className="csp-thin-scroll absolute bottom-2 right-2 top-2 z-20 w-[380px] max-w-[92%] overflow-y-auto rounded-xl shadow-2xl">
+{/* Draft Overview (Architecture D, Reset 1B): the
               center column is the control plane's summary —
               module inventory, coverage audit, media manifest
               counts, the Conservation-of-Mass verdict and the
@@ -8671,13 +8820,13 @@ export function EditorView({
               here; it lives on the bridge canvas. */}
           <div
             data-draft-overview
-            className="mx-auto mt-3 max-w-[720px] rounded-xl border border-[#d2d5d9] bg-white p-4 shadow"
+            className="mx-auto mt-3 max-w-[720px] rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 shadow"
           >
-            <h2 className="text-[15px] font-bold text-[#202223]">
+            <h2 className="text-[13px] font-bold text-[var(--text)]">
               Tổng quan bản nháp
             </h2>
             <div className="mt-2">
-              <p className="text-[12px] font-bold uppercase tracking-wide text-[#6d7175]">
+              <p className="text-[12px] font-bold uppercase tracking-wide text-[var(--dim)]">
                 Module ({modules.filter((m) => m.enabled).length}/
                 {modules.length} đang bật)
               </p>
@@ -8690,8 +8839,8 @@ export function EditorView({
                     aria-pressed={sel === m.id}
                     className={`rounded-full border px-2 py-0.5 text-[11.5px] font-medium transition ${
                       sel === m.id
-                        ? "border-[#202223] bg-[#202223] text-white"
-                        : "border-[#d2d5d9] bg-white text-[#202223] hover:bg-[#f6f6f7]"
+                        ? "border-[#202223] bg-[var(--hover)] text-white"
+                        : "border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:bg-[var(--hover)]"
                     } ${m.enabled ? "" : "opacity-45"}`}
                   >
                     {moduleLabel(m.id)}
@@ -8699,9 +8848,9 @@ export function EditorView({
                 ))}
               </div>
             </div>
-            <dl className="mt-3 space-y-1 text-[12.5px] leading-relaxed text-[#202223]">
+            <dl className="mt-3 space-y-1 text-[12.5px] leading-relaxed text-[var(--text)]">
               <div className="flex gap-2">
-                <dt className="w-[110px] shrink-0 font-semibold text-[#6d7175]">Độ phủ</dt>
+                <dt className="w-[110px] shrink-0 font-semibold text-[var(--dim)]">Độ phủ</dt>
                 <dd>
                   {coverage
                     ? `${coverage.score.nativePct}% native · ${coverage.assignments.length} vùng đã gán · ${coverage.unknownCandidates.length} vùng chưa rõ`
@@ -8716,7 +8865,7 @@ export function EditorView({
                 (a) => (a as { engine?: string }).engine === "generic_fallback",
               ) ? (
                 <div className="flex gap-2">
-                  <dt className="w-[110px] shrink-0 font-semibold text-[#6d7175]">Tier B</dt>
+                  <dt className="w-[110px] shrink-0 font-semibold text-[var(--dim)]">Tier B</dt>
                   <dd>
                     {(form.preservedSections ?? []).length} vùng preserved
                     (DOM + CSS scoped, engine: preservation)
@@ -8735,7 +8884,7 @@ export function EditorView({
                 </div>
               ) : null}
               <div className="flex gap-2">
-                <dt className="w-[110px] shrink-0 font-semibold text-[#6d7175]">Media</dt>
+                <dt className="w-[110px] shrink-0 font-semibold text-[var(--dim)]">Media</dt>
                 <dd>
                   {form.images.length} ảnh · {form.videos.length} video ·{" "}
                   {(form.ugcImages ?? []).length} thẻ UGC ·{" "}
@@ -8747,7 +8896,7 @@ export function EditorView({
                 </dd>
               </div>
               <div className="flex gap-2">
-                <dt className="w-[110px] shrink-0 font-semibold text-[#6d7175]">Bảo toàn khối</dt>
+                <dt className="w-[110px] shrink-0 font-semibold text-[var(--dim)]">Bảo toàn khối</dt>
                 <dd>
                   {(() => {
                     let rec: {
@@ -8793,104 +8942,10 @@ export function EditorView({
                 </dd>
               </div>
             </dl>
-            <div className="mt-3 flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => void pushCanvas(true)}
-                className="btn-primary px-3.5 py-2 text-sm font-bold text-white"
-              >
-                Mở Live Preview (127.0.0.1:4173)
-              </button>
-              <button
-                type="button"
-                onClick={() => void exportZip()}
-                disabled={zipBusy}
-                className="rounded-lg border border-[#d2d5d9] bg-white px-3.5 py-2 text-sm font-semibold text-[#202223] hover:bg-[#f6f6f7] disabled:opacity-50"
-              >
-                {zipBusy ? "Đang đóng gói…" : "Export to Shopify (.zip)"}
-              </button>
-              <button
-                type="button"
-                onClick={() => void exportMediaZip()}
-                disabled={mediaBusy}
-                className="rounded-lg border border-[#d2d5d9] bg-white px-3.5 py-2 text-sm font-semibold text-[#202223] hover:bg-[#f6f6f7] disabled:opacity-50"
-              >
-                {mediaBusy ? "Đang gom media…" : "Download Clean Media (.zip)"}
-              </button>
-            </div>
           </div>
-          {sel && header && (
-            <div
-              role="toolbar"
-              aria-label={`Thanh công cụ nhanh cho ${header.title}`}
-              className="mx-auto mt-3 flex max-w-[720px] items-center gap-0.5 rounded-lg bg-[#1f2733] px-1.5 py-1 text-white shadow-xl"
-            >
-              <span className="max-w-[200px] flex-1 truncate px-1 text-[11px] font-bold">
-                {header.title}
-              </span>
-              <button
-                type="button"
-                aria-label={`Di chuyển ${header.title} lên`}
-                onClick={() =>
-                  selModule === "details" && selBlock
-                    ? moveDetailsBlock(selBlock, -1)
-                    : moveModule(selModule, -1)
-                }
-                className="flex h-7 w-7 items-center justify-center rounded-md text-sm hover:bg-white/15"
-              >
-                ↑
-              </button>
-              <button
-                type="button"
-                aria-label={`Di chuyển ${header.title} xuống`}
-                onClick={() =>
-                  selModule === "details" && selBlock
-                    ? moveDetailsBlock(selBlock, 1)
-                    : moveModule(selModule, 1)
-                }
-                className="flex h-7 w-7 items-center justify-center rounded-md text-sm hover:bg-white/15"
-              >
-                ↓
-              </button>
-              {!sel.includes(":") ? (
-                <button
-                  type="button"
-                  aria-label={`Ẩn hoặc hiện ${header.title}`}
-                  onClick={() => toggleModule(sel)}
-                  className="flex h-7 w-7 items-center justify-center rounded-md text-sm hover:bg-white/15"
-                >
-                  👁
-                </button>
-              ) : selBlock !== "heading" && !isSplitTitleText ? (
-                <button
-                  type="button"
-                  aria-label={`Ẩn hoặc hiện block ${header.title}`}
-                  aria-pressed={blockHidden(form, sel)}
-                  onClick={() => toggleBlockHidden(sel)}
-                  className="flex h-7 w-7 items-center justify-center rounded-md text-sm hover:bg-white/15"
-                >
-                  👁
-                </button>
-              ) : null}
-              {floatDelete && (
-                <button
-                  type="button"
-                  aria-label={`Xoá ${header.title}`}
-                  onClick={floatDelete}
-                  className="flex h-7 w-7 items-center justify-center rounded-md text-sm hover:bg-white/15"
-                >
-                  🗑
-                </button>
-              )}
-            </div>
-          )}
-          <p className="mx-auto mt-3 max-w-[560px] text-center text-xs leading-relaxed text-[#6d7175]">
-            Chọn module bằng cây bên trái hoặc bấm trực tiếp trên tab
-            canvas; nhấp đúp trên canvas để nhảy tới panel sửa của
-            phần đó. Thêm section/block bằng các nút “Add section” /
-            “Add block” trong cây bên trái; panel bên phải hiện đúng
-            các trường của phần đang chọn.
-          </p>
+              </div>
+            )}
+          </div>
         </div>
 
 
@@ -8917,16 +8972,7 @@ export function EditorView({
             Hidden in Fullscreen mode. */}
         <aside
           aria-label="Panel cài đặt của phần đang chọn"
-          style={
-            {
-              "--surface": "#ffffff",
-              "--surface-alt": "#f6f6f7",
-              "--text": "#202223",
-              "--dim": "#6d7175",
-              "--border": "#d2d5d9",
-            } as React.CSSProperties
-          }
-          className={`csp-panel fixed inset-y-0 right-0 z-[70] flex w-[88vw] max-w-[300px] flex-col border-l border-[var(--border)] bg-[var(--surface)] text-[#202223] shadow-2xl transition-transform duration-200 lg:static lg:z-auto lg:w-[300px] lg:max-w-none lg:translate-x-0 lg:shadow-none ${
+          className={`csp-panel fixed inset-y-0 right-0 z-[70] flex w-[88vw] max-w-[280px] flex-col border-l border-[var(--border)] bg-[var(--surface)] text-[var(--text)] shadow-2xl transition-transform duration-200 lg:static lg:z-auto lg:w-[280px] lg:max-w-none lg:translate-x-0 lg:shadow-none ${
             sel ? "translate-x-0" : "translate-x-full"
           } ${fullscreen ? "hidden" : ""}`}
         >
@@ -8963,7 +9009,7 @@ export function EditorView({
                   className={`${pInputCls} py-1 text-[13px] font-semibold`}
                 />
               ) : (
-                <p className="truncate text-[15px] font-semibold leading-snug text-[#202223]">
+                <p className="truncate text-[13px] font-semibold leading-snug text-[var(--text)]">
                   {sel
                     ? (form.moduleLabels?.[sel] ?? header.title)
                     : "Chưa chọn phần nào"}
@@ -9027,7 +9073,7 @@ export function EditorView({
                 <button
                   type="button"
                   role="menuitem"
-                  aria-label={`Rename ${header.title}`}
+                  aria-label={`Đổi tên ${header.title}`}
                   onClick={() => {
                     setPanelMenu(false);
                     setRenameText(form.moduleLabels?.[sel] ?? header.title);
@@ -9035,70 +9081,78 @@ export function EditorView({
                   }}
                   className="block w-full rounded-lg px-2 py-1.5 text-left text-sm font-semibold transition hover:bg-[var(--surface-alt)]"
                 >
-                  Rename
+                  Đổi tên
                 </button>
                 {!sel.includes(":") ? (
                   <button
                     type="button"
                     role="menuitem"
-                    aria-label={`${modules.find((m) => m.id === sel)?.enabled ? "Hide" : "Show"} ${header.title}`}
+                    aria-label={`${modules.find((m) => m.id === sel)?.enabled ? "Ẩn" : "Hiện"} ${header.title}`}
                     onClick={() => {
                       setPanelMenu(false);
                       toggleModule(sel);
                     }}
                     className="block w-full rounded-lg px-2 py-1.5 text-left text-sm font-semibold transition hover:bg-[var(--surface-alt)]"
                   >
-                    {modules.find((m) => m.id === sel)?.enabled ? "Hide" : "Show"}
+                    {modules.find((m) => m.id === sel)?.enabled ? "Ẩn" : "Hiện"}
                   </button>
                 ) : selBlock !== "heading" && !isSplitTitleText ? (
                   <button
                     type="button"
                     role="menuitem"
-                    aria-label={`${blockHidden(form, sel) ? "Show" : "Hide"} ${header.title}`}
+                    aria-label={`${blockHidden(form, sel) ? "Hiện" : "Ẩn"} ${header.title}`}
                     onClick={() => {
                       setPanelMenu(false);
                       toggleBlockHidden(sel);
                     }}
                     className="block w-full rounded-lg px-2 py-1.5 text-left text-sm font-semibold transition hover:bg-[var(--surface-alt)]"
                   >
-                    {blockHidden(form, sel) ? "Show" : "Hide"}
+                    {blockHidden(form, sel) ? "Hiện" : "Ẩn"}
                   </button>
                 ) : null}
                 <button
                   type="button"
                   role="menuitem"
-                  aria-label={`Edit code ${header.title}`}
+                  aria-label={`Sửa code ${header.title}`}
                   onClick={() => {
                     setPanelMenu(false);
                     openCodeEditor(sel, header.title);
                   }}
                   className="block w-full rounded-lg px-2 py-1.5 text-left text-sm font-semibold transition hover:bg-[var(--surface-alt)]"
                 >
-                  {"</>"} Edit code
+                  {"</>"} Sửa code
                 </button>
                 {floatDelete && (
                   <button
                     type="button"
                     role="menuitem"
-                    aria-label={`Remove ${header.title}`}
+                    aria-label={`Xoá ${header.title}`}
                     onClick={() => {
                       setPanelMenu(false);
                       floatDelete();
                     }}
                     className="block w-full rounded-lg px-2 py-1.5 text-left text-sm font-semibold text-[var(--danger)] transition hover:bg-[var(--surface-alt)]"
                   >
-                    Remove
+                    Xoá
                   </button>
                 )}
               </div>
             )}
           </div>
           <div className="csp-thin-scroll min-h-0 flex-1 overflow-y-auto px-4 py-4">
+            {!sel && (
+              <div className="flex flex-col items-center gap-2 px-2 py-8 text-center">
+                <span aria-hidden className="text-2xl text-[var(--dim)]">☝</span>
+                <p className="text-[13px] leading-relaxed text-[var(--dim)]">
+                  Bấm vào một phần trên canvas hoặc trong cây bên trái để sửa phần đó.
+                </p>
+              </div>
+            )}
             {panelBody()}
             {moduleControls()}
             {sel && selBlock && (
               <div className="mt-5 space-y-2 border-t border-[var(--border)] pt-4">
-                {/* NO full-width Edit code button here anymore
+                {/* NO full-width Sửa code button here anymore
                     (user's direct order, 2026-11-26): it duplicated
                     the Code group's button in the same panel. Edit
                     code stays in the tree's right-click menu and
@@ -9121,11 +9175,11 @@ export function EditorView({
                   ) : (
                     <button
                       type="button"
-                      aria-label={`Remove block ${header.title}`}
+                      aria-label={`Xoá block ${header.title}`}
                       onClick={() => deleteBlock(sel)}
-                      className="w-full rounded-lg border border-[var(--danger)] px-3 py-2 text-sm font-semibold text-[var(--danger)] transition hover:bg-[#fff1f0]"
+                      className="w-full rounded-lg border border-[var(--danger)] px-3 py-2 text-sm font-semibold text-[var(--danger)] transition hover:bg-[#2b110d]"
                     >
-                      Remove block
+                      Xoá block
                     </button>
                   ))}
               </div>
@@ -9138,7 +9192,7 @@ export function EditorView({
                 form, applies live on the canvas and ships in the
                 exports. */}
             <div className="mt-5">
-              <PanelGroup title="Theme Settings" defaultOpen={false}>
+              <PanelGroup title="Cài đặt giao diện" defaultOpen={false}>
                 <PText
                   label="Tên thương hiệu"
                   value={form.brand}
@@ -9156,7 +9210,7 @@ export function EditorView({
                   placeholder="https://… (trống = hiện tên thương hiệu)"
                 />
               </PanelGroup>
-              <PanelGroup title="Custom CSS" defaultOpen={false}>
+              <PanelGroup title="CSS tùy chỉnh" defaultOpen={false}>
                 <PArea
                   label="CSS áp cho toàn trang clone"
                   value={form.customCss ?? ""}
@@ -9176,10 +9230,10 @@ export function EditorView({
 
       {/* Right-click context menu on a tree row — Shopify's exact
           per-level menus. SECTION (6): Paste · Rename · Hide
-          (CtrlShiftH) · Add section before · Add section after ·
-          Edit code. BLOCK (9): Copy · Paste · Duplicate · Rename ·
-          Hide (CtrlShiftH) · Add block before · Add block after ·
-          Edit code · Remove (Shift←, red). */}
+          (CtrlShiftH) · Thêm mục phía trước · Thêm mục phía sau ·
+          Sửa code. BLOCK (9): Copy · Paste · Duplicate · Rename ·
+          Hide (CtrlShiftH) · Thêm block phía trước · Thêm block phía sau ·
+          Sửa code · Remove (Shift←, red). */}
       {ctxMenu && (
         <div className="fixed inset-0 z-[85]">
           <button
@@ -9211,8 +9265,8 @@ export function EditorView({
               (ctxMenu.nodeId.endsWith(":title") ||
                 ctxMenu.nodeId.endsWith(":text"));
             const itemCls =
-              "flex w-full items-center justify-between gap-6 px-3 py-[7px] text-left text-[13.5px] text-[#202223] transition hover:bg-[#f1f2f3] disabled:text-[#b5b9be] disabled:hover:bg-transparent";
-            const shortcutCls = "text-[12.5px] text-[#8a8f98]";
+              "flex w-full items-center justify-between gap-6 px-3 py-[7px] text-left text-[13.5px] text-[var(--text)] transition hover:bg-[var(--hover)] disabled:text-[#b5b9be] disabled:hover:bg-transparent";
+            const shortcutCls = "text-[12.5px] text-[var(--dim)]";
             const close = () => setCtxMenu(null);
             const rename = () => {
               setSel(ctxMenu.nodeId);
@@ -9235,7 +9289,7 @@ export function EditorView({
               <div
                 role="menu"
                 aria-label={`Menu cho ${ctxMenu.label}`}
-                className="absolute w-60 rounded-lg border border-[#d2d5d9] bg-white py-1.5 shadow-2xl"
+                className="absolute w-60 rounded-lg border border-[var(--border)] bg-[var(--surface)] py-1.5 shadow-2xl"
                 style={{
                   left: Math.min(ctxMenu.x, window.innerWidth - 252),
                   top: Math.min(
@@ -9262,26 +9316,26 @@ export function EditorView({
                     <button
                       type="button"
                       role="menuitem"
-                      aria-label={`Rename ${ctxMenu.label}`}
+                      aria-label={`Đổi tên ${ctxMenu.label}`}
                       onClick={rename}
                       className={itemCls}
                     >
-                      Rename
+                      Đổi tên
                     </button>
                     <button
                       type="button"
                       role="menuitem"
-                      aria-label={`${moduleEnabled ? "Hide" : "Show"} ${ctxMenu.label}`}
+                      aria-label={`${moduleEnabled ? "Ẩn" : "Hiện"} ${ctxMenu.label}`}
                       onClick={hide}
                       className={itemCls}
                     >
-                      {moduleEnabled ? "Hide" : "Show"}
+                      {moduleEnabled ? "Ẩn" : "Hiện"}
                       <span className={shortcutCls}>CtrlShiftH</span>
                     </button>
                     <button
                       type="button"
                       role="menuitem"
-                      aria-label={`Add section before ${ctxMenu.label}`}
+                      aria-label={`Thêm mục phía trước ${ctxMenu.label}`}
                       onClick={() => {
                         setInsertAfter({
                           id: ctxMenu.moduleId,
@@ -9291,12 +9345,12 @@ export function EditorView({
                       }}
                       className={itemCls}
                     >
-                      Add section before
+                      Thêm mục phía trước
                     </button>
                     <button
                       type="button"
                       role="menuitem"
-                      aria-label={`Add section after ${ctxMenu.label}`}
+                      aria-label={`Thêm mục phía sau ${ctxMenu.label}`}
                       onClick={() => {
                         setInsertAfter({
                           id: ctxMenu.moduleId,
@@ -9306,16 +9360,16 @@ export function EditorView({
                       }}
                       className={itemCls}
                     >
-                      Add section after
+                      Thêm mục phía sau
                     </button>
                     <button
                       type="button"
                       role="menuitem"
-                      aria-label={`Edit code ${ctxMenu.label}`}
+                      aria-label={`Sửa code ${ctxMenu.label}`}
                       onClick={editCode}
                       className={itemCls}
                     >
-                      {"</>"} Edit code
+                      {"</>"} Sửa code
                     </button>
                   </>
                 )}
@@ -9324,14 +9378,14 @@ export function EditorView({
                     <button
                       type="button"
                       role="menuitem"
-                      aria-label={`Copy ${ctxMenu.label}`}
+                      aria-label={`Sao chép ${ctxMenu.label}`}
                       onClick={() => {
                         copyTreeNode(ctxMenu.nodeId, ctxMenu.label);
                         close();
                       }}
                       className={itemCls}
                     >
-                      Copy
+                      Sao chép
                     </button>
                     <button
                       type="button"
@@ -9349,7 +9403,7 @@ export function EditorView({
                     <button
                       type="button"
                       role="menuitem"
-                      aria-label={`Duplicate ${ctxMenu.label}`}
+                      aria-label={`Nhân bản ${ctxMenu.label}`}
                       disabled={!canDuplicate}
                       onClick={() => {
                         duplicateTreeNode(ctxMenu.nodeId);
@@ -9357,34 +9411,34 @@ export function EditorView({
                       }}
                       className={itemCls}
                     >
-                      Duplicate
+                      Nhân bản
                     </button>
                     <button
                       type="button"
                       role="menuitem"
-                      aria-label={`Rename ${ctxMenu.label}`}
+                      aria-label={`Đổi tên ${ctxMenu.label}`}
                       onClick={rename}
                       className={itemCls}
                     >
-                      Rename
+                      Đổi tên
                     </button>
                     {!isCtxTitleText && (
                       <button
                         type="button"
                         role="menuitem"
-                        aria-label={`${blockHiddenNow ? "Show" : "Hide"} ${ctxMenu.label}`}
+                        aria-label={`${blockHiddenNow ? "Hiện" : "Ẩn"} ${ctxMenu.label}`}
                         disabled={deleted}
                         onClick={hide}
                         className={itemCls}
                       >
-                        {blockHiddenNow ? "Show" : "Hide"}
+                        {blockHiddenNow ? "Hiện" : "Ẩn"}
                         <span className={shortcutCls}>CtrlShiftH</span>
                       </button>
                     )}
                     <button
                       type="button"
                       role="menuitem"
-                      aria-label={`Add block before ${ctxMenu.label}`}
+                      aria-label={`Thêm block phía trước ${ctxMenu.label}`}
                       onClick={() => {
                         if (
                           ctxMenu.nodeId.startsWith("details:tier-") ||
@@ -9404,12 +9458,12 @@ export function EditorView({
                       }}
                       className={itemCls}
                     >
-                      Add block before
+                      Thêm block phía trước
                     </button>
                     <button
                       type="button"
                       role="menuitem"
-                      aria-label={`Add block after ${ctxMenu.label}`}
+                      aria-label={`Thêm block phía sau ${ctxMenu.label}`}
                       onClick={() => {
                         if (
                           ctxMenu.nodeId.startsWith("details:tier-") ||
@@ -9429,22 +9483,22 @@ export function EditorView({
                       }}
                       className={itemCls}
                     >
-                      Add block after
+                      Thêm block phía sau
                     </button>
                     <button
                       type="button"
                       role="menuitem"
-                      aria-label={`Edit code ${ctxMenu.label}`}
+                      aria-label={`Sửa code ${ctxMenu.label}`}
                       onClick={editCode}
                       className={itemCls}
                     >
-                      {"</>"} Edit code
+                      {"</>"} Sửa code
                     </button>
                     {!isCtxTitleText && (
                       <button
                         type="button"
                         role="menuitem"
-                        aria-label={`Remove ${ctxMenu.label}`}
+                        aria-label={`Xoá ${ctxMenu.label}`}
                         disabled={deleted}
                         onClick={() => {
                           deleteTreeNode({
@@ -9456,7 +9510,7 @@ export function EditorView({
                           });
                           close();
                         }}
-                        className="flex w-full items-center justify-between gap-6 px-3 py-[7px] text-left text-[13.5px] font-medium text-[#d72c0d] transition hover:bg-[#fff1f0] disabled:text-[#b5b9be] disabled:hover:bg-transparent"
+                        className="flex w-full items-center justify-between gap-6 px-3 py-[7px] text-left text-[13.5px] font-medium text-[#d72c0d] transition hover:bg-[#2b110d] disabled:text-[#b5b9be] disabled:hover:bg-transparent"
                       >
                         Remove
                         <span className={shortcutCls}>Shift←</span>
@@ -9469,30 +9523,30 @@ export function EditorView({
                     <button
                       type="button"
                       role="menuitem"
-                      aria-label={`Rename ${ctxMenu.label}`}
+                      aria-label={`Đổi tên ${ctxMenu.label}`}
                       onClick={rename}
                       className={itemCls}
                     >
-                      Rename
+                      Đổi tên
                     </button>
                     <button
                       type="button"
                       role="menuitem"
-                      aria-label={`${moduleEnabled ? "Hide" : "Show"} ${ctxMenu.label}`}
+                      aria-label={`${moduleEnabled ? "Ẩn" : "Hiện"} ${ctxMenu.label}`}
                       onClick={hide}
                       className={itemCls}
                     >
-                      {moduleEnabled ? "Hide" : "Show"}
+                      {moduleEnabled ? "Ẩn" : "Hiện"}
                       <span className={shortcutCls}>CtrlShiftH</span>
                     </button>
                     <button
                       type="button"
                       role="menuitem"
-                      aria-label={`Edit code ${ctxMenu.label}`}
+                      aria-label={`Sửa code ${ctxMenu.label}`}
                       onClick={editCode}
                       className={itemCls}
                     >
-                      {"</>"} Edit code
+                      {"</>"} Sửa code
                     </button>
                   </>
                 )}
@@ -9544,14 +9598,14 @@ export function EditorView({
         <div className="fixed inset-0 z-[90]">
           <button
             type="button"
-            aria-label="Đóng danh sách Add block"
+            aria-label="Đóng danh sách thêm block"
             className="absolute inset-0 h-full w-full cursor-default"
             onClick={() => setAddBlockPop(false)}
           />
           <div
             role="dialog"
-            aria-label="Add block — chọn block để chèn"
-            className="absolute left-2 top-[52px] flex max-h-[78vh] w-[min(492px,94vw)] overflow-hidden rounded-xl border border-[#d2d5d9] bg-white text-[#202223] shadow-2xl md:left-[280px]"
+            aria-label="Thêm block — chọn block để chèn"
+            className="absolute left-2 top-[52px] flex max-h-[78vh] w-[min(492px,94vw)] overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] shadow-2xl md:left-[280px]"
           >
             {(() => {
               const entries = (
@@ -9568,17 +9622,17 @@ export function EditorView({
               ];
               return (
                 <>
-                  <div className="flex w-[252px] shrink-0 flex-col border-r border-[#e3e3e3]">
+                  <div className="flex w-[252px] shrink-0 flex-col border-r border-[var(--border)]">
                     <div className="px-2.5 pt-2.5">
                       <input
-                        aria-label="Search blocks"
-                        placeholder="Search blocks"
+                        aria-label="Tìm block"
+                        placeholder="Tìm block"
                         value={addBlockQuery}
                         onChange={(e) => setAddBlockQuery(e.target.value)}
-                        className="h-8 w-full rounded-md border border-[#d2d5d9] bg-white px-2 text-[13px] text-[#202223] placeholder:text-[#8a8f98] focus:border-[#2563eb] focus:outline-none"
+                        className="h-8 w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 text-[13px] text-[var(--text)] placeholder:text-[var(--dim)] focus:border-[var(--accent-strong)] focus:outline-none"
                       />
                       <div
-                        className="mt-2 flex gap-1 border-b border-[#e3e3e3]"
+                        className="mt-2 flex gap-1 border-b border-[var(--border)]"
                         role="tablist"
                         aria-label="Loại block: Blocks hoặc Apps"
                       >
@@ -9596,8 +9650,8 @@ export function EditorView({
                             onClick={() => setAddBlockTab(tab)}
                             className={`px-2 pb-1.5 text-[13px] font-semibold ${
                               addBlockTab === tab
-                                ? "border-b-2 border-[#2563eb] text-[#2563eb]"
-                                : "text-[#6d7175] hover:text-[#202223]"
+                                ? "border-b-2 border-[var(--accent-strong)] text-[var(--accent-strong)]"
+                                : "text-[var(--dim)] hover:text-[var(--text)]"
                             }`}
                           >
                             {label}
@@ -9607,7 +9661,7 @@ export function EditorView({
                     </div>
                     <div className="min-h-0 flex-1 overflow-y-auto px-2.5 py-2">
                       {entries.length === 0 ? (
-                        <p className="px-1 py-2 text-[13px] leading-relaxed text-[#6d7175]">
+                        <p className="px-1 py-2 text-[13px] leading-relaxed text-[var(--dim)]">
                           {addBlockTab === "blocks"
                             ? "Không còn block nào để thêm — mọi block của Product Details đều đang ở trên trang (hoặc không khớp từ khoá)."
                             : "Không còn app slot nào để thêm — các khe app đều đang ở trên trang (hoặc không khớp từ khoá)."}
@@ -9615,7 +9669,7 @@ export function EditorView({
                       ) : (
                         categories.map((cat) => (
                           <div key={cat} className="mb-2">
-                            <p className="px-1 pb-1 pt-1 text-[11px] font-bold uppercase tracking-wide text-[#8a8f98]">
+                            <p className="px-1 pb-1 pt-1 text-[11px] font-bold uppercase tracking-wide text-[var(--dim)]">
                               {cat}
                             </p>
                             {entries
@@ -9630,11 +9684,11 @@ export function EditorView({
                                   onClick={e.insert}
                                   className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] transition ${
                                     preview?.id === e.id
-                                      ? "bg-[#eef4ff] text-[#202223]"
-                                      : "text-[#202223] hover:bg-[#f1f2f3]"
+                                      ? "bg-[var(--surface-alt)] text-[var(--text)]"
+                                      : "text-[var(--text)] hover:bg-[var(--hover)]"
                                   }`}
                                 >
-                                  <span aria-hidden className="shrink-0 text-[13px] text-[#6d7175]">
+                                  <span aria-hidden className="shrink-0 text-[13px] text-[var(--dim)]">
                                     ▤
                                   </span>
                                   <span className="min-w-0 flex-1 truncate">
@@ -9647,24 +9701,24 @@ export function EditorView({
                       )}
                     </div>
                   </div>
-                  <div className="hidden w-[216px] shrink-0 flex-col bg-[#f6f6f7] p-3 sm:flex">
+                  <div className="hidden w-[216px] shrink-0 flex-col bg-[var(--surface-alt)] p-3 sm:flex">
                     {preview ? (
                       <>
-                        <div className="rounded-lg border border-[#e3e3e3] bg-white p-3">
+                        <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3">
                           <BlockArt art={preview.art} />
                         </div>
-                        <p className="mt-2.5 text-[13px] font-semibold text-[#202223]">
+                        <p className="mt-2.5 text-[13px] font-semibold text-[var(--text)]">
                           {preview.label}
                         </p>
-                        <p className="mt-0.5 text-xs leading-relaxed text-[#6d7175]">
+                        <p className="mt-0.5 text-xs leading-relaxed text-[var(--dim)]">
                           {preview.blurb}
                         </p>
-                        <p className="mt-auto pt-3 text-[11px] text-[#8a8f98]">
+                        <p className="mt-auto pt-3 text-[11px] text-[var(--dim)]">
                           Bấm vào tên block để chèn vào trang.
                         </p>
                       </>
                     ) : (
-                      <p className="text-[13px] text-[#6d7175]">
+                      <p className="text-[13px] text-[var(--dim)]">
                         Di chuột qua một block để xem trước.
                       </p>
                     )}
@@ -9676,7 +9730,7 @@ export function EditorView({
         </div>
       )}
 
-      {/* "Add block before/after" picker: choose a deleted Product
+      {/* "Thêm block phía trước/after" picker: choose a deleted Product
           Details block to restore at the target position. */}
       {blockInsert && (
         <div className="fixed inset-0 z-[80] flex items-center justify-center p-4">
@@ -9722,7 +9776,7 @@ export function EditorView({
       )}
 
       {/* Insert picker (opened from the tree's right-click menu —
-          Add section before/after — or the tree's Add section
+          Thêm mục phía trước/after — or the tree's Add section
           button): re-add a deleted module or enable a hidden one,
           placed relative to the anchor module. */}
       {insertAfter && (

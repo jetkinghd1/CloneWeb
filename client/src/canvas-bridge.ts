@@ -85,7 +85,7 @@ function canvasOverlayMain(): void {
     }
     const sel = selectedStamp ? findByStamp(selectedStamp) : null;
     if (sel) {
-      sel.style.outline = "2px solid #2563eb";
+      sel.style.outline = "2px solid #f97316";
       sel.style.outlineOffset = "2px";
       paintedSel = sel;
     }
@@ -138,6 +138,22 @@ function canvasOverlayMain(): void {
       /* the badge shows state; a lost event is retried by the
          next heartbeat's selectedStamp */
     }
+    // UI Round P0 (2B, user decision 2026-12-07): when the
+    // canvas page is EMBEDDED in the editor's iframe, mirror
+    // the event to the parent window as a postMessage fast
+    // path (the bridge poll above stays as the fallback when
+    // framed delivery is unavailable). The payload is only a
+    // selection stamp + version — no page data. The editor
+    // validates origin (the bridge origin) and source (its
+    // own iframe element) before acting on it.
+    try {
+      if (w.parent && w.parent !== w && w.parent.postMessage) {
+        w.parent.postMessage(
+          { source: "csp-canvas-overlay", canvasId: canvasId, event: event },
+          "*",
+        );
+      }
+    } catch (e) {}
   }
 
   function setSelection(stamp: string | null, fromApp: boolean): void {
