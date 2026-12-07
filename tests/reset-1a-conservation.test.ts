@@ -95,7 +95,13 @@ describe("Reset P1.4 — fail-closed evaluation", () => {
     expect(persisted.capped).toBe(true);
     expect(persisted.missingRegions).toEqual(lowerHalf);
     expect(item!.message).toContain(lowerHalf[0]!);
-  });
+    // Build 61: explicit timeout — this test builds a full
+    // production draft (cloudsoleDraft) and crossed bun's
+    // 5s default under full-suite load (chain run 3:
+    // 5853ms vs 2322ms in run 1; passes standalone). The
+    // repo's heavy production-path tests carry explicit
+    // timeouts for exactly this class.
+  }, 120_000);
 
   test("word-mass collapse alone (all regions 'accounted') still caps", () => {
     const draft = cloudsoleDraft();

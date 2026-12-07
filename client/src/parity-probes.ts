@@ -51,7 +51,7 @@ export const PROBE_CONTRACT_VERSION = "2.1";
  *  raw sensor (CAPTURE_SCHEMA_V2); the parity derivations that
  *  used to live inside capture.js (semantic scan, role boxes,
  *  countdown cluster) are computed HERE from its geometry map. */
-export const CURRENT_COMPANION_VERSION = "2.1.1";
+export const CURRENT_COMPANION_VERSION = "2.2.0";
 
 // ---------------------------------------------------------------------
 // Timer text — pure string functions (identical on both sides;
@@ -1267,6 +1267,29 @@ export function paritySemanticScan(
       const gk = tg + "|" + c;
       (groups[gk] = groups[gk] || []).push(d);
     });
+    // Build 61 (Q5.1): OUTERMOST-REPEATED-UNIT rule. A
+    // logical card is a member of a repeated (tag|class)
+    // group that is not nested inside a member of ANOTHER
+    // repeated group. Dawn's card halves (.card__content x2
+    // per card, inside li.grid__item items) formed a
+    // 12-member group that outvoted the true 6-item group
+    // and fingerprinted to 7 phantom cards; the unique
+    // layout containers above the items are not repeated,
+    // so they never suppress the items themselves.
+    const repeatedMembers = new Set<any>();
+    for (const gk2 of Object.keys(groups)) {
+      if (groups[gk2]!.length >= 2) {
+        for (const mEl of groups[gk2]!) repeatedMembers.add(mEl);
+      }
+    }
+    const insideRepeatedUnit = (mEl: any): boolean => {
+      let n = mEl.parentElement;
+      while (n && n !== r) {
+        if (repeatedMembers.has(n)) return true;
+        n = n.parentElement;
+      }
+      return false;
+    };
     // A member's content text: its textContent minus the
     // text of any descendant form control (an <option> list
     // is the control's chrome, not the card's content — a
@@ -1299,11 +1322,26 @@ export function paritySemanticScan(
     let cardsDistinct = 0;
     let firstRowDistinct = 0;
     let cardTexts: string[] = [];
+    // Build 61 (Q5.1): the winning group is chosen by its
+    // DEDUPED PAINTED count, not its raw member count —
+    // a card's inner halves (Dawn's two .card__content
+    // divs per card) form a 12-member group whose raw size
+    // beat the true 6-item rail group while fingerprinting
+    // to 7 phantom cards. Each candidate is computed in
+    // full, then kept only if its (distinct, raw) score
+    // beats the incumbent; otherwise the incumbent's
+    // numbers are restored untouched.
+    let bestCardDistinct = -1;
+    let bestCardRaw = -1;
     for (const gk of Object.keys(groups)) {
       let members = groups[gk]!;
       // Loop-clone members (and their descendants, via the
       // ancestor-aware test) never count as cards.
       members = members.filter((mEl) => !isLoopClone(mEl));
+      // Outermost-repeated-unit (above): members nested
+      // inside another repeated group's member are that
+      // unit's inner halves, not cards of their own.
+      members = members.filter((mEl) => !insideRepeatedUnit(mEl));
       members = members.filter((mEl) => {
         let n = mEl.parentElement;
         while (n && n !== r) {
@@ -1313,7 +1351,8 @@ export function paritySemanticScan(
         return true;
       });
       members = members.filter(qualifies);
-      if (members.length >= 2 && members.length > cards) {
+      if (members.length >= 2) {
+        const snap = { cards, firstRow, cardsDistinct, firstRowDistinct, cardTexts };
         // Build 58 (B2): rail items split by class VARIANTS
         // (media-type-image vs media-type-video containers
         // in one track) fragment the group — the rail is
@@ -1370,9 +1409,37 @@ export function paritySemanticScan(
             if (extra.length > 0) members = members.concat(extra);
           }
         }
+        // Build 61 (WS2/Q5.1, Gemini ruling): card counting
+        // is PAINTED-INSTANCE counting. A candidate inside a
+        // display:none / 0x0 responsive twin or an off-track
+        // slider subtree is not a card the customer sees;
+        // the source FBW section counted 12 because the
+        // geometry adapter's nested wrapper+card pairs both
+        // survived (report 196) while only 6 logical cards
+        // are painted at the captured viewport. The filter
+        // is the scan's own vis() (rect + computed style) so
+        // the live probe and the adapter derivation agree
+        // by construction. (aria-hidden alone never drops a
+        // member: inactive carousel slides legitimately
+        // carry it and are real cards — Build 59 WS2.)
+        members = members.filter((mEl) => vis(mEl));
         cards = members.length;
         cardTexts = members.slice(0, 24).map((mEl) => {
-          const text = memberText(mEl)
+          // Build 61 (Q5.1): the fingerprint's text
+          // component is the card's PRIMARY PAINTED TITLE
+          // leaf — the first visible heading/title
+          // descendant — not the member's full text (price
+          // and rating prose made fingerprints drift and
+          // hid which title a card actually carries).
+          let titleText = "";
+          walk(mEl, (d) => {
+            if (titleText) return;
+            const tg = String(d.tagName || "");
+            if (/^H[1-6]$/.test(tg) || /title/i.test(cls(d))) {
+              if (vis(d)) titleText = memberText(d);
+            }
+          });
+          const text = (titleText || memberText(mEl))
             .toLowerCase()
             .slice(0, 120);
           // Build 48 (B7): a card's identity is its text AND
@@ -1457,6 +1524,29 @@ export function paritySemanticScan(
           } catch (e) {
             firstRowDistinct = 0;
           }
+          // Build 61 (Q5.1): `cards`/`firstRow` stay the
+          // RAW painted member counts (the B52-B8 pin: raw
+          // counts stay raw; cardTexts stays raw for the
+          // CLONED_REPEATER_CARDS P0). The identity and
+          // topology comparisons read the DISTINCT basis
+          // (cardsOf/firstRowOf in verification.ts), which
+          // is what this block now computes honestly:
+          // painted members only, outermost repeated units,
+          // primary-painted-title signatures.
+        }
+        // Keep-or-restore (Build 61 Q5.1 winner law).
+        if (
+          cardsDistinct > bestCardDistinct ||
+          (cardsDistinct === bestCardDistinct && members.length > bestCardRaw)
+        ) {
+          bestCardDistinct = cardsDistinct;
+          bestCardRaw = members.length;
+        } else {
+          cards = snap.cards;
+          firstRow = snap.firstRow;
+          cardsDistinct = snap.cardsDistinct;
+          firstRowDistinct = snap.firstRowDistinct;
+          cardTexts = snap.cardTexts;
         }
       }
     }

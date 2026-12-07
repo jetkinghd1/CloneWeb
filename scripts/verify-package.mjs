@@ -22,6 +22,7 @@ import { vaultArgsFromManifest } from "../client/src/vault-contract.ts";
 import { parseVaultPayload, draftFromVaultPayload, deriveBuyBoxSlide, deriveFooterNewsPads } from "../server/src/actions.ts";
 import { blankForm, applyDraft, modulesFromDetected } from "../client/src/clone-shared.ts";
 import { buildLocalPreviewFiles } from "../client/src/shopify-export.ts";
+import { ligatureCandidatesFromHtml } from "../client/src/icon-ligature.ts";
 
 const pages = [
   ["%stepprs%", "https://stepprs.com/products/massage"],
@@ -127,6 +128,36 @@ for (const [pat, url] of pages) {
       `icon ligatures render as glyphs ${pat}`,
       iconBad.length === 0,
       iconBad.length ? iconBad.slice(0, 3).join(", ") : `${iconCands.length} square icon node(s) checked`,
+    );
+    // Build 61 (WS2/Q2): visual.no_unrendered_icon_ligature —
+    // the D1 assertion derives candidates from SQUARE
+    // geometry boxes only; the Stepprs Difference icons sit
+    // in a 245px-wide wrapper (the span's own box never
+    // reaches the candidate filter), so the class escaped.
+    // This twin derives candidates from the CAPTURED HTML
+    // (icon-font class evidence + glyph-map name) and fails
+    // when the name still renders as WIDE RAW TEXT in the
+    // package (width > 2.2x its font size, no svg).
+    const ligCands = ligatureCandidatesFromHtml(man.rawV2?.renderedHtml ?? "");
+    const ligBad = await pg.evaluate((names) => {
+      const bad = [];
+      for (const name of names) {
+        for (const el of document.querySelectorAll("span, i, em, div, p")) {
+          if ((el.textContent ?? "").trim().toLowerCase() !== name) continue;
+          if (el.querySelector("svg")) continue;
+          if (el.children.length > 0) continue;
+          const r = el.getBoundingClientRect();
+          if (r.width === 0) continue;
+          const fs = parseFloat(getComputedStyle(el).fontSize || "16");
+          if (fs > 0 && r.width > 2.2 * fs) bad.push(`${name}@${Math.round(r.width)}px vs font ${Math.round(fs)}px`);
+        }
+      }
+      return bad;
+    }, [...new Set(ligCands.map((c) => c.name))]);
+    check(
+      `no unrendered icon ligature ${pat}`,
+      ligBad.length === 0,
+      ligBad.length ? ligBad.slice(0, 3).join(", ") : `${ligCands.length} ligature candidate(s) checked`,
     );
     // D4b (Gemini Q9): Bottom Flow-Clearance — no visible
     // descendant may escape its preserved section's bottom

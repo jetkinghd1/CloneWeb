@@ -77,6 +77,29 @@ export interface RoleBoxSection {
    *  box — the two frames are never mixed in one comparison. */
   headingLocal?: boolean;
   ctaLocal?: boolean;
+  /** Build 61 (WS2/Q6): the section's PAINTED span in
+   *  page-absolute Y — box edges plus the extreme painted
+   *  leaf edges. Section-box geometry alone is blind to
+   *  dead space INSIDE the box (a section can paint every
+   *  leaf in its top half and leave 450px of dead bottom);
+   *  the flow check (flow.inter_band_dead_space) compares
+   *  leaf-to-leaf gaps between adjacent sections. */
+  paintSpan?: {
+    boxTop: number;
+    boxBottom: number;
+    leafTop: number;
+    leafBottom: number;
+  };
+}
+
+/** Build 61 (WS2/Q6): one adjacent-section flow record. */
+export interface RoleBoxFlowRecord {
+  beforeKey: string;
+  afterKey: string;
+  sourceGap: number;
+  cloneGap: number;
+  delta: number;
+  verdict: "PASS" | "FAIL" | "UNVERIFIED";
 }
 
 export const ROLEBOX_THRESHOLDS = {
@@ -301,6 +324,46 @@ export function measureRoleBoxes(doc: any): RoleBoxSection[] {
       viewportWidth: vw,
       moduleAR: sr.height / sr.width,
     };
+    // Build 61 (WS2/Q6): painted span — box edges and the
+    // extreme painted-leaf edges, page-absolute (rects are
+    // viewport-relative live, document-relative in the
+    // geometry adapter where scrollY is 0; one formula).
+    try {
+      const sy =
+        doc.defaultView && doc.defaultView.scrollY
+          ? doc.defaultView.scrollY
+          : 0;
+      let leafTop = Infinity;
+      let leafBottom = -Infinity;
+      // Children-recursion, not querySelectorAll("*"):
+      // the geometry adapter's selector engine has no
+      // universal selector (it returned 0 there, silently
+      // vacating every source-side span).
+      const walkLeaves = (node: any): void => {
+        const kids = node.children || [];
+        for (let li = 0; li < kids.length; li++) {
+          const el = kids[li];
+          if (el.children && el.children.length > 0) {
+            walkLeaves(el);
+            continue;
+          }
+          if (!visible(el)) continue;
+          const lr = rect(el);
+          if (lr.width < 4 || lr.height < 4) continue;
+          if (lr.top < leafTop) leafTop = lr.top;
+          if (lr.bottom > leafBottom) leafBottom = lr.bottom;
+        }
+      };
+      walkLeaves(sec);
+      if (leafTop !== Infinity) {
+        rb.paintSpan = {
+          boxTop: Math.round(sr.top + sy),
+          boxBottom: Math.round(sr.bottom + sy),
+          leafTop: Math.round(leafTop + sy),
+          leafBottom: Math.round(leafBottom + sy),
+        };
+      }
+    } catch (e) {}
     const keyFromHash = !sectionId && !!headingHash;
     const moduleId = sec.getAttribute ? sec.getAttribute("data-csp-module") : null;
     if (moduleId) rb.moduleId = moduleId;
@@ -1142,6 +1205,10 @@ export interface RoleBoxEvaluation {
   missingFieldKeys: string[];
   exemptReasonOf: (d: RoleDiffEntry) => RoleBoxExemptReason | null;
   records: ModuleVerdictRecord[];
+  /** Build 61 (WS2/Q6): inter-band dead-space records —
+   *  separate from module records; the geometry
+   *  denominator never counts them. */
+  flow: RoleBoxFlowRecord[];
   accounting: ReportAccounting;
   state: "VERIFIED_PASS" | "VERIFIED_FAIL" | "UNVERIFIED" | "VERIFY_ABORTED";
   passCount: number;
@@ -1201,6 +1268,7 @@ export function evaluateRoleBoxGeometry(
       missingFieldKeys: [],
       exemptReasonOf: noExempt,
       records,
+      flow: [],
       accounting: {
         totalSourceSections: srcBoxes.length,
         eligible: srcBoxes.length,
@@ -1339,6 +1407,88 @@ export function evaluateRoleBoxGeometry(
     failed: tally.FAIL,
     unverified: tally.UNVERIFIED,
   };
+  // Build 61 (WS2/Q6): flow.inter_band_dead_space — the
+  // dead stretch after each paired section must track the
+  // source's: PASS at delta <= max(64px, 25% of source
+  // gap), FAIL beyond max(96px, 35%), the band between
+  // stays UNVERIFIED rather than rounding either way.
+  // The stretch is measured on each side's PAINTED STREAM:
+  // every spanned box's [leafTop, leafBottom] merges into
+  // painted intervals, and the gap after section K runs
+  // from the end of the interval containing K's leafBottom
+  // to the next interval's start. (The first implementation
+  // paired ADJACENT PAIRED boxes; where intermediate
+  // sections key differently per side — Stepprs' clone
+  // generic_block vs the source's e8520c7c — its "gap"
+  // spanned ~6.7k px of fully painted content and
+  // false-FAILed. Stream adjacency is the quantity the
+  // ruling names: leaf-to-leaf dead space, whoever paints
+  // in between.)
+  const flow: RoleBoxFlowRecord[] = [];
+  {
+    type Interval = { start: number; end: number; startKey: string };
+    const intervalsOf = (boxes: RoleBoxSection[]): Interval[] => {
+      const spans = boxes
+        .filter((b) => b.paintSpan)
+        .map((b) => ({
+          start: b.paintSpan!.leafTop,
+          end: b.paintSpan!.leafBottom,
+          startKey: b.key,
+        }))
+        .sort((a, b) => a.start - b.start);
+      const out: Interval[] = [];
+      for (const sp of spans) {
+        const last = out[out.length - 1];
+        if (last && sp.start < last.end) {
+          if (sp.end > last.end) last.end = sp.end;
+        } else {
+          out.push({ ...sp });
+        }
+      }
+      return out;
+    };
+    const gapAfter = (
+      boxes: RoleBoxSection[],
+      intervals: Interval[],
+      key: string,
+    ): { gap: number; afterKey: string } | undefined => {
+      const box = boxes.find((b) => b.key === key && b.paintSpan);
+      if (!box) return undefined;
+      const lb = box.paintSpan!.leafBottom;
+      const idx = intervals.findIndex((iv) => iv.start <= lb && lb <= iv.end);
+      if (idx < 0) return undefined;
+      const next = intervals[idx + 1];
+      if (!next) return undefined;
+      return { gap: next.start - intervals[idx]!.end, afterKey: next.startKey };
+    };
+    const srcIntervals = intervalsOf(srcBoxes);
+    const cloneIntervals = intervalsOf(cloneBoxes);
+    for (let i = 0; i < srcBoxes.length; i++) {
+      const sb = srcBoxes[i]!;
+      if (!sb.paintSpan) continue;
+      const cb =
+        cloneByHash.get(sb.headingHash) ??
+        (positional ? positional[i] : undefined);
+      if (!cb?.paintSpan) continue;
+      const sg = gapAfter(srcBoxes, srcIntervals, sb.key);
+      const cg = gapAfter(cloneBoxes, cloneIntervals, cb.key);
+      if (!sg || !cg) continue;
+      const sourceGap = sg.gap;
+      const cloneGap = cg.gap;
+      const delta = cloneGap - sourceGap;
+      const passLine = Math.max(64, 0.25 * Math.max(0, sourceGap));
+      const failLine = Math.max(96, 0.35 * Math.max(0, sourceGap));
+      flow.push({
+        beforeKey: sb.key,
+        afterKey: sg.afterKey,
+        sourceGap: Math.round(sourceGap),
+        cloneGap: Math.round(cloneGap),
+        delta: Math.round(delta),
+        verdict:
+          delta <= passLine ? "PASS" : delta > failLine ? "FAIL" : "UNVERIFIED",
+      });
+    }
+  }
   const judgedBadCount = bad.filter(
     (d) => !missingFieldKeySet.has(d.key),
   ).length;
@@ -1366,6 +1516,7 @@ export function evaluateRoleBoxGeometry(
     missingFieldKeys,
     exemptReasonOf,
     records,
+    flow,
     accounting,
     state,
     passCount,

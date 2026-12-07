@@ -1,0 +1,20 @@
+{
+  "note": "Build 61 W1: the B49-7 ratchet's own fixture. It preserves the exact shape of the deleted live draft 153's reviews repeater (5 distinct avatar files at width=1420 across block items) so the ratchet no longer reads the shared app.db, whose rows are user data that can be deleted outside the test suite.",
+  "preservedSections": [
+    {
+      "id": "sec-reviews",
+      "blocks": [
+        {
+          "id": "items",
+          "items": [
+            { "values": { "item_1": "https://cdn.example/avatars/gino.jpg?width=1420", "item_2": "Gino" } },
+            { "values": { "item_1": "https://cdn.example/avatars/lynda.jpg?width=1420", "item_2": "Lynda" } },
+            { "values": { "item_1": "https://cdn.example/avatars/erik.jpg?width=1420", "item_2": "Erik" } },
+            { "values": { "item_1": "https://cdn.example/avatars/marta.jpg?width=1420", "item_2": "Marta" } },
+            { "values": { "item_1": "https://cdn.example/avatars/theo.jpg?width=1420", "item_2": "Theo" } }
+          ]
+        }
+      ]
+    }
+  ]
+}

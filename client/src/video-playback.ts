@@ -29,6 +29,9 @@ export type VideoPlaybackMode = "ambient_autoplay" | "click_to_play";
  *  captureVideos; 2.1.1 adds the explicit IDL fields —
  *  the derivation reads whichever generation is present). */
 export interface VideoProbeFact {
+  /** Companion 2.2.0+: the video's src — facts are KEYED
+   *  by canonical media key when present (Build 61 Q4). */
+  src?: string;
   playing?: boolean;
   muted?: boolean;
   hasProgressBar?: boolean;
@@ -38,6 +41,87 @@ export interface VideoProbeFact {
   effectiveMuted?: boolean;
   effectiveLoop?: boolean;
   controlsVisible?: boolean;
+  /** Companion 2.2.0 (Build 61 Q4): the re-observation
+   *  protocol scrolled the video into view before sampling,
+   *  so its rest state is a viewport-truth. Absent on
+   *  2.1.x captures — an off-screen "paused" reading there
+   *  is Chromium suspension, not a mode. */
+  inViewportAtObservation?: boolean;
+}
+
+/** Build 61 (WS2/Q4, Gemini ruling): the video's explicit
+ *  HTML contract, read from the source markup itself. */
+export interface VideoHtmlContract {
+  autoplay: boolean;
+  muted: boolean;
+  controls: boolean;
+  hasPlayOverlay: boolean;
+}
+
+/** The ambient HTML contract: autoplay + muted + no
+ *  controls + no play overlay. */
+export function isAmbientHtmlContract(
+  c: VideoHtmlContract | null | undefined,
+): boolean {
+  return !!c && c.autoplay && c.muted && !c.controls && !c.hasPlayOverlay;
+}
+
+/** Per-video HTML contracts in page DOM order (the same
+ *  enumeration extractVideoPlayers uses). The overlay read
+ *  is a bounded heuristic: a <deferred-media> wrapper still
+ *  open at the tag, or a play-labelled button in the chunk
+ *  right after the element before the next video. */
+export function videoHtmlContractsFromHtml(
+  html: string,
+): VideoHtmlContract[] {
+  if (!html) return [];
+  const out: VideoHtmlContract[] = [];
+  const re = /<video\b([^>]*)>([\s\S]*?)<\/video>/gi;
+  let m: RegExpExecArray | null;
+  let prevEnd = 0;
+  while ((m = re.exec(html)) !== null) {
+    const attrs = (m[1] ?? "") + ">";
+    const before = html.slice(Math.max(prevEnd, m.index - 500), m.index);
+    const after = html.slice(re.lastIndex, re.lastIndex + 500);
+    const deferredOpen =
+      before.lastIndexOf("<deferred-media") >
+      before.lastIndexOf("</deferred-media>");
+    const overlayBtn =
+      /<button[^>]*(aria-label|class|data-[a-z-]*)=["'][^"']*play/i.test(after) &&
+      !/<video\b/i.test(after);
+    out.push({
+      autoplay: /\bautoplay(\s|=|>)/i.test(attrs),
+      muted: /\bmuted(\s|=|>)/i.test(attrs),
+      controls: /\bcontrols(\s|=|>)/i.test(attrs),
+      hasPlayOverlay: deferredOpen || overlayBtn,
+    });
+    prevEnd = re.lastIndex;
+    if (out.length >= 12) break;
+  }
+  return out;
+}
+
+/** Build 61 (WS2/Q4): the conflict rule. A probe reading
+ *  taken IN the viewport is the unconditional oracle, both
+ *  directions. An off-screen reading (or a legacy capture
+ *  without inViewportAtObservation) is asymmetric:
+ *  playingAtRest=true still proves ambient (a suspended
+ *  video cannot fake playing), but =false is UNINFORMATIVE
+ *  (Chromium suspends off-screen autoplay) — then the
+ *  explicit ambient HTML contract wins. With neither, the
+ *  fact's negative reading stands as click-to-play. */
+export function resolveVideoPlaybackMode(
+  fact: VideoProbeFact | null | undefined,
+  contract: VideoHtmlContract | null | undefined,
+): VideoPlaybackMode {
+  if (fact && fact.inViewportAtObservation === true) {
+    return playbackModeFromFact(fact);
+  }
+  if (fact && (fact.playingAtRest === true || fact.playing === true)) {
+    return "ambient_autoplay";
+  }
+  if (isAmbientHtmlContract(contract)) return "ambient_autoplay";
+  return "click_to_play";
 }
 
 /** A video observed playing at rest is ambient; anything

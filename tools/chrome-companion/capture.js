@@ -22,7 +22,7 @@
   // the app can fail closed on a stale capture
   // (BLOCKED_STALE_COMPANION_CAPTURE). COMPANION_VERSION must
   // equal manifest.json's "version".
-  var COMPANION_VERSION = "2.1.1";
+  var COMPANION_VERSION = "2.2.0";
   var PROBE_CONTRACT_VERSION = "2.1";
 
   function sleep(ms) {
@@ -87,10 +87,11 @@
     };
   }
 
+  var videoRestStash = [];
   function captureVideos() {
     return Array.prototype.slice
       .call(document.querySelectorAll("video"))
-      .map(function (v) {
+      .map(function (v, videoIndex) {
         var container = v.parentElement;
         for (var up = 0; up < 2 && container; up++) {
           if (container.querySelector && container.querySelector("video") === v) break;
@@ -107,7 +108,17 @@
               "[class*='volume' i], [class*='mute' i], [aria-label*='volume' i], [aria-label*='mute' i]",
             )
           : null;
+        var obs = videoRestStash[videoIndex];
+        var vsrc = v.currentSrc || v.getAttribute("src") || "";
+        if (!vsrc) {
+          var so = v.querySelector ? v.querySelector("source") : null;
+          if (so) vsrc = so.getAttribute("src") || "";
+        }
         return {
+          // Build 61 (Q4, Companion 2.2.0): facts are KEYED
+          // by src so app-side pairing survives DOM-order
+          // drift between enumeration passes.
+          src: String(vsrc).slice(0, 300),
           playing: !v.paused && !v.ended && v.readyState >= 2,
           muted: !!v.muted,
           hasProgressBar: !!v.controls || !!customChrome,
@@ -115,8 +126,15 @@
           startsWithSound: !v.muted && !v.paused,
           // Build 60 (B60-2, Companion 2.1.1): explicit IDL
           // rest-state fields — the playback-mode oracle
-          // reads these, never attribute guesses.
-          playingAtRest: !v.paused && !v.ended && v.readyState >= 2,
+          // reads these, never attribute guesses. Build 61:
+          // when the re-observation protocol ran (below),
+          // its in-viewport samples override the raw rest
+          // read and the fact is stamped as a viewport
+          // truth.
+          playingAtRest: obs
+            ? obs.playingAtRest
+            : !v.paused && !v.ended && v.readyState >= 2,
+          inViewportAtObservation: obs ? obs.inViewportAtObservation : undefined,
           effectiveMuted: !!v.muted,
           effectiveLoop: !!v.loop,
           controlsVisible: !!v.controls,
@@ -1630,7 +1648,56 @@
         })
         .catch(function () {});
     }
-    return discPromise
+    // Build 61 (Q4, Companion 2.2.0): the video
+    // re-observation protocol. A "paused at rest" reading
+    // for a video that was never in the viewport is
+    // Chromium suspension, not a mode — before any fact is
+    // allowed to say playingAtRest=false it must be
+    // observed IN view: scrollIntoView(center) -> settle
+    // 350ms -> sample -> 350ms -> sample -> restore the
+    // reader's scroll. Facts stamped
+    // inViewportAtObservation=true are the unconditional
+    // oracle app-side (resolveVideoPlaybackMode).
+    var videoRestPromise = (function () {
+      var vids2 = Array.prototype.slice.call(document.querySelectorAll("video")).slice(0, 12);
+      var chain = Promise.resolve();
+      vids2.forEach(function (v, i) {
+        chain = chain.then(function () {
+          var r0 = v.getBoundingClientRect();
+          var inView =
+            r0.height > 0 &&
+            r0.bottom > 0 &&
+            r0.top < window.innerHeight &&
+            r0.right > 0 &&
+            r0.left < window.innerWidth;
+          var sample = function () {
+            return !v.paused && !v.ended && v.readyState >= 2;
+          };
+          if (inView) {
+            videoRestStash[i] = { playingAtRest: sample(), inViewportAtObservation: true };
+            return null;
+          }
+          try { v.scrollIntoView({ block: "center" }); } catch (e) {}
+          var s1 = false;
+          return sleep(350)
+            .then(function () { s1 = sample(); return sleep(350); })
+            .then(function () {
+              videoRestStash[i] = {
+                playingAtRest: s1 || sample(),
+                inViewportAtObservation: true,
+              };
+            })
+            .catch(function () {
+              videoRestStash[i] = { playingAtRest: sample(), inViewportAtObservation: false };
+            });
+        });
+      });
+      return chain.then(function () {
+        try { window.scrollTo(0, restY); } catch (e) {}
+      });
+    })();
+    return videoRestPromise
+      .then(function () { return discPromise; })
       .then(function () {
         // --- sticky checkpoint ---
         try {

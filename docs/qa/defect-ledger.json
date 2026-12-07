@@ -2045,6 +2045,62 @@
    "class": "A",
    "status": "CODE_COMMITTED",
    "title": "Repeater alt-text binding (FeetyFirst eye pass): all 6 testimonial avatar <img> rendered alt 'Marcus Hill' (the template item's alt) over six different faces — img alt was never bound as a repeater leaf. Fix (server/src/preservation.ts): collectBoundLeaves' img branch always pushes an @alt leaf (key <key>@alt, label 'Image alt text') after the srcset leaf, even when the template alt is empty; in findBlockGroup's assembly, after the items read loop, an item whose OWN alt is empty inherits its OWN heading-leaf value first, else its variance-bound short-text leaf (author name) — never a sibling item's alt; an item with neither keeps ''. Proof on the real FeetyFirst capture: the six avatars now carry six distinct alts (Marcus Hill, Alyssa N., Tomas Rivera, Rachel Moore, Liam P., Ethan Cole). Tests: tests/build60-repeater-alt.test.ts (4: distinct stay distinct; empty->own name; all-empty counterfactual; empty-alt template counterfactual)."
+  },
+  {
+   "id": "B61-VIEWPORT-EMULATOR",
+   "build": 61,
+   "class": "A",
+   "status": "CODE_COMMITTED",
+   "title": "Q1 viewport emulator (Gemini Build 61 ruling): clone geometry was measured on the live bridge page at whatever width it happened to be (2048) against source boxes captured at 1456 — report 197 aborted FeetyFirst parity_geometry with viewport_mismatch and every cross-basis comparison was skew. Fix: scripts/emulator-harness.mjs serves each package on a real HTTP route and renders it in a same-origin iframe sized to the capture's capturedViewport (scrollbar-delta compensation, inner-size asserted within 1px, fonts + 2 rAF settle); the witness's B53/B54/B55 clone measurements are rewired through it and the B61 block adds flow + mobile passes on the same rig. Synthetic proof: inner size lands exactly 1456x975 and 380x768, and a max-width:500px media query flips inside the frame while the host window stays 2300px wide. Tests: tests/build61-emulator.test.ts."
+  },
+  {
+   "id": "B61-GALLERY-PAINTED-DOT-COUNT",
+   "build": 61,
+   "class": "A",
+   "status": "CODE_COMMITTED",
+   "title": "Q3 gallery dot double-count (reports 196/197 parity_gallery): the clone renders BOTH desktop and mobile gallery chrome; the probe counted every [data-gallery-dot] node — CloudSole 14 vs source 7, FeetyFirst 16 vs 8 — where the second set is the mobile chrome at 0x0 on a desktop viewport (measured: no nesting, no media inside dots; the doubling is the deliberate chrome pair, NOT a product defect, and the mobile set is the painted set at mobile width so it must not be stripped). Fix (client/src/verification-probe.ts): the gallery step counts only effectively painted dots (rect >=4x4, max edge <=28px, no display:none/visibility:hidden ancestor, not containing another dot or media) and clicks the painted set; telemetry adds centerMediaBefore/After + dotClickChangesCenter (occupancy invariant). parity_gallery no longer asserts source clickChangesMedia equality (a capture-state artifact — source dots were never clicked during capture); it binds slide/dot count parity plus the clone's own occupancy invariant for N>=2. Recurrence class: B50-B7/B50-C4 counted clone machinery the same way; this closes the counting law on the probe side. Proof: real CloudSole probe execution in tests/build61-ws2-contracts.test.ts — dotCount 7, dotClickChangesCenter true."
+  },
+  {
+   "id": "B61-VIDEO-MODE-CONFLICT-RULE",
+   "build": 61,
+   "class": "A",
+   "status": "CODE_COMMITTED",
+   "title": "Q4 video mode conflict rule (report 196 CloudSole inversion): the page's single video has an explicit ambient HTML contract (autoplay loop muted playsinline, no controls/overlay) but the stored probe fact said playing:false — read at scrollY=0, where Chromium suspends a below-fold lazy video; Build 60's stamp trusted the negative reading and stamped click_to_play. Fix: resolveVideoPlaybackMode (client/src/video-playback.ts) — an in-viewport probe reading is the unconditional oracle in both directions; an off-screen/legacy NEGATIVE reading is uninformative, so an explicit ambient HTML contract wins; a positive reading proves ambient either way; otherwise click_to_play. Facts are keyed by canonical media key when the capture carries src (ordinal fallback for legacy captures), HTML contracts enumerate in DOM order, and extractor + parity derive modes through the SAME resolver (deriveManifestFields videoModes) so the two sides cannot disagree. Companion 2.2.0: captureVideos records src; BehaviorProbe re-observes videos in-viewport (scrollIntoView + settle + sample x2, scroll restored, first 12) and marks facts inViewportAtObservation:true; version bumped in manifest.json + capture.js + parity-probes CURRENT; zip packaged in goal files/. DELIBERATE divergence: the server preflight floor stays 2.1.1 — raising it would stale-block every stored 2.1.x capture against the no-recapture ruling; the contract test documents the hold."
+  },
+  {
+   "id": "B61-VIDEO-PLACEHOLDER-PAIRING",
+   "build": 61,
+   "class": "A",
+   "status": "CODE_COMMITTED",
+   "title": "Q4b/WS3 preserved-video placeholder pairing: stampVideoPlaybackModes never stamped the CloudSole preserved section's video (draft 217) because its src had already been parameterized to [[csp-set:link_1]] — the raw matcher treated the placeholder text as a URL, its file key matched nothing, and the section rendered the source's autoplay attributes while parity expected the resolved mode (the other half of report 196's inversion). Fix (server/src/actions.ts): the stamp resolves a [[csp-set:<id>]] src (on the video tag or its <source>) through THAT section's own settings first — link_1 holds the real CDN file abb3fc1e....mp4 — then file-key pairs as before; already-stamped tags are untouched. Tests (tests/build61-ws2-contracts.test.ts WS3 block): the real CloudSole capture through the production draft path stamps every preserved video ambient_autoplay, plus a synthetic placeholder case."
+  },
+  {
+   "id": "B61-SEMANTIC-CARD-DEDUP",
+   "build": 61,
+   "class": "A",
+   "status": "CODE_COMMITTED",
+   "title": "Q5.1 semantic card counting (report 196 CloudSole FBW 8!=12): the source section has exactly 6 logical cards, but 12 card-shaped nodes — every .card-wrapper wraps an inner .card and each card carries two same-title heading nodes; node counting manufactured the mismatch. Fix (client/src/parity-probes.ts semantic scan): members are filtered through the scan's own painted test, fingerprinted by the card's primary painted title leaf (member-text fallback), and an outermost-repeated-unit rule keeps inner shells from counting as cards; identity/topology comparisons read cardsDistinct/firstRowDistinct while raw counts stay raw for CLONED_REPEATER_CARDS (Build 52 pin preserved). Real CloudSole source now derives cardsDistinct 6, firstRowDistinct 3, topology 3x2 = the clone's. The eye-pass corollaries were disproven by measurement and NOT coded: fresh + stamp-66 drafts both carry 6 repeater items with heading/href/alt leaves bound per item, the clone renders 3x2, and the quoted composite title 'CloudSole Wide Insoles CYBER SALE' does not exist as a card title (CYBER SALE belongs to the countdown heading) — no rail drop, heading rebind, or grid-column emission was triggered."
+  },
+  {
+   "id": "B61-FLOW-DEAD-SPACE-GATE",
+   "build": 61,
+   "class": "A",
+   "status": "CODE_COMMITTED",
+   "title": "Q6 flow dead-space gate (new executable check flow.inter_band_dead_space, docs/qa/checks.json): adjacent-section leaf-to-leaf gaps are compared source vs clone inside the shared evaluator evaluateRoleBoxGeometry (client/src/rolebox.ts paintSpan on both sides) — PASS when cloneGap-sourceGap <= max(64px, 25% of sourceGap), FAIL above max(96px, 35%), else UNVERIFIED; FAILs fold into parity_geometry and stay OUTSIDE the module denominator. Two mechanism fixes inside it: measureRoleBoxes' leaf walk now recurses children instead of querySelectorAll('*') — the geometry adapter's selector engine has no universal selector, so every source-side span was silently vacuous — and the sabotage lock (420px padding flip) proves the gate can fail. Steppillow disposition: the WS1 readout's 'source gap 0' was a container-contaminated artifact of raw map aggregation; gate-consistent adapter spans give source 112px vs clone 159px (delta 47, PASS) — components: A tail 45=45 source-faithful, B head +5, inter-box +42 is a real trust_marquee module rendered between the sections. No collapse was coded; the witness B61 block asserts no flow FAIL on all four stores at the captured viewport and completes the 380x768 mobile measurement pass. First-implementation correction, caught by the WS4 witness itself: pairing ADJACENT PAIRED boxes false-FAILed Stepprs (b77c41b0->896d7183 'gap' 6730px) because intermediate sections key differently per side (clone generic_block vs source e8520c7c) — the 'gap' spanned fully painted content. The evaluator now measures the dead stretch on each side's PAINTED STREAM (all spanned leaf spans merged into intervals; the gap after section K runs from its interval's end to the next interval's start, whoever paints in between), with a regression test on the Stepprs shape; on the corrected definition Stepprs has no flow FAIL and Steppillow's pair stands at delta 47 PASS."
+  },
+  {
+   "id": "B61-LIGATURE-PACKAGE-GATE",
+   "build": 61,
+   "class": "A",
+   "status": "CODE_COMMITTED",
+   "title": "Q2 unrendered-ligature package gate (new check visual.no_unrendered_icon_ligature): scripts/verify-package.mjs derives candidate glyph names from each store's captured HTML (client/src/icon-ligature.ts — icon-font class or data-icon evidence plus a single lowercase identifier token; glyph-map membership is NOT the gate, it only decides exact-vs-fallback rendering) and fails when a rendered leaf carries the name as raw text wider than 2.2x its font size with no SVG. Stepprs Difference disposition — the clone defect itself is CLOSED_INVALID on the current pipeline: extraction flags the repeater leaf icon:true and the value renders as inline SVG (data-csp-icon material:star/bolt/straighten) in BOTH the preview package and the Liquid zip (iconCaseLiquid), proven end-to-end on the stored manifest and on the actual vault capture 2 payload; draft 215's missing flag is not reproducible from any stored input and its cause stays UNVERIFIED (the live binary state at its 16:01 creation cannot be reconstructed) — the remedy is re-Sync under the new build at Stage 3, and this gate is the standing regression lock. Honest limit: 'washing' has no bundled glyph path, so it renders the neutral fallback SVG, not the exact Material glyph."
+  },
+  {
+   "id": "B61-B49-7-FIXTURE",
+   "build": 61,
+   "class": "B",
+   "status": "CODE_COMMITTED",
+   "title": "W1 (owner decision 2026-12-07, option 1): the B49-7 ratchet test read deleted analyses 153/154 out of the shared app.db — Build 60's only unit failure, environmental, and a standing false-red for every future run. The ratchet now reads its own fixture (tests/fixtures/b49-7-ratchet-draft.json — the deleted draft 153 reviews shape preserved: five distinct avatar files at width=1420), making the suite deterministic regardless of DB state; the ratchet test moves with the fixture into this build round per the owner's ruling."
   }
  ],
  "headlineScoreRule": "The 0-100 headline score is RETIRED as a quality claim. Pages report SHIP_STATUS (BLOCKED | IN_PROGRESS | CLONE_READY), locked sections X/N, P0 hard blockers, and open ledger defects (docs/qa/scoreboard.md).",

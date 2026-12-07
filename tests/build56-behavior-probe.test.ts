@@ -30,11 +30,11 @@ describe("Build 56 · G-PROBE — classifyBehaviorProbe", () => {
 });
 
 describe("Build 56 · G-PROBE — Companion 2.1.0 lockstep + probe presence", () => {
-  test("all four version homes read 2.1.1", () => {
+  test("version homes read 2.2.0 (floor held at 2.1.1 pending Main)", () => {
     const manifest = JSON.parse(readFileSync("tools/chrome-companion/manifest.json", "utf8"));
-    expect(manifest.version).toBe("2.1.1");
-    expect(readFileSync("tools/chrome-companion/capture.js", "utf8")).toContain('var COMPANION_VERSION = "2.1.1"');
-    expect(readFileSync("client/src/parity-probes.ts", "utf8")).toContain('CURRENT_COMPANION_VERSION = "2.1.1"');
+    expect(manifest.version).toBe("2.2.0");
+    expect(readFileSync("tools/chrome-companion/capture.js", "utf8")).toContain('var COMPANION_VERSION = "2.2.0"');
+    expect(readFileSync("client/src/parity-probes.ts", "utf8")).toContain('CURRENT_COMPANION_VERSION = "2.2.0"');
     expect(readFileSync("server/src/actions.ts", "utf8")).toContain('PREFLIGHT_COMPANION_FLOOR = "2.1.1"');
   });
   test("capture.js carries the probe's four measurements", () => {

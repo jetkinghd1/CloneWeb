@@ -144,6 +144,9 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
       present: false,
       slideCount: 0,
       dotCount: 0,
+    centerMediaBefore: "",
+    centerMediaAfter: "",
+    dotClickChangesCenter: false,
       activeBefore: -1,
       activeAfter: -1,
       mediaBefore: "",
@@ -1158,9 +1161,35 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
           });
         }).then(function () {
           return step("gallery", function () {
-          const dots = Array.prototype.slice.call(
+          const allDots = Array.prototype.slice.call(
             doc.querySelectorAll("[data-gallery-dot]"),
           );
+          // Build 61 (WS2/Q3, Gemini ruling): the dot count
+          // is EFFECTIVE-PAINT at the measured viewport +
+          // leaf-control dedup + thumbnail exclusion. The
+          // renderer ships a desktop/mobile chrome pair; the
+          // unpainted twin (0x0 at this width) is not a
+          // pagination the customer can see or click, and a
+          // control wrapping an image or another control is
+          // a thumbnail/parent, not a dot. Raw node counting
+          // read 14/16 for a painted 7/8 (reports 196/197).
+          const paintedDots = allDots.filter(function (d: any) {
+            for (let i = 0; i < allDots.length; i++) {
+              if (allDots[i] !== d && d.contains && d.contains(allDots[i])) return false;
+            }
+            if (d.querySelector && d.querySelector("img, picture, video")) return false;
+            const r = d.getBoundingClientRect();
+            if (r.width < 4 || r.height < 4) return false;
+            if (Math.max(r.width, r.height) > 28) return false;
+            let n = d;
+            while (n && n !== doc.body) {
+              const cs = w.getComputedStyle ? w.getComputedStyle(n) : null;
+              if (cs && (cs.display === "none" || cs.visibility === "hidden")) return false;
+              n = n.parentElement;
+            }
+            return true;
+          });
+          const dots = paintedDots;
           const thumbs = Array.prototype.slice.call(
             doc.querySelectorAll("[data-gallery-thumb]"),
           );
@@ -1205,6 +1234,31 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
           telemetry.gallery.mediaBefore = mainImg
             ? String(mainImg.currentSrc || mainImg.getAttribute("src") || "")
             : "";
+          // Build 61 (WS2/Q3): the clone-side click
+          // invariant is OCCUPANCY — the media occupying the
+          // gallery viewport CENTER — not img[src] (a track
+          // slider never changes the first img's src) and
+          // never a source-side click comparison (the source
+          // click is a static-capture artifact, reports
+          // 183-186 / 196-197).
+          const centerMediaKey = function (): string {
+            if (!root || !root.getBoundingClientRect) return "";
+            const rr = root.getBoundingClientRect();
+            const cx = rr.left + rr.width / 2;
+            const cy = rr.top + rr.height / 2;
+            const media = Array.prototype.slice.call(
+              root.querySelectorAll("img, video"),
+            );
+            for (let i = 0; i < media.length; i++) {
+              const mr = media[i].getBoundingClientRect();
+              if (cx >= mr.left && cx <= mr.right && cy >= mr.top && cy <= mr.bottom) {
+                const src = String(media[i].currentSrc || media[i].getAttribute("src") || "");
+                return src.split("/").pop() || src;
+              }
+            }
+            return "";
+          };
+          telemetry.gallery.centerMediaBefore = centerMediaKey();
           const transformBefore = transformOf();
           const before = telemetry.gallery.activeBefore;
           const target =
@@ -1220,6 +1274,12 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
               telemetry.gallery.mediaAfter !== telemetry.gallery.mediaBefore ||
               telemetry.gallery.activeAfter !== telemetry.gallery.activeBefore ||
               transformOf() !== transformBefore;
+            telemetry.gallery.centerMediaAfter = centerMediaKey();
+            telemetry.gallery.dotClickChangesCenter =
+              telemetry.gallery.centerMediaAfter !== "" &&
+              telemetry.gallery.centerMediaBefore !== "" &&
+              telemetry.gallery.centerMediaAfter !== telemetry.gallery.centerMediaBefore &&
+              telemetry.gallery.activeAfter !== telemetry.gallery.activeBefore;
           });
           });
         });

@@ -108,7 +108,7 @@ describe("Build 52 A1 — post-click coherence assertion", () => {
     const src = read("tools/chrome-companion/capture.js");
     expect(src).toContain("restingIdx");
     expect(src).toContain("mainBefore");
-    expect(src).toContain('COMPANION_VERSION = "2.1.1"');
+    expect(src).toContain('COMPANION_VERSION = "2.2.0"');
   });
 });
 
