@@ -20,6 +20,19 @@ import type { PriceFormat } from "../client/src/price-format";
 // full state signature (src + track transform + scroll +
 // active dot) and clickAttempted; the parity layer
 // returns UNVERIFIED probe_limit when the click never ran.
+//
+// Build 61 (WS2/Q3, Gemini ruling) SUPERSEDES the verdict
+// half of B1: the source-side click is not a verdict input
+// at all — on the source it runs against a static capture
+// (desktop grid / scroll-snap galleries have no executable
+// JS there), so source clickChangesMedia=false is an
+// artifact whether or not the click was attempted. What
+// binds now: slide/dot count parity + the clone's OWN
+// occupancy invariant (dotClickChangesCenter; legacy
+// telemetry falls back to the clone's clickChangesMedia).
+// The capture-side half of B1 (signature + clickAttempted
+// recording) stands untouched. The three B1 verdict tests
+// below were rewritten to the B61 law in Build 61.
 
 const USD_FMT: PriceFormat = {
   symbol: "$", position: "prefix", thousandsSep: ",", decimalSep: ".", decimals: 2, symbolSpace: false,
@@ -77,18 +90,28 @@ function galleryVerdict(m: SourceBehaviorManifest["gallery"]) {
 }
 
 describe("Build 58 · B1 — parity_gallery probe_limit", () => {
-  test("source false + clone true + click never attempted = UNVERIFIED probe_limit", () => {
+  test("B61 law: source false + click never attempted + healthy clone = VERIFIED_PASS (source click is not a verdict input)", () => {
     const g = galleryVerdict({ present: true, slideCount: 12, clickChangesMedia: false, clickAttempted: false, countVia: "dots" });
-    expect(g?.state).toBe("UNVERIFIED");
-    expect(g?.reason).toBe("probe_limit");
+    expect(g?.state).toBe("VERIFIED_PASS");
   });
-  test("a pre-B1 capture (no clickAttempted field) takes the same UNVERIFIED path", () => {
+  test("B61 law: a pre-B1 capture (no clickAttempted field) takes the same path", () => {
     const g = galleryVerdict({ present: true, slideCount: 12, clickChangesMedia: false, countVia: "dots" });
-    expect(g?.state).toBe("UNVERIFIED");
-    expect(g?.reason).toBe("probe_limit");
+    expect(g?.state).toBe("VERIFIED_PASS");
   });
-  test("counterfactual: click attempted and source truly did not change = VERIFIED_FAIL stands", () => {
+  test("B61 law: click attempted and source truly did not change + healthy clone = VERIFIED_PASS (source non-change is an artifact class)", () => {
     const g = galleryVerdict({ present: true, slideCount: 12, clickChangesMedia: false, clickAttempted: true, countVia: "dots" });
+    expect(g?.state).toBe("VERIFIED_PASS");
+  });
+  test("B61 law: the FAIL now comes from the clone side — clone click changes nothing = VERIFIED_FAIL", () => {
+    const report = computeVerificationReport({
+      runId: "verify-b61-q3", analysisId: 7,
+      sourceUrl: "https://example.com/products/x",
+      bridgeOnline: true,
+      telemetry: telemetry({ ...CLONE_GALLERY, clickChangesMedia: false }),
+      manifest: manifest({ present: true, slideCount: 12, clickChangesMedia: true, clickAttempted: true, countVia: "dots" }),
+      expected: EXPECTED,
+    });
+    const g = report.parityChecks.find((c) => c.id === "parity_gallery");
     expect(g?.state).toBe("VERIFIED_FAIL");
   });
   test("counterfactual: both sides change = VERIFIED_PASS", () => {

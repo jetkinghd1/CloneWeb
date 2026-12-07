@@ -40,7 +40,8 @@ import {
   topLevelSectionSequence,
 } from "../../client/src/geometry-adapter";
 import {
-  playbackModeFromFact,
+  resolveVideoPlaybackMode,
+  videoHtmlContractsFromHtml,
   type VideoPlaybackMode,
   type VideoProbeFact,
 } from "../../client/src/video-playback";
@@ -14396,28 +14397,73 @@ export function stampVideoPlaybackModes(draft: FormDraft, payload: VaultPayload,
   const facts = payload.videos;
   if (!Array.isArray(facts) || facts.length === 0) return;
   const enumerated = extractVideoPlayers(payload.renderedHtml, pageUrl);
+  // Build 61 (WS2/Q4): modes resolve through the conflict
+  // rule (resolveVideoPlaybackMode): an in-viewport probe
+  // reading is the oracle; an off-screen/legacy negative
+  // reading is uninformative and the video's explicit HTML
+  // contract (same DOM-order enumeration) wins. Facts are
+  // KEYED by canonical media key when the capture carries
+  // src (Companion 2.2.0+); older captures pair ordinally.
+  const contracts = videoHtmlContractsFromHtml(payload.renderedHtml);
+  const factByKey = new Map<string, VideoProbeFact>();
+  for (const f of facts) {
+    const src = (f as VideoProbeFact & { src?: string }).src;
+    if (src) {
+      const k = fileKeyOf(resolveUrl(src, pageUrl) ?? src);
+      if (k && !factByKey.has(k)) factByKey.set(k, f);
+    }
+  }
+  const modeFor = (src: string, ordinal: number): VideoPlaybackMode | undefined => {
+    if (!src) return undefined;
+    const keyed = factByKey.get(fileKeyOf(src));
+    const fact = keyed ?? facts[ordinal];
+    if (!fact) return undefined;
+    return resolveVideoPlaybackMode(fact, contracts[ordinal]);
+  };
   const modeByKey = new Map<string, VideoPlaybackMode>();
   enumerated.forEach((p, i) => {
-    const fact = facts[i];
-    if (!fact || !p.src) return;
+    if (!p.src) return;
+    const mode = modeFor(p.src, i);
     const k = fileKeyOf(p.src);
-    if (k && !modeByKey.has(k)) modeByKey.set(k, playbackModeFromFact(fact));
+    if (mode && k && !modeByKey.has(k)) modeByKey.set(k, mode);
   });
   (draft.videoPlayers ?? []).forEach((p, i) => {
-    const fact = facts[i];
-    if (fact && p.src) p.playbackMode = playbackModeFromFact(fact);
+    if (!p.src) return;
+    const mode = modeFor(p.src, i);
+    if (mode) p.playbackMode = mode;
   });
   if (modeByKey.size === 0) return;
   for (const section of draft.preservedSections ?? []) {
     if (!/<video\b/i.test(section.html)) continue;
+    // Build 61 (WS3/Q4): a preserved video's src is usually
+    // already parameterized to a section setting placeholder
+    // ([[csp-set:link_N]]) by the time this stamp runs — the
+    // raw matcher resolved the placeholder text as a URL, its
+    // file key matched nothing, and the section's video never
+    // received data-csp-playback (report 196: the clone then
+    // rendered the source's autoplay attributes while parity
+    // expected the resolved mode — an inversion manufactured
+    // by the stamp, not the page). Resolve placeholders
+    // through THIS section's settings first; the setting value
+    // is the real media URL whose file key pairs with the
+    // enumerated capture videos.
+    const settingById = new Map<string, string>(
+      (section.settings ?? []).map((st) => [st.id, String(st.value ?? "")]),
+    );
+    const deref = (raw: string): string => {
+      const m = /^\[\[csp-set:([^\]]+)\]\]$/.exec(raw.trim());
+      if (m) return settingById.get(m[1]!) ?? raw;
+      return raw;
+    };
     section.html = section.html.replace(
       /<video\b([^>]*)>([\s\S]*?)<\/video>/gi,
       (whole, attrs: string, body: string) => {
         if (/data-csp-playback/i.test(attrs)) return whole;
-        const raw =
+        const raw0 =
           attrs.match(/\s(?:data-src|src)=["']([^"']+)["']/i)?.[1] ??
           body.match(/<source[^>]*\s(?:data-src|src)=["']([^"']+)["']/i)?.[1] ??
           "";
+        const raw = raw0 ? deref(raw0) : "";
         const resolved = raw ? (resolveUrl(raw.trim(), pageUrl) ?? raw.trim()) : "";
         const mode = resolved ? modeByKey.get(fileKeyOf(resolved)) : undefined;
         if (!mode) return whole;

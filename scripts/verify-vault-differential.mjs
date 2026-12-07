@@ -20,6 +20,7 @@ import { deriveRoleBoxesFromGeometry } from "../client/src/geometry-adapter.ts";
 import { deriveManifestFields, computeVerificationReport } from "../client/src/verification.ts";
 import { bakePreservedSections } from "../server/src/baking.ts";
 import { measureEffectivePaint, effectivePaintFailures } from "../client/src/effective-paint.ts";
+import { serveEmulator, openEmulator } from "./emulator-harness.mjs";
 
 const db = new Database("app.db", { readonly: true });
 const manifestOf = (pat) =>
@@ -43,6 +44,15 @@ const draftOf = (man, url) => {
   }
   return draft;
 };
+
+// Build 61 WS1 (Gemini Q1): ALL clone geometry in this
+// witness is measured inside the viewport emulator — the
+// package renders in a same-origin iframe served by a real
+// HTTP route, sized to the capture's capturedViewport, so
+// innerWidth matches the capture basis exactly (the formal
+// probe's VERIFY_ABORTED viewport_mismatch class dies here).
+const emu = serveEmulator({ port: 4990, packages: new Map() });
+const emuBrowser = await chromium.launch({ headless: true, args: ["--no-sandbox"] });
 
 let failures = 0;
 const check = (name, ok, detail) => {
@@ -88,26 +98,12 @@ for (const [pat, url] of pages) {
     check("B53-A1 traced-section flip", false, "package build failed: " + (built.errors ?? []).join("; ").slice(0, 160));
   } else {
     const byPath = new Map(built.files.map((f) => [f.path, f.data]));
-    const server = Bun.serve({
-      port: 4995,
-      fetch(req) {
-        const u = new URL(req.url);
-        let p = decodeURIComponent(u.pathname).replace(/^\//, "");
-        if (p === "") p = "index.html";
-        const data = byPath.get(p);
-        if (!data) return new Response("nf", { status: 404 });
-        const type = p.endsWith(".html") ? "text/html" : p.endsWith(".webp") ? "image/webp" : p.endsWith(".jpg") || p.endsWith(".jpeg") ? "image/jpeg" : p.endsWith(".png") ? "image/png" : p.endsWith(".gif") ? "image/gif" : p.endsWith(".mp4") ? "video/mp4" : "application/octet-stream";
-        return new Response(data, { headers: { "Content-Type": type } });
-      },
-    });
-    const browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] });
-    const page = await browser.newPage({ viewport: { width: 1662, height: 975 } });
-    await page.goto("http://127.0.0.1:4995/index.html", { waitUntil: "load", timeout: 120000 }).catch(() => {});
-    await page.waitForTimeout(2500);
-    await page.addScriptTag({ content: `window.__measure = ${measureRoleBoxes.toString()};` });
-    const cloneBoxes = await page.evaluate(() => window.__measure(document));
-    await browser.close();
-    server.stop();
+    emu.register("b53-stepprs", byPath, { w: man.rawV2.viewport?.w ?? 1440, h: man.rawV2.viewport?.h ?? 975 });
+    const ctl = await openEmulator(emuBrowser, emu.base, "b53-stepprs");
+    await ctl.setEmulatorViewport(man.rawV2.viewport?.w ?? 1440, man.rawV2.viewport?.h ?? 975);
+    await ctl.addScriptTag(`window.__measure = ${measureRoleBoxes.toString()};`);
+    const cloneBoxes = await ctl.measure(() => window.__measure(document));
+    await ctl.close();
     const diffs = diffRoleBoxes(srcBoxes, cloneBoxes);
     const srcExpert = srcBoxes.find((b) => b.key === "b77c41b0");
     const badExpert = diffs.filter((d) => d.key === "b77c41b0" && (d.status === "fail" || d.status === "missing_clone"));
@@ -196,7 +192,6 @@ for (const [pat, url] of pages) {
 // ------------------------------------------------------------------
 {
   const REPORT_OF = { "%stepprs%": 173, "%cloudsole%": 174, "%feetyfirst%": 175, "%steppillow%": 176 };
-  let port = 4996;
   let eligNow = 0;
   let passNow = 0;
   for (const [pat, url] of pages) {
@@ -220,27 +215,12 @@ for (const [pat, url] of pages) {
       continue;
     }
     const byPath = new Map(built.files.map((f) => [f.path, f.data]));
-    const myPort = port++;
-    const server = Bun.serve({
-      port: myPort,
-      fetch(req) {
-        const u = new URL(req.url);
-        let p = decodeURIComponent(u.pathname).replace(/^\//, "");
-        if (p === "") p = "index.html";
-        const data = byPath.get(p);
-        if (!data) return new Response("nf", { status: 404 });
-        const type = p.endsWith(".html") ? "text/html" : p.endsWith(".webp") ? "image/webp" : p.endsWith(".jpg") || p.endsWith(".jpeg") ? "image/jpeg" : p.endsWith(".png") ? "image/png" : p.endsWith(".gif") ? "image/gif" : p.endsWith(".mp4") ? "video/mp4" : "application/octet-stream";
-        return new Response(data, { headers: { "Content-Type": type } });
-      },
-    });
-    const browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] });
-    const pg = await browser.newPage({ viewport: { width: man.rawV2.viewport?.w ?? 1440, height: man.rawV2.viewport?.h ?? 975 } });
-    await pg.goto(`http://127.0.0.1:${myPort}/index.html`, { waitUntil: "load", timeout: 120000 }).catch(() => {});
-    await pg.waitForTimeout(2500);
-    await pg.addScriptTag({ content: `window.__measure = ${measureRoleBoxes.toString()};` });
-    const cloneBoxes = await pg.evaluate(() => window.__measure(document));
-    await browser.close();
-    server.stop();
+    emu.register(`b54-${pat}`, byPath, { w: man.rawV2.viewport?.w ?? 1440, h: man.rawV2.viewport?.h ?? 975 });
+    const ctl = await openEmulator(emuBrowser, emu.base, `b54-${pat}`);
+    await ctl.setEmulatorViewport(man.rawV2.viewport?.w ?? 1440, man.rawV2.viewport?.h ?? 975);
+    await ctl.addScriptTag(`window.__measure = ${measureRoleBoxes.toString()};`);
+    const cloneBoxes = await ctl.measure(() => window.__measure(document));
+    await ctl.close();
     // Build 59 (WS1): the witness is a local CLI caller of
     // the SAME evaluator the formal report uses — verdicts
     // and the eligibility filter (denominator lock) come
@@ -282,7 +262,6 @@ for (const [pat, url] of pages) {
 // ------------------------------------------------------------------
 {
   const REPORT_OF = { "%stepprs%": 173, "%cloudsole%": 174, "%feetyfirst%": 180, "%steppillow%": 179 };
-  let port = 4981;
   let eligNow = 0;
   let passNow = 0;
   for (const [pat, url] of pages) {
@@ -328,27 +307,13 @@ for (const [pat, url] of pages) {
       continue;
     }
     const byPath = new Map(built.files.map((f) => [f.path, f.data]));
-    const myPort = port++;
-    const server = Bun.serve({
-      port: myPort,
-      fetch(req) {
-        const u = new URL(req.url);
-        let p = decodeURIComponent(u.pathname).replace(/^\//, "");
-        if (p === "") p = "index.html";
-        const data = byPath.get(p);
-        if (!data) return new Response("nf", { status: 404 });
-        const type = p.endsWith(".html") ? "text/html" : p.endsWith(".webp") ? "image/webp" : p.endsWith(".jpg") || p.endsWith(".jpeg") ? "image/jpeg" : p.endsWith(".png") ? "image/png" : p.endsWith(".gif") ? "image/gif" : p.endsWith(".mp4") ? "video/mp4" : "application/octet-stream";
-        return new Response(data, { headers: { "Content-Type": type } });
-      },
-    });
-    const browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] });
-    const pg = await browser.newPage({ viewport: { width: raw.viewport?.w ?? 1440, height: raw.viewport?.h ?? 975 } });
-    await pg.goto(`http://127.0.0.1:${myPort}/index.html`, { waitUntil: "load", timeout: 120000 }).catch(() => {});
-    await pg.waitForTimeout(2500);
-    await pg.addScriptTag({ content: `window.__measure = ${measureRoleBoxes.toString()}; window.__measureEP = ${measureEffectivePaint.toString()};` });
-    const cloneBoxes = await pg.evaluate(() => window.__measure(document));
-    const paint = await pg.evaluate(() => window.__measureEP());
-    const shellDupes = await pg.evaluate(() => {
+    emu.register(`b55-${pat}`, byPath, { w: raw.viewport?.w ?? 1440, h: raw.viewport?.h ?? 975 });
+    const ctl = await openEmulator(emuBrowser, emu.base, `b55-${pat}`);
+    await ctl.setEmulatorViewport(raw.viewport?.w ?? 1440, raw.viewport?.h ?? 975);
+    await ctl.addScriptTag(`window.__measure = ${measureRoleBoxes.toString()}; window.__measureEP = ${measureEffectivePaint.toString()};`);
+    const cloneBoxes = await ctl.measure(() => window.__measure(document));
+    const paint = await ctl.measure(() => window.__measureEP());
+    const shellDupes = await ctl.measure(() => {
       const counts = new Map();
       for (const el of document.querySelectorAll("[data-source-section-id]")) {
         const id = el.getAttribute("data-source-section-id");
@@ -356,8 +321,7 @@ for (const [pat, url] of pages) {
       }
       return [...counts.entries()].filter(([, n]) => n > 1).map(([id]) => id);
     });
-    await browser.close();
-    server.stop();
+    await ctl.close();
     check(`B55 one shell per source section ${pat}`, shellDupes.length === 0, shellDupes.join(", ") || "all unique");
     const paintFails = effectivePaintFailures(paint);
     console.log(`INFO · B55 effective paint ${pat}: failing sections ${paintFails.length} (${paintFails.map((f) => `${f.id}@${f.ratio.toFixed(2)}`).join(", ") || "none"})`);
@@ -389,5 +353,62 @@ for (const [pat, url] of pages) {
   console.log(`INFO · B55 static pass rate (baking in): ${passNow}/${eligNow} = ${eligNow ? Math.round((100 * passNow) / eligNow) : 0}%`);
 }
 
+// ------------------------------------------------------------------
+// Build 61 (WS2/Q6 + WS4): flow dead-space records on the
+// real packages at the captured viewport (no FAIL lines),
+// plus the mobile pass — every store's package measured
+// inside the emulator at 380x768; measurement must complete
+// with painted spans on the clone side (the flow gate's
+// mobile evidence; verdicts bind through parity_geometry
+// on the formal path, which shares this evaluator).
+// ------------------------------------------------------------------
+{
+  for (const [pat, url] of pages) {
+    const man = manifestOf(pat);
+    const raw = man.rawV2 ?? man;
+    const draft = drafts[pat];
+    const srcBoxes = deriveRoleBoxesFromGeometry(raw.elementGeometryMap, raw.viewport?.w ?? 1440);
+    const form = applyDraft(blankForm(), draft, url);
+    const modules = modulesFromDetected(draft.detectedSections);
+    const fetcher = async (u) => {
+      const r = await fetch(u);
+      if (!r.ok) throw new Error("http " + r.status);
+      return new Uint8Array(await r.arrayBuffer());
+    };
+    const built = await buildLocalPreviewFiles(form, modules, { showImageFrames: true, showVideoFrame: true }, { sourceUrl: url }, fetcher);
+    if (!built.ok) {
+      check(`B61 flow+mobile ${pat}`, false, "package build failed: " + (built.errors ?? []).join("; ").slice(0, 160));
+      continue;
+    }
+    const byPath = new Map(built.files.map((f) => [f.path, f.data]));
+    emu.register(`b61-${pat}`, byPath, { w: raw.viewport?.w ?? 1440, h: raw.viewport?.h ?? 975 });
+    const ctl = await openEmulator(emuBrowser, emu.base, `b61-${pat}`);
+    await ctl.setEmulatorViewport(raw.viewport?.w ?? 1440, raw.viewport?.h ?? 975);
+    await ctl.addScriptTag(`window.__measure = ${measureRoleBoxes.toString()};`);
+    const cloneBoxes = await ctl.measure(() => window.__measure(document));
+    const evaluation = evaluateRoleBoxGeometry(srcBoxes, cloneBoxes, raw.elementGeometryMap ?? []);
+    const flowFails = (evaluation.flow ?? []).filter((f) => f.verdict === "FAIL");
+    for (const f of evaluation.flow ?? []) {
+      console.log(`INFO · B61 flow ${pat}: ${f.beforeKey} -> ${f.afterKey} · source ${Math.round(f.sourceGap)}px · clone ${Math.round(f.cloneGap)}px · delta ${Math.round(f.delta)}px · ${f.verdict}`);
+    }
+    check(`B61 flow no FAIL ${pat}`, flowFails.length === 0, flowFails.map((f) => `${f.beforeKey}->${f.afterKey}`).join(", ") || `${(evaluation.flow ?? []).length} flow records, none FAIL`);
+    await ctl.setEmulatorViewport(380, 768);
+    const mobileBoxes = await ctl.measure(() => window.__measure(document));
+    const spanned = mobileBoxes.filter((b) => b.paintSpan);
+    const ordered = spanned.slice().sort((a, b) => a.paintSpan.boxTop - b.paintSpan.boxTop);
+    let maxGap = 0;
+    let maxPair = "";
+    for (let i = 0; i + 1 < ordered.length; i++) {
+      const g = ordered[i + 1].paintSpan.leafTop - ordered[i].paintSpan.leafBottom;
+      if (g > maxGap) { maxGap = g; maxPair = `${ordered[i].key}->${ordered[i + 1].key}`; }
+    }
+    console.log(`INFO · B61 mobile ${pat}: boxes ${mobileBoxes.length} · spanned ${spanned.length} · max adjacent clone leaf gap ${Math.round(maxGap)}px (${maxPair || "n/a"})`);
+    check(`B61 mobile measurement ${pat}`, mobileBoxes.length > 0 && spanned.length > 0, `${mobileBoxes.length} boxes · ${spanned.length} spanned at 380x768`);
+    await ctl.close();
+  }
+}
+
+await emuBrowser.close().catch(() => {});
+emu.stop();
 console.log(failures === 0 ? "WITNESS: ALL CHECKS PASS" : `WITNESS: ${failures} CHECK(S) FAILED`);
 process.exit(failures === 0 ? 0 : 1);

@@ -92,7 +92,7 @@ describe("companion manifest", () => {
     // parity mirrors are GONE from capture.js; the Companion
     // is a raw CAPTURE_SCHEMA_V2 sensor and the derivations
     // live app-side. The version pin moves with the release.
-    expect(manifest.version).toBe("2.1.1");
+    expect(manifest.version).toBe("2.2.0");
   });
 
   test("Frozen Companion 2.0 (Build 43, SUPERSEDES the 1.12.0–1.15.0 mirror pins): capture.js is a raw sensor — no parity mirrors, geometry + tick deltas instead", () => {
@@ -105,7 +105,7 @@ describe("companion manifest", () => {
     expect(captureSrc).not.toContain("function captureCountdown()");
     expect(captureSrc).toContain("function captureGeometry()");
     expect(captureSrc).toContain("CAPTURE_SCHEMA_V2");
-    expect(captureSrc).toContain("var COMPANION_VERSION = \"2.1.1\"");
+    expect(captureSrc).toContain("var COMPANION_VERSION = \"2.2.0\"");
     expect(captureSrc).toContain("companionVersion: COMPANION_VERSION,");
     expect(captureSrc).toContain("probeContractVersion: PROBE_CONTRACT_VERSION,");
   });
@@ -269,7 +269,7 @@ describe("Build 44/45 — version lockstep + relay↔SW command parity guard", (
   // manifest, the client's current-version constant and the
   // server's preflight floor are ONE number, and the relay's
   // allowlist and the SW's handler table are ONE command set.
-  test("manifest version === CURRENT_COMPANION_VERSION === PREFLIGHT_COMPANION_FLOOR", async () => {
+  test("manifest version === CURRENT_COMPANION_VERSION; floor deliberately held (Build 61)", async () => {
     const { CURRENT_COMPANION_VERSION } = await import(
       "../client/src/parity-probes"
     );
@@ -277,8 +277,16 @@ describe("Build 44/45 — version lockstep + relay↔SW command parity guard", (
       "../server/src/actions"
     );
     expect(manifest.version).toBe(CURRENT_COMPANION_VERSION);
-    expect(PREFLIGHT_COMPANION_FLOOR).toBe(CURRENT_COMPANION_VERSION);
-    expect(manifest.version).toBe("2.1.1");
+    expect(manifest.version).toBe("2.2.0");
+    // Build 61 (Q4): the floor is DELIBERATELY held at
+    // 2.1.1 this round — the conflict rule
+    // (resolveVideoPlaybackMode) exists precisely so 2.1.x
+    // captures stay valid without a recapture; raising the
+    // floor to 2.2.0 would stale-block every stored
+    // capture and contradict the ruling. The divergence is
+    // a decision for Main at publish, recorded here so it
+    // can never read as accidental drift.
+    expect(PREFLIGHT_COMPANION_FLOOR).toBe("2.1.1");
   });
 
   test("relay COMMANDS set === SW HANDLERS set (no one-sided commands)", () => {

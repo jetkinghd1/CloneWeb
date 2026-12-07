@@ -254,6 +254,28 @@
    "enforcedCases": [
     "b60-video-playback-mode"
    ]
+  },
+  {
+   "checkId": "visual.no_unrendered_icon_ligature",
+   "surface": "rendered_package_dom",
+   "status": "active",
+   "label": "Icon ligature: tên glyph có bằng chứng icon-font trong bản chụp không được render thành chữ thô rộng trên trang clone",
+   "policy": "Build 61 WS2/Q2 (Gemini ruling 2026-12-07): candidates derive from the CAPTURED HTML (leaf element with icon-font class evidence — material-symbols/material-icon/icomoon/iconfont — whose whole text is one name in the bundled Material glyph map), NOT from square geometry boxes alone: the Stepprs Difference icons live in a 245px wrapper and the span's own box never reached the Build 59 D1 candidate filter. A candidate fails when the clone renders the name as raw text wider than 2.2x its font size with no svg. Prose never fires: the name must be in the glyph map AND carry icon evidence.",
+   "applicabilityFn": "ligatureCandidatesFromHtml(capture.renderedHtml).length > 0",
+   "verifyFn": "client/src/icon-ligature.ts (ligatureCandidatesFromHtml + findUnrenderedLigatureText), scripts/verify-package.mjs 'no unrendered icon ligature' assertion per store",
+   "sabotageFn": "tests/build61-ws2-contracts.test.ts: a rendered section whose svg is swapped back to a raw material-symbols span must produce exactly one offender from findUnrenderedLigatureText; the healthy svg form produces none.",
+   "enforcedCases": []
+  },
+  {
+   "checkId": "flow.inter_band_dead_space",
+   "surface": "role_box_geometry",
+   "status": "active",
+   "label": "Khoảng chết liên section: chênh lệch khoảng lá-sơn giữa hai section kề (clone trừ nguồn) không vượt max(96px, 35% khoảng nguồn)",
+   "policy": "Build 61 WS2/Q6 (Gemini ruling 2026-12-07): section_paint counts painted leaves INSIDE a section and is blind to where they sit — a section can paint every leaf in its top half and still leave hundreds of px of dead bottom. evaluateRoleBoxGeometry therefore also compares, for each pair of sections adjacent in source paint order, the leaf-to-leaf gap (firstPaintedLeafTop(next) - lastPaintedLeafBottom(prev)) clone vs source at the captured viewport: PASS at delta <= max(64px, 25% source gap), FAIL beyond max(96px, 35%), the band between stays UNVERIFIED. Flow records never enter the module denominator. Scar: Steppillow stamp 66 — source gap 0px, clone gap 159px (dead tail 45 + inter-box 42 + dead head 72) beside a green section_paint.",
+   "applicabilityFn": "both sides carry paintSpan for >= 2 sections paired in source paint order",
+   "verifyFn": "client/src/rolebox.ts (measureRoleBoxes paintSpan + evaluateRoleBoxGeometry flow records), client/src/verification.ts parity_geometry folds flow FAILs into its state/evidence",
+   "sabotageFn": "tests/build61-ws2-contracts.test.ts: a clone span inflated by paddingBottom 420px against a flush source pair must yield a flow FAIL while module records stay untouched; a flush pair yields PASS.",
+   "enforcedCases": []
   }
  ]
 }

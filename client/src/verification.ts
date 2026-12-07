@@ -64,6 +64,11 @@ import {
   deriveVideosScopedFromGeometry,
   deriveSemanticScanFromGeometry,
 } from "./geometry-adapter";
+import {
+  resolveVideoPlaybackMode,
+  videoHtmlContractsFromHtml,
+  type VideoPlaybackMode,
+} from "./video-playback";
 
 // ---------------------------------------------------------------------
 // Telemetry — những gì đầu dò trong trang clone đo được.
@@ -144,6 +149,12 @@ export interface CloneProbeTelemetry {
      *  ruling's clonePaginationDots === N assertion reads
      *  this. Absent on pre-B60 probes. */
     dotCount?: number;
+    /** Build 61 (WS2/Q3): gallery viewport-center occupancy
+     *  around the probe's dot click — the clone-side click
+     *  invariant. Absent on pre-B61 probes. */
+    centerMediaBefore?: string;
+    centerMediaAfter?: string;
+    dotClickChangesCenter?: boolean;
     activeBefore: number;
     activeAfter: number;
     mediaBefore: string;
@@ -516,7 +527,18 @@ export interface SourceBehaviorManifest {
     effectiveMuted?: boolean;
     effectiveLoop?: boolean;
     controlsVisible?: boolean;
+    /** Build 61 (Q4): Companion 2.2.0 keyed facts. */
+    src?: string;
+    inViewportAtObservation?: boolean;
   }[];
+  /** Build 61 (WS2/Q4): per-video modes resolved ONCE by
+   *  deriveManifestFields through the conflict rule
+   *  (resolveVideoPlaybackMode: in-viewport probe = oracle;
+   *  off-screen negative = uninformative, ambient HTML
+   *  contract wins). Parity reads these, never the raw
+   *  facts, so extractor and verifier can never disagree
+   *  about a mode again (report 196's inversion). */
+  videoModes?: VideoPlaybackMode[];
   countdown: {
     present: boolean;
     textAt0: string | null;
@@ -657,6 +679,14 @@ export function deriveManifestFields(
   }
   if (!out.renderedHtml && typeof raw.renderedHtml === "string" && raw.renderedHtml) {
     out.renderedHtml = raw.renderedHtml;
+  }
+  // Build 61 (WS2/Q4): resolved video modes (conflict rule).
+  if ((out.videos?.length ?? 0) > 0 && !out.videoModes) {
+    const html = typeof raw.renderedHtml === "string" ? raw.renderedHtml : "";
+    const contracts = videoHtmlContractsFromHtml(html);
+    out.videoModes = (out.videos ?? []).map((f, i) =>
+      resolveVideoPlaybackMode(f, contracts[i]),
+    );
   }
   // Build 47 (M4b): the sensor's countdown observation is
   // not a geometry derivation — it applies even when the
@@ -1754,9 +1784,11 @@ export function computeVerificationReport(input: {
       // Without source video evidence the strict reading
       // stands.
       const srcVideos = input.manifest?.videos ?? [];
-      const srcClickToPlay =
-        srcVideos.length > 0 &&
-        srcVideos.every((v) => !v.playing && v.playingAtRest !== true);
+      const srcClickToPlay = input.manifest?.videoModes
+        ? input.manifest.videoModes.length > 0 &&
+          input.manifest.videoModes.every((m) => m === "click_to_play")
+        : srcVideos.length > 0 &&
+          srcVideos.every((v) => !v.playing && v.playingAtRest !== true);
       if (srcClickToPlay) {
         push({
           ...def("videos"),
@@ -2185,9 +2217,11 @@ function computeParityChecks(
       // visible trigger that starts on activation. Telemetry
       // without the observed fields (pre-B60 probe) falls
       // back to the legacy playing-state comparison.
-      const srcAmbient = manifest.videos.filter(
-        (v) => v.playing || v.playingAtRest === true,
-      ).length;
+      const srcAmbient = manifest.videoModes
+        ? manifest.videoModes.filter((m) => m === "ambient_autoplay").length
+        : manifest.videos.filter(
+            (v) => v.playing || v.playingAtRest === true,
+          ).length;
       const judged = t.videos.filter(
         (v) => typeof v.observedAmbient === "boolean",
       );
@@ -2428,43 +2462,31 @@ function computeParityChecks(
         t.gallery.slideCount === 0 ||
         manifest.gallery.slideCount === t.gallery.slideCount) &&
       dotsOk;
-    // When the source count came from deduped slides it had
-    // no pagination control to click — the click comparison
-    // only binds when the source actually had dots.
-    const clickExcused =
-      manifest.gallery.countVia === "slides" ||
-      manifest.gallery.countVia === "media";
+    // Build 61 (WS2/Q3, Gemini ruling): the source-side
+    // click equality assert is REMOVED — on the source the
+    // "click" runs against a static capture (desktop grid /
+    // scroll-snap galleries have no executable JS there), so
+    // source clickChangesMedia=false is an artifact, not a
+    // measurement (reports 183-186, 196-197). What binds
+    // instead: (1) media parity — slide counts equal (above)
+    // and dots = N; (2) the clone's OWN invariant for N>=2:
+    // clicking a non-active dot must change the media
+    // occupying the gallery viewport CENTER and move the
+    // active state (occupancy, never img[src]). Pre-B61
+    // telemetry without the occupancy fields falls back to
+    // the clone's clickChangesMedia alone — still never a
+    // source equality.
     const clickOk =
-      clickExcused ||
-      manifest.gallery.clickChangesMedia === t.gallery.clickChangesMedia;
-    // Build 58 (B1): source "no change" is a measurement
-    // only when the click was actually dispatched on the
-    // source. When it never ran (no dots, or a pre-B1
-    // capture without the flag) and the clone DID change,
-    // the comparison is indeterminate: UNVERIFIED
-    // probe_limit — never VERIFIED_FAIL (reports 183-186
-    // failed all four stores on exactly this pattern).
-    const clickIndeterminate =
-      !clickExcused &&
-      !manifest.gallery.clickChangesMedia &&
-      t.gallery.clickChangesMedia &&
-      manifest.gallery.clickAttempted !== true;
-    if (clickIndeterminate && countOk) {
-      out.push({
-        id: "parity_gallery",
-        label: "Parity · gallery",
-        state: "UNVERIFIED",
-        reason: "probe_limit",
-        evidence: `Slide nguồn ${manifest.gallery.slideCount} · clone ${t.gallery.slideCount} · bấm đổi media: nguồn chưa đo được (click không thực thi được trên nguồn), clone ${t.gallery.clickChangesMedia}`,
-      });
-    } else {
-      out.push({
-        id: "parity_gallery",
-        label: "Parity · gallery",
-        state: countOk && clickOk ? "VERIFIED_PASS" : "VERIFIED_FAIL",
-        evidence: `Slide nguồn ${manifest.gallery.slideCount} · clone ${t.gallery.slideCount}${(t.gallery.dotCount ?? 0) > 0 ? ` · chấm phân trang clone ${t.gallery.dotCount}` : ""} · bấm đổi media: nguồn ${manifest.gallery.clickChangesMedia}, clone ${t.gallery.clickChangesMedia}`,
-      });
-    }
+      manifest.gallery.slideCount < 2 ||
+      (typeof t.gallery.dotClickChangesCenter === "boolean"
+        ? t.gallery.dotClickChangesCenter
+        : t.gallery.clickChangesMedia);
+    out.push({
+      id: "parity_gallery",
+      label: "Parity · gallery",
+      state: countOk && clickOk ? "VERIFIED_PASS" : "VERIFIED_FAIL",
+      evidence: `Slide nguồn ${manifest.gallery.slideCount} · clone ${t.gallery.slideCount}${(t.gallery.dotCount ?? 0) > 0 ? ` · chấm phân trang clone ${t.gallery.dotCount}` : ""} · bất biến bấm chấm của clone (media ở tâm khung đổi + active chuyển): ${manifest.gallery.slideCount < 2 ? "không áp dụng (N<2)" : clickOk}`,
+    });
   }
   // accordions — Handoff 3A: per-region scoped counts on both
   // sides (FAQ region vs buy-box disclosure regions are
@@ -3153,10 +3175,26 @@ function computeParityChecks(
           const exemptLines = evaluation.exemptDiffs
             .slice(0, 3)
             .map((d) => `${evaluation.exemptReasonOf(d)}: ${d.key} (${d.role})`);
+          // Build 61 (WS2/Q6): flow.inter_band_dead_space —
+          // a failing adjacent-section gap flips the check
+          // even when every module's own geometry passes
+          // (dead space lives BETWEEN modules). Flow records
+          // never enter the module accounting/denominator.
+          const flowFails = (evaluation.flow ?? []).filter(
+            (f) => f.verdict === "FAIL",
+          );
+          const flowLines = flowFails
+            .slice(0, 2)
+            .map(
+              (f) =>
+                `khoảng chết liên section ${f.beforeKey} → ${f.afterKey}: nguồn ${f.sourceGap}px · clone ${f.cloneGap}px (dôi ${f.delta}px)`,
+            );
           const state =
-            evaluation.state === "VERIFY_ABORTED"
-              ? "UNVERIFIED"
-              : evaluation.state;
+            flowFails.length > 0 && evaluation.state === "VERIFIED_PASS"
+              ? "VERIFIED_FAIL"
+              : evaluation.state === "VERIFY_ABORTED"
+                ? "UNVERIFIED"
+                : evaluation.state;
           geometryVerdicts = evaluation.records;
           geometryAccounting = evaluation.accounting;
           out.push({
@@ -3170,6 +3208,7 @@ function computeParityChecks(
                 ...(moduleVerdicts.length > 4 ? [`+${moduleVerdicts.length - 4} module nữa`] : []),
                 ...exemptLines,
                 ...(evaluation.exemptDiffs.length > 3 ? [`+${evaluation.exemptDiffs.length - 3} miễn trừ nữa`] : []),
+                ...flowLines,
                 `${evaluation.passCount} module PASS · ${srcBoxes.length} section nguồn · ${cloneBoxes.length} section clone`,
               ].join(" · "),
           });

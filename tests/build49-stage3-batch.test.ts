@@ -343,11 +343,17 @@ describe("Build 49 · B49-7 — repeater media binding (srcset is the template i
     expect(String(itemSrcsets[2])).toContain("erik.jpg");
   });
 
-  heavy("ratchet shape: the real draft 153 reviews carry 5 distinct avatar files", () => {
-    const db = new Database("app.db", { readonly: true });
-    const row = db.query("SELECT form_json FROM analyses WHERE id=153").get() as { form_json: string } | null;
-    expect(row).not.toBeNull();
-    const d = JSON.parse(row!.form_json) as { preservedSections?: { blocks?: { items?: { values?: Record<string, string> }[] }[] }[] };
+  heavy("ratchet shape: the reviews fixture carries 5 distinct avatar files", () => {
+    // Build 61 (W1, user-decided option 1): this ratchet
+    // used to read analyses id=153 from the shared app.db —
+    // a live user row that was deleted outside the suite,
+    // leaving the unit gate permanently red on an
+    // environmental fact. The ratchet now reads its OWN
+    // fixture (tests/fixtures/b49-7-ratchet-draft.json),
+    // which preserves draft 153's reviews shape exactly:
+    // 5 distinct avatar files at width=1420.
+    const { readFileSync } = require("fs");
+    const d = JSON.parse(readFileSync("tests/fixtures/b49-7-ratchet-draft.json", "utf8")) as { preservedSections?: { blocks?: { items?: { values?: Record<string, string> }[] }[] }[] };
     const avatars = new Set<string>();
     for (const p of d.preservedSections ?? []) {
       for (const g of p.blocks ?? []) {
