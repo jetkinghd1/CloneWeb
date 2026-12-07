@@ -77,6 +77,7 @@ import {
   type ExportOptions,
   wireCapturedCtas,
   guardTableCellImages,
+  ligatureIconSvg,
 } from "./export";
 import { slotIconHtml } from "./icons";
 import { bundleCustomLiquid } from "./modules/bundle/exporter";
@@ -167,6 +168,40 @@ function mediaKindOf(url: string): "image" | "video" | "file" | null {
   const ext = MEDIA_EXTS.find((e) => lower.endsWith(e));
   if (!ext) return null;
   return [".mp4", ".webm", ".mov"].includes(ext) ? "video" : "image";
+}
+
+/** The media type the BYTES declare, as a canonical file
+ *  extension — or null when the bytes match no known image /
+ *  video signature. A URL's extension is only a claim: Shopify
+ *  serves some assets under a misleading name (Build 59 F4:
+ *  the Stepprs comparison-table logo lives at a .webp URL but
+ *  its bytes are a JPEG — served back as image/webp by any
+ *  extension-trusting static host, the browser's WebP decoder
+ *  rejects it and the logo renders as an empty block). The
+ *  packager names bundled files by the bytes, never the claim. */
+export function sniffMediaExtension(data: Uint8Array): string | null {
+  if (data.length >= 3 && data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff) return "jpg";
+  if (data.length >= 8 && data[0] === 0x89 && data[1] === 0x50 && data[2] === 0x4e && data[3] === 0x47) return "png";
+  if (
+    data.length >= 12 &&
+    data[0] === 0x52 && data[1] === 0x49 && data[2] === 0x46 && data[3] === 0x46 &&
+    data[8] === 0x57 && data[9] === 0x45 && data[10] === 0x42 && data[11] === 0x50
+  ) return "webp";
+  if (data.length >= 4 && data[0] === 0x47 && data[1] === 0x49 && data[2] === 0x46 && data[3] === 0x38) return "gif";
+  if (
+    data.length >= 12 &&
+    data[4] === 0x66 && data[5] === 0x74 && data[6] === 0x79 && data[7] === 0x70
+  ) {
+    const brand = String.fromCharCode(data[8]!, data[9]!, data[10]!, data[11]!);
+    if (brand.startsWith("avif") || brand.startsWith("avis")) return "avif";
+    return "mp4";
+  }
+  if (data.length >= 4 && data[0] === 0x1a && data[1] === 0x45 && data[2] === 0xdf && data[3] === 0xa3) return "webm";
+  // SVG is text: an XML prolog or a bare <svg root, within the
+  // first bytes (a BOM / leading whitespace is tolerated).
+  const head = new TextDecoder().decode(data.subarray(0, 256)).trimStart().toLowerCase();
+  if (head.startsWith("<svg") || (head.startsWith("<?xml") && head.includes("<svg"))) return "svg";
+  return null;
 }
 
 function fileNameFor(url: string, fallback: string): string {
@@ -885,6 +920,19 @@ function featuresSection(
 // by default and the editor's pick when one is set.
 const CAROUSEL_SCRIPT_LIQUID = `<script>(function(){var s=document.currentScript;var root=s&&s.parentElement;if(!root)return;var comp=root.querySelector("splide-component");if(!comp)return;var list=comp.querySelector(".splide__list");if(!list)return;var kids=[];for(var i=0;i<list.children.length;i++){var ch=list.children[i];if(/--clone/.test(String(ch.className||""))){ch.style.display="none";}else{kids.push(ch);}}if(kids.length===0)return;for(var q=0;q<kids.length;q++){kids[q].removeAttribute("aria-hidden");}function num(n,d){var v=parseFloat(comp.getAttribute(n));return isFinite(v)&&v>0?v:d;}var perM=num("data-slides-mobile",1),perD=num("data-slides-desktop",1);var move=num("data-per-move-desktop",1);var loop=comp.getAttribute("data-type")==="loop";var destroy=comp.getAttribute("data-destroy-desktop")==="true";var idx=0;function mobile(){return window.matchMedia("(max-width: 749px)").matches;}function active(){return !(destroy&&!mobile());}function per(){return mobile()?perM:perD;}function maxI(){return Math.max(0,kids.length-Math.ceil(per()));}function stride(){if(kids.length>1){var d=kids[1].offsetLeft-kids[0].offsetLeft;if(d>0)return d;}return kids.length?kids[0].offsetWidth:0;}var base=0,phase=0;if(loop&&active()&&kids.length>=2){var pc=Math.min(kids.length,Math.ceil(per()));for(var a=kids.length-pc;a<kids.length;a++){var c1=kids[a].cloneNode(true);c1.classList.add("splide__slide--clone");c1.setAttribute("aria-hidden","true");c1.removeAttribute("id");list.insertBefore(c1,list.firstChild);}for(var b=0;b<pc;b++){var c2=kids[b].cloneNode(true);c2.classList.add("splide__slide--clone");c2.setAttribute("aria-hidden","true");c2.removeAttribute("id");list.appendChild(c2);}base=pc*(stride()||0);}var dotsBox=comp.querySelector(".splide__pagination");function paintDots(){if(!dotsBox)return;var m=maxI();if(dotsBox.children.length!==m+1){dotsBox.innerHTML="";for(var k=0;k<=m;k++){(function(k){var b=document.createElement("button");b.type="button";b.setAttribute("aria-label","Go to slide "+(k+1));b.addEventListener("click",function(){go(k);});dotsBox.appendChild(b);})(k);}}for(var j=0;j<dotsBox.children.length;j++){var on=j===idx;dotsBox.children[j].classList.toggle("is-active",on);dotsBox.children[j].style.opacity=on?"1":"0.35";}}function go(n){var m=maxI();if(loop){idx=((n%(m+1))+(m+1))%(m+1);}else{idx=Math.max(0,Math.min(m,n));}list.style.transform="translateX("+(-(base+phase+idx*stride()))+"px)";paintDots();}var prev=comp.querySelector(".splide__arrow--prev"),next=comp.querySelector(".splide__arrow--next");if(prev){prev.removeAttribute("disabled");prev.addEventListener("click",function(e){e.preventDefault();go(idx-move);});}if(next){next.removeAttribute("disabled");next.addEventListener("click",function(e){e.preventDefault();go(idx+move);});}window.addEventListener("resize",function(){go(idx);});var off=parseFloat(comp.getAttribute("data-csp-initial-offset"))||0;if(off>0&&stride()>0){phase=off%stride();go(Math.floor(off/stride()));}else{go(0);}if(comp.getAttribute("data-autoplay")==="true"){var t=setInterval(function(){if(active())go(idx+move);},num("data-autoplay-speed",5)*1000);comp.addEventListener("pointerdown",function(){clearInterval(t);},{once:true});}})();</script>`;
 
+// Build 59 (F1): an icon-typed setting exports as a Liquid
+// case over its possible names — the recreated SVG per name,
+// the neutral spark for anything else the merchant types.
+function iconCaseLiquid(expr: string, names: string[]): string {
+  const clean = [...new Set(names.map((n) => (n ?? "").trim().toLowerCase()))]
+    .filter((n) => /^[a-z][a-z0-9_]{1,40}$/.test(n))
+    .slice(0, 24);
+  const whens = clean
+    .map((n) => `{% when '${n}' %}${ligatureIconSvg(n)}`)
+    .join("");
+  return `{% case ${expr} %}${whens}{% else %}${ligatureIconSvg("")}{% endcase %}`;
+}
+
 function preservedSectionLiquid(
   p: import("./clone-shared").PreservedSectionForm,
 ): { liquid: string; blocks: BuiltSection["blocks"]; blockOrder: string[] } {
@@ -892,6 +940,7 @@ function preservedSectionLiquid(
   const liquidExpr = (id: string): string => {
     const s = byId.get(id);
     if (!s) return "";
+    if (s.icon) return iconCaseLiquid(`section.settings.${id}`, [s.value]);
     if (s.type === "image_picker") {
       // Build 48 (B6): the setting VALUE is inserted raw into
       // the Liquid source here — a captured value carrying a
@@ -912,9 +961,18 @@ function preservedSectionLiquid(
   const blocks: BuiltSection["blocks"] = {};
   const blockOrder: string[] = [];
   for (const g of p.blocks ?? []) {
+    const iconSettings = new Map(
+      (g.settings ?? []).filter((s) => s.icon).map((s) => [s.id, s]),
+    );
     const itemLiquid = g.itemHtml.replace(
       /\[\[csp-block:([\w-]+)\]\]/g,
-      (_m, id: string) => `{{ block.settings.${id} }}`,
+      (_m, id: string) => {
+        if (iconSettings.has(id)) {
+          const names = (g.items ?? []).map((it) => it.values?.[id] ?? "");
+          return iconCaseLiquid(`block.settings.${id}`, names);
+        }
+        return `{{ block.settings.${id} }}`;
+      },
     );
     html = html
       .split(`<div data-csp-blocks="${g.id}"></div>`)
@@ -2409,6 +2467,40 @@ export async function buildLocalPreviewFiles(
     }
     for (let i = fetched.length - 1; i >= 0; i -= 1) {
       if (drop.has(fetched[i]!.cand)) fetched.splice(i, 1);
+    }
+  }
+
+  // Build 59 (F4): name bundled files by their BYTES, not by
+  // the URL's claimed extension — a mislabelled asset (JPEG
+  // bytes at a .webp URL) is undecodable when a static host
+  // serves it under the claimed type. Only fetched http(s)
+  // candidates rename: stored-media candidates are already
+  // referenced by their final path in the HTML, which the
+  // rewrite below does not touch.
+  {
+    const reserved = new Set<string>([
+      ...fetched.map((f) => f.cand.path),
+      ...skipped.map((s) => s.path),
+      ...omitted.map((o) => o.path),
+    ]);
+    for (const f of fetched) {
+      if (!/^https?:\/\//i.test(f.cand.fetchUrl)) continue;
+      const sniffed = sniffMediaExtension(f.data);
+      if (!sniffed) continue;
+      const dot = f.cand.path.lastIndexOf(".");
+      if (dot < 0) continue;
+      const current = f.cand.path.slice(dot + 1).toLowerCase();
+      if (current === sniffed || (current === "jpeg" && sniffed === "jpg")) continue;
+      const stem = f.cand.path.slice(0, dot);
+      let next = `${stem}.${sniffed}`;
+      let n = 2;
+      while (reserved.has(next)) {
+        next = `${stem}-${n}.${sniffed}`;
+        n += 1;
+      }
+      reserved.delete(f.cand.path);
+      reserved.add(next);
+      f.cand.path = next;
     }
   }
 

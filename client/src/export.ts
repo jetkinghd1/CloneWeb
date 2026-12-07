@@ -44,9 +44,10 @@ videoEmbedUrl,
 type CloneForm,
 type PreservedSectionForm,
 type ModuleState,
+  SUBSUMING_MODULE_IDS,
   UNKNOWN_ACCENT_HEX,
 } from "./clone-shared";
-import { slotIconHtml } from "./icons";
+import { iconDef, slotIconHtml } from "./icons";
 import { formatPriceDisplay } from "./price-format";
 import { BUILD_ID } from "./build-info";
 import { bundleStandaloneHtml } from "./modules/bundle/exporter";
@@ -1869,11 +1870,13 @@ export function preservedSectionsFor(
 
 function substitutePreservedSettings(
   text: string,
-  settings: { id: string; value: string }[],
+  settings: { id: string; value: string; icon?: boolean }[],
 ): string {
   let out = text;
   for (const s of settings) {
-    out = out.split(`[[csp-set:${s.id}]]`).join(s.value);
+    out = out
+      .split(`[[csp-set:${s.id}]]`)
+      .join(s.icon ? ligatureIconSvg(s.value) : s.value);
   }
   return out;
 }
@@ -2464,6 +2467,20 @@ export function materialIconSvg(name: string): string {
   return `<svg viewBox="0 0 24 24" width="1.6em" height="1.6em" aria-hidden="true" data-csp-icon="material:${name}" style="display:inline-block;vertical-align:-0.35em">${body}</svg>`;
 }
 
+/** Build 59 (F1): the SVG for an icon-font ligature NAME bound
+ *  as a preserved setting value. Prefers the full embedded
+ *  Material Symbols path data (icons.ts) so any page's named
+ *  icon renders its real glyph; the hand-drawn set and the
+ *  neutral spark remain the fallback for unknown names. */
+export function ligatureIconSvg(name: string): string {
+  const key = (name ?? "").trim().toLowerCase();
+  const def = key ? iconDef(key) : undefined;
+  if (def?.material) {
+    return `<svg viewBox="0 -960 960 960" width="1.6em" height="1.6em" fill="currentColor" aria-hidden="true" data-csp-icon="material:${key}" style="display:inline-block;vertical-align:-0.35em">${def.body}</svg>`;
+  }
+  return materialIconSvg(key);
+}
+
 /** Replace Material ligature text inside icon elements with
  *  the recreated SVG. Two shapes, one mechanism:
  *  (1) elements carrying a material icon class whose whole
@@ -2690,11 +2707,16 @@ export function preservedSectionHtml(
   }
   let html = substitutePreservedSettings(p.html, p.settings);
   for (const g of p.blocks ?? []) {
+    const iconKeys = new Set(
+      (g.settings ?? []).filter((s) => s.icon).map((s) => s.id),
+    );
     const items = (g.items ?? [])
       .map((item) => {
         let h = g.itemHtml ?? "";
         for (const [k, v] of Object.entries(item.values ?? {})) {
-          h = h.split(`[[csp-block:${k}]]`).join(v);
+          h = h
+            .split(`[[csp-block:${k}]]`)
+            .join(iconKeys.has(k) ? ligatureIconSvg(v) : v);
         }
         // Build 58 (A1): an item that does not carry a text
         // leaf's anchor gets "" substituted for its bound
@@ -2958,7 +2980,7 @@ export function preservedSectionHtml(
  *  preserved flow content by design — dropping their flow
  *  twins would lose content (the Build 48 B1 fixture's
  *  region-54 reviews grid proved it). */
-const SUBSUMING_MODULES = new Set(["intro", "ugc"]);
+const SUBSUMING_MODULES = SUBSUMING_MODULE_IDS;
 
 export function genericFlowEntries(
   form: CloneForm,
@@ -3624,6 +3646,13 @@ export function sectionHtml(
         "difference",
         `The ${form.brand || "Our"} Difference`,
       );
+      // Build 59 (F3): the content column's prose, when the
+      // extraction measured it — rendered under the heading in
+      // both layouts (a dropped paragraph is content loss, not
+      // a layout choice). Absent → byte-identical legacy render.
+      const diffBody = form.differenceText?.trim()
+        ? `<p data-csp-block="difference:text" style="color:#444;margin:0 0 6px;font-size:16px">${esc(form.differenceText.trim())}</p>`
+        : "";
       // Measured split (Handoff 3B, Việc 3 — FROZEN_UNLOCK_ON_
       // SOURCE_DEFECT): the source lays the slider and the
       // heading in two columns; when the IR carries the measured
@@ -3641,7 +3670,7 @@ export function sectionHtml(
           splitMediaRowHtml(
             SPLIT_MEDIA_LAYOUTS.difference,
             beforeAfterHtml(form, opts),
-            diffHeading,
+            `${diffHeading}${diffBody}`,
             form.differenceMediaSide === "right" ? "right" : "left",
             form.differenceMediaPct,
             form.differenceTextVAlign,
@@ -3651,7 +3680,7 @@ export function sectionHtml(
       return sectionWrap(
         form,
         "difference",
-        `${diffHeading}${beforeAfterHtml(form, opts)}`,
+        `${diffHeading}${diffBody}${beforeAfterHtml(form, opts)}`,
       );
     }
     case "features": {

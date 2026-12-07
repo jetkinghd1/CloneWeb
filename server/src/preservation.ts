@@ -22,12 +22,20 @@ export interface PreservedSetting {
   type: "text" | "richtext" | "image_picker" | "url" | "color";
   label: string;
   value: string;
+  /** Build 59 (F1): the leaf was an icon-font ligature (a
+   *  Material Symbols name in an icon-classed element). The
+   *  setting stays a text setting (the merchant edits the icon
+   *  NAME), but renderers substitute the recreated SVG glyph
+   *  for the raw word — the clone ships no icon font, so the
+   *  bare name painted as orange text (Stepprs benefit bar,
+   *  draft 207). */
+  icon?: boolean;
 }
 
 export interface PreservedBlockGroup {
   id: string;
   label: string;
-  settings: { id: string; type: PreservedSetting["type"]; label: string }[];
+  settings: { id: string; type: PreservedSetting["type"]; label: string; icon?: boolean }[];
   /** One item's markup with [[csp-block:<id>]] placeholders. */
   itemHtml: string;
   items: { values: Record<string, string> }[];
@@ -1246,6 +1254,7 @@ function parameterizeTree(
     label: string,
     value: string,
     placeholder: (id: string) => string,
+    icon?: boolean,
   ) => string | null,
   placeholder: (id: string) => string = SETTING_PLACEHOLDER,
 ): void {
@@ -1307,6 +1316,7 @@ function parameterizeTree(
             "Text",
             text,
             placeholder,
+            iconLigatureLeaf(el, text) || undefined,
           );
           if (ph) el.children = [ph];
         }
@@ -1335,6 +1345,8 @@ interface BoundLeaf {
   key: string;
   type: PreservedSetting["type"];
   label: string;
+  /** Build 59 (F1): see PreservedSetting.icon. */
+  icon?: boolean;
   read: () => string;
   write: (placeholder: string) => void;
   /** Build 58 (A1): a TEXT leaf whose content is a sole-child
@@ -1405,6 +1417,32 @@ function anchorAccessors(el: El): Pick<BoundLeaf, "anchor"> {
       },
     },
   };
+}
+
+/** Build 59 (F1): is this text leaf an icon-font ligature?
+ *  Shape: the whole text is one ligature name (snake_case or a
+ *  single lowercase word) AND the element — or one of its
+ *  inline descendants, when a wrapper block binds — carries an
+ *  icon-font class (material-symbols* / material-icons /
+ *  material-icon). Prose never matches: it fails the name shape
+ *  or carries no icon class. */
+function iconLigatureLeaf(el: El, text: string): boolean {
+  if (!/^[a-z][a-z0-9_]{1,40}$/.test(text)) return false;
+  const hasIconClass = (e: El): boolean =>
+    (attrOf(e, "class") || "")
+      .split(/\s+/)
+      .some(
+        (t) =>
+          t === "material-icon" ||
+          t.startsWith("material-symbols") ||
+          t.startsWith("material-icons"),
+      );
+  if (hasIconClass(el)) return true;
+  const visit = (e: El): boolean =>
+    e.children.some(
+      (c) => typeof c !== "string" && (hasIconClass(c) || visit(c)),
+    );
+  return visit(el);
 }
 
 function collectBoundLeaves(root: El): BoundLeaf[] {
@@ -1558,6 +1596,7 @@ function collectBoundLeaves(root: El): BoundLeaf[] {
             else el.children = [ph];
           },
           ...anchorAccessors(el),
+          icon: iconLigatureLeaf(el, text) || undefined,
         });
         return;
       }
@@ -1620,6 +1659,7 @@ function collectShortTextLeaves(root: El): BoundLeaf[] {
             if (a) a.children = [ph];
             else el.children = [ph];
           },
+          icon: iconLigatureLeaf(el, text) || undefined,
         });
         return;
       }
@@ -1639,6 +1679,7 @@ function collectShortTextLeaves(root: El): BoundLeaf[] {
           write: (ph) => {
             el.children = [ph];
           },
+          icon: iconLigatureLeaf(el, text) || undefined,
         });
         return;
       }
@@ -1701,6 +1742,86 @@ function collectVaryingAttrLeaves(root: El): BoundLeaf[] {
 
 /** Find a repeating uniform sibling group (≥3 siblings sharing
  *  tag + first class token) — the block-group candidate. */
+/** Build 59 (F5): the structural skeleton of a candidate
+ *  repeater item — tag + first class token per node, depth-
+ *  and breadth-capped. Two items are interchangeable repeater
+ *  members only when their skeletons match: the binder binds
+ *  leaves by structural path from the template, so an item
+ *  whose skeleton differs (a table HEADER grid among row
+ *  grids — same base class, different role modifier and
+ *  different cell shapes) receives empty values at the
+ *  template's paths and renders as a hollow clone (CloudSole
+ *  report 190: the header grid cloned x5, 4 imgs with src="").
+ *  A mismatched item falls back to static preservation —
+ *  visually identical, just not block-editable — which is the
+ *  safe failure direction. */
+const SKELETON_INLINE_TAGS = new Set([
+  "strong", "em", "b", "i", "u", "s", "small", "sub", "sup",
+  "mark", "span", "a", "br", "wbr", "abbr", "cite", "code",
+]);
+
+function skeletonKids(el: El): El[] {
+  // Inline formatting elements are transparent: their element
+  // children splice into the parent list. Rich-text variance
+  // (one card's paragraph carries a <strong>, another's does
+  // not) is CONTENT, not structure — it must never split a
+  // repeater (the multicolumn testimonials: 3 cards differing
+  // only inside their .rte paragraphs).
+  const out: El[] = [];
+  for (const c of el.children) {
+    if (typeof c === "string") continue;
+    if (SKELETON_INLINE_TAGS.has(c.tag)) out.push(...skeletonKids(c));
+    else out.push(c);
+  }
+  return out;
+}
+
+type SkeletonNode = { sig: string; children: SkeletonNode[] };
+
+function skeletonTree(el: El, depth = 0): SkeletonNode {
+  const sig = `${el.tag}.${(attrOf(el, "class").split(/\s+/)[0] ?? "")}`;
+  // Shallow by design (item + 3 levels): deep enough to tell
+  // a table header grid from its row grids (their CELL shapes
+  // differ at level 2), shallow enough that rich-text internals
+  // at level 4+ never split a card rail.
+  if (depth >= 3) return { sig, children: [] };
+  return {
+    sig,
+    children: skeletonKids(el)
+      .slice(0, 12)
+      .map((k) => skeletonTree(k, depth + 1)),
+  };
+}
+
+function skeletonSize(n: SkeletonNode): number {
+  return 1 + n.children.reduce((sum, c) => sum + skeletonSize(c), 0);
+}
+
+// Ordered-subsequence embedding: every child of `a` embeds,
+// in order, into a distinct child of `b`. A POORER VARIANT
+// of a card (an optional badge absent, a trailing author
+// line missing) embeds into the richest card; a DIFFERENT
+// KIND sharing the base class (a comparison table's header
+// grid vs its row grids) does not — its cell shapes diverge
+// from the header's at level 2.
+function skeletonEmbeds(a: SkeletonNode, b: SkeletonNode): boolean {
+  if (a.sig !== b.sig) return false;
+  let j = 0;
+  for (const ac of a.children) {
+    let matched = false;
+    while (j < b.children.length) {
+      const bc = b.children[j]!;
+      j++;
+      if (skeletonEmbeds(ac, bc)) {
+        matched = true;
+        break;
+      }
+    }
+    if (!matched) return false;
+  }
+  return true;
+}
+
 function findBlockGroup(
   root: El,
   exclude?: El,
@@ -1719,8 +1840,31 @@ function findBlockGroup(
         groups.set(sig, arr);
       }
       for (const [sig, items] of groups) {
-        if (items.length >= 3 && (!best || items.length > best.items.length)) {
-          best = { parent: el, items, signature: sig };
+        if (items.length < 3) continue;
+        // Build 59 (F5, embedding form): the repeater group
+        // is the set of items whose skeleton EMBEDS into the
+        // template's (candidates tried richest-first — the
+        // binder's own template rule). Poorer variants of one
+        // card kind group together (the CS-1/CS-2 invariant:
+        // every item carries every template key, "" when
+        // absent); a different kind sharing the base class —
+        // a comparison table's header grid among its row
+        // grids — embeds into nothing and stays static,
+        // while the rows still group among themselves.
+        const trees = items.map((it) => skeletonTree(it));
+        const order = items
+          .map((_, i) => i)
+          .sort((a, b) => skeletonSize(trees[b]!) - skeletonSize(trees[a]!));
+        for (const ti of order) {
+          const members = items.filter((_, i) =>
+            skeletonEmbeds(trees[i]!, trees[ti]!),
+          );
+          if (members.length >= 3) {
+            if (!best || members.length > best.items.length) {
+              best = { parent: el, items: members, signature: sig };
+            }
+            break;
+          }
         }
       }
     },
@@ -1838,6 +1982,7 @@ export function buildPreservedSection(args: {
     label: string,
     value: string,
     placeholder: (id: string) => string,
+    icon?: boolean,
   ): string | null => {
     if (settings.length >= MAX_SECTION_SETTINGS) return null;
     counters[type] = (counters[type] ?? 0) + 1;
@@ -1850,7 +1995,7 @@ export function buildPreservedSection(args: {
             ? "color"
             : "text";
     const id = slugId(prefix, settings.length + 1);
-    settings.push({ id, type, label, value });
+    settings.push({ id, type, label, value, icon: icon || undefined });
     return placeholder(id);
   };
 
@@ -1946,6 +2091,7 @@ export function buildPreservedSection(args: {
             id: `item_${i + 1}`,
             type: leaf.type,
             label: n > 1 ? `${leaf.label} ${n}` : leaf.label,
+            icon: leaf.icon || undefined,
           };
         },
       );

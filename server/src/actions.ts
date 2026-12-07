@@ -34,6 +34,7 @@ import {
   type SemanticScan,
 } from "../../client/src/parity-probes";
 import {
+  deriveRoleBoxesFromGeometry,
   deriveSemanticScanFromGeometry,
   topLevelSectionSequence,
 } from "../../client/src/geometry-adapter";
@@ -46,6 +47,8 @@ import {
   deriveSourceRootFontSizePx,
   deriveSourceRootVars,
   effectiveSurfaceBg,
+  parseHtml,
+  splitCssRules,
   type PreservedSectionData,
 } from "./preservation";
 import {
@@ -574,6 +577,9 @@ export const formDraftSchema = z.object({
   differenceMediaPct: z.number().min(10).max(90).optional(),
   differenceMediaSide: z.string().default(""),
   differenceTextVAlign: z.string().default(""),
+  // Build 59 (F3): the difference section's content-column
+  // prose (see the extraction in buildDeterministicDraft).
+  differenceText: z.string().default(""),
   // The USE-CASES section's own vertical padding (Handoff 3B,
   // Việc 2): measured from the source section's data-shopify
   // padding rules (.section-<id>-padding, desktop values). The
@@ -1589,7 +1595,7 @@ export function shopifySectionIdForImage(
   imageUrl: string,
 ): string | null {
   if (!imageUrl) return null;
-  const found = findImgTag(html, imageUrl);
+  const found = findMediaTag(html, imageUrl);
   if (!found || found.index < 0) return null;
   const before = html.slice(Math.max(0, found.index - 300_000), found.index);
   const re = /id="shopify-section-([^"]+)"/g;
@@ -4936,6 +4942,30 @@ function findImgTag(
   return null;
 }
 
+/** Media-agnostic sibling of findImgTag (Build 59, F3): a
+ *  split section's media anchor may be a <video> — the file
+ *  then lives in the video's poster attribute or a <source>
+ *  child, never in an <img>. The split measurements (section
+ *  anchoring, image-with-text widths/side) locate "the media
+ *  element for this file", so they scan img/video/source tags;
+ *  genuinely <img>-specific evidence lookups keep findImgTag.
+ *  Falls back to findImgTag (mirrored blob-token stems). */
+function findMediaTag(
+  html: string,
+  url: string | undefined,
+): { tag: string; index: number } | null {
+  if (!url) return null;
+  const key = fileKeyOf(url);
+  if (key) {
+    for (const m of html.matchAll(/<(?:img|video|source)\b[^>]*>/gi)) {
+      if ((m[0] ?? "").toLowerCase().includes(key)) {
+        return { tag: m[0] ?? "", index: m.index ?? -1 };
+      }
+    }
+  }
+  return findImgTag(html, url);
+}
+
 /** Dawn image-with-text declares its desktop split in a
  *  per-section <style data-shopify> block keyed by the section
  *  wrapper's id: "#image-with-text-<id> .image-with-text__
@@ -5009,7 +5039,7 @@ export function extractImageWithTextSplit(
   imageUrl: string | undefined,
 ): number | null {
   if (!html || !imageUrl) return null;
-  const found = findImgTag(html, imageUrl);
+  const found = findMediaTag(html, imageUrl);
   if (!found || found.index < 0) return null;
   const widths = imageWithTextWidthsAt(html, inlineStyleText(html), found.index);
   const media = widths.find((w) => w.startsWith("media-item-width:"));
@@ -5030,7 +5060,7 @@ export function extractImageWithTextSide(
   imageUrl: string | undefined,
 ): "left" | "right" | null {
   if (!html || !imageUrl) return null;
-  const found = findImgTag(html, imageUrl);
+  const found = findMediaTag(html, imageUrl);
   if (!found || found.index < 0) return null;
   const start = Math.max(0, found.index - 20000);
   const before = html.slice(start, found.index);
@@ -5041,6 +5071,189 @@ export function extractImageWithTextSide(
   const anchor = anchors[anchors.length - 1];
   if (anchor && anchor.index != null && grid.index < anchor.index) return null;
   return /--reverse/i.test(grid[0]) ? "right" : "left";
+}
+
+/** Build 59 (F3): the CSS-grid split measurement. Dawn's
+ *  split constructs (content-and-comparison-slider,
+ *  content-and-results, image-with-text variants) declare
+ *  their columns in CSS — grid-template-columns on the
+ *  container — not in the image-with-text --media-item-width
+ *  variable the older extractor reads, and their sections
+ *  often carry no role box (the geometry map attributes them
+ *  positionally). Measured generally: find the grid container
+ *  (a class with a grid-template-columns rule in the page's
+ *  own CSS) that wraps BOTH the anchor image and a heading in
+ *  different child subtrees; when every track is an fr value
+ *  the media column's share is exact arithmetic. Null when
+ *  the construct declares anything else (px/% tracks need a
+ *  container width this layer does not guess). */
+export function extractCssGridSplit(
+  sliceHtml: string,
+  cssText: string,
+  imageUrl: string | undefined,
+): { pct: number; side: "left" | "right" } | null {
+  if (!sliceHtml || !cssText || !imageUrl) return null;
+  const key = fileKeyOf(imageUrl);
+  if (!key) return null;
+  if (!sliceHtml.toLowerCase().includes(key)) return null;
+  // Desktop-applicable rules only: base rules and min-width
+  // media (a max-width block is the MOBILE formation — Dawn
+  // themes declare the stacked repeat(1, 1fr) there, and
+  // reading it as the split understates every column). Later
+  // rules overwrite earlier ones for the same class, mirroring
+  // the cascade at equal specificity. Two declaration shapes
+  // are collected, keyed by the selector's SUBJECT class (its
+  // last class token): grid-template-columns on the container,
+  // and item width % on the children (Dawn's image-with-text
+  // declares the split as per-item widths in the section's own
+  // style block: .image-with-text__media-item { width: 50% }).
+  // Section-scoped rules (their selector names an id that
+  // lives in this slice — Dawn writes the split into the
+  // section's OWN style block, and a second split section on
+  // the same page declares different widths for the same
+  // classes) outrank generic theme rules for the same class.
+  const sliceIds = new Set(
+    [...sliceHtml.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]!),
+  );
+  const gridCols = new Map<string, string>();
+  const widthPcts = new Map<string, number>();
+  const gridColsScoped = new Map<string, string>();
+  const widthPctsScoped = new Map<string, number>();
+  const collectGridRules = (rules: ReturnType<typeof splitCssRules>): void => {
+    for (const rule of rules) {
+      const prelude = rule.prelude.trim();
+      if (/^@media\b/i.test(prelude)) {
+        if (!/max-width/i.test(prelude)) collectGridRules(splitCssRules(rule.body));
+        continue;
+      }
+      if (prelude.startsWith("@")) continue;
+      const gtc = /grid-template-columns\s*:\s*([^;]+)/.exec(rule.body);
+      const wid = /(?:^|;)\s*width\s*:\s*([\d.]+)%/.exec(rule.body);
+      if (!gtc?.[1] && !wid?.[1]) continue;
+      for (const sel of prelude.split(",")) {
+        const classes = [...sel.matchAll(/\.([a-zA-Z0-9_-]+)/g)].map((m) => m[1]!);
+        const subject = classes[classes.length - 1];
+        if (!subject) continue;
+        const scoped = [...sel.matchAll(/#([a-zA-Z0-9_-]+)/g)].some((m) =>
+          sliceIds.has(m[1]!),
+        );
+        if (gtc?.[1]) (scoped ? gridColsScoped : gridCols).set(subject, gtc[1].trim());
+        if (wid?.[1]) {
+          const w = Number(wid[1]);
+          if (w >= 5 && w <= 95) (scoped ? widthPctsScoped : widthPcts).set(subject, w);
+        }
+      }
+    }
+  };
+  collectGridRules(splitCssRules(cssText));
+  if (gridCols.size === 0 && widthPcts.size === 0 && gridColsScoped.size === 0 && widthPctsScoped.size === 0) return null;
+  const gridFor = (clsName: string): string | undefined =>
+    gridColsScoped.get(clsName) ?? gridCols.get(clsName);
+  const widthFor = (clsName: string): number | undefined =>
+    widthPctsScoped.get(clsName) ?? widthPcts.get(clsName);
+  type GEl = ReturnType<typeof parseHtml>;
+  const attr = (el: GEl, name: string): string =>
+    el.attrs.find(([k]) => k === name)?.[1] ?? "";
+  // The split's media anchor: an <img>, a <video> poster, or
+  // a <source> — Dawn's image-with-text carries a VIDEO media
+  // item as often as an image (the draft's introImage is the
+  // poster's file there).
+  const containsImg = (el: GEl): boolean => {
+    if (el.tag === "img" || el.tag === "source") {
+      const hay = `${attr(el, "src")} ${attr(el, "data-src")} ${attr(el, "srcset")}`.toLowerCase();
+      if (hay.includes(key)) return true;
+    }
+    if (el.tag === "video" && attr(el, "poster").toLowerCase().includes(key)) return true;
+    return el.children.some((c) => typeof c !== "string" && containsImg(c));
+  };
+  const containsHeading = (el: GEl): boolean =>
+    el.children.some(
+      (c) =>
+        typeof c !== "string" &&
+        (/^h[1-3]$/.test(c.tag) || containsHeading(c)),
+    );
+  const tracksOf = (decl: string): number[] | null => {
+    const expanded: string[] = [];
+    const re = /repeat\(\s*(\d+)\s*,\s*([^)]+)\)|(\S+)/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(decl))) {
+      if (m[1] && m[2]) {
+        for (let i = 0; i < Number(m[1]); i++) expanded.push(m[2].trim());
+      } else if (m[3]) expanded.push(m[3]);
+    }
+    const fr: number[] = [];
+    for (const t of expanded) {
+      const f = /^([\d.]+)fr$/.exec(t);
+      if (!f) return null;
+      fr.push(Number(f[1]));
+    }
+    return fr.length >= 2 ? fr : null;
+  };
+  let hit: { pct: number; side: "left" | "right" } | null = null;
+  const visit = (el: GEl): void => {
+    if (hit) return;
+    const kids = el.children.filter((c): c is GEl => typeof c !== "string");
+    if (kids.length >= 2) {
+      const imgIdx = kids.findIndex((k) => containsImg(k));
+      const headIdx = kids.findIndex((k) => /^h[1-3]$/.test(k.tag) || containsHeading(k));
+      if (imgIdx >= 0 && headIdx >= 0 && imgIdx !== headIdx) {
+        // Visual order: Dawn split constructs reorder their
+        // children on desktop — the children carry
+        // desktop-index-N classes, or the container names the
+        // first child in a --slider-first / --content-first
+        // modifier, or flips the row with a --reverse
+        // modifier. DOM order is the fallback only.
+        const rankOf = (kid: GEl): number | null => {
+          const di = /(?:^|\s)desktop-index-(\d+)/.exec(attr(kid, "class"));
+          return di ? Number(di[1]) : null;
+        };
+        const ri = rankOf(kids[imgIdx]!);
+        const rh = rankOf(kids[headIdx]!);
+        const containerCls = attr(el, "class");
+        let mediaFirst: boolean;
+        if (ri != null && rh != null && ri !== rh) mediaFirst = ri < rh;
+        else if (/--slider-first\b/.test(containerCls)) mediaFirst = true;
+        else if (/--content-first\b/.test(containerCls)) mediaFirst = false;
+        else if (/--reverse\b/.test(containerCls)) mediaFirst = imgIdx > headIdx;
+        else mediaFirst = imgIdx < headIdx;
+        const cls = containerCls.split(/\s+/).filter(Boolean);
+        const decl = cls.map((c) => gridFor(c)).find(Boolean);
+        if (decl) {
+          const fr = tracksOf(decl);
+          if (fr && imgIdx < fr.length) {
+            const visualIdx = fr.length === 2 ? (mediaFirst ? 0 : 1) : imgIdx;
+            const total = fr.reduce((a, b) => a + b, 0);
+            const pct = Math.round(((fr[visualIdx] ?? 0) / total) * 1000) / 10;
+            if (pct >= 10 && pct <= 90) {
+              hit = { pct, side: mediaFirst ? "left" : "right" };
+              return;
+            }
+          }
+        }
+        // Item-width shape: both children declare a % width
+        // and the pair (nearly) fills the row.
+        const widthOf = (kid: GEl): number | null => {
+          for (const c of attr(kid, "class").split(/\s+/).filter(Boolean)) {
+            const w = widthFor(c);
+            if (w != null) return w;
+          }
+          return null;
+        };
+        const mw = widthOf(kids[imgIdx]!);
+        const hw = widthOf(kids[headIdx]!);
+        if (mw != null && hw != null && mw + hw >= 90 && mw + hw <= 110) {
+          const pct = Math.round(((mw / (mw + hw)) * 1000) / 10);
+          if (pct >= 10 && pct <= 90) {
+            hit = { pct, side: mediaFirst ? "left" : "right" };
+            return;
+          }
+        }
+      }
+    }
+    for (const k of kids) visit(k);
+  };
+  visit(parseHtml(sliceHtml));
+  return hit;
 }
 
 /** The IR measurement behind draft.ugcPlayPx: a video play
@@ -7251,6 +7464,7 @@ function basicDraft(facts: ShopifyFacts): FormDraft {
     introTextVAlign: "",
     differenceMediaSide: "",
     differenceTextVAlign: "",
+    differenceText: "",
     useCasePadTopPx: 0,
     useCasePadBottomPx: 0,
     buyBoxDisclosures: [],
@@ -7506,6 +7720,19 @@ export function dropPhantomIntro(draft: FormDraft): void {
     draft.detectedSections = draft.detectedSections.filter(
       (id) => id !== "intro",
     );
+    // Build 59 (F7): release the intro's stamped section
+    // claim in the same operation. The render flow
+    // suppresses the preserved twin of any section a
+    // subsuming module claims (B49-8 dedupe); with the
+    // module dropped, an orphaned claim suppresses the
+    // section from EVERY surface — Steppillow's
+    // image-with-text section (the page's only video)
+    // vanished from the clone entirely. A dropped module
+    // claims nothing: the section renders preserved.
+    const ssi = draft.sectionSourceIds as
+      | Record<string, string>
+      | undefined;
+    if (ssi && ssi["intro"]) delete ssi["intro"];
   }
 }
 
@@ -9218,9 +9445,19 @@ export function applyCoverageToDraft(
     if (m[1] && m[1].trim()) inlineCss.push({ url: baseUrl, css: m[1] });
   }
   const externalCss = opts?.stylesheets ?? [];
+  // Build 59 (F2/F3): cascade order must mirror the source
+  // document — theme sheets sit in <head>, the sections' own
+  // <style data-shopify> blocks sit in <body> AFTER them, so at
+  // equal specificity a section's own rule (its -padding block)
+  // beats the theme's .page-width padding on the source. The
+  // pool used to run inline-first, inverting every such tie in
+  // the distilled CSS (Stepprs stats section: padding-top 36px
+  // lost to .page-width's 0, the section rendered 375px tall
+  // against the source's 491px). External first, inline after —
+  // each group keeps its own document order.
   const cssPool =
     opts?.stylesheetComplete === true
-      ? [...inlineCss, ...externalCss]
+      ? [...externalCss, ...inlineCss]
       : inlineCss;
   const preservationBasis =
     opts?.stylesheetComplete === true
@@ -11629,6 +11866,7 @@ function emptyDeterministicBase(): FormDraft {
     introTextVAlign: "",
     differenceMediaSide: "",
     differenceTextVAlign: "",
+    differenceText: "",
     useCasePadTopPx: 0,
     useCasePadBottomPx: 0,
     buyBoxDisclosures: [],
@@ -12430,10 +12668,32 @@ export function buildDeterministicDraft(
   applySplitResolution(draft, splitResDet);
   if (splitResDet.provenance === "unknown" && sideDet != null)
     draft.ebookMediaSide = sideDet;
+  // Build 59 (F3): CSS-grid split measurement text — the
+  // page's inline styles plus every fetched sheet, in document
+  // order (the grid constructs declare their columns there).
+  const gridCssText =
+    inlineStyleText(html) +
+    "\n" +
+    stylesheets.map((s) => s.css).join("\n");
   // Intro split (Reset 2B item 4): the same measurement stack,
   // anchored on the intro section's own image + heading.
-  const introPctDet = extractImageWithTextSplit(html, draft.introImage);
-  const introSideDet = extractImageWithTextSide(html, draft.introImage);
+  const introSectionId = shopifySectionIdForImage(html, draft.introImage);
+  let introSlice = html;
+  if (introSectionId) {
+    // Slice from the section tag's "<" (not the id attribute)
+    // so tree-parsing extractors see a whole element.
+    const idAt = html.indexOf(`id="shopify-section-${introSectionId}"`);
+    const at = idAt >= 0 ? html.lastIndexOf("<", idAt) : -1;
+    if (at >= 0) {
+      const nextAt = html.indexOf('id="shopify-section-', at + 10);
+      introSlice = html.slice(at, nextAt > at ? nextAt : at + 400_000);
+    }
+  }
+  const introGridDet = extractCssGridSplit(introSlice, gridCssText, draft.introImage);
+  const introPctDet =
+    extractImageWithTextSplit(html, draft.introImage) ?? introGridDet?.pct ?? null;
+  const introSideDet =
+    extractImageWithTextSide(html, draft.introImage) ?? introGridDet?.side ?? null;
   const introResDet = resolveSplitMedia({
     probes: opts?.layoutProbes,
     roleBoxes: opts?.roleBoxes,
@@ -12467,7 +12727,8 @@ export function buildDeterministicDraft(
     // own element range.
     let diffSlice = html;
     if (diffSectionId) {
-      const at = html.indexOf(`id="shopify-section-${diffSectionId}"`);
+      const idAt = html.indexOf(`id="shopify-section-${diffSectionId}"`);
+      const at = idAt >= 0 ? html.lastIndexOf("<", idAt) : -1;
       if (at >= 0) {
         const nextAt = html.indexOf('id="shopify-section-', at + 10);
         diffSlice = html.slice(
@@ -12476,6 +12737,7 @@ export function buildDeterministicDraft(
         );
       }
     }
+    const diffGridDet = extractCssGridSplit(diffSlice, gridCssText, diffImg);
     diffResDet = resolveSplitMedia({
       probes: opts?.layoutProbes,
       roleBoxes: opts?.roleBoxes,
@@ -12483,8 +12745,10 @@ export function buildDeterministicDraft(
       headingText: diffSectionId
         ? sectionHeadingText(html, diffSectionId)
         : "",
-      inferredPct: extractImageWithTextSplit(diffSlice, diffImg),
-      inferredSide: extractImageWithTextSide(diffSlice, diffImg),
+      inferredPct:
+        extractImageWithTextSplit(diffSlice, diffImg) ?? diffGridDet?.pct ?? null,
+      inferredSide:
+        extractImageWithTextSide(diffSlice, diffImg) ?? diffGridDet?.side ?? null,
       fallbackPct: undefined,
     });
     if (diffResDet.provenance !== "unknown") {
@@ -12495,6 +12759,28 @@ export function buildDeterministicDraft(
       draft.differenceMediaSide = diffResDet.side;
       if (diffResDet.textVAlign)
         draft.differenceTextVAlign = diffResDet.textVAlign;
+    }
+    // Build 59 (F3): the content column's body paragraph. The
+    // content-and-comparison-slider construct pairs the slider
+    // with a content block (heading + prose); the archetype
+    // extracted the heading and the images but never the prose,
+    // so the clone dropped it (Stepprs: "Experience the
+    // transformation..."). Measured from the section's own
+    // slice: the first paragraph OUTSIDE the comparison-slider
+    // element with real prose length.
+    if (!draft.differenceText) {
+      const sliderAt = diffSlice.indexOf("<comparison-slider");
+      const sliderEnd = diffSlice.indexOf("</comparison-slider>");
+      const outside =
+        sliderAt >= 0 && sliderEnd > sliderAt
+          ? diffSlice.slice(0, sliderAt) +
+            diffSlice.slice(sliderEnd + "</comparison-slider>".length)
+          : diffSlice;
+      const pm = /<p[^>]*>([\s\S]*?)<\/p>/i.exec(outside);
+      const ptext = pm
+        ? htmlToText(pm[1] ?? "").replace(/\s+/g, " ").trim()
+        : "";
+      if (ptext.length >= 20) draft.differenceText = ptext.slice(0, 400);
     }
   }
   // Use-case section padding (Handoff 3B, Việc 2): the source
@@ -13924,13 +14210,73 @@ export function galleryClusterFiles(
   }
   if (!root) return null;
   const rootNid = root.nid;
+  // Build 59 (F8): overlay chrome is not a slide. A trust
+  // badge / watermark graphic repeats INSIDE every slide
+  // container (Steppillow: the same 143x48 badge file in
+  // all 8 slides of a 715px rail) — the file collection
+  // swept it in as a 9th gallery image and, sitting first
+  // in DOM order, it became the gallery's first slide
+  // (report 189: region cards source 8 vs clone 9). A file
+  // is overlay chrome when it appears under >=2 DISTINCT
+  // slide containers of the rail AND every instance is
+  // small next to the rail's dominant media (<50% of the
+  // widest in-rail width): slide media live in exactly one
+  // container each at full rail size, so a duplicated
+  // full-size slide is never excluded.
+  const inRoot = media.filter((m) =>
+    ancestorsOf(m).some((a) => a.nid === rootNid),
+  );
+  const railWidest = inRoot.reduce((a, b) => (width(b) > width(a) ? b : a), inRoot[0]!);
+  const railW = railWidest ? width(railWidest) : 0;
+  // Slide cells = the rail's full-size media entries (each
+  // slide medium is its own cell). An overlay instance's
+  // CENTER lands inside a slide cell; the badge's 8
+  // instances land in 8 distinct cells. (Tree containers
+  // cannot express this: the climb's root is the whole
+  // media column, so every entry shares one "container".)
+  const cells = inRoot.filter((m) => railW > 0 && width(m) >= railW * 0.5);
+  const cellOf = (m: GalleryGeomEntry): number => {
+    if (!Array.isArray(m.rect)) return -1;
+    const cx = m.rect[0] + m.rect[2] / 2;
+    const cy = m.rect[1] + m.rect[3] / 2;
+    for (const c of cells) {
+      if (c.nid === m.nid || !Array.isArray(c.rect)) continue;
+      if (
+        cx >= c.rect[0] && cx <= c.rect[0] + c.rect[2] &&
+        cy >= c.rect[1] && cy <= c.rect[1] + c.rect[3]
+      )
+        return c.nid;
+    }
+    return -1;
+  };
+  const cellsOf = new Map<string, Set<number>>();
+  const maxWidthOf = new Map<string, number>();
+  for (const m of inRoot) {
+    const key = fileKeyOf(m.src!);
+    if (!key) continue;
+    let set = cellsOf.get(key);
+    if (!set) {
+      set = new Set<number>();
+      cellsOf.set(key, set);
+    }
+    const cell = cellOf(m);
+    if (cell >= 0) set.add(cell);
+    maxWidthOf.set(key, Math.max(maxWidthOf.get(key) ?? 0, width(m)));
+  }
+  // A file that owns slide cells (full-size instances) is
+  // slide content even when duplicated; a small file whose
+  // instances spread across >=2 cells is overlay chrome.
+  const isOverlayChrome = (key: string): boolean =>
+    (cellsOf.get(key)?.size ?? 0) >= 2 &&
+    railW > 0 &&
+    (maxWidthOf.get(key) ?? 0) < railW * 0.5;
   const files: string[] = [];
   const seen = new Set<string>();
-  for (const m of media) {
-    if (!ancestorsOf(m).some((a) => a.nid === rootNid)) continue;
+  for (const m of inRoot) {
     const key = fileKeyOf(m.src!);
     if (!key || seen.has(key)) continue;
     seen.add(key);
+    if (isOverlayChrome(key)) continue;
     files.push(key);
   }
   return files.length >= 2 ? files : null;
@@ -14075,11 +14421,31 @@ export function draftFromVaultPayload(
   const stylesheets: HeadingStylesheetInput[] = payload.cssBundle.map(
     (css, i) => ({ url: `${url}#vault-css-${i}`, css }),
   );
+  // Build 59 (F3): the vault path never supplied the role-box
+  // tier. buildDeterministicDraft's split resolutions (intro /
+  // difference / use-case geometry) read opts.roleBoxes, which
+  // only the manifest path populated — so on Sync drafts every
+  // role-box measurement silently resolved "unknown" and split
+  // sections fell back to stacked legacy renders. Derive the
+  // boxes from the capture's own geometry map with the SAME
+  // adapter the verification witness uses (one algorithm).
+  let vaultRoleBoxes: RoleBoxSection[] | undefined;
+  try {
+    if ((payload.elementGeometryMap ?? []).length > 0) {
+      vaultRoleBoxes = deriveRoleBoxesFromGeometry(
+        payload.elementGeometryMap as unknown as GeometryEntry[],
+        payload.capturedViewport?.innerWidth ?? 1440,
+      );
+    }
+  } catch {
+    vaultRoleBoxes = undefined;
+  }
   const built = buildDeterministicDraft(payload.renderedHtml, url, {
     productJsonRaw: payload.shopifyProductJson || undefined,
     stylesheets,
     stylesheetComplete: stylesheets.length > 0,
     inputSource: "browser_snapshot",
+    roleBoxes: vaultRoleBoxes,
     geometry: payload.elementGeometryMap as unknown as {
       nid: number;
       parentNid: number;
@@ -14867,7 +15233,22 @@ function structuralBeltsFromSection(
       const w = frame.rect[2];
       const h = frame.rect[3];
       const ar = w / h;
-      if (w >= 60 && h >= 60 && ar >= 0.2 && ar <= 5) {
+      // Build 59 (F6): the frame must be MEDIA-EXCLUSIVE.
+      // The width-hugging climb can walk out of the media's
+      // own wrapper into a container that merely shares the
+      // media's width — a product card LI is exactly its
+      // card's width, so the climb crowned the LI (cls
+      // "grid__item", 340x461) as the FBW section's media
+      // frame and the belt stamped aspect-ratio +
+      // overflow:hidden on EVERY grid item: at mobile widths
+      // the ratio forced the LI to 244px and clipped its
+      // 444px card (the B58-FBW-MOBILE-PAINT remainder).
+      // A true media frame's subtree carries no visible
+      // text (no heading, price, caption) — the card's
+      // subtree is full of it. Text present => the measured
+      // box is a CONTENT box, not a media frame: no belt.
+      const frameText = (frame.text ?? "").trim();
+      if (w >= 60 && h >= 60 && ar >= 0.2 && ar <= 5 && frameText.length === 0) {
         const fit = media.styles?.objectFit;
         mediaFrame = {
           cls: beltCls((frame.cls ?? "").trim()),
