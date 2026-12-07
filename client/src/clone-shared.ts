@@ -97,6 +97,9 @@ export interface PreservedSettingForm {
   type: "text" | "richtext" | "image_picker" | "url" | "color";
   label: string;
   value: string;
+  /** Build 59 (F1): icon-font ligature leaf — renderers
+   *  substitute the recreated SVG glyph for the raw name. */
+  icon?: boolean;
 }
 
 export interface PreservedSectionForm {
@@ -123,7 +126,7 @@ export interface PreservedSectionForm {
   blocks: {
     id: string;
     label: string;
-    settings: { id: string; type: PreservedSettingForm["type"]; label: string }[];
+    settings: { id: string; type: PreservedSettingForm["type"]; label: string; icon?: boolean }[];
     itemHtml: string;
     items: { values: Record<string, string> }[];
   }[];
@@ -822,6 +825,9 @@ export interface CloneForm {
   differenceMediaPct?: number;
   differenceMediaSide?: string;
   differenceTextVAlign?: string;
+  /** Build 59 (F3): the difference section's content-column
+   *  prose, rendered under its heading when present. */
+  differenceText?: string;
   // WS3 (Handoff 4A): the buy box's own <details> disclosures
   // (V2 — rendered inside the buy box, never the body FAQ),
   // and the mountZone tags for the countdown / marquee models
@@ -3518,6 +3524,39 @@ function samePageUrl(a: string, b: string): boolean {
   return norm(a) !== "" && norm(a) === norm(b);
 }
 
+/** Modules whose archetype render SUBSUMES their source
+ *  section wholesale (a media hero / media gallery IS its
+ *  section): the render flow suppresses the preserved twin
+ *  of a section such a module claims (client/src/export.ts
+ *  genericFlowEntries). Build 59 (F7): a claim is only
+ *  valid while the module actually renders.
+ *  dropPhantomIntro can drop "intro" AFTER the provenance
+ *  pass stamped its claim; the orphaned claim kept
+ *  suppressing the preserved section and the section
+ *  vanished from every surface (Steppillow's image-with-
+ *  text section: its video was the page's only video —
+ *  clone rendered 0). Claims by subsuming modules absent
+ *  from the draft's detected set are pruned here, at the
+ *  single draft->form ingress; the server releases the
+ *  claim inside dropPhantomIntro itself. */
+export const SUBSUMING_MODULE_IDS: ReadonlySet<string> = new Set([
+  "intro",
+  "ugc",
+]);
+
+export function pruneOrphanedSubsumptionClaims(
+  claims: Record<string, string> | undefined,
+  detected: readonly string[] | undefined,
+): Record<string, string> | undefined {
+  if (!claims || !Array.isArray(detected)) return claims;
+  const out: Record<string, string> = {};
+  for (const [m, sec] of Object.entries(claims)) {
+    if (SUBSUMING_MODULE_IDS.has(m) && !detected.includes(m)) continue;
+    out[m] = sec;
+  }
+  return out;
+}
+
 export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneForm {
   const wd = draft as DraftWave0;
   const keep = <T,>(next: T, current: T, isEmpty: (v: T) => boolean): T =>
@@ -3825,7 +3864,10 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
     countdownWarnings: wd.countdownWarnings ?? base.countdownWarnings,
     extractionWarnings: wd.extractionWarnings ?? base.extractionWarnings,
     sectionDomOrder: wd.sectionDomOrder ?? base.sectionDomOrder,
-    sectionSourceIds: wd.sectionSourceIds ?? base.sectionSourceIds,
+    sectionSourceIds: pruneOrphanedSubsumptionClaims(
+      wd.sectionSourceIds ?? base.sectionSourceIds,
+      wd.detectedSections,
+    ),
     coverageJson: wd.coverageJson ?? base.coverageJson,
     evidenceJson: wd.evidenceJson ?? base.evidenceJson,
     timingJson: wd.timingJson ?? base.timingJson,
@@ -3957,6 +3999,7 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
     differenceMediaSide: draft.differenceMediaSide ?? base.differenceMediaSide,
     differenceTextVAlign:
       draft.differenceTextVAlign ?? base.differenceTextVAlign,
+    differenceText: draft.differenceText ?? base.differenceText,
     useCasePadTopPx: draft.useCasePadTopPx ?? base.useCasePadTopPx,
     useCasePadBottomPx: draft.useCasePadBottomPx ?? base.useCasePadBottomPx,
     useCaseSlidePct: draft.useCaseSlidePct ?? base.useCaseSlidePct,
