@@ -47,6 +47,7 @@ type ModuleState,
   SUBSUMING_MODULE_IDS,
   UNKNOWN_ACCENT_HEX,
 } from "./clone-shared";
+import { applyVideoPlaybackContract } from "./video-playback";
 import { iconDef, slotIconHtml } from "./icons";
 import { formatPriceDisplay } from "./price-format";
 import { BUILD_ID } from "./build-info";
@@ -261,6 +262,13 @@ function sourceVideoHtml(
 ): string {
   const player = playerForVideo(form, src, poster);
   const effPoster = poster?.trim() || player?.poster || "";
+  // Build 60 (B60-2): a player the source was OBSERVED
+  // playing ambiently renders the ambient construct, not
+  // the click-to-play frame — the mode is measured IR
+  // (BehaviorProbe facts), not a markup guess.
+  if (player?.playbackMode === "ambient_autoplay") {
+    return ambientVideoHtml(src, effPoster);
+  }
   const inner = `${effPoster ? `<img src="${esc(effPoster)}" alt="" loading="lazy" style="${ADAPT_MEDIA_STYLE}">` : ""}<button type="button" data-video-play aria-label="Play video" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:60px;height:60px;border-radius:50%;border:0;background:${accent};cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 6px 20px rgba(0,0,0,.35);z-index:2"><svg viewBox="0 0 24 24" style="width:28px;height:28px;fill:#fff;margin-left:3px"><path d="M8 5v14l11-7z"/></svg></button>`;
   const frame = adaptFrameHtml(inner, "16/9", effPoster || undefined);
   const wired = frame.replace(
@@ -2963,6 +2971,10 @@ export function preservedSectionHtml(
   const bakedStyle = p.bakedCss?.trim()
     ? `<style>${p.bakedCss}</style>`
     : "";
+  // Build 60 (B60-2): stamped videos take their measured
+  // playback contract (ambient vs click-to-play) — the
+  // same normalization the Liquid export applies.
+  html = applyVideoPlaybackContract(html);
   return `<div class="csp-preserved-scope" id="${scopeId}" data-preserved-section="${esc(p.id)}" data-csp-module="${esc(moduleAttr)}"${srcSecAttr}${remAttr}>${css.trim() ? `<style>${css}</style>` : ""}${bakedStyle}${surfaceBelt}${buttonBelt}${multicolumnBelt}${multicolumnWrapperBelt}${multicolumnInfoPadBelt}${multicolumnCardBgBelt}${structuralBelts}${cardFrameCss(scopeId, p, html)}${stripBeltCss(scopeId, p, html)}${accordionBeltCss(scopeId, p, html, css)}${dawnMediaBelt}<style>${preservedOverflowGuardCss(scopeId)}</style>${isLibrarySlider && !carouselCfg ? `<style>${PRESERVED_SLIDER_CSS(scopeId)}</style>` : ""}${carouselCfg ? `<style>${CAROUSEL_CSS(scopeId, carouselCfg, slideSelfFormed(html))}</style>` : ""}${isGenericSlider ? `<style>${PRESERVED_GENERIC_SLIDER_CSS(scopeId)}</style>` : ""}${html}${carouselCfg ? CAROUSEL_SCRIPT : isLibrarySlider ? PRESERVED_SLIDER_SCRIPT : ""}${isGenericSlider ? PRESERVED_GENERIC_SLIDER_SCRIPT : ""}${hasPlayableMedia ? PRESERVED_MEDIA_SCRIPT : ""}${sectionHasVariantGallery(html) ? VARIANT_GALLERY_SCRIPT : ""}${needsFontFallback ? PRESERVED_FONT_FALLBACK_SCRIPT : ""}${isBar ? ANNOUNCEMENT_HYDRATION_SCRIPT : ""}</div>`;
 }
 
@@ -4756,6 +4768,12 @@ export function applyMediaLoadingPolicy(html: string, form?: CloneForm): string 
     return t;
   });
   out = out.replace(/<video\b[^>]*>/gi, (tag) => {
+    // Build 60 (B60-2): a playback-contract video keeps
+    // its measured preload (ambient "auto" / click-to-play
+    // "metadata") — the lazy policy must not rewrite it
+    // back to "none" (that rewrite is what left the
+    // Steppillow clone's ambient video unloaded at rest).
+    if (/data-csp-playback/i.test(tag)) return tag;
     if (/\bautoplay\b/i.test(tag)) return tag;
     if (/preload\s*=\s*["']none["']/i.test(tag)) return tag;
     if (/preload\s*=/i.test(tag)) return tag.replace(/preload\s*=\s*["'][^"']*["']/i, 'preload="none"');

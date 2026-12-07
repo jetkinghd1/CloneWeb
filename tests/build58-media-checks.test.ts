@@ -38,7 +38,7 @@ function manifest(videos: SrcVideo[]): SourceBehaviorManifest {
     capturedAt: new Date().toISOString(),
     source: "chrome-companion",
     schemaVersion: "2.0",
-    companionVersion: "2.1.0",
+    companionVersion: "2.1.1",
     probeContractVersion: PROBE_CONTRACT_VERSION,
     videos,
     countdown: { present: false, textAt0: null, textAt1200: null, format: null },

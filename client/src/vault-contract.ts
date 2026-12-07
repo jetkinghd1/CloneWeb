@@ -155,6 +155,21 @@ export interface VaultArgs {
    *  capture session. Absent on older captures — the
    *  server treats probe-dependent facts as
    *  UNVERIFIED_MISSING_FIELD, never as a default. */
+  /** Build 60 (B60-2): the capture's per-video OBSERVED
+   *  rest-state facts (captureVideos), page DOM order —
+   *  the playback-mode derivation's input. Absent on
+   *  captures that predate the field. */
+  videos?: {
+    playing?: boolean;
+    muted?: boolean;
+    hasProgressBar?: boolean;
+    hasVolumeControl?: boolean;
+    startsWithSound?: boolean;
+    playingAtRest?: boolean;
+    effectiveMuted?: boolean;
+    effectiveLoop?: boolean;
+    controlsVisible?: boolean;
+  }[] | null;
   behaviorProbe?: {
     version: string;
     videoDims: { src: string; w: number; h: number }[];
@@ -276,6 +291,10 @@ export function vaultArgsFromManifest(
     behaviorProbe:
       (raw?.behaviorProbe as VaultArgs["behaviorProbe"]) ??
       (manifest.behaviorProbe as VaultArgs["behaviorProbe"]) ??
+      null,
+    videos:
+      (manifest.videos as VaultArgs["videos"]) ??
+      (raw?.videos as VaultArgs["videos"]) ??
       null,
   };
   const v = vaultPayloadViolation(args);

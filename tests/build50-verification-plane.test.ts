@@ -74,7 +74,7 @@ describe("Build 50 · A1 — capturedViewport survives the capture → Vault pat
   test("capture stamps the viewport at the envelope top level; the popup warns on a missing one", () => {
     const cap = readFileSync("tools/chrome-companion/capture.js", "utf8");
     expect(cap).toContain("viewport: vp,");
-    expect(cap).toContain('var COMPANION_VERSION = "2.1.0"');
+    expect(cap).toContain('var COMPANION_VERSION = "2.1.1"');
     const pop = readFileSync("tools/chrome-companion/popup.js", "utf8");
     expect(pop).toContain("KHÔNG mang viewport hợp lệ");
   });

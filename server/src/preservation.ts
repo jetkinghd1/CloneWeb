@@ -1553,6 +1553,22 @@ function collectBoundLeaves(
           write: (ph) => setAttr(el, "srcset", ph),
         });
       }
+      // Build 60 (B60-3): the ALT binds per item too. It
+      // never bound at all, so every repeater card rendered
+      // the TEMPLATE item's alt — FeetyFirst's six
+      // testimonial avatars all read "Marcus Hill" over six
+      // different faces. The leaf is pushed even when the
+      // template's own alt is empty (a sibling may carry
+      // one); the per-item fallback to the item's own
+      // heading/name lives in the group assembly, where all
+      // of the item's values are known.
+      out.push({
+        key: `${key}@alt`,
+        type: "text",
+        label: "Image alt text",
+        read: () => attrOf(el, "alt"),
+        write: (ph) => setAttr(el, "alt", ph),
+      });
       return;
     }
     if (el.tag === "video") {
@@ -2184,6 +2200,32 @@ export function buildPreservedSection(args: {
         // a raw token behind (CS-1).
         for (const [key, id] of keyToId) values[id] = byKey.get(key) ?? "";
         items.push({ values });
+      }
+      // Build 60 (B60-3): the alt fallback — an item whose
+      // OWN source alt is empty inherits its OWN heading /
+      // name text (the group's heading leaves first, then
+      // its variance-bound short-text leaves, which are
+      // where author names bind), never a sibling item's
+      // alt. An item with neither keeps "".
+      {
+        const nameIds = [
+          ...capped.filter((l) => l.label.startsWith("Heading")),
+          ...capped.filter((l) => l.label === "Short text"),
+        ]
+          .map((l) => keyToId.get(l.key))
+          .filter((id): id is string => !!id);
+        for (const leaf of capped) {
+          if (!leaf.key.endsWith("@alt")) continue;
+          const altId = keyToId.get(leaf.key);
+          if (!altId) continue;
+          for (const item of items) {
+            if ((item.values[altId] ?? "").trim()) continue;
+            const own = nameIds
+              .map((id) => (item.values[id] ?? "").trim())
+              .find((v) => v.length > 0);
+            if (own) item.values[altId] = own;
+          }
+        }
       }
       // Build 58 (A1): bind sole-anchor hrefs per item. When
       // ANY item carries an anchor at a capped text leaf, the

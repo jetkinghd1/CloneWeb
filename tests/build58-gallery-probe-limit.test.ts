@@ -33,7 +33,7 @@ function manifest(gallery: SourceBehaviorManifest["gallery"]): SourceBehaviorMan
     capturedAt: new Date().toISOString(),
     source: "chrome-companion",
     schemaVersion: "2.0",
-    companionVersion: "2.1.0",
+    companionVersion: "2.1.1",
     probeContractVersion: PROBE_CONTRACT_VERSION,
     videos: [],
     countdown: { present: true, textAt0: "14:59", textAt1200: "14:58", format: "MM:SS" },

@@ -76,8 +76,16 @@ describe("Build 59 F8 — gallery overlay chrome is not a slide", () => {
       ...slide(13, 3, 755, "b.png"),
       ...slide(16, 3, 1510, "c.png"),
     ];
-    // badge.png now sits in exactly one slide: not provably
-    // an overlay — the file set keeps it rather than guess.
-    expect(galleryClusterFiles(map as never)).toContain("badge.png");
+    // Build 60 (B60-1) SUPERSEDES this expectation: the
+    // Gemini ruling generalized the chrome rule with the
+    // HOSTED branch — a sub-primary graphic inside a cell
+    // that owns a primary medium is overlay chrome even in
+    // a single cell (it is not itself a slide). Under F8's
+    // narrower >=2-cells rule the file set kept it; under
+    // the shared B60 selection it is excluded. The general
+    // case is pinned in tests/build60-gallery-slides.test.ts
+    // ("hosted by exactly one cell").
+    expect(galleryClusterFiles(map as never)).not.toContain("badge.png");
+    expect(galleryClusterFiles(map as never)).toEqual(["a.png", "b.png", "c.png"]);
   });
 });

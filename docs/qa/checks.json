@@ -241,6 +241,19 @@
     "b58-short-label-key",
     "b58-effective-paint-states"
    ]
+  },
+  {
+   "checkId": "behavior.video_playback_parity",
+   "surface": "interactive_dom_delta",
+   "status": "active",
+   "label": "Video: chế độ phát theo trạng thái NGHỈ đã quan sát của nguồn — ambient phải được NHÌN THẤY đang chạy trong khung hình, click-to-play phải nghỉ ở 0 sau nút bấm thấy được",
+   "policy": "Build 60 B60-2 (Gemini ruling 2026-12-07, Option A): BehaviorProbe observed rest-state is the oracle — DOM attributes lie both ways. IR carries playbackMode (ambient_autoplay | click_to_play) derived from the capture's video facts (Companion 2.1.1 records explicit IDL fields playingAtRest/effectiveMuted/effectiveLoop/controlsVisible); a capture with NO video facts at all yields UNVERIFIED_MISSING_FIELD(videoPlaybackProbe), never a guessed mode. Renderers (preview + Liquid identically) normalize every stamped video to its mode's contract; ambient keeps the file's audio track (muting is a player property). parity_videos judges the probe's OBSERVED playback: ambient requires IDL muted+loop+!controls+playsInline, readyState>=2, videoWidth>0 and currentTime advancing >=0.05s in view (one muted play() handshake allowed only when the tab is hidden and the IDL contract already passed); click-to-play requires rest paused at 0, a visible trigger, and playback starting on simulated activation.",
+   "applicabilityFn": "sourceScopedVideos > 0 — the shared scoped count finds videos in content regions; both-absent stays vacuous_both_absent, count gaps stay count_scope_mismatch.",
+   "verifyFn": "client/src/video-playback.ts (playbackModeFromFact + applyVideoPlaybackContract), server/src/actions.ts stampVideoPlaybackModes, client/src/verification-probe.ts videos-mode step, client/src/verification.ts parity_videos; unit+execution: tests/build60-video-playback.test.ts",
+   "sabotageFn": "tests/build60-video-playback.test.ts sabotage case: a page-side interval calling video.pause() every 100ms (attributes intact) on the real Steppillow package must flip the probe's observedAmbient to false and parity_videos to VERIFIED_FAIL; the healthy run must observe ambient and PASS.",
+   "enforcedCases": [
+    "b60-video-playback-mode"
+   ]
   }
  ]
 }

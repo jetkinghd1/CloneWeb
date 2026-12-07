@@ -424,6 +424,12 @@ export function moduleStyleFor(form: CloneForm, id: string): ModuleStyle {
 export interface VideoPlayerAttrs {
   src: string;
   poster: string;
+  /** Build 60 (B60-2): the source's OBSERVED playback mode
+   *  (ambient_autoplay | click_to_play), derived from the
+   *  capture's BehaviorProbe facts. Absent when the capture
+   *  holds no probe video facts — renderers then use the
+   *  standard click-to-play behaviour. */
+  playbackMode?: "ambient_autoplay" | "click_to_play";
 }
 
 // Look up the source player a clone video corresponds to — by its

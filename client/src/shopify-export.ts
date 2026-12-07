@@ -80,6 +80,7 @@ import {
   ligatureIconSvg,
 } from "./export";
 import { slotIconHtml } from "./icons";
+import { applyVideoPlaybackContract } from "./video-playback";
 import { bundleCustomLiquid } from "./modules/bundle/exporter";
 import { bundleDataFromForm } from "./modules/bundle/schema";
 import { countdownCustomLiquid } from "./modules/countdown/exporter";
@@ -1117,6 +1118,10 @@ function preservedSectionLiquid(
       `<splide-component data-csp-initial-offset="${p.carousel.initialOffsetPx}"`,
     );
   }
+  // Build 60 (B60-2): stamped videos take their measured
+  // playback contract — identical normalization to the
+  // preview surface (preservedSectionHtml).
+  cleanHtml = applyVideoPlaybackContract(cleanHtml);
   const liquid = `<div id="csp-sec-${p.id}" data-preserved-section="${p.id}"${remAttr}>
 <style>${cleanCss}${cleanCss.trim() ? "\n" : ""}${guard}${bakedCss.trim() ? `\n${bakedCss}` : ""}${carouselCss ? `\n${carouselCss}` : ""}${multicolumnWrapperCss ? `\n${multicolumnWrapperCss}` : ""}${multicolumnInfoPadCss ? `\n${multicolumnInfoPadCss}` : ""}${multicolumnCardBgCss ? `\n${multicolumnCardBgCss}` : ""}${structuralCss ? `\n${structuralCss.replace(/^<style>|<\/style>$/g, "")}` : ""}${cardFrameCssText ? `\n${cardFrameCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}${stripBeltCssText ? `\n${stripBeltCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}${accordionBeltCssText ? `\n${accordionBeltCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}</style>
 ${cleanHtml}${carouselScript}${variantGalleryScript}

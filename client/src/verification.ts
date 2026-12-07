@@ -94,6 +94,22 @@ export interface ProbeVideo {
    *  probe scrolled it into view (visibility-gated
    *  autoplay — the source's own lazy-loader behavior). */
   advancedInView?: boolean;
+  /** Build 60 (B60-2): IDL playback contract at rest. */
+  loop?: boolean;
+  controls?: boolean;
+  videoWidth?: number;
+  /** Build 60 (B60-2): observed ambient playback in view
+   *  (IDL contract + decoded frames + currentTime advance).
+   *  Absent on pre-B60 probes — never inferred. */
+  observedAmbient?: boolean;
+  /** Build 60 (B60-2): a click-to-play video started after
+   *  the probe's simulated activation. */
+  clickStarted?: boolean;
+  /** Build 60 (B60-2): a visible activation trigger exists
+   *  (native controls or a play overlay/button). */
+  triggerVisible?: boolean;
+  /** Build 60 (B60-2): paused at currentTime 0 at rest. */
+  restPaused?: boolean;
 }
 
 export interface CloneProbeTelemetry {
@@ -122,6 +138,12 @@ export interface CloneProbeTelemetry {
     /** How slideCount was derived (Handoff 3A scan): "dots" |
      *  "slides" — absent on pre-3A probes. */
     countVia?: string;
+    /** Build 60 (B60-1): the clone's pagination DOT count,
+     *  recorded separately from slideCount (the parity scan
+     *  may overwrite slideCount with its own via): the
+     *  ruling's clonePaginationDots === N assertion reads
+     *  this. Absent on pre-B60 probes. */
+    dotCount?: number;
     activeBefore: number;
     activeAfter: number;
     mediaBefore: string;
@@ -487,6 +509,13 @@ export interface SourceBehaviorManifest {
     hasProgressBar: boolean;
     hasVolumeControl: boolean;
     startsWithSound: boolean;
+    /** Build 60 (B60-2): explicit IDL fields (Companion
+     *  2.1.1+). Absent on older captures — playbackMode
+     *  derivation falls back to `playing`, never a guess. */
+    playingAtRest?: boolean;
+    effectiveMuted?: boolean;
+    effectiveLoop?: boolean;
+    controlsVisible?: boolean;
   }[];
   countdown: {
     present: boolean;
@@ -1696,7 +1725,13 @@ export function computeVerificationReport(input: {
   } else {
     const ambient = t.videos.filter((v) => v.autoplay);
     const attrBad = ambient.filter((v) => !v.muted || !v.playsInline);
-    const playBad = ambient.filter((v) => !v.isPlaying);
+    // Build 60 (B60-2): when the observed-playback step ran,
+    // its verdict is the oracle for an autoplay video — the
+    // t1 sample alone missed a video that only failed once
+    // scrolled into view (and vice versa).
+    const playBad = ambient.filter((v) =>
+      typeof v.observedAmbient === "boolean" ? v.observedAmbient !== true : !v.isPlaying,
+    );
     if (attrBad.length > 0) {
       push({
         ...def("videos"),
@@ -1720,7 +1755,8 @@ export function computeVerificationReport(input: {
       // stands.
       const srcVideos = input.manifest?.videos ?? [];
       const srcClickToPlay =
-        srcVideos.length > 0 && srcVideos.every((v) => !v.playing);
+        srcVideos.length > 0 &&
+        srcVideos.every((v) => !v.playing && v.playingAtRest !== true);
       if (srcClickToPlay) {
         push({
           ...def("videos"),
@@ -2128,15 +2164,68 @@ function computeParityChecks(
         reason: "count_scope_mismatch",
         evidence: `Đếm có phạm vi (khử trùng loop/app-slot): nguồn ${srcScopedV.total} video [${regionList(srcScopedV.regions)}] · clone ${cloneScopedV.total} [${regionList(cloneScopedV.regions)}] — lệch theo vùng; video đang chạy: nguồn ${srcPlaying ? "có" : "không"}, clone ${clonePlaying ? "có" : "không"}`,
       });
-    } else {
-      const srcPlaying = manifest.videos.some((v) => v.playing);
-      const clonePlaying = t.videos.some((v) => v.isPlaying);
+    } else if (manifest.videos.length === 0) {
+      // Build 60 (B60-2): scoped videos exist but the
+      // capture recorded NO BehaviorProbe video facts at
+      // all — the playback mode is unknowable, never
+      // guessed (Gemini Build 60 ruling).
       out.push({
         id: "parity_videos",
         label: "Parity · video",
-        state: srcPlaying === clonePlaying ? "VERIFIED_PASS" : "VERIFIED_FAIL",
-        evidence: `Số video có phạm vi khớp (${srcScopedV.total}) · nguồn ${srcPlaying ? "có" : "không có"} video đang chạy · clone ${clonePlaying ? "có" : "không có"}`,
+        state: "UNVERIFIED",
+        reason: "missing_field",
+        evidence: `UNVERIFIED_MISSING_FIELD(videoPlaybackProbe) — bản chụp có ${srcScopedV.total} video trong vùng nội dung nhưng không ghi trường facts video nào (sensor đời cũ) nên không kết luận được chế độ phát; chụp lại bằng Companion hiện tại để có trường này`,
       });
+    } else {
+      // Build 60 (B60-2, Gemini Option A): the source's
+      // OBSERVED rest state is the oracle. Ambient source
+      // videos require clone videos OBSERVED playing in
+      // view under the IDL contract; click-to-play source
+      // videos require a clone resting paused at 0 with a
+      // visible trigger that starts on activation. Telemetry
+      // without the observed fields (pre-B60 probe) falls
+      // back to the legacy playing-state comparison.
+      const srcAmbient = manifest.videos.filter(
+        (v) => v.playing || v.playingAtRest === true,
+      ).length;
+      const judged = t.videos.filter(
+        (v) => typeof v.observedAmbient === "boolean",
+      );
+      if (judged.length > 0 && srcAmbient <= srcScopedV.total) {
+        const cloneAmbient = judged.filter(
+          (v) => v.observedAmbient === true,
+        ).length;
+        const clickBad = judged.filter(
+          (v) =>
+            v.observedAmbient !== true &&
+            v.clickStarted !== true &&
+            // Rest + visible trigger only excuses a video
+            // the activation step never judged (partial
+            // telemetry); an attempted activation that did
+            // NOT start playback is a failure, full stop.
+            !(
+              typeof v.clickStarted !== "boolean" &&
+              v.restPaused === true &&
+              v.triggerVisible === true
+            ),
+        ).length;
+        const modeOk = cloneAmbient === srcAmbient && clickBad === 0;
+        out.push({
+          id: "parity_videos",
+          label: "Parity · video",
+          state: modeOk ? "VERIFIED_PASS" : "VERIFIED_FAIL",
+          evidence: `Số video có phạm vi khớp (${srcScopedV.total}) · chế độ nguồn: ${srcAmbient} ambient / ${manifest.videos.length - srcAmbient} bấm-để-phát · clone quan sát được: ${cloneAmbient} ambient${clickBad ? ` · ${clickBad} video bấm-để-phát không đạt (không nghỉ ở 0 / không có nút bấm thấy được / bấm không chạy)` : ""}`,
+        });
+      } else {
+        const srcPlaying = manifest.videos.some((v) => v.playing);
+        const clonePlaying = t.videos.some((v) => v.isPlaying);
+        out.push({
+          id: "parity_videos",
+          label: "Parity · video",
+          state: srcPlaying === clonePlaying ? "VERIFIED_PASS" : "VERIFIED_FAIL",
+          evidence: `Số video có phạm vi khớp (${srcScopedV.total}) · nguồn ${srcPlaying ? "có" : "không có"} video đang chạy · clone ${clonePlaying ? "có" : "không có"}`,
+        });
+      }
     }
   } else if (manifest.videos.length !== t.videos.length) {
     const srcPlaying = manifest.videos.some((v) => v.playing);
@@ -2324,10 +2413,21 @@ function computeParityChecks(
       evidence: `Số slide gallery buy-box (đếm có phạm vi, cùng định nghĩa): nguồn ${manifest.gallery.slideCount} (qua ${manifest.gallery.countVia ?? "?"}) · clone ${t.gallery.slideCount} (qua ${t.gallery.countVia ?? "?"}) — lệch số slide của gallery chính`,
     });
   } else {
+    // Build 60 (B60-1): the ruling's dots assertion — when
+    // the source's shared-selection count N > 1 and the
+    // clone renders pagination dots, the DOT count itself
+    // must equal N (the rendered pagination is the
+    // customer-visible slide count, whatever the scan's
+    // counting via was).
+    const dotsOk =
+      manifest.gallery.slideCount <= 1 ||
+      (t.gallery.dotCount ?? 0) === 0 ||
+      t.gallery.dotCount === manifest.gallery.slideCount;
     const countOk =
-      manifest.gallery.slideCount === 0 ||
-      t.gallery.slideCount === 0 ||
-      manifest.gallery.slideCount === t.gallery.slideCount;
+      (manifest.gallery.slideCount === 0 ||
+        t.gallery.slideCount === 0 ||
+        manifest.gallery.slideCount === t.gallery.slideCount) &&
+      dotsOk;
     // When the source count came from deduped slides it had
     // no pagination control to click — the click comparison
     // only binds when the source actually had dots.
@@ -2362,7 +2462,7 @@ function computeParityChecks(
         id: "parity_gallery",
         label: "Parity · gallery",
         state: countOk && clickOk ? "VERIFIED_PASS" : "VERIFIED_FAIL",
-        evidence: `Slide nguồn ${manifest.gallery.slideCount} · clone ${t.gallery.slideCount} · bấm đổi media: nguồn ${manifest.gallery.clickChangesMedia}, clone ${t.gallery.clickChangesMedia}`,
+        evidence: `Slide nguồn ${manifest.gallery.slideCount} · clone ${t.gallery.slideCount}${(t.gallery.dotCount ?? 0) > 0 ? ` · chấm phân trang clone ${t.gallery.dotCount}` : ""} · bấm đổi media: nguồn ${manifest.gallery.clickChangesMedia}, clone ${t.gallery.clickChangesMedia}`,
       });
     }
   }
