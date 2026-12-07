@@ -38,10 +38,17 @@ import {
   type CompanionChannel,
 } from "./bridge-transport";
 import {
-  diffRoleBoxes,
+  evaluateRoleBoxGeometry,
+  sourceSectionAppSlotEvidence,
+  videoFormedSourceFrame,
   type ModuleVerdictRecord,
   type ReportAccounting,
 } from "./rolebox";
+
+// Build 59 (WS1): the two exemption helpers moved into
+// rolebox.ts (the shared evaluator owns the classification);
+// re-exported here so existing imports keep working.
+export { sourceSectionAppSlotEvidence, videoFormedSourceFrame };
 import {
   type ParityScanRegion,
   type SemanticRegion,
@@ -767,7 +774,13 @@ export type UnverifiedReason =
   // UNVERIFIED_MISSING_FIELD(<field>) for THAT gate only —
   // never a whole-capture stale block, never contagion to
   // other gates.
-  | "missing_field";
+  | "missing_field"
+  // Build 59 (WS1, Gemini Q1 ruling): the clone role boxes
+  // were measured on a different viewport basis than the
+  // capture (e.g. source 1456 vs clone 2048) — the geometry
+  // evaluation ABORTS (VERIFY_ABORTED). A verification-plane
+  // defect, never a product failure.
+  | "viewport_mismatch";
 
 /** Transport failure code → panel reason code (same fact, the
  *  panel's vocabulary). */
@@ -2061,52 +2074,6 @@ export function computeVerificationReport(input: {
  *  SOURCE-side evidence may a pair earn
  *  EXEMPT_DYNAMIC_SLOT; a clone-side label alone never
  *  exempts. */
-export function sourceSectionAppSlotEvidence(
-  entries: { sec?: string; tag: string; cls?: string }[],
-): boolean {
-  for (const e of entries) {
-    if (/related-products|product-recommendations/.test(e.sec ?? ""))
-      return true;
-    if (e.tag === "PRODUCT-RECOMMENDATIONS") return true;
-    if (
-      /jdgm|loox|okendo|yotpo|shopify-app-block|app[-_]?widget/.test(
-        e.cls ?? "",
-      )
-    )
-      return true;
-  }
-  return false;
-}
-
-/** Build 55C (R6b, Gemini Option C semantics): is the
- *  source media frame FORMED by a <video> element — a
- *  video whose box fills most of the frame at a matching
- *  aspect? Such a frame's height depends on the video's
- *  intrinsic dimensions, which the static capture does
- *  not record (a <video> without loaded metadata sits at
- *  the 300x150 default): the pair is
- *  UNVERIFIED_MISSING_FIELD("videoIntrinsicDimensions"),
- *  never a clone FAIL and never a PASS. BehaviorProbe 2.1
- *  (Build 56) reads videoWidth/videoHeight to close it. */
-export function videoFormedSourceFrame(
-  media: { frameW: number; frameAR: number } | null | undefined,
-  secWidth: number,
-  entries: { tag: string; rect: [number, number, number, number] }[],
-): boolean {
-  if (!media || !(secWidth > 0)) return false;
-  const frameWpx = media.frameW * secWidth;
-  const frameHpx = frameWpx / media.frameAR;
-  if (!(frameWpx > 0) || !(frameHpx > 0)) return false;
-  const frameArea = frameWpx * frameHpx;
-  return entries.some((e) => {
-    if (e.tag !== "VIDEO") return false;
-    const area = e.rect[2] * e.rect[3];
-    if (area < frameArea * 0.55) return false;
-    const ar = e.rect[2] / e.rect[3];
-    return Math.abs(ar - media.frameAR) / media.frameAR <= 0.15;
-  });
-}
-
 function computeParityChecks(
   t: CloneProbeTelemetry,
   manifest: SourceBehaviorManifest | null,
@@ -3034,218 +3001,79 @@ function computeParityChecks(
           evidence: `Nguồn ${srcBoxes.length} section · clone 0 section — clone không render section nào đo được`,
         });
       } else {
-        const diffs = diffRoleBoxes(srcBoxes, cloneBoxes);
-        // Explicit construct exemptions (Handoff 3A): named in
-        // the evidence, NEVER counted as PASS and never a
-        // FAIL — the exemption is a classification, not a
-        // loosened threshold.
-        // - EXEMPT_CONTINUOUS_TICKER: a ticker section's
-        //   repeatingItems role — a continuous loop has no
-        //   stable visible-item count; ticker parity is the
-        //   strip-content comparison in parity_marquee.
-        // - EXEMPT_DYNAMIC_SLOT: app_slot sections (review
-        //   apps) and dynamic related-products — the clone
-        //   renders a placeholder by design; the content is
-        //   injected at runtime on the source.
-        const srcByKey = new Map(srcBoxes.map((b) => [b.key, b]));
-        const cloneByHash = new Map(
-          cloneBoxes
-            .filter((b) => b.headingHash)
-            .map((b) => [b.headingHash, b] as const),
+        // Build 59 (WS1, Gemini Q1 ruling): ONE shared
+        // evaluator (evaluateRoleBoxGeometry in rolebox.ts) —
+        // the witness CLI calls the same function on the same
+        // inputs, so formal and witness verdicts can never
+        // diverge by construction (denominator lock: one
+        // eligibility/exemption classification). The basis is
+        // locked to the capture viewport: a clone measured on
+        // a different basis aborts the check
+        // (VERIFY_ABORTED: viewport_mismatch) instead of
+        // issuing skewed product verdicts.
+        const evaluation = evaluateRoleBoxGeometry(
+          srcBoxes,
+          cloneBoxes,
+          manifest.rawV2?.elementGeometryMap ?? [],
         );
-        const srcIndexByKey = new Map(srcBoxes.map((b, i) => [b.key, i]));
-        // Build 55C (R6b): the geometry map's surviving
-        // section entries, in capture order — the adapter
-        // derives source boxes from exactly these secSelf
-        // entries (same visibility filter: a real box, not
-        // display:none / visibility:hidden), so index i of
-        // this list owns source box i. The verdict
-        // semantics below link each source box to its
-        // section's entries through this list.
-        const geomMap = manifest.rawV2?.elementGeometryMap ?? [];
-        const geomSections = geomMap.filter(
-          (e) =>
-            e.secSelf &&
-            e.rect[2] >= 40 &&
-            e.styles?.display !== "none" &&
-            e.styles?.visibility !== "hidden",
-        );
-        // Build 55C (R6b): the capture-geometry entries of
-        // the section that owns a source box (positional
-        // link — adapter boxes carry no section id).
-        const linkedSection = (
-          sb: (typeof srcBoxes)[number],
-        ): { secEntry: (typeof geomSections)[number] | undefined; entries: typeof geomMap } => {
-          const idx = srcIndexByKey.get(sb.key);
-          const secEntry = idx != null ? geomSections[idx] : undefined;
-          if (!secEntry?.sec) return { secEntry: undefined, entries: [] };
-          return {
-            secEntry,
-            entries: geomMap.filter((e) => e.sec === secEntry.sec),
-          };
-        };
-        const exemptReason = (
-          d: (typeof diffs)[number],
-        ): "EXEMPT_CONTINUOUS_TICKER" | "EXEMPT_DYNAMIC_SLOT" | null => {
-          const s = srcByKey.get(d.key);
-          if (!s) return null;
-          if (s.appSlot) return "EXEMPT_DYNAMIC_SLOT";
-          if (/related-products/.test(s.key + " " + (s.sectionId ?? "")))
-            return "EXEMPT_DYNAMIC_SLOT";
-          // Build 55C (R6b, Gemini Option C): the empty
-          // app-slot pair earns EXEMPT_DYNAMIC_SLOT only
-          // with source-contract evidence in the capture
-          // geometry — Stepprs' related-products section IS
-          // such a mount (a <product-recommendations>
-          // element, empty at capture, populated at
-          // runtime). Without that evidence the pair stays
-          // FAIL and routes to the Build 56 content group.
-          if (sourceSectionAppSlotEvidence(linkedSection(s).entries))
-            return "EXEMPT_DYNAMIC_SLOT";
-          if (d.role === "repeatingItems") {
-            const c = cloneByHash.get(s.headingHash);
-            if (
-              /ticker/.test(s.key + " " + (s.sectionId ?? "")) ||
-              (c && c.moduleId === "trust_marquee")
-            )
-              return "EXEMPT_CONTINUOUS_TICKER";
-          }
-          return null;
-        };
-        const exempt = diffs.filter((d) => exemptReason(d) !== null);
-        const judged = diffs.filter((d) => exemptReason(d) === null);
-        const bad = judged.filter((d) => d.status === "fail" || d.status === "missing_clone");
-        const unpaired = judged.filter((d) => d.status === "unpaired");
-        // Per-module verdicts: FAIL modules name their role
-        // deltas; clean paired modules count as PASS; modules
-        // present on both sides with no diff entry and no
-        // unpaired marker are the PASS set.
-        const badKeys = new Set(bad.map((d) => d.key));
-        const unpairedKeys = new Set(unpaired.map((d) => d.key));
-        const exemptKeys = new Set(exempt.map((d) => d.key));
-        // Build 55C (R6b, Gemini Option C): a module whose
-        // mediaFrame fails on a VIDEO-FORMED source frame
-        // is UNVERIFIED_MISSING_FIELD — the capture does
-        // not carry the video's intrinsic dimensions, so
-        // neither side can be honestly judged on that
-        // frame. Thresholds are unchanged; the module is
-        // neither FAIL nor PASS nor EXEMPT, and the
-        // missing field is recorded on its verdict record.
-        const missingFieldKeys = new Set<string>();
-        for (const key of [...badKeys]) {
-          const keyBad = bad.filter((d) => d.key === key);
-          if (!keyBad.some((d) => d.role === "mediaFrame")) continue;
-          const sb = srcByKey.get(key);
-          if (!sb) continue;
-          const { secEntry, entries } = linkedSection(sb);
-          if (
-            secEntry &&
-            videoFormedSourceFrame(sb.media, secEntry.rect[2], entries)
-          ) {
-            missingFieldKeys.add(key);
-            badKeys.delete(key);
-          }
-        }
-        const moduleVerdicts: string[] = [];
-        for (const key of badKeys) {
-          const roles = bad
-            .filter((d) => d.key === key)
-            .map((d) => `${d.role}: ${d.detail}`)
-            .join("; ");
-          moduleVerdicts.push(`${key}: FAIL (${roles})`);
-        }
-        for (const key of missingFieldKeys) {
-          moduleVerdicts.push(
-            `${key}: UNVERIFIED_MISSING_FIELD (videoIntrinsicDimensions)`,
-          );
-        }
-        for (const key of unpairedKeys) {
-          if (!badKeys.has(key)) moduleVerdicts.push(`${key}: VACUOUS_SKIP (không neo được)`);
-        }
-        const exemptLines = exempt
-          .slice(0, 3)
-          .map((d) => `${exemptReason(d)}: ${d.key} (${d.role})`);
-        const passCount = srcBoxes.filter((s) => !badKeys.has(s.key) && !unpairedKeys.has(s.key) && !exemptKeys.has(s.key) && !missingFieldKeys.has(s.key)).length;
-        const judgedBadCount = bad.filter((d) => !missingFieldKeys.has(d.key)).length;
-        const state = judgedBadCount > 0 ? "VERIFIED_FAIL" : unpaired.length > 0 || missingFieldKeys.size > 0 ? "UNVERIFIED" : "VERIFIED_PASS";
-        // Build 53 (Carbon D): persist EVERY module's
-        // verdict as a structured record (the evidence
-        // string above stays a compact presentation; the
-        // stored records are the complete data). Pairing
-        // for the clone box mirrors diffRoleBoxes: heading
-        // hash first, positional when counts are equal.
-        {
-          const positional =
-            srcBoxes.length === cloneBoxes.length ? cloneBoxes : null;
-          const records: ModuleVerdictRecord[] = srcBoxes.map((sb, i) => {
-            const cb =
-              cloneByHash.get(sb.headingHash) ??
-              (positional ? positional[i] : undefined);
-            const keyDiffs = diffs.filter((d) => d.key === sb.key);
-            const verdict: ModuleVerdictRecord["verdict"] = exemptKeys.has(sb.key)
-              ? "EXEMPT"
-              : missingFieldKeys.has(sb.key)
-                ? "UNVERIFIED"
-                : badKeys.has(sb.key)
-                  ? "FAIL"
-                  : unpairedKeys.has(sb.key)
-                    ? "UNVERIFIED"
-                    : "PASS";
-            return {
-              key: sb.key,
-              sectionId: sb.sectionId,
-              verdict,
-              ...(verdict === "EXEMPT"
-                ? {
-                    exemptReason:
-                      keyDiffs
-                        .map((d) => exemptReason(d))
-                        .find((r) => r !== null) ?? undefined,
-                  }
-                : {}),
-              ...(missingFieldKeys.has(sb.key)
-                ? { missingField: "videoIntrinsicDimensions" }
-                : {}),
-              failedPredicates: keyDiffs
-                .filter((d) => d.status === "fail" || d.status === "missing_clone")
-                .map((d) => d.role),
-              sourceModule: { ar: sb.moduleAR, viewportWidth: sb.viewportWidth },
-              cloneModule: cb
-                ? { ar: cb.moduleAR, viewportWidth: cb.viewportWidth }
-                : null,
-              roles: keyDiffs.map((d) => ({
-                role: d.role,
-                state: d.status,
-                detail: d.detail,
-              })),
-            };
+        if (evaluation.aborted) {
+          geometryVerdicts = evaluation.records;
+          geometryAccounting = evaluation.accounting;
+          out.push({
+            id: "parity_geometry",
+            label: "Parity · hình học vai trò (role-box)",
+            state: "UNVERIFIED",
+            reason: "viewport_mismatch",
+            evidence: `VERIFY_ABORTED: clone đo ở viewport ${evaluation.cloneViewportWidth}px · nguồn chụp ở ${evaluation.sourceViewportWidth}px — lệch chuẩn bề rộng nên không phán quyết hình học (lỗi mặt phẳng kiểm chứng, không phải lỗi clone)`,
           });
-          const tally = { PASS: 0, FAIL: 0, UNVERIFIED: 0, EXEMPT: 0 };
-          for (const r of records) tally[r.verdict]++;
-          geometryVerdicts = records;
-          geometryAccounting = {
-            totalSourceSections: srcBoxes.length,
-            eligible: srcBoxes.length - tally.EXEMPT,
-            exempt: tally.EXEMPT,
-            passed: tally.PASS,
-            failed: tally.FAIL,
-            unverified: tally.UNVERIFIED,
-          };
+        } else {
+          const badDiffs = evaluation.diffs.filter(
+            (d) =>
+              evaluation.badKeys.includes(d.key) &&
+              (d.status === "fail" || d.status === "missing_clone") &&
+              evaluation.exemptReasonOf(d) === null,
+          );
+          const moduleVerdicts: string[] = [];
+          for (const key of evaluation.badKeys) {
+            const roles = badDiffs
+              .filter((d) => d.key === key)
+              .map((d) => `${d.role}: ${d.detail}`)
+              .join("; ");
+            moduleVerdicts.push(`${key}: FAIL (${roles})`);
+          }
+          for (const key of evaluation.missingFieldKeys) {
+            moduleVerdicts.push(
+              `${key}: UNVERIFIED_MISSING_FIELD (videoIntrinsicDimensions)`,
+            );
+          }
+          for (const key of evaluation.unpairedKeys) {
+            if (!evaluation.badKeys.includes(key))
+              moduleVerdicts.push(`${key}: VACUOUS_SKIP (không neo được)`);
+          }
+          const exemptLines = evaluation.exemptDiffs
+            .slice(0, 3)
+            .map((d) => `${evaluation.exemptReasonOf(d)}: ${d.key} (${d.role})`);
+          const state =
+            evaluation.state === "VERIFY_ABORTED"
+              ? "UNVERIFIED"
+              : evaluation.state;
+          geometryVerdicts = evaluation.records;
+          geometryAccounting = evaluation.accounting;
+          out.push({
+            id: "parity_geometry",
+            label: "Parity · hình học vai trò (role-box)",
+            state,
+            ...(state === "UNVERIFIED" ? { reason: "vacuous_both_absent" as const } : {}),
+            evidence:
+              [
+                ...moduleVerdicts.slice(0, 4),
+                ...(moduleVerdicts.length > 4 ? [`+${moduleVerdicts.length - 4} module nữa`] : []),
+                ...exemptLines,
+                ...(evaluation.exemptDiffs.length > 3 ? [`+${evaluation.exemptDiffs.length - 3} miễn trừ nữa`] : []),
+                `${evaluation.passCount} module PASS · ${srcBoxes.length} section nguồn · ${cloneBoxes.length} section clone`,
+              ].join(" · "),
+          });
         }
-        out.push({
-          id: "parity_geometry",
-          label: "Parity · hình học vai trò (role-box)",
-          state,
-          ...(state === "UNVERIFIED" ? { reason: "vacuous_both_absent" as const } : {}),
-          evidence:
-            [
-              ...moduleVerdicts.slice(0, 4),
-              ...(moduleVerdicts.length > 4 ? [`+${moduleVerdicts.length - 4} module nữa`] : []),
-              ...exemptLines,
-              ...(exempt.length > 3 ? [`+${exempt.length - 3} miễn trừ nữa`] : []),
-              `${passCount} module PASS · ${srcBoxes.length} section nguồn · ${cloneBoxes.length} section clone`,
-            ].join(" · "),
-        });
       }
     } else {
       out.push({

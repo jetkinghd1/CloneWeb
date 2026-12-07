@@ -1395,7 +1395,30 @@ export function paritySemanticScan(
               if (u) mediaKey = mediaKeyOf(u);
             });
           }
-          return textHash(mediaKey ? `${text}\n${mediaKey}` : text);
+          // Build 59 (WS2/D8, Gemini Q4): the shared
+          // content-tuple signature gains its href
+          // component — cardSignature = (text, canonical
+          // media key, normalized href). Two cards sharing
+          // text AND media but linking differently are
+          // different logical cards; the href can only
+          // split false collisions, never merge distinct
+          // content. One serialized scan computes this for
+          // BOTH sides (source + clone), so the identity
+          // counts stay one deduplicator by construction.
+          let hrefKey = "";
+          const selfHref =
+            String(mEl.tagName || "") === "A" ? attr(mEl, "href") : "";
+          if (selfHref && selfHref !== "#") hrefKey = normUrl(selfHref);
+          else {
+            walk(mEl, (d) => {
+              if (hrefKey) return;
+              if (String(d.tagName || "") !== "A") return;
+              const h = attr(d, "href");
+              if (h && h !== "#") hrefKey = normUrl(h);
+            });
+          }
+          const fpParts = [text, mediaKey, hrefKey].filter(Boolean);
+          return textHash(fpParts.join("\n"));
         });
         firstRow = 0;
         try {
