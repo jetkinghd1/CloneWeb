@@ -12,6 +12,7 @@ import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
 import { api } from "./api";
 import { AutopilotBar } from "./autopilot";
+import { useDevMode } from "./dev-mode";
 import { flushReportOutbox } from "./report-outbox";
 import { acquireWork } from "./work-arbiter";
 import {
@@ -124,25 +125,6 @@ function AreaField({
         onChange={(e) => onChange(e.target.value)}
       />
     </Field>
-  );
-}
-
-function RemoveBtn({
-  label,
-  onClick,
-}: {
-  label: string;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      aria-label={label}
-      onClick={onClick}
-      className="flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--border)] px-2.5 text-lg leading-none text-[var(--dim)] transition hover:border-[var(--danger)] hover:text-[var(--danger)]"
-    >
-      ×
-    </button>
   );
 }
 
@@ -1158,8 +1140,55 @@ function createAnalyzeRunId(): string {
   return `run-${Date.now()}-${analyzeRunCounter}`;
 }
 
+
+// UI Round P4 (3B): the dashboard groups saved analyses by
+// product URL — one card per product, older versions under
+// its history toggle. Relative time in plain Vietnamese.
+type DashAnalysis = {
+  id: number;
+  url: string;
+  pageTitle: string;
+  source: "shopify-json" | "html";
+  partial: boolean;
+  createdAt: string;
+  previewImage: string;
+  gateScore: number | null;
+};
+function groupAnalysesByUrl(list: DashAnalysis[]): { key: string; items: DashAnalysis[] }[] {
+  const groups = new Map<string, DashAnalysis[]>();
+  for (const a of list) {
+    const arr = groups.get(a.url);
+    if (arr) arr.push(a);
+    else groups.set(a.url, [a]);
+  }
+  return [...groups.entries()].map(([key, items]) => ({ key, items }));
+}
+function hostOfUrl(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return url;
+  }
+}
+function relativeTimeVi(iso: string, now: number): string {
+  const t = new Date(iso).getTime();
+  if (!Number.isFinite(t)) return "";
+  const mins = Math.max(0, Math.round((now - t) / 60000));
+  if (mins < 1) return "vừa xong";
+  if (mins < 60) return `${mins} phút trước`;
+  const hours = Math.round(mins / 60);
+  if (hours < 24) return `${hours} giờ trước`;
+  const days = Math.round(hours / 24);
+  if (days < 30) return `${days} ngày trước`;
+  return new Date(iso).toLocaleDateString("vi-VN");
+}
+
 export function App() {
   const queryClient = useQueryClient();
+  // UI Round P1: telemetry (Autopilot/benchmark bar, pipeline
+  // diagnostics) renders only in Dev Mode (?dev=1 / Ctrl+Shift+D).
+  const devMode = useDevMode();
+  const [showTechDetails, setShowTechDetails] = useState(false);
   const [form, setForm] = useState<CloneForm>(() => insoleAirSample());
   const [modules, setModules] = useState<ModuleState[]>(() => defaultModules());
   // The saved project the current form belongs to (an analyses
@@ -1171,6 +1200,16 @@ export function App() {
   );
   // Dashboard search over the saved clone projects.
   const [dashQuery, setDashQuery] = useState("");
+  // UI Round P4/P3B + B3: grid/list view, per-group menu +
+  // history expansion, two-step delete confirm and a per-card
+  // delete error (a failed delete must be visible ON the card,
+  // not only in a line above the grid).
+  const [dashView, setDashView] = useState<"grid" | "list">("grid");
+  const [dashMenuFor, setDashMenuFor] = useState<number | null>(null);
+  const [dashHistoryFor, setDashHistoryFor] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  const [deleteErrorFor, setDeleteErrorFor] = useState<{ id: number; msg: string } | null>(null);
+  const [imgFailedFor, setImgFailedFor] = useState<ReadonlySet<number>>(new Set());
   // Placeholder frames in the previews stay ON — their toggles lived
   // in the removed module panel, so the values are frozen here and
   // preview rendering is unchanged.
@@ -1244,6 +1283,10 @@ export function App() {
   // clickable canvas with a per-module settings panel — an additional
   // view over the same form + modules state, not a separate draft.
   const [showEditor, setShowEditor] = useState(false);
+  // UI Round P5: the Store Settings form (section 01) lives in a
+  // right-side drawer, opened from the top nav (Home) and the
+  // editor top bar — Home's main flow stays dashboard-only.
+  const [showStoreSettings, setShowStoreSettings] = useState(false);
   // The 3-step clone wizard (Blocky-style): after a fresh analysis
   // succeeds, step 2 (product confirmation) opens over the already
   // filled form, then step 3 (brand, logo, colors); the primary
@@ -1259,7 +1302,6 @@ export function App() {
   const [sourceSwatches, setSourceSwatches] = useState<string[]>([]);
   const accentRef = useRef(UNKNOWN_ACCENT_HEX);
   accentRef.current = form.accentHex;
-  const previewRef = useRef<HTMLDivElement>(null);
   // Set once the form has been populated from anywhere (auto-load of
   // the newest saved analysis, a fresh analysis, a history reopen, or
   // an explicit preset/blank choice) so the on-open auto-load fires
@@ -1759,12 +1801,20 @@ export function App() {
 
   const remove = useMutation({
     mutationFn: (id: number) => api.deleteAnalysis({ id }),
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: ["analyses"] }),
-    onError: (e) =>
-      setHistoryError(
-        e instanceof Error ? e.message : "Không xoá được bản phân tích.",
-      ),
+    onSuccess: () => {
+      setConfirmDeleteId(null);
+      setDeleteErrorFor(null);
+      queryClient.invalidateQueries({ queryKey: ["analyses"] });
+    },
+    onError: (e, id) => {
+      const msg = e instanceof Error ? e.message : "Không xoá được bản phân tích.";
+      setHistoryError(msg);
+      setDeleteErrorFor({ id, msg });
+      // Close the menu so the card's own error line is visible
+      // (the open menu would overlap it — the failure must be
+      // seen where the user clicked).
+      setDashMenuFor(null);
+    },
   });
 
   const duplicate = useMutation({
@@ -1945,11 +1995,52 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wizardStep]);
 
+  // B3 (Class A): the delete control is a real button with a
+  // two-step confirm and its own pending/error state ON the
+  // card. A failed delete used to surface only as a line above
+  // the grid — from the card it looked exactly like a dead
+  // button. The confirm also guards the 54-lookalike-cards
+  // hazard: deleting the WRONG draft is worse than one click
+  // extra.
+  const renderDeleteButton = (a: DashAnalysis) => {
+    const pending = remove.isPending && remove.variables === a.id;
+    if (confirmDeleteId === a.id) {
+      return (
+        <button
+          type="button"
+          disabled={pending}
+          onClick={() => remove.mutate(a.id)}
+          aria-label={`Chắc chắn xoá bản phân tích ${a.pageTitle}`}
+          className="min-h-10 w-full rounded-md bg-[#b42318] px-2.5 py-1.5 text-left text-xs font-bold text-white transition hover:bg-[#912018] disabled:opacity-60"
+        >
+          {pending ? "Đang xoá…" : `Chắc chắn xoá bản ${a.id}?`}
+        </button>
+      );
+    }
+    return (
+      <button
+        type="button"
+        disabled={pending}
+        onClick={() => setConfirmDeleteId(a.id)}
+        aria-label={`Xoá bản phân tích ${a.pageTitle}`}
+        className="min-h-10 w-full rounded-md px-2.5 py-1.5 text-left text-xs font-semibold text-[var(--danger)] transition hover:bg-[var(--surface-alt)] disabled:opacity-60"
+      >
+        {pending ? "Đang xoá…" : "Xoá"}
+      </button>
+    );
+  };
+  const renderDeleteError = (a: DashAnalysis) =>
+    deleteErrorFor && deleteErrorFor.id === a.id ? (
+      <p role="alert" className="mt-1.5 text-xs font-semibold text-[var(--danger)]">
+        Không xoá được bản {a.id}: {deleteErrorFor.msg}
+      </p>
+    ) : null;
+
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
       <SafeAreaTopScrim backgroundColor="var(--bg)" />
       <main className="mx-auto max-w-[1440px] px-4 pb-16 pt-6 sm:px-6">
-        <AutopilotBar analysisId={currentAnalysisId} />
+        {devMode && <AutopilotBar analysisId={currentAnalysisId} />}
         {/* Headline + analyzer */}
         <div className="max-w-3xl">
           <h1 className="font-display text-3xl font-black leading-tight tracking-tight sm:text-4xl">
@@ -1958,11 +2049,7 @@ export function App() {
             điền form clone bên dưới
           </h1>
           <p className="mt-3 text-[var(--dim)]">
-            Mỗi lần nạp một trang web, app kết nối mạng, xem trang đó rồi tự
-            điền sẵn form: tên sản phẩm, giá, màu, size, lợi ích, reviews,
-            FAQ và cả thứ tự các khối trên trang. Bạn chỉ việc sửa thương
-            hiệu của mình rồi xuất template — clone bao nhiêu trang cũng
-            không phải làm lại từ đầu.
+            Dán link trang mẫu — app tự đọc trang và điền sẵn bản clone cho bạn.
           </p>
         </div>
 
@@ -2099,15 +2186,9 @@ export function App() {
               </p>
               {lastAnalysis.partialNote && (
                 <p className="mt-1 text-[var(--dim)]">
-                  {lastAnalysis.partialNote}
+                  {lastAnalysis.partialNote} (nhận diện {lastAnalysis.detected} khối · tự điền ~{lastAnalysis.filled} trường — nội dung đã trích vẫn nằm trong form bên dưới.)
                 </p>
               )}
-              <p className="mt-1 text-[var(--dim)]">
-                Bản này chỉ nhận diện được {lastAnalysis.detected} khối trên
-                trang và đã tự điền ~{lastAnalysis.filled} trường — đừng
-                dùng nó như một bản clone hoàn chỉnh. Nội dung đã trích
-                được vẫn nằm trong form bên dưới để bạn giữ lại phần đúng.
-              </p>
               <button
                 type="button"
                 onClick={startAnalyze}
@@ -2202,7 +2283,15 @@ export function App() {
                 {lastAnalysis.mirrorFailedCount > 0 &&
                   ` · ${lastAnalysis.mirrorFailedCount} file tải về lỗi (giữ link gốc)`}
               </p>
-              {lastAnalysis.steps.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowTechDetails((v) => !v)}
+                aria-expanded={showTechDetails}
+                className="mt-1 text-sm font-semibold text-[var(--accent-strong)] hover:underline"
+              >
+                {showTechDetails ? "Ẩn chi tiết kỹ thuật ▴" : "Xem chi tiết kỹ thuật ▾"}
+              </button>
+              {showTechDetails && lastAnalysis.steps.length > 0 && (
                 <div className="mt-2 border-t border-[var(--border)] pt-2">
                   <p className="font-semibold">
                     Trạng thái từng bước phân tích
@@ -2252,7 +2341,7 @@ export function App() {
                     khớp kiểm kê trang nguồn.
                   </p>
                 )}
-              {lastAnalysis.diff.items.map((it, i) => (
+              {showTechDetails && lastAnalysis.diff.items.map((it, i) => (
                 <p key={i} className="mt-1">
                   <span
                     className={`mr-1 rounded px-1 py-px text-[11px] font-bold ${
@@ -2277,12 +2366,12 @@ export function App() {
                   </span>
                 </p>
               ))}
-              {lastAnalysis.unmapped.map((n, i) => (
+              {showTechDetails && lastAnalysis.unmapped.map((n, i) => (
                 <p key={`note-${i}`} className="mt-1 text-[var(--dim)]">
                   {n}
                 </p>
               ))}
-              {(lastAnalysis.tokens.fontFamily ||
+              {showTechDetails && (lastAnalysis.tokens.fontFamily ||
                 lastAnalysis.tokens.accentColor ||
                 lastAnalysis.tokens.buttonColor) && (
                 <p className="mt-1 text-[var(--dim)]">
@@ -2329,114 +2418,225 @@ export function App() {
             {history.isPending ? (
               <p className="mt-2 text-sm text-[var(--dim)]">Đang tải…</p>
             ) : history.data && history.data.analyses.length > 0 ? (
-              <ul className="mt-3 grid gap-x-6 gap-y-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                {history.data.analyses
-                  .filter((a) => {
-                    const q = dashQuery.trim().toLowerCase();
-                    if (!q) return true;
-                    return (
-                      a.pageTitle.toLowerCase().includes(q) ||
-                      a.url.toLowerCase().includes(q)
-                    );
-                  })
-                  .map((a) => {
-                    let host = a.url;
-                    try {
-                      host = new URL(a.url).hostname.replace(/^www\./, "");
-                    } catch {
-                      /* keep the raw URL as the card title */
-                    }
-                    return (
-                      <li
-                        key={a.id}
-                        className="group rounded-xl p-2 transition hover:bg-[var(--surface-alt)]"
+              <>
+                <div className="mt-3 flex items-center gap-1.5" role="group" aria-label="Chế độ xem dashboard: lưới hoặc danh sách">
+                  <button
+                    type="button"
+                    aria-pressed={dashView === "grid"}
+                    onClick={() => setDashView("grid")}
+                    className={`rounded-md border px-2.5 py-1 text-xs font-semibold ${dashView === "grid" ? "border-[var(--accent)] text-[var(--accent-strong)]" : "border-[var(--border)] text-[var(--dim)]"}`}
+                  >
+                    ▦ Lưới
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={dashView === "list"}
+                    onClick={() => setDashView("list")}
+                    className={`rounded-md border px-2.5 py-1 text-xs font-semibold ${dashView === "list" ? "border-[var(--accent)] text-[var(--accent-strong)]" : "border-[var(--border)] text-[var(--dim)]"}`}
+                  >
+                    ☰ Danh sách
+                  </button>
+                </div>
+                {(() => {
+                  const q = dashQuery.trim().toLowerCase();
+                  const groups = groupAnalysesByUrl(
+                    (history.data.analyses as DashAnalysis[]).filter((a) => {
+                      if (!q) return true;
+                      return (
+                        a.pageTitle.toLowerCase().includes(q) ||
+                        a.url.toLowerCase().includes(q)
+                      );
+                    }),
+                  );
+                  const renderMenu = (a: DashAnalysis) => (
+                    <div className="relative shrink-0">
+                      <button
+                        type="button"
+                        aria-haspopup="menu"
+                        aria-expanded={dashMenuFor === a.id}
+                        aria-label={`Thao tác khác cho ${a.pageTitle}`}
+                        onClick={() => setDashMenuFor(dashMenuFor === a.id ? null : a.id)}
+                        className="flex min-h-10 min-w-10 items-center justify-center rounded-lg border border-[var(--border)] text-base font-bold text-[var(--dim)] transition hover:border-[var(--accent)] hover:text-[var(--text)]"
                       >
-                        <button
-                          type="button"
-                          onClick={() => reopenAnalysis(a.id, { openEditor: true })}
-                          disabled={
-                            reopen.isPending && reopen.variables?.id === a.id
-                          }
-                          aria-label={`Mở bản clone ${a.pageTitle} trong editor`}
-                          className="flex w-full items-start gap-3 text-left"
-                        >
-                          <span className="relative block aspect-[4/3] w-[76px] shrink-0 overflow-hidden rounded-lg bg-[var(--surface)]">
-                            <span
-                              data-shell-media-placeholder
-                              className="flex h-full items-center justify-center px-1 text-center text-[10px] leading-tight text-[var(--dim)]"
-                            >
-                              {a.pageTitle}
-                            </span>
-                            {reopen.isPending &&
-                              reopen.variables?.id === a.id && (
-                                <span className="absolute inset-0 flex items-center justify-center bg-black/70 text-[10px] font-bold text-white">
-                                  Đang mở…
-                                </span>
-                              )}
-                          </span>
-                          <span className="block min-w-0 flex-1">
-                            <span className="block truncate font-display text-[17px] font-extrabold leading-snug tracking-tight">
-                              {host}
-                            </span>
-                            <span className="mt-0.5 block truncate text-[13px] text-[var(--dim)]">
-                              {a.pageTitle}
-                            </span>
-                            <span className="mt-1 block text-xs text-[var(--dim)]">
-                              {/* Build 48 (B10b): the owner matches
-                                  drafts across chats by NUMBER +
-                                  creation TIME — the card leads
-                                  with both (they asked 13:53:
-                                  date + score alone cannot tell
-                                  two same-day drafts apart). */}
-                              Bản {a.id} ·{" "}
-                              {new Date(a.createdAt).toLocaleTimeString(
-                                "vi-VN",
-                                { hour: "2-digit", minute: "2-digit" },
-                              )}{" "}
-                              ·{" "}
-                              {new Date(a.createdAt).toLocaleDateString(
-                                "vi-VN",
-                              )}{" "}
-                              ·{" "}
-                              {typeof a.gateScore === "number"
-                                ? `Điểm cổng ${a.gateScore}/100`
-                                : a.partial
-                                  ? "Phân tích chưa đầy đủ"
-                                  : "Chưa có điểm cổng"}
-                              {a.partial &&
-                                typeof a.gateScore === "number" && (
-                                  <span className="font-semibold text-[#fbbf24]">
-                                    {" "}
-                                    · Chưa đầy đủ
-                                  </span>
-                                )}
-                            </span>
-                            <span className="block text-xs text-[var(--dim)]">
-                              {a.source === "shopify-json"
-                                ? "Shopify JSON"
-                                : "HTML"}
-                            </span>
-                          </span>
-                        </button>
-                        <span className="mt-1.5 flex gap-1.5 pl-[88px]">
+                        ⋯
+                      </button>
+                      {dashMenuFor === a.id && (
+                        <>
                           <button
                             type="button"
-                            onClick={() => duplicate.mutate(a.id)}
-                            disabled={duplicate.isPending}
-                            aria-label={`Nhân bản dự án ${a.pageTitle}`}
-                            className="rounded-md border border-[var(--border)] px-2.5 py-1 text-xs font-semibold hover:border-[var(--accent)]"
-                          >
-                            Nhân bản
-                          </button>
-                          <RemoveBtn
-                            label={`Xoá bản phân tích ${a.pageTitle}`}
-                            onClick={() => remove.mutate(a.id)}
+                            aria-label="Đóng menu thao tác"
+                            onClick={() => setDashMenuFor(null)}
+                            className="fixed inset-0 z-40 cursor-default bg-transparent"
                           />
-                        </span>
-                      </li>
+                          <div
+                            role="menu"
+                            aria-label={`Thao tác cho ${a.pageTitle}`}
+                            className="absolute right-0 top-11 z-50 w-[210px] rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1.5 shadow-2xl"
+                          >
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setDashMenuFor(null);
+                                duplicate.mutate(a.id);
+                              }}
+                              disabled={duplicate.isPending}
+                              aria-label={`Nhân bản dự án ${a.pageTitle}`}
+                              className="min-h-10 w-full rounded-md px-2.5 py-1.5 text-left text-xs font-semibold transition hover:bg-[var(--surface-alt)] disabled:opacity-60"
+                            >
+                              Nhân bản
+                            </button>
+                            {renderDeleteButton(a)}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  );
+                  const renderHistory = (g: { key: string; items: DashAnalysis[] }) =>
+                    dashHistoryFor === g.key && g.items.length > 1 ? (
+                      <ul className="mt-2 space-y-1 border-t border-[var(--border)] pt-2">
+                        {g.items.slice(1).map((a) => (
+                          <li key={a.id} className="flex items-center gap-2 text-xs text-[var(--dim)]">
+                            <span className="min-w-0 flex-1 truncate">
+                              Bản {a.id} · {relativeTimeVi(a.createdAt, Date.now())}
+                              {typeof a.gateScore === "number" ? ` · Điểm cổng ${a.gateScore}/100` : a.partial ? " · Chưa đầy đủ" : ""}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => reopenAnalysis(a.id, { openEditor: true })}
+                              aria-label={`Mở bản ${a.id} (${a.pageTitle}) trong editor`}
+                              className="shrink-0 rounded-md border border-[var(--border)] px-2 py-1 font-semibold text-[var(--text)] transition hover:border-[var(--accent)]"
+                            >
+                              Mở
+                            </button>
+                            <span className="w-[92px] shrink-0">{renderDeleteButton(a)}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null;
+                  const historyToggle = (g: { key: string; items: DashAnalysis[] }) =>
+                    g.items.length > 1 ? (
+                      <button
+                        type="button"
+                        onClick={() => setDashHistoryFor(dashHistoryFor === g.key ? null : g.key)}
+                        aria-expanded={dashHistoryFor === g.key}
+                        className="mt-1.5 text-xs font-semibold text-[var(--accent-strong)] hover:underline"
+                      >
+                        Lịch sử ({g.items.length} bản) {dashHistoryFor === g.key ? "▴" : "▾"}
+                      </button>
+                    ) : null;
+                  if (dashView === "list") {
+                    return (
+                      <ul className="mt-3 space-y-2" data-dash-view="list">
+                        {groups.map((g) => {
+                          const a = g.items[0]!;
+                          const host = hostOfUrl(a.url);
+                          return (
+                            <li key={g.key} className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
+                              <div className="flex min-h-12 items-center gap-3">
+                                <span className="min-w-0 flex-1">
+                                  <span className="block truncate text-sm font-semibold">{a.pageTitle}</span>
+                                  <span className="block truncate text-xs text-[var(--dim)]">
+                                    {host} · Bản {a.id} · {relativeTimeVi(a.createdAt, Date.now())}
+                                    {typeof a.gateScore === "number" ? ` · Điểm cổng ${a.gateScore}/100` : a.partial ? " · Chưa đầy đủ" : ""}
+                                  </span>
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => reopenAnalysis(a.id, { openEditor: true })}
+                                  disabled={reopen.isPending && reopen.variables?.id === a.id}
+                                  aria-label={`Mở bản clone ${a.pageTitle} trong editor`}
+                                  className="btn-primary shrink-0 px-3 py-1.5 text-sm"
+                                >
+                                  Mở trình sửa
+                                </button>
+                                {renderMenu(a)}
+                              </div>
+                              {renderDeleteError(a)}
+                              {historyToggle(g)}
+                              {renderHistory(g)}
+                            </li>
+                          );
+                        })}
+                      </ul>
                     );
-                  })}
-              </ul>
+                  }
+                  return (
+                    <ul className="mt-3 grid gap-4 sm:grid-cols-2 lg:grid-cols-3" data-dash-view="grid">
+                      {groups.map((g) => {
+                        const a = g.items[0]!;
+                        const host = hostOfUrl(a.url);
+                        const imgOk = !!a.previewImage && !imgFailedFor.has(a.id);
+                        return (
+                          <li key={g.key} className="flex flex-col rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2">
+                            <button
+                              type="button"
+                              onClick={() => reopenAnalysis(a.id, { openEditor: true })}
+                              disabled={reopen.isPending && reopen.variables?.id === a.id}
+                              aria-label={`Mở bản clone ${a.pageTitle} trong editor`}
+                              className="block w-full text-left"
+                            >
+                              <span className="relative block aspect-[16/10] w-full overflow-hidden rounded-lg bg-[var(--surface-alt)]">
+                                {imgOk ? (
+                                  <img
+                                    src={a.previewImage}
+                                    alt=""
+                                    onError={() =>
+                                      setImgFailedFor((prev) => new Set(prev).add(a.id))
+                                    }
+                                    className="h-full w-full object-cover"
+                                  />
+                                ) : (
+                                  <span className="flex h-full flex-col items-center justify-center gap-1 px-2 text-center">
+                                    <span aria-hidden className="font-display text-2xl font-black text-[var(--dim)]">
+                                      {host.charAt(0).toUpperCase()}
+                                    </span>
+                                    <span className="max-w-full truncate text-[11px] text-[var(--dim)]">{host}</span>
+                                  </span>
+                                )}
+                                {reopen.isPending && reopen.variables?.id === a.id && (
+                                  <span className="absolute inset-0 flex items-center justify-center bg-black/70 text-xs font-bold text-white">
+                                    Đang mở…
+                                  </span>
+                                )}
+                              </span>
+                              <span className="mt-2 block truncate text-sm font-semibold leading-snug">
+                                {a.pageTitle}
+                              </span>
+                              <span className="mt-0.5 block truncate text-xs text-[var(--dim)]">
+                                {host} · Bản {a.id} · {relativeTimeVi(a.createdAt, Date.now())}
+                              </span>
+                              <span className="mt-1 inline-block rounded-full border border-[var(--border)] px-2 py-0.5 text-[11px] font-semibold text-[var(--dim)]">
+                                {typeof a.gateScore === "number"
+                                  ? `Điểm cổng ${a.gateScore}/100`
+                                  : a.partial
+                                    ? "Phân tích chưa đầy đủ"
+                                    : "Chưa có điểm cổng"}
+                                {a.partial && typeof a.gateScore === "number" ? " · Chưa đầy đủ" : ""}
+                              </span>
+                            </button>
+                            <div className="mt-auto flex items-center gap-1.5 pt-2">
+                              <button
+                                type="button"
+                                onClick={() => reopenAnalysis(a.id, { openEditor: true })}
+                                disabled={reopen.isPending && reopen.variables?.id === a.id}
+                                aria-label={`Mở trình sửa cho ${a.pageTitle}`}
+                                className="btn-primary flex-1 px-3 py-1.5 text-sm"
+                              >
+                                Mở trình sửa
+                              </button>
+                              {renderMenu(a)}
+                            </div>
+                            {renderDeleteError(a)}
+                            {historyToggle(g)}
+                            {renderHistory(g)}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  );
+                })()}
+              </>
             ) : (
               <p className="mt-2 text-sm text-[var(--dim)]">
                 Chưa có trang nào được phân tích. Dán link đầu tiên ở trên —
@@ -2455,18 +2655,14 @@ export function App() {
         >
           {(
             [
-              ["01", "Sản phẩm", !!(form.brand.trim() || form.productName.trim())],
+              ["01", "Cài đặt sản phẩm", !!(form.brand.trim() || form.productName.trim())],
             ] as [string, string, boolean | null][]
           ).map(([num, name, filled]) => (
             <button
               key={num}
               type="button"
-              onClick={() =>
-                document
-                  .getElementById(`sec-${num}`)
-                  ?.scrollIntoView({ behavior: "smooth", block: "start" })
-              }
-              className="flex min-h-10 items-center gap-1.5 rounded-lg border border-[var(--border)] px-2.5 py-1.5 text-[13px] font-semibold transition hover:border-[var(--accent)]"
+              onClick={() => setShowStoreSettings(true)}
+              className="flex min-h-10 items-center gap-1.5 rounded-lg border border-[var(--border)] px-2.5 py-1.5 text-sm font-semibold transition hover:border-[var(--accent)]"
             >
               <span
                 aria-hidden
@@ -2474,7 +2670,7 @@ export function App() {
                   filled === null
                     ? "text-[var(--dim)]"
                     : filled
-                      ? "h-2 w-2 rounded-full bg-emerald-400"
+                      ? "h-2 w-2 rounded-full bg-[var(--success)]"
                       : "h-2 w-2 rounded-full border border-[#5b6672]"
                 }
               />
@@ -2498,7 +2694,7 @@ export function App() {
               type="button"
               onClick={() => setShowEditor(true)}
               aria-label="Mở trình sửa trực quan"
-              className="flex min-h-10 items-center gap-1.5 rounded-lg bg-[#2563eb] px-3 py-1.5 text-[13px] font-bold text-white transition hover:bg-[#1d4ed8]"
+              className="btn-primary flex min-h-10 items-center gap-1.5 px-3 py-1.5 text-sm"
             >
               ✎ Sửa trực quan
             </button>
@@ -2512,24 +2708,42 @@ export function App() {
           <button
             type="button"
             onClick={() => void openFormCanvas()}
+            title={formCanvas.status === "error" ? `Mở canvas lỗi: ${formCanvas.msg ?? ""} — kiểm tra cầu nối đang chạy.` : "Mở canvas cầu nối"}
             aria-label="Mở canvas cầu nối"
-            className="btn-primary ml-auto flex min-h-10 items-center gap-1.5 px-3 py-1.5 text-[13px] font-bold text-white lg:hidden"
+            className="btn-primary ml-auto flex min-h-10 items-center gap-1.5 px-3 py-1.5 text-sm font-bold text-white lg:hidden"
           >
             👁 Canvas
           </button>
         </nav>
 
-        <div className="mt-6 grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,470px)]">
-          {/* LEFT: form + modules */}
-          <div className="min-w-0 space-y-6">
-            {/* Section 01 keeps ONLY the two blocks the user boxed in
-                their screenshot: the AliExpress/DSers supplier link and
-                the Logo control (tile + upload). Everything else that
-                used to live here (source link, brand, product name,
-                tagline, prices, currency, accent, intro media) was
-                removed as FORM UI ONLY — the data stays in state and
-                remains editable in wizard steps 2–3 and the visual
-                editor, and previews/exports render it as before. */}
+      </main>
+
+      {/* UI Round P5 — Store Settings drawer: section 01 (AliExpress
+          supplier link + store logo) used to sit in Home's main flow
+          under the dashboard; it now opens as a right-side drawer
+          from the "Cài đặt sản phẩm" button (Home nav + editor top
+          bar), so Home below the dashboard grid holds no inputs. */}
+      {showStoreSettings && (
+        <div className="fixed inset-0 z-[70]" role="dialog" aria-modal="true" aria-label="Cài đặt sản phẩm">
+          <button
+            type="button"
+            aria-label="Đóng cài đặt sản phẩm"
+            onClick={() => setShowStoreSettings(false)}
+            className="absolute inset-0 h-full w-full cursor-default bg-black/60"
+          />
+          <div className="absolute right-0 top-0 flex h-full w-full max-w-[430px] flex-col border-l border-[var(--border)] bg-[var(--bg)] shadow-2xl">
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] px-4 py-3">
+              <h2 className="text-sm font-bold text-[var(--text)]">Cài đặt sản phẩm</h2>
+              <button
+                type="button"
+                onClick={() => setShowStoreSettings(false)}
+                aria-label="Đóng cài đặt sản phẩm"
+                className="flex h-8 w-8 items-center justify-center rounded-md border border-[var(--border)] text-[var(--text)] transition hover:bg-[var(--hover)]"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto p-4">
             <SectionCard num="01" title="Trang mẫu & sản phẩm">
               <div className="space-y-4">
                 <div>
@@ -2540,11 +2754,7 @@ export function App() {
                     placeholder="https://www.aliexpress.com/item/…"
                   />
                   <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
-                    Sản phẩm này sẽ được import vào Shopify qua DSers từ
-                    link AliExpress này trước, rồi mới gán template clone
-                    lên đúng sản phẩm đó. Link được lưu cùng form và ghi
-                    vào file xuất để mỗi bản clone truy được về đúng
-                    nguồn hàng của nó.
+                    Sản phẩm được import vào Shopify qua DSers từ link này trước, rồi mới gán template clone.
                   </p>
                   {supplierWarning && (
                     <p className="mt-1 text-sm font-semibold text-[#fbbf24]">
@@ -2566,93 +2776,13 @@ export function App() {
                     onChange={(v) => patch({ logoUrl: v })}
                     emptyStatus="Chưa có logo"
                   />
-                  <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
-                    Có logo thì đầu trang hiện logo; để trống thì đầu
-                    trang hiện tên thương hiệu dạng chữ.
-                  </p>
                 </div>
               </div>
             </SectionCard>
-
-            {/* Section 02 "Màu sắc & size" was removed as FORM UI
-                ONLY (user request, 2026-11-27) — same precedent as
-                section 01 above. The color/size DATA stays in the
-                draft untouched: it still comes from page analysis,
-                stays editable in the wizard (steps 2–3) and in the
-                visual editor's Product Details variant pickers,
-                and previews/exports keep using it unchanged. */}
-
-          </div>
-
-          {/* RIGHT: export, preview, checks, guides — sticky on wide
-              screens so the preview stays reachable while the form
-              scrolls. */}
-          <div className="min-w-0 space-y-6 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto lg:pr-1">
-
-            <section
-              aria-label="Xem trước trực tiếp"
-              className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5"
-            >
-              <div className="mb-3 flex items-center justify-between gap-2">
-                <h2 className="font-display text-lg font-extrabold">
-                  Xem trước trực tiếp
-                </h2>
-                <span className="flex items-center gap-2">
-                  <span className="hidden text-xs text-[var(--dim)] sm:inline">
-                    Cập nhật theo form
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setShowEditor(true)}
-                    className="rounded-lg bg-[#2563eb] px-3 py-1.5 text-sm font-bold text-white hover:bg-[#1d4ed8]"
-                  >
-                    ✎ Sửa trực quan
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void openFormCanvas()}
-                    className="btn-primary px-3 py-1.5 text-sm font-bold text-white"
-                  >
-                    ⛶ Mở canvas cầu nối
-                  </button>
-                </span>
-              </div>
-              <p className="mb-3 text-xs leading-relaxed text-[var(--dim)]">
-                Bản clone mở trên tab canvas do cầu nối phục vụ — bề
-                mặt hiện ảnh đúng trên máy của bạn, bấm thử được như
-                trang thật (chọn màu/size, chuyển carousel, kéo
-                slider Before/After). Bấm vào module trên canvas để
-                chọn; sửa chi tiết trong trình Sửa trực quan, bản mới
-                tự đẩy lên canvas. Logic giá &amp; checkout của
-                bundle được nối sau trên Shopify.
-              </p>
-              <div ref={previewRef}>
-                <div className="rounded-lg border border-dashed border-[var(--border)] p-4 text-center">
-                  <p className="text-sm text-[var(--dim)]">
-                    {formCanvas.status === "pushing"
-                      ? "Đang đóng gói và đẩy bản clone lên cầu nối…"
-                      : formCanvas.status === "ok"
-                        ? formCanvas.msg
-                        : formCanvas.status === "error"
-                          ? `Mở canvas lỗi: ${formCanvas.msg ?? ""} — kiểm tra cầu nối đang chạy và Companion đã nối.`
-                          : "Canvas không còn hiển thị trong app — bấm “Mở canvas cầu nối” để xem bản clone trên tab riêng."}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => void openFormCanvas()}
-                    className="btn-primary mt-3 px-4 py-2 text-sm font-bold text-white"
-                  >
-                    Mở canvas trên cầu nối
-                  </button>
-                </div>
-              </div>
-            </section>
-
-
-
+            </div>
           </div>
         </div>
-      </main>
+      )}
 
       {/* The 3-step clone wizard: step 2 confirms exactly what the
           analysis pulled; step 3 sets brand, logo and palette. All
@@ -2718,6 +2848,7 @@ export function App() {
             setModules(m);
           }}
           onClose={() => setShowEditor(false)}
+          onOpenStoreSettings={() => setShowStoreSettings(true)}
         />
       )}
 

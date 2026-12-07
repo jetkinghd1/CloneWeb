@@ -496,7 +496,7 @@ async function main() {
     await page.waitForTimeout(500);
   }
   await page.waitForSelector("[data-rail-node]", { timeout: 20000 });
-  await page.waitForSelector("[data-canvas-panel]", { timeout: 20000 });
+  await page.waitForSelector('iframe[title="Canvas — trang cầu nối"]', { timeout: 20000 });
 
   // 1. Auto-push lands a canvas package + control state.
   let pushed = null;
@@ -511,8 +511,70 @@ async function main() {
     }
   }
   check("editor auto-pushes a canvas package + control state", !!pushed, pushed ? `files=${pushed.files.length} version=${pushed.state.version}` : "nothing received in 40s");
-  const panelText = await page.locator("[data-canvas-panel]").textContent().catch(() => "");
-  check("editor canvas panel reports the push", !!panelText && panelText.includes("Đã đẩy"), (panelText ?? "").slice(0, 80));
+  const panelText = await page.locator('button[aria-label^="Trạng thái canvas"]').textContent().catch(() => "");
+  check("editor canvas status badge reports the push", !!panelText && panelText.includes("đã đẩy"), (panelText ?? "").slice(0, 80));
+
+  // 1b. UI Round P0 (2B): the canvas is EMBEDDED — an iframe in
+  // the editor's center column pointed at the bridge canvas
+  // page, wide enough to work in (>=58% of the viewport), and a
+  // click inside it selects in the editor through the overlay's
+  // postMessage fast path (recorded on the parent window).
+  const frameBox = await page.locator('iframe[title="Canvas — trang cầu nối"]').boundingBox().catch(() => null);
+  check("P0: editor center embeds the bridge canvas in an iframe >=58% of viewport width",
+    !!frameBox && frameBox.width >= 0.58 * 1600,
+    frameBox ? `iframe w=${Math.round(frameBox.width)}` : "no iframe box");
+  await page.evaluate(() => {
+    window.__cspMsgs = [];
+    window.addEventListener("message", (e) => {
+      if (e.data && e.data.source === "csp-canvas-overlay") window.__cspMsgs.push(e.data);
+    });
+  });
+  const frame = page.frame({ url: /127\.0\.0\.1:4173\/canvas\// });
+  let msgSelect = null;
+  let frameDiag = frame ? "frame found" : "FRAME NOT FOUND";
+  if (frame) {
+    await frame.waitForSelector("[data-gallery]", { timeout: 20000 }).catch(() => {});
+    // Coordinate click through the parent page: a locator click
+    // inside the framed canvas stalls on actionability (the
+    // framed page is taller than the frame and its own scroll
+    // container confuses the stability check) — a real mouse
+    // click at the element's in-frame coordinates is the same
+    // physical input the user produces.
+    const clickPt = await frame.evaluate(() => {
+      const el = document.querySelector("[data-gallery]");
+      if (!el) return null;
+      el.scrollIntoView({ block: "center" });
+      const r = el.getBoundingClientRect();
+      return { x: r.left + 40, y: r.top + 40 };
+    }).catch(() => null);
+    const ibox = await page.locator('iframe[title="Canvas — trang cầu nối"]').boundingBox().catch(() => null);
+    if (clickPt && ibox) {
+      await page.mouse.click(ibox.x + clickPt.x, ibox.y + clickPt.y);
+    } else {
+      frameDiag += ` click: no point (pt=${JSON.stringify(clickPt)} box=${!!ibox})`;
+    }
+    for (let i = 0; i < 20 && !msgSelect; i++) {
+      const msgs = await page.evaluate(() => window.__cspMsgs ?? []);
+      msgSelect = msgs.find((m) => m.event && m.event.type === "select" && m.event.stamp) ?? null;
+      if (!msgSelect) await page.waitForTimeout(250);
+    }
+    if (!msgSelect) {
+      const msgs = await page.evaluate(() => window.__cspMsgs ?? []);
+      frameDiag += ` msgs=${msgs.length} types=${msgs.map((m) => m.event && m.event.type).join(",")}`;
+    }
+  }
+  check("P0: click inside the iframe posts a csp-canvas-overlay select message to the editor",
+    !!msgSelect, msgSelect ? `stamp=${msgSelect.event.stamp}` : frameDiag);
+  let stripSel = "";
+  for (let i = 0; i < 12 && !stripSel.includes("Đang chọn:"); i++) {
+    stripSel = await page.evaluate(() => {
+      const el = [...document.querySelectorAll("span")].find((x) => x.textContent && x.textContent.startsWith("Đang chọn:"));
+      return el ? el.textContent : "";
+    });
+    if (!stripSel.includes("Đang chọn:")) await page.waitForTimeout(250);
+  }
+  check("P0: the editor reflects the iframe selection (strip shows Đang chọn)",
+    stripSel.includes("Đang chọn:"), stripSel.slice(0, 60));
   if (!pushed) throw new Error("no canvas package — remaining checks cannot run");
   const version1 = pushed.state.version;
   const canvasId = Object.keys((await gateState()).states)[0];

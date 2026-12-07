@@ -247,17 +247,37 @@ describe("Architecture D shell contract (grep-level)", () => {
     ];
     for (const f of files) {
       const src = await Bun.file(f).text();
-      expect(src.match(/<img[\s\n]/g) ?? []).toEqual([]);
+      if (f === "client/src/App.tsx") {
+        // UI Round P4 (2026-12-07, user decision 3B) scoped
+        // exception: the dashboard card carries ONE preview
+        // thumbnail <img> (the analysis's own previewImage,
+        // alt="" + onError fallback to a letter tile) — it is a
+        // saved-project thumbnail, not clone media rendering;
+        // the clone itself still renders only on the bridge
+        // canvas / export.
+        const imgs = src.match(/<img\b[\s\S]{0,300}?>/g) ?? [];
+        expect(imgs.length).toBe(1);
+        expect(imgs[0]).toContain("onError");
+        expect(imgs[0]).toContain('alt=""');
+      } else {
+        expect(src.match(/<img[\s\n]/g) ?? []).toEqual([]);
+      }
       expect(src).toContain("data-shell-media-placeholder");
     }
   });
 
-  test("the editor center column is the Draft Overview control plane", async () => {
+  test("the editor center column is the bridge-canvas iframe; Draft Overview is its overlay panel (UI Round P0/2B)", async () => {
     const src = await Bun.file("client/src/editor.tsx").text();
+    // UI Round P0 (2026-12-07, decision 2B) supersedes the
+    // control-plane center: the center IS the canvas (framed
+    // bridge page); the Draft Overview survives as an overlay
+    // panel behind the "Tổng quan" toggle, and the single open
+    // action is "Mở tab canvas" (the 127.0.0.1 button retired).
+    expect(src).toContain("Canvas — trang cầu nối");
     expect(src).toContain("data-draft-overview");
     expect(src).toContain("Tổng quan bản nháp");
     expect(src).toContain("Bảo toàn khối");
-    expect(src).toContain("Mở Live Preview (127.0.0.1:4173)");
+    expect(src).not.toContain("Mở Live Preview (127.0.0.1:4173)");
     expect(src).toContain("BLOCKED_STALE_MANIFEST");
     expect(src).toContain("BLOCKED_BUILD_MISMATCH");
   });

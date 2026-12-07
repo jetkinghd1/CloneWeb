@@ -2772,15 +2772,17 @@ export function buildEditorTree(
             kind: "content",
             moduleId: "gallery",
             blockId: "gallery:content",
-            children: [
-              {
-                id: "gallery:media",
-                label: "Media Slider",
-                kind: "block",
-                moduleId: "gallery",
-                blockId: "gallery:media",
-              },
-            ],
+          },
+          // UI Round P3 (2026-12-07): the tree is TWO levels —
+          // Section → editable Block. The Media Slider used to
+          // nest under the Content wrapper (depth 3); it is a
+          // direct child of the section now.
+          {
+            id: "gallery:media",
+            label: "Media Slider",
+            kind: "block",
+            moduleId: "gallery",
+            blockId: "gallery:media",
           },
         ],
       });
@@ -2799,36 +2801,38 @@ export function buildEditorTree(
       );
       const inOrder = (keys: string[]) =>
         order.filter((k) => keys.includes(k)).map(block);
+      // UI Round P3 (2026-12-07): tier rows carry the tier's
+      // OWN label (the real combo name from the source widget)
+      // — never the generic "Tier: ..." prefix that made every
+      // row read the same.
       const tiers: EditorTreeNode[] = form.bundleTiers
         .map((t, i) => ({ t, i }))
         .filter(({ t }) => t.label.trim())
         .map(({ t, i }) => ({
           id: `details:tier-${i}`,
-          label: `Tier: ${t.label}`,
+          label: t.label,
           kind: "block" as const,
           moduleId: "product_details",
           blockId: `details:tier-${i}`,
         }));
+      // UI Round P3: TWO-LEVEL tree — the Header / Details /
+      // Bundle group wrappers are gone; every editable block is
+      // a direct child of the section. The Bundle row itself
+      // stays (it is the selection target for bundle settings);
+      // its tiers are its siblings, not its children.
       const detailsChildren: EditorTreeNode[] = [
-        {
-          id: "details:group-header",
-          label: "Header",
-          kind: "group",
-          moduleId: "product_details",
-          blockId: "details:group-header",
-          children: inOrder(["rating", "title", "text", "price"]),
-        },
+        ...inOrder(["rating", "title", "text", "price"]),
         ...inOrder(["benefits", "colors", "sizes", "sizechart"]),
       ];
       if (order.includes("bundle")) {
         detailsChildren.push({
           id: "details:bundle",
           label: "Bundle",
-          kind: "group",
+          kind: "block",
           moduleId: "product_details",
           blockId: "details:bundle",
-          children: tiers,
         });
+        detailsChildren.push(...tiers);
       }
       detailsChildren.push(...inOrder(["cta", "trust"]));
       nodes.push({
@@ -2850,23 +2854,14 @@ export function buildEditorTree(
             kind: "content",
             moduleId: "product_details",
             blockId: "product_details:content",
-            children: [
-              {
-                id: "details:group",
-                label: "Details",
-                kind: "group",
-                moduleId: "product_details",
-                blockId: "details:group",
-                children: detailsChildren,
-              },
+          },
+          ...detailsChildren,
               // NO Description node here — and none anywhere:
               // the description-bullet block was removed from
               // the block model entirely (user ruling
               // 2026-11-26); the raw bullets stay in the form's
               // data (descriptionPoints) but render as no block
               // on any surface.
-            ],
-          },
         ],
       });
       continue;
@@ -2938,10 +2933,11 @@ export function buildEditorTree(
                 kind: "content",
                 moduleId: id,
                 blockId: `${id}:content`,
-                ...(contentChildren.length > 0
-                  ? { children: contentChildren }
-                  : {}),
               },
+              // UI Round P3: per-item rows (FAQ questions,
+              // generic blocks) are direct children of the
+              // section — no Content-wrapper nesting level.
+              ...contentChildren,
             ] as EditorTreeNode[])),
       ],
     });

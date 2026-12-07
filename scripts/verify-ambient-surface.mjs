@@ -224,7 +224,7 @@ try {
     await page.waitForLoadState("networkidle");
   }
   await page.waitForTimeout(800);
-  const editorBtn = page.getByRole("button", { name: /Sửa trực quan/ });
+  const editorBtn = page.getByRole("button", { name: /trình sửa trực quan/ });
   check((await editorBtn.count()) > 0, "editor button present");
   if (await editorBtn.count()) {
     await editorBtn.first().click();
