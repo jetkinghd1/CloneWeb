@@ -7479,14 +7479,12 @@ export function EditorView({
         >
           {saveState === "saving" ? "Đang lưu…" : "Đã lưu ✓"}
         </span>
-        {devMode && (
-          <span
-            title="Mã bản dựng (Build Stamp): số bản · mã git của bản đang chạy trong tab này. Đối chiếu với bản live khi báo lỗi (§7b rule 10)."
-            className="hidden shrink-0 text-[10px] font-medium text-[var(--dim)] md:block"
-          >
-            build {BUILD_ID}
-          </span>
-        )}
+        <span
+          title="Mã bản dựng (Build Stamp): số bản · mã git của bản đang chạy trong tab này. Đối chiếu với bản live khi báo lỗi (§7b rule 10)."
+          className="hidden shrink-0 text-[11px] font-medium text-[var(--dim)] md:block"
+        >
+          build {BUILD_ID}
+        </span>
         {/* (Lối A: the "Ảnh canvas" chip retired with the
             in-shell canvas — image truth now lives on the
             bridge canvas page and in the verification report.) */}
