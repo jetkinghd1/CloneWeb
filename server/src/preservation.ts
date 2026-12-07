@@ -111,6 +111,16 @@ export interface CarouselConfig {
   perMoveDesktop: number;
   gapDesktopPx: number;
   gapMobilePx: number;
+  /** Build 62 (WS-C): the component's measured side
+   *  padding per breakpoint (the track's peek padding).
+   *  The desktop value distills into the section CSS as a
+   *  static track padding; the mobile value lived in the
+   *  source's JS/media switch — the clone re-applies it at
+   *  ≤749px or the track window stays desktop-padded
+   *  (Stepprs testimonials: 150px right padding at 380px,
+   *  a 230px window). 0 = not measured. */
+  sidePaddingDesktopPx?: number;
+  sidePaddingMobilePx?: number;
   autoplay: boolean;
   autoplayMs: number;
   /** The list's capture-time translateX magnitude (px):
@@ -191,6 +201,8 @@ function processCarousel(
     perMoveDesktop: num("data-per-move-desktop", 1),
     gapDesktopPx: num("data-gap-desktop", 0),
     gapMobilePx: num("data-gap-mobile", num("data-gap-desktop", 0)),
+    sidePaddingDesktopPx: num("data-side-padding-desktop", 0),
+    sidePaddingMobilePx: num("data-side-padding-mobile", 0),
     autoplay: attrOf(comp, "data-autoplay") === "true",
     autoplayMs: num("data-autoplay-speed", 5) * 1000,
     loop: attrOf(comp, "data-type") === "loop",

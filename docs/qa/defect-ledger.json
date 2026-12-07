@@ -2101,6 +2101,80 @@
    "class": "B",
    "status": "CODE_COMMITTED",
    "title": "W1 (owner decision 2026-12-07, option 1): the B49-7 ratchet test read deleted analyses 153/154 out of the shared app.db — Build 60's only unit failure, environmental, and a standing false-red for every future run. The ratchet now reads its own fixture (tests/fixtures/b49-7-ratchet-draft.json — the deleted draft 153 reviews shape preserved: five distinct avatar files at width=1420), making the suite deterministic regardless of DB state; the ratchet test moves with the fixture into this build round per the owner's ruling."
+  },
+  {
+   "id": "B62-ICON-SCHEMA-STRIP",
+   "build": 62,
+   "class": "A",
+   "page": "stepprs",
+   "status": "CODE_COMMITTED",
+   "title": "Root cause of the stamp-67 Q2 icon defect (Build 61's CLOSED_INVALID reopened by live evidence): formDraftSchema defined preserved section settings as {id,type,label,value} and block settings as {id,type,label} — the icon field existed in neither, so zod stripped icon:true at every serializeDraft and EVERY persisted draft lost its icon flags, rendering raw ligature words (star/bolt/straighten/washing) on served pages while every Build 61 proof (witness, package gate, F1) ran on in-memory drafts that never round-tripped serialize->parse. Fix: icon added to both schemas; production-path proof (parseVaultPayload -> draftFromVaultPayload -> serialize -> reopen -> preview) renders 18 data-csp-icon SVGs and 0 raw spans on the real Stepprs capture. Locked by tests/build62-wsa.test.ts round-trip assertions."
+  },
+  {
+   "id": "B62-WSA-STAGE3-SURFACE",
+   "build": 62,
+   "class": "A",
+   "status": "CODE_COMMITTED",
+   "title": "WS-A (Gemini pivot ruling): the formal Stage-3 route and npm run verify now share ONE surface — the capturedViewport iframe emulator is wired into buildVerificationFiles (host page + pkg/ package layout + mobile toggle), draft generation asserts draft.captureId === pinned capture and draft.createdBuildId === live build (stage3-pins.ts pins the Dec-7 capture set 1-4; getStage3Readiness surfaces PROVENANCE_CAPTURE/PROVENANCE_BUILD provenance blockers; buildDraftFromVault throws on pin mismatch; serializeDraft stamps createdBuildId once, never launders). The stamp-67 split-brain (formal runner at raw tab width 1467 vs 1454-basis captures -> geometry VERIFY_ABORTED 3/4) dies here. Oracle allowlist entry 5 declares stage3-pins.ts a data registry in scripts/verify-oracle.mjs."
+  },
+  {
+   "id": "B62-WSB-ICONBAR",
+   "build": 62,
+   "class": "A",
+   "page": "stepprs",
+   "status": "CODE_COMMITTED",
+   "title": "WS-B icon_bar construct: deriveIconBarBeltsBySection reads the geometry map structurally (>=3 sibling cards of near-equal size, each with a compact near-square glyph leaf 12-64px + heading) and stamps iconBarBelt {cols, cardW, gapPx, glyphPx} on preserved sections holding a >=3-item repeater with an icon-flagged setting. Stepprs Difference measured exactly {4, 245, 40, 50} (source cards 245px at x 281/566/851/1136, glyphs 50x50); the clone formation was already correct but recreated SVGs painted ~26px — iconBarBeltCss now pins the measured glyph size on both surfaces (desktop glyph 50px, card heights 213/184 vs source 208/180; mobile 2-col retained). A wrapper-grid variant was tried and removed (crushed cards 245->31px inside the source slider list). Ligature sweep widened to any host tag carrying material-symbols/material-icons, preserving the tag. Counterfactual mutation test: belt follows moved/shrunk geometry. Steppillow preserved icons non-regression (no belt stamped where formation already correct)."
+  },
+  {
+   "id": "B62-WSC-CARDRAIL",
+   "build": 62,
+   "class": "A",
+   "status": "CODE_COMMITTED",
+   "title": "WS-C card_rail construct + carousel mobile re-formation. deriveCardRailBeltsBySection: >=3 sibling media+heading cards whose first row FITS the parent (an overflowing single row is a slider track, excluded); stamped only on non-carousel repeater sections; trackCls capped at the first 3 class tokens because geometry-map class strings are length-capped at capture and a truncated tail token made the first selector unmatchable. Mobile law (both surfaces, cardRailBeltCss): at <=767px a >=2-col measured track collapses to one column — CloudSole FBW card 180px -> 380px at 380px viewport. Carousel: self-formed Splide tracks kept DESKTOP slide sizing frozen inline (Stepprs testimonials 95px slides / 55px info column / heights to 1296px at 380px); shared carouselMobileReformCss re-forms slides at <=749px from measured perViewMobile/gapMobilePx, and new CarouselConfig sidePaddingDesktopPx/sidePaddingMobilePx (from data-side-padding-*) re-applies the measured track padding (Stepprs track carried 150px desktop padding at 380 -> now 24px; slide 95 -> 356px). Runtime: the captured initial offset's within-slide phase is desktop-formation only — at mobile the carousel rests on a slide boundary (phase 0, index carried), fixing the mobile-fidelity CONTAIN text-clipped failure the wider slides exposed. Tests: tests/build62-wsc-wse.test.ts (real-capture belt values + counterfactual mutations)."
+  },
+  {
+   "id": "B62-WSC-BUYBOX-CARD-SCOPE",
+   "build": 62,
+   "class": "A",
+   "status": "CODE_COMMITTED",
+   "title": "The owed (e) readout, resolved as a verifier scope correction (mechanism reported to Main headed before coding, per the pivot ruling): the product-titled region card counts (Stepprs 21!=12, Steppillow 18!=8, FeetyFirst 11!=8, first row 1->N) are the BUY-BOX region — its source winning card group is the gallery media track (Stepprs: 12 slides + 8 thumbnails + 1 video container, all text-less), while the clone buy box is a Tier-A rebuild with a dots-only gallery (owner's gallery standard, no thumbnail rail). Extraction dedupe could never close it. parity_visual_semantics region_content_identity + card_visual_topology now exempt the buy-box region (buyBoxKey match on either side) from CARD counting; the media count comparison still applies and buy-box parity stays owned by the buy-box subs + parity_gallery."
+  },
+  {
+   "id": "B62-UGC-VIDEO-READOUT",
+   "build": 62,
+   "class": "B",
+   "page": "stepprs",
+   "status": "CODE_COMMITTED",
+   "title": "WS-C orbit readout — Stepprs' 5 click-to-play videos (report 199): the clone's present click-to-play videos PASS the probe criteria (3/3 observed in the WS-C probe run: restPaused + triggerVisible + clickStarted all true). Source manifest holds 21 videos page-wide (1 ambient + 20 click) vs 4 video tags in the clone's single preserved UGC section — the residual is a scoped-count/coverage gap, which parity_videos already reports as UNVERIFIED count_scope_mismatch, not a video-behavior defect. No code change; disposition recorded so the item does not drop silently."
+  },
+  {
+   "id": "B62-ACCORDION-REST",
+   "build": 62,
+   "class": "B",
+   "status": "CLOSED_INVALID",
+   "title": "Accordion all-open rest state (stamp-67 eye pass, Stepprs + FeetyFirst): the RENDERED clone carries 7 <details> with 0 open attributes on BOTH stores, matching the captured detailsOpenFlags (FeetyFirst [false x6]). The all-open appearance on the Stage-3 verify pages was the probe's own interaction sweep opening details during testing — a measurement artifact, not a clone rest-state defect. Dual-viewport readout (rendered package HTML + draft flags) on file in the Build 62 EXIT."
+  },
+  {
+   "id": "B62-WSD-RESULTS-ROWS",
+   "build": 62,
+   "class": "B",
+   "status": "CLOSED_INVALID",
+   "title": "WS-D stats_band targets are not grids: source geometry shows Stepprs 95/94/90 and Steppillow 90% are results__rows-container ROW STACKS (70x70 percentage circle + caption per row, single column — Stepprs rows 525px @x856, Steppillow 625px @x849), and the clone already renders the identical stack at desktop (525px rows) and 380px (350px full-width rows). No stats grid defect exists on the named targets; no code written, per the ruling's report-the-mechanism rule. A genuine multi-column stats band on a future page remains measurable by the same signature (cols from first row) if one is ever captured."
+  },
+  {
+   "id": "B62-WSE-BAKING-KILL",
+   "build": 62,
+   "class": "A",
+   "status": "CODE_COMMITTED",
+   "title": "WS-E: Computed-Layout Baking KILLED (Gemini pivot ruling — baked witness lost 18/23 vs 20/23 three builds running). The bakeSections enrichment call is removed from buildDraftFromVault, and both render surfaces ignore any legacy draft's bakedCss (schema field kept so old drafts reopen; locked by a render assertion test with an ugly-sentinel baked payload). Hygiene readout on the unbaked production path: 0 empty .ratio elements across Stepprs/Steppillow/CloudSole drafts, no inter-section gap >60px at 380px or desktop on Steppillow/CloudSole, no tall-thin spacer sections — the stamp-67 Steppillow ~800px mobile gap is attributed to baked CSS (the only path that ever carried it) and is removed at the root; no speculative spacer-strip coded. If Stage 3 on the published build still shows the gap, it re-enters Build 63 with a named element."
+  },
+  {
+   "id": "B62-VIDEO-CONTRACT-WRAPPER",
+   "build": 62,
+   "class": "A",
+   "page": "steppillow",
+   "status": "CODE_COMMITTED",
+   "title": "audit-20261207-verify-unit-red, mechanism fix: the 3 build60-video unit tests read the live Steppillow manifest whose legacy fact (playing:false, no inViewportAtObservation) fell through Build 61's conflict rule to the HTML contract — and videoHtmlContractsFromHtml misread the contract: Steppillow's video is wrapped in <internal-video data-autoplay=\"true\" data-no-play-btn=\"true\"> (Shrine's ambient wrapper; the <video> tag itself carries no autoplay attribute) and its fallback play button is visibility:hidden, which the overlay heuristic counted as a play overlay, inverting the mode to click_to_play. Fix (general): wrapper data-autoplay counts as autoplay evidence, data-no-play-btn suppresses the overlay reading, and hidden (visibility:hidden/display:none) buttons never count as visible triggers. All 15 build60-video tests pass; the Steppillow mode now derives ambient_autoplay from the source's own declared contract."
   }
  ],
  "headlineScoreRule": "The 0-100 headline score is RETIRED as a quality claim. Pages report SHIP_STATUS (BLOCKED | IN_PROGRESS | CLONE_READY), locked sections X/N, P0 hard blockers, and open ledger defects (docs/qa/scoreboard.md).",

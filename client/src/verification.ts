@@ -2976,13 +2976,33 @@ function computeParityChecks(
           // side's looping machinery, not its content.
           const cardsOf = (r: SemanticRegion): number =>
             r.cardsDistinct ? r.cardsDistinct : r.cards;
+          // Build 62 (WS-C, the owed (e) readout): the
+          // BUY-BOX region is exempt from CARD counting —
+          // its winning "card group" on the source is the
+          // gallery's media track (Stepprs: 12 slides + 8
+          // thumbnails + 1 video container = 21 text-less
+          // media containers), while the clone's buy box is
+          // a Tier-A rebuild whose gallery is dots-only by
+          // the owner's gallery standard (no thumbnail
+          // rail), so the counts can never meet and measure
+          // nothing about cards. The region's parity is
+          // owned by the buy-box subs (top media, gallery
+          // scope, bundle coherence) + parity_gallery. The
+          // MEDIA count comparison still applies to it.
+          const isBuyBoxRegion = (r: SemanticRegion, sem: SemanticScan): boolean =>
+            sem.buyBoxKey !== "" && r.key === sem.buyBoxKey;
           const bad: string[] = [];
           for (const h of matchedHeads) {
             const a = srcByHead.get(h)!;
             const b = cloneByHead.get(h)!;
             if (Math.abs(a.media - b.media) > 1)
               bad.push(`"${h.slice(0, 24)}" media ${a.media}≠${b.media}`);
-            else if (cardsOf(a) >= 2 && cardsOf(a) !== cardsOf(b))
+            else if (
+              cardsOf(a) >= 2 &&
+              cardsOf(a) !== cardsOf(b) &&
+              !isBuyBoxRegion(a, srcSem) &&
+              !isBuyBoxRegion(b, cloneSem)
+            )
               bad.push(
                 `"${h.slice(0, 24)}" thẻ ${cardsOf(a)}≠${cardsOf(b)}`,
               );
@@ -3041,9 +3061,16 @@ function computeParityChecks(
           r.cardsDistinct ? r.cardsDistinct : r.cards;
         const firstRowOf = (r: SemanticRegion): number =>
           r.firstRowDistinct ? r.firstRowDistinct : r.firstRow;
-        const rails = matchedHeads.filter(
-          (h) => cardsOf(srcByHead.get(h)!) >= 2,
-        );
+        // Build 62 (WS-C): the buy-box region is not a
+        // card rail (see region_content_identity above) —
+        // excluded from topology on both sides.
+        const rails = matchedHeads.filter((h) => {
+          const a = srcByHead.get(h)!;
+          const b = cloneByHead.get(h)!;
+          if (srcSem.buyBoxKey && a.key === srcSem.buyBoxKey) return false;
+          if (cloneSem.buyBoxKey && b.key === cloneSem.buyBoxKey) return false;
+          return cardsOf(a) >= 2;
+        });
         if (rails.length === 0) {
           subs.push({
             id: "card_visual_topology",

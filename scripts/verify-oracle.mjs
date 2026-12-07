@@ -27,6 +27,15 @@
 //     renderer logic: no clone decision reads it. (Declared
 //     here explicitly; flagged in the Build 43 FIX REPORT
 //     for main's ruling.)
+//  5. client/src/stage3-pins.ts — STAGE3_CAPTURE_PINS
+//     (Build 62 WS-A, Gemini pivot ruling 2026-12-07): the
+//     pinned Stage-3 capture set — capture id + timestamp +
+//     URL per benchmark store, the provenance anchor draft
+//     generation asserts against. It is a declared data
+//     registry (like entry 4): the pipeline branches only
+//     on capture id/timestamp equality, never on the URL
+//     strings. (Declared here explicitly; flagged in the
+//     Build 62 EXIT for main's ruling.)
 //
 // Self-check: tests/oracle-gate.test.ts scans the real tree
 // (must be clean) and a temp tree with an injected fingerprint
@@ -60,6 +69,7 @@ const ALLOWLIST = new Map([
   // sample ebook title are the preset's declared contents.
   ["client/src/clone-shared.ts", [/stepprs\.com/i, /\bstepprs\b/i, /foot health mastery/i]],
   ["server/src/grounding.ts", [/\bstepprs\b/i]],
+  ["client/src/stage3-pins.ts", [/stepprs\.com/i, /feetyfirst\.com/i, /shopcloudsole\.com/i, /\bstepprs\b/i, /\bfeetyfirst\b/i, /\bcloudsole\b/i]],
 ]);
 
 /** Blank out // and /* *\/ comments while respecting string
