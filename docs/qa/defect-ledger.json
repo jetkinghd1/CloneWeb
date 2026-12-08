@@ -2175,6 +2175,70 @@
    "page": "steppillow",
    "status": "CODE_COMMITTED",
    "title": "audit-20261207-verify-unit-red, mechanism fix: the 3 build60-video unit tests read the live Steppillow manifest whose legacy fact (playing:false, no inViewportAtObservation) fell through Build 61's conflict rule to the HTML contract — and videoHtmlContractsFromHtml misread the contract: Steppillow's video is wrapped in <internal-video data-autoplay=\"true\" data-no-play-btn=\"true\"> (Shrine's ambient wrapper; the <video> tag itself carries no autoplay attribute) and its fallback play button is visibility:hidden, which the overlay heuristic counted as a play overlay, inverting the mode to click_to_play. Fix (general): wrapper data-autoplay counts as autoplay evidence, data-no-play-btn suppresses the overlay reading, and hidden (visibility:hidden/display:none) buttons never count as visible triggers. All 15 build60-video tests pass; the Steppillow mode now derives ambient_autoplay from the source's own declared contract."
+  },
+  {
+   "id": "B63-WS0-STAGE0-HYGIENE",
+   "build": 63,
+   "class": "A",
+   "status": "CODE_COMMITTED",
+   "title": "WS-0 (Gemini Build 63 ruling, item iv + source half of vi): Stage-0 Pre-Extraction DOM Hygiene. pruneStage0Hygiene in preservation.ts strips [hidden], a11y-* ids, the sr-only class family, clip:rect(0,0,0,0) nodes and closed cart drawers from every preserved section; hygiene.ts applies the same predicate to whole-page HTML (hygienicHtml) and to capture geometry maps (filterStage0Geometry, descendant closure via parentNid) before ANY extractor reads them, on both the vault path (draftFromVaultPayload works on a hygienic copy) and the server-fetch path (buildDeterministicDraft). Pinned-capture readout: 35-72 HTML subtrees pruned per benchmark page, 2-5 geometry nodes dropped per page. Root of 4 unseen-store failures that occurred INSIDE modeled extractors (sr-only text shipped as buy-box checkmark bullets; the cart drawer's SUBTOTAL + 1-minute timer harvested as page content). Regression folded in during the verify chain: rect-less geometry entries (Build 43 vault fixture / Build 48 v1 payload shapes) are tolerated and never size-hidden — the filter's e.rect throw killed draftFromVaultPayload on those payloads (unit gate run 1: 1829/1831; fixed + regression test; run 2: 1832/1832). Tests: tests/build63-ws0-hygiene.test.ts (10)."
+  },
+  {
+   "id": "B63-WSA-MEDIA-STORY",
+   "build": 63,
+   "class": "A",
+   "status": "CODE_COMMITTED",
+   "title": "WS-A (ruling items i, ii, iii-media, ix): the media_story construct + the polymorphic media slot. PreservedSectionData.mediaSlots carries each preserved video first-class through the IR ({kind, src, posterUrl, playbackMode}) with a formDraftSchema declaration (the Build 62 icon-strip audit applied); stampVideoPlaybackModes no longer early-returns on empty probe facts — playbackModeFromContract resolves the mode from the video's own HTML contract (facts still outrank contracts). Production-path proof on pinned Steppillow capture 1 (payload.videos = null): the intro slot derives ambient_autoplay, survives serialize->reopen, and the preview renders a real <video autoplay muted loop playsinline> — the stamp-68 eye defect (draft 224 'Walk Without Pain' painted as a static poster) flips at the mechanism. deriveMediaStoryBeltsBySection measures split/stack formations from capture geometry (media-led pairing by poster/media identity for sec-N geometry groups); the render law (both surfaces) stacks measured media+text boxes full-width at <=767px (the half-width disease) and collapses a video stage taller than 2.5 viewports to a <=85vh contained hero (scrollytelling_collapse). Measured on pinned captures: Steppillow intro split 50% media-right; Stepprs eBook story split 35% media-left. Tests: tests/build63-wsa-mediaslot.test.ts (13) incl. counterfactual mutations (media-left 30%, hero collapse, prose-only no-belt)."
+  },
+  {
+   "id": "B63-WSB-CALLOUT-BADGE-MEDIAFIT",
+   "build": 63,
+   "class": "A",
+   "status": "CODE_COMMITTED",
+   "title": "WS-B (ruling item iii-badge): the callout_badge mediaFit belt. deriveMediaFitBelts reads captured computed objectFit: a compact (<=240px long side) contain-painted IMG in a section that also carries copy earns a mediaFitBelt {cls, fit: contain, mediaSrc}, paired to its preserved section by media identity (sectionMediaKeys) and schema-declared so it survives serialize->reopen; mediaFitBeltCss pins object-fit:contain on both render surfaces, scoped to the badge's own captured class chain. The unseen store's guarantee seal painted cover and lost its edges/'30' under the clone's generic frame rules; the measured source fit now wins. Counterfactuals locked in tests: cover fit, oversized image, or a copy-free section earn NO belt. Tests: tests/build63-wsbcd.test.ts (WS-B part, 3)."
+  },
+  {
+   "id": "B63-WSC-FOOTER-COVERAGE-GATE",
+   "build": 63,
+   "class": "A",
+   "status": "CODE_COMMITTED",
+   "title": "WS-C (ruling item viii): the site_footer construct + Region Coverage Gate. footerLandmarkPresent reads the FULL page HTML for a painted footer landmark (<footer>, role=contentinfo, or a footer-group section after </main>) — the section inventory only walks <main>, which is how the unseen store's footer fell out of its clone without a trace (analysis 228: footer fields empty, no footer section, no warning). extractFooter now also reads contentinfo / footer-group landmarks when no literal <footer> exists. regionCoverageGapsOf records a 'footer' gap on the draft at build time (regionCoverageGaps, schema-declared) when the landmark maps to NO construct (columns / newsletter / detected footer module / preserved footer section); getStage3Readiness blocks such drafts with UNMAPPED_SOURCE_REGION:footer — a dropped region now fails loud instead of shipping silently. Tests: tests/build63-wsbcd.test.ts (WS-C part, 4)."
+  },
+  {
+   "id": "B63-WSD-STATS-VARIANT",
+   "build": 63,
+   "class": "A",
+   "status": "CODE_COMMITTED",
+   "title": "WS-D (ruling item vii): stats_band visualVariant ring|bar|plain, measured from the stats region's gauge geometry (deriveStatsVariant): an SVG/CANVAS gauge or a square CSS percentage disc (40-160px, |w-h|<=6) -> ring; a wide thin filled track -> bar; bare percentage text -> plain; no stats region -> unmeasured. Pinned Steppillow + Stepprs measure RING via their 70x70 results__percentage CSS discs (zero SVG on either page), so their Tier-A rendering stays byte-identical (ring and unmeasured keep the legacy SVG-ring renderer untouched); the renderer honors bar (measured progress bars) and plain (value + label, no gauge) for the stores that actually paint those. draft.statsVariant is stamped on the vault path, schema-declared, and carried through applyDraft. Tests: tests/build63-wsbcd.test.ts (WS-D part, 7) incl. both pinned captures."
+  },
+  {
+   "id": "B63-WSE-DISCLOSURE-T0",
+   "build": 63,
+   "class": "A",
+   "status": "CODE_COMMITTED",
+   "title": "WS-E (ruling item v): disclosure_group rest-state integrity, two halves. (1) The verification probe now snapshots every <details> open flag and every [aria-expanded] value at t0 BEFORE any step runs, and a restore step after the interaction sweep puts the page back — the sweep's dead-control clicks were leaving verify pages with disclosures open (the stamp-68 FeetyFirst eye observation of FAQ + 'Find Your Fit' auto-opening seconds after load); telemetry carries accordion.restItemCount / restOpenCount / restoredAfterSweep. (2) Preserved sections carrying aria-expanded triggers ship PRESERVED_DISCLOSURE_SCRIPT on both render surfaces: at init the panel's hidden state is forced to the trigger's captured rest state (aria-controls id, panel-class descendant, or next sibling), and clicks flip trigger + panel together — non-<details> accordions whose distilled CSS lost their collapsed state no longer render all-open at rest (the unseen store's FAQ defect). Tests: tests/build63-wse-disclosure.test.ts (4, source-structure level; live proof owed at Stage 3 on the published build)."
+  },
+  {
+   "id": "B63-WSF-COUNTDOWN-WALLCLOCK",
+   "build": 63,
+   "class": "A",
+   "status": "CODE_COMMITTED",
+   "title": "WS-F (ruling item vi, render half): countdown_clock wall-clock law. applyCountdownModelToDraft rejects, with provenance + reason recorded (never a silent drop, never a faked clock): cart_drawer placements (cart_drawer_countdown_rejected) and evergreen durations under 300s (short_evergreen_rejected; 299 rejected / 300 accepted boundary locked in tests) unless the user confirmed the model. The exported runtime already computed max(0, deadline - Date.now()); this build adds the single-mount guard (r.__cspCdMounted). Kills the unseen store's 1-minute looping timer harvested from its cart drawer. Tests: tests/build63-wsf-countdown.test.ts (6)."
+  },
+  {
+   "id": "B63-WSG-STEP2-THUMBNAILS",
+   "build": 63,
+   "class": "A",
+   "status": "CODE_COMMITTED",
+   "title": "WS-G (ruling item xv): wizard step-2 'Kiem tra san pham vua lay' shows REAL product photos. confirmMediaSrcFor resolves each media entry's own HTTPS origin (sourceUrl for mirrored entries, else the entry url; Shopify CDN width variants requested) and App.tsx renders real <img data-confirm-media> for the main confirmation image (width 800) and the thumbnail strip (width 240, position badge kept); the numbered placeholder tile remains only when no HTTPS source exists. Scoped Architecture-D exception: plain confirmation-UI <img> in the control plane, NOT storefront rendering — the shell contract test (reset-1b-shell) now requires every non-dashboard img in App.tsx to carry data-confirm-media. Verified against real draft data shapes (mirrored entries with CDN sourceUrl; plain-HTTPS gallery entries). Tests: tests/build63-wsg-thumbnails.test.ts (5) + reset-1b-shell (13)."
+  },
+  {
+   "id": "B63-MIREL-ACCEPTANCE",
+   "build": 63,
+   "class": "A",
+   "page": "unseen-store-witness",
+   "status": "OPEN",
+   "title": "Mirel acceptance readout (dual-viewport formations per construct + the >=2 named eye-defect flips on the rebuilt draft) stays OPEN: analysis 228 was a server fetch with NO vault capture (vaultCaptureId 0, no geometry/manifest), so no construct can be measured against that store yet. Per Main's 2026-12-08 09:24 direction the capture is Main-owned (Main is driving the Companion in the owner's Chrome itself; the owner declined per-page manual capture and link-paste auto-ingestion is the next build's headline item, out of Build 63 scope). Build 63's publish bar is met without it via the two other named flips, both measured on the production path: wizard step-2 real photos (WS-G) and the Steppillow intro video playing (WS-A). This entry closes only when the capture exists and the rebuilt draft is measured — it is not deferred and not terminal."
   }
  ],
  "headlineScoreRule": "The 0-100 headline score is RETIRED as a quality claim. Pages report SHIP_STATUS (BLOCKED | IN_PROGRESS | CLONE_READY), locked sections X/N, P0 hard blockers, and open ledger defects (docs/qa/scoreboard.md).",

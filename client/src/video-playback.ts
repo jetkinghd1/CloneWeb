@@ -143,6 +143,27 @@ export function resolveVideoPlaybackMode(
   return "click_to_play";
 }
 
+/** Build 63 (WS-A): the contract-only resolution, used when
+ *  a capture carries NO probe fact for a video (the pinned
+ *  Dec-7 Steppillow capture has videos:null — its preserved
+ *  intro video shipped unstamped and rendered as a static
+ *  poster). Stricter than resolveVideoPlaybackMode: an
+ *  ambient contract proves ambient; an explicit controls /
+ *  visible play-overlay contract proves click-to-play;
+ *  anything else is NO evidence → undefined (the node stays
+ *  unstamped and verification reports the missing field,
+ *  exactly as the no-fact rule demands). */
+export function playbackModeFromContract(
+  contract: VideoHtmlContract | null | undefined,
+): VideoPlaybackMode | undefined {
+  if (!contract) return undefined;
+  if (isAmbientHtmlContract(contract)) return "ambient_autoplay";
+  if (contract.autoplay && contract.muted && !contract.hasPlayOverlay)
+    return "ambient_autoplay";
+  if (contract.controls || contract.hasPlayOverlay) return "click_to_play";
+  return undefined;
+}
+
 /** A video observed playing at rest is ambient; anything
  *  else with a recorded fact is click-to-play. (No fact at
  *  all is NOT a mode — callers leave the node unstamped

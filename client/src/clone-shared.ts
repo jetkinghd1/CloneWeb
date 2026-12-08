@@ -181,6 +181,34 @@ export interface PreservedSectionForm {
     gapPx: number;
     trackCls: string;
   } | null;
+  /** Build 63 (WS-A): the media_story media slot — the
+   *  section's videos carried first-class through the IR
+   *  (see MediaSlot in server/src/preservation.ts). */
+  mediaSlots?: {
+    kind: "video";
+    src: string;
+    posterUrl: string;
+    playbackMode: string;
+  }[] | null;
+  /** Build 63 (WS-A): the media_story construct's measured
+   *  formation — see deriveMediaStoryBeltsBySection in
+   *  server/src/actions.ts. */
+  mediaStoryBelt?: {
+    layout: "split" | "stack";
+    mediaSide: "left" | "right" | "top";
+    splitPct: number;
+    heroCollapse: boolean;
+    mediaCls: string;
+    textCls: string;
+    mediaSrc: string;
+  } | null;
+  /** Build 63 (WS-B): the callout_badge mediaFit belt —
+   *  see deriveMediaFitBelts in server/src/actions.ts. */
+  mediaFitBelt?: {
+    cls: string;
+    fit: "contain";
+    mediaSrc: string;
+  } | null;
   /** Build 57 (WS2): measured contained wrapper (class
    *  tokens + px width) whose distilled CSS lost its
    *  max-width — see deriveStructuralBeltsBySection in
@@ -821,6 +849,10 @@ export interface CloneForm {
   // "CLAIM OFFER"). Optional: clones saved before the capture render
   // the rings without them.
   statsHeading?: string;
+  /** Build 63 (WS-D): the stats_band visual variant
+   *  measured from the capture (ring|bar|plain; "" =
+   *  unmeasured → legacy ring rendering). */
+  statsVariant?: string;
   statsCta?: string;
   expertName: string;
   expertRole: string;
@@ -4154,6 +4186,11 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
       base.statsHeading ?? "",
       emptyStr,
     ),
+    statsVariant: keep(
+      draft.statsVariant ?? "",
+      base.statsVariant ?? "",
+      emptyStr,
+    ),
     statsCta: keep(draft.statsCta ?? "", base.statsCta ?? "", emptyStr),
     // Page regions beyond the original 15 modules: same keep rule —
     // a fresh extraction's captured region wins; an empty one keeps
@@ -4995,4 +5032,29 @@ export function verificationJobSupervision(
     return "fail_settle_timeout";
   }
   return "wait";
+}
+
+/** Build 63 (WS-G): the wizard step-2 confirmation screen's
+ *  display source for a fetched gallery entry — the entry's
+ *  own HTTPS origin (sourceUrl for mirrored entries, else
+ *  the url itself when already HTTPS/data). Shopify CDN
+ *  URLs take a width variant. "" when the entry has no
+ *  HTTPS source (local blob token — the shell cannot render
+ *  it; the placeholder tile stays). */
+export function confirmMediaSrcFor(
+  im: { url: string; sourceUrl?: string } | undefined,
+  width: number,
+): string {
+  if (!im) return "";
+  const raw =
+    im.sourceUrl && /^https?:\/\//i.test(im.sourceUrl)
+      ? im.sourceUrl
+      : /^(https?:\/\/|data:)/i.test(im.url)
+        ? im.url
+        : "";
+  if (!raw || raw.startsWith("data:")) return raw;
+  if (/cdn\.shopify\.com/i.test(raw)) {
+    return raw + (raw.includes("?") ? "&" : "?") + `width=${width}`;
+  }
+  return raw;
 }

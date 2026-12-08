@@ -37,6 +37,7 @@ stepStatusLabel,
 type CloneForm,
 type Draft, type ModuleState,
   UNKNOWN_ACCENT_HEX,
+  confirmMediaSrcFor,
 } from "./clone-shared";
 import { type ExportOptions } from "./export";
 import { EditorView } from "./editor";
@@ -213,6 +214,21 @@ function ConfirmStep({
   const activeIdx =
     entries.length === 0 ? 0 : Math.min(mainIdx, entries.length - 1);
   const main = entries[activeIdx]?.im;
+
+  // Build 63 (WS-G — Gemini ruling 2026-12-08): the step-2
+  // check screen exists so the owner can SEE the fetched
+  // product is the right one; numbered placeholder boxes
+  // defeated that purpose (owner report on an unseen-store clone).
+  // Architecture D bans storefront iframes/blob rendering
+  // in the shell — it does NOT ban plain img elements in a
+  // confirmation UI. The display source is the entry's own
+  // HTTPS origin: sourceUrl for mirrored entries (the
+  // vault's origin), else the url itself when it is already
+  // HTTPS/data. Shopify CDN URLs take a width variant so
+  // the grid stays light. Entries with no HTTPS source keep
+  // the placeholder tile (local blob tokens cannot render
+  // in the shell document).
+  const confirmMediaSrc = confirmMediaSrcFor;
   const linkBtnCls =
     "font-semibold text-[var(--accent-strong)] underline-offset-2 hover:underline";
 
@@ -382,7 +398,16 @@ function ConfirmStep({
           {/* Media: main image + thumbnail strip with "+ Thêm" tile */}
           <div className="min-w-0">
             <div className="relative overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface-alt)]">
-              {main ? (
+              {main && confirmMediaSrc(main, 800) ? (
+                <img
+                  data-confirm-main
+                  data-confirm-media
+                  data-main-src={main.url}
+                  src={confirmMediaSrc(main, 800)}
+                  alt={main.alt || form.productName}
+                  className="aspect-square w-full bg-[#232d3d] object-cover"
+                />
+              ) : main ? (
                 <div
                   data-confirm-main
                   data-main-src={main.url}
@@ -423,13 +448,30 @@ function ConfirmStep({
                         : "ring-transparent hover:ring-[#5b6672]"
                     }`}
                   >
-                    <span
-                      aria-hidden
-                      data-shell-media-placeholder
-                      className="flex h-14 w-14 items-center justify-center rounded-md bg-[#232d3d] text-[13px] font-bold text-[#aeb6c2]"
-                    >
-                      {pos + 1}
-                    </span>
+                    {confirmMediaSrc(entries[pos]?.im, 240) ? (
+                      <span className="relative block h-14 w-14 overflow-hidden rounded-md">
+                        <img
+                          data-confirm-media
+                          src={confirmMediaSrc(entries[pos]?.im, 240)}
+                          alt=""
+                          className="h-full w-full object-cover"
+                        />
+                        <span
+                          aria-hidden
+                          className="absolute bottom-0.5 left-0.5 rounded bg-black/70 px-1 text-[10px] font-bold leading-tight text-white"
+                        >
+                          {pos + 1}
+                        </span>
+                      </span>
+                    ) : (
+                      <span
+                        aria-hidden
+                        data-shell-media-placeholder
+                        className="flex h-14 w-14 items-center justify-center rounded-md bg-[#232d3d] text-[13px] font-bold text-[#aeb6c2]"
+                      >
+                        {pos + 1}
+                      </span>
+                    )}
                   </button>
                   <button
                     type="button"

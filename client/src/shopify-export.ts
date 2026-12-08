@@ -66,11 +66,15 @@ import {
   structuralBeltCss,
   cardFrameCss,
   cardRailBeltCss,
+  mediaStoryBeltCss,
+  mediaFitBeltCss,
   carouselMobileReformCss,
   iconBarBeltCss,
   stripBeltCss,
   accordionBeltCss,
   VARIANT_GALLERY_SCRIPT,
+  PRESERVED_DISCLOSURE_SCRIPT,
+  sectionHasDisclosureGroup,
   sectionHasVariantGallery,
   generatedCodeForNode,
   genericBlocksHtml,
@@ -1087,6 +1091,7 @@ function preservedSectionLiquid(
     : "";
   const carouselScript = p.carousel ? CAROUSEL_SCRIPT_LIQUID : "";
   const variantGalleryScript = sectionHasVariantGallery(cleanHtml) ? VARIANT_GALLERY_SCRIPT : "";
+  const disclosureScript = sectionHasDisclosureGroup(cleanHtml) ? PRESERVED_DISCLOSURE_SCRIPT : "";
   // Build 57 (WS2): the structural belts — the SAME helper
   // the preview surface uses (structuralBeltCss in
   // export.ts), fed this surface's swept html/css, so both
@@ -1096,6 +1101,8 @@ function preservedSectionLiquid(
   // the preview surface.
   const cardFrameCssText = cardFrameCss(`csp-sec-${p.id}`, p, cleanHtml);
   const cardRailCssText = cardRailBeltCss(`csp-sec-${p.id}`, p);
+  const mediaStoryCssText = mediaStoryBeltCss(`csp-sec-${p.id}`, p);
+  const mediaFitCssText = mediaFitBeltCss(`csp-sec-${p.id}`, p.mediaFitBelt);
   const iconBarCssText = iconBarBeltCss(`csp-sec-${p.id}`, p);
   const stripBeltCssText = stripBeltCss(`csp-sec-${p.id}`, p, cleanHtml);
   const accordionBeltCssText = accordionBeltCss(`csp-sec-${p.id}`, p, cleanHtml, cleanCss);
@@ -1132,8 +1139,8 @@ function preservedSectionLiquid(
   // preview surface (preservedSectionHtml).
   cleanHtml = applyVideoPlaybackContract(cleanHtml);
   const liquid = `<div id="csp-sec-${p.id}" data-preserved-section="${p.id}"${remAttr}>
-<style>${cleanCss}${cleanCss.trim() ? "\n" : ""}${guard}${carouselCss ? `\n${carouselCss}` : ""}${multicolumnWrapperCss ? `\n${multicolumnWrapperCss}` : ""}${multicolumnInfoPadCss ? `\n${multicolumnInfoPadCss}` : ""}${multicolumnCardBgCss ? `\n${multicolumnCardBgCss}` : ""}${structuralCss ? `\n${structuralCss.replace(/^<style>|<\/style>$/g, "")}` : ""}${cardFrameCssText ? `\n${cardFrameCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}${iconBarCssText ? `\n${iconBarCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}${cardRailCssText ? `\n${cardRailCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}${stripBeltCssText ? `\n${stripBeltCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}${accordionBeltCssText ? `\n${accordionBeltCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}</style>
-${cleanHtml}${carouselScript}${variantGalleryScript}
+<style>${cleanCss}${cleanCss.trim() ? "\n" : ""}${guard}${carouselCss ? `\n${carouselCss}` : ""}${multicolumnWrapperCss ? `\n${multicolumnWrapperCss}` : ""}${multicolumnInfoPadCss ? `\n${multicolumnInfoPadCss}` : ""}${multicolumnCardBgCss ? `\n${multicolumnCardBgCss}` : ""}${structuralCss ? `\n${structuralCss.replace(/^<style>|<\/style>$/g, "")}` : ""}${cardFrameCssText ? `\n${cardFrameCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}${iconBarCssText ? `\n${iconBarCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}${cardRailCssText ? `\n${cardRailCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}${mediaStoryCssText ? `\n${mediaStoryCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}${mediaFitCssText ? `\n${mediaFitCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}${stripBeltCssText ? `\n${stripBeltCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}${accordionBeltCssText ? `\n${accordionBeltCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}</style>
+${cleanHtml}${carouselScript}${disclosureScript}${variantGalleryScript}
 </div>
 ${schemaJson(schema)}`;
   return { liquid, blocks, blockOrder };

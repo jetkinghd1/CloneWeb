@@ -479,6 +479,38 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
   }
 
   function run(): any {
+    // Build 63 (WS-E): the t0 disclosure rest-state snapshot,
+    // taken BEFORE any probe step touches the page. The
+    // control sweep below clicks every interactive element
+    // (its dead-control test) — including accordion triggers
+    // and summaries — and the video step clicks play
+    // triggers; without a snapshot + restore, the sweep left
+    // every disclosure standing OPEN on the verify page
+    // (FeetyFirst stamp-68 eye pass: FAQ + Find Your Fit all
+    // open seconds after load, on a page whose rest state is
+    // all-closed). initialOpenIndices are read HERE, at t0,
+    // pre-probe — never inferred after interaction.
+    const disclosureRest: {
+      details: { el: any; open: boolean }[];
+      triggers: { el: any; expanded: string | null }[];
+    } = { details: [], triggers: [] };
+    try {
+      doc.querySelectorAll("details").forEach(function (d: any) {
+        disclosureRest.details.push({ el: d, open: !!d.open });
+      });
+      doc.querySelectorAll("[aria-expanded]").forEach(function (t: any) {
+        disclosureRest.triggers.push({
+          el: t,
+          expanded: t.getAttribute("aria-expanded"),
+        });
+      });
+    } catch (e) {}
+    telemetry.accordion.restItemCount = disclosureRest.details.length;
+    telemetry.accordion.restOpenCount = disclosureRest.details.filter(
+      function (d) {
+        return d.open;
+      },
+    ).length;
     // Force lazy images to load before judging them (carousel
     // slides sit off-canvas; without this they false-positive as
     // broken — the visual-proof lesson).
@@ -1922,6 +1954,34 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
       .then(function () {
         return step("sweep", function () {
           return sweepInteractions();
+        });
+      })
+      .then(function () {
+        // Build 63 (WS-E): restore the t0 disclosure rest
+        // state — the probe must not leave the user-facing
+        // verify/preview page mutated by its own sweep.
+        return step("restore", function () {
+          let restored = 0;
+          for (const d of disclosureRest.details) {
+            try {
+              if (d.el.isConnected && !!d.el.open !== d.open) {
+                d.el.open = d.open;
+                restored++;
+              }
+            } catch (e) {}
+          }
+          for (const t of disclosureRest.triggers) {
+            try {
+              if (
+                t.el.isConnected &&
+                t.el.getAttribute("aria-expanded") !== t.expanded
+              ) {
+                t.el.click();
+                restored++;
+              }
+            } catch (e) {}
+          }
+          telemetry.accordion.restoredAfterSweep = restored;
         });
       })
       .then(function () {
