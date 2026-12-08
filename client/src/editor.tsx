@@ -139,14 +139,11 @@ import {
   type LocalPreviewSkipped,
 } from "./shopify-export";
 import {
-  applyVerificationPatch,
   captureAppCanvasDiagnostics,
   checkBridgeCapabilities,
   computeVerificationReport,
   fetchBridgeManifest,
   fetchBridgeTelemetry,
-  guardVerificationPatch,
-  planVerificationPatches,
   pushVerificationToBridge,
   unverifiedReasonForBridgeFailure,
   type CloneProbeTelemetry,
@@ -3159,6 +3156,20 @@ export function EditorView({
         await new Promise((r) => setTimeout(r, 1000));
         telemetry = await fetchBridgeTelemetry(runId);
       }
+      // Build 64 (WS1c): Phase 1 telemetry carries phase2
+      // "pending" — the emulator host is resizing the frame
+      // to 380x768 and the probe will re-post with the
+      // mobile facts. Wait (bounded) for the completed
+      // record so the report judges BOTH phases of the same
+      // job; a record that never completes judges mobile as
+      // UNVERIFIED, never as passed.
+      if (telemetry && telemetry.phase2 === "pending") {
+        for (let i = 0; i < 40 && telemetry.phase2 === "pending"; i += 1) {
+          await new Promise((r) => setTimeout(r, 1000));
+          const later = await fetchBridgeTelemetry(runId);
+          if (later) telemetry = later;
+        }
+      }
       const report = computeVerificationReport({
         runId,
         analysisId: analysisId ?? null,
@@ -3171,49 +3182,16 @@ export function EditorView({
         expected,
         appCanvas,
       });
-      if (telemetry) {
-        // ONE patch round, allowlist only, guard-checked. The
-        // fabricated texts come from the analysis gate itself
-        // (code fabricated_content_detected embeds the offending
-        // text in curly quotes; truncated quotes are skipped so a
-        // patch can never mangle a longer field).
-        const fabricatedTexts = (form.analysisDiff?.items ?? [])
-          .filter((it) => it.code === "fabricated_content_detected")
-          .map((it) => /“([^”]+)”/.exec(it.message)?.[1] ?? "")
-          .filter((t) => t.length >= 8 && t.length < 120);
-        const patches = planVerificationPatches({
-          report,
-          telemetry,
-          manifest,
-          form,
-          fabricatedTexts,
-        });
-        let current = form;
-        for (const patch of patches) {
-          const next = applyVerificationPatch(current, patch);
-          if (next === current) continue;
-          const guard = guardVerificationPatch(current, next);
-          if (guard.ok) {
-            current = next;
-            report.patchesApplied.push({
-              type: patch.type,
-              description: patch.description,
-            });
-          } else {
-            report.patchesRejected.push({
-              type: patch.type,
-              description: patch.description,
-              reason: guard.reason,
-            });
-          }
-        }
-        if (current !== form) onPatch(current);
-        if (
-          auto &&
-          report.checks.some((c) => c.state === "VERIFIED_FAIL")
-        ) {
-          setShowVerifyPanel(true);
-        }
+      // Build 64 (WS1a, Main's extension): there is NO patch
+      // round anymore — the verifier reports verdicts and never
+      // edits the form under test. A FAIL is a finding for the
+      // draft-building path, not a mutation opportunity here.
+      if (
+        telemetry &&
+        auto &&
+        report.checks.some((c) => c.state === "VERIFIED_FAIL")
+      ) {
+        setShowVerifyPanel(true);
       }
       const savedReportId = await finishVerificationReport(report);
       onSettled?.(

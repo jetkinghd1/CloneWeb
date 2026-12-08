@@ -261,30 +261,41 @@ export function createBehaviorSession(
   // --- size-chart modal (document-script mirror) ------------
   function wireSizeChart(): void {
     if (sizeChartWired) return;
-    const m = root.querySelector("[data-size-chart-modal]") as HTMLElement | null;
-    const o = root.querySelector("[data-size-chart-open]");
-    if (!m || !o) return;
+    // Build 64 (WS2): wire EVERY trigger/modal pair by its
+    // own wrapper — the page can render the buy box more
+    // than once, and a first-match-only wiring leaves every
+    // later pair's button dead (the Steppillow Sizing chart
+    // P0 on the exported surfaces; same fix as the inline
+    // script in export.ts).
+    const opens = root.querySelectorAll("[data-size-chart-open]");
+    if (opens.length === 0) return;
     sizeChartWired = true;
-    const c = root.querySelector("[data-size-chart-close]");
-    const show = (v: boolean) => {
-      m.style.display = v ? "flex" : "none";
-    };
-    o.addEventListener("click", () => show(true), { signal });
-    if (c) c.addEventListener("click", () => show(false), { signal });
-    m.addEventListener(
-      "click",
-      (e) => {
-        if (e.target === m) show(false);
-      },
-      { signal },
-    );
-    document.addEventListener(
-      "keydown",
-      (e) => {
-        if (e.key === "Escape") show(false);
-      },
-      { signal },
-    );
+    opens.forEach((o) => {
+      const w = o.parentElement;
+      if (!w) return;
+      const m = w.querySelector("[data-size-chart-modal]") as HTMLElement | null;
+      if (!m) return;
+      const c = w.querySelector("[data-size-chart-close]");
+      const show = (v: boolean) => {
+        m.style.display = v ? "flex" : "none";
+      };
+      o.addEventListener("click", () => show(true), { signal });
+      if (c) c.addEventListener("click", () => show(false), { signal });
+      m.addEventListener(
+        "click",
+        (e) => {
+          if (e.target === m) show(false);
+        },
+        { signal },
+      );
+      document.addEventListener(
+        "keydown",
+        (e) => {
+          if (e.key === "Escape") show(false);
+        },
+        { signal },
+      );
+    });
   }
 
   // --- sticky ATC bar (document-script mirror) --------------

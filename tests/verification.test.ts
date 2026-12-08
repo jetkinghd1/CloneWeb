@@ -7,21 +7,19 @@
 // offline can never produce a guessed verdict; parity without a
 // Source Behavior Manifest is UNVERIFIED; auto-patches come only
 // from the allowlist and the guard rejects any patch that shrinks
-// accounted regions or media.
+// accounted regions or media. (Build 64: the auto-patch loop is
+// abolished entirely — the verifier never mutates the artifact
+// under test; see the de-mutation describe below.)
 
 import { describe, expect, test } from "bun:test";
 import { blankForm, type CloneForm } from "../client/src/clone-shared";
+import { readFileSync } from "node:fs";
 import {
-  applyVerificationPatch,
   checkBridgeCapabilities,
   computeVerificationReport,
-  countFormMedia,
-  countFormRegions,
   derivePriceFormat,
   fetchBridgeManifest,
   fetchBridgeTelemetry,
-  guardVerificationPatch,
-  planVerificationPatches,
   priceStringMatchesFormat,
   pushVerificationToBridge,
   timerFormatOf,
@@ -67,6 +65,28 @@ function goodTelemetry(): CloneProbeTelemetry {
   return {
     url: "http://127.0.0.1:4173/verify/?run=x",
     capturedAt: new Date().toISOString(),
+    // Build 64 (WS1c): a healthy run includes its Phase-2
+    // mobile facts — the video survives at 380px, bands are
+    // tight, the active rail card is contained, prose is
+    // wide, nav glyphs paint, the footer is clear.
+    phase2: "done",
+    mobile: {
+      viewport: { w: 380, h: 768 },
+      videosInDom: 1,
+      videosPainted: 1,
+      phase1Videos: 1,
+      bands: [
+        { id: "a", top: 0, bottom: 700 },
+        { id: "b", top: 736, bottom: 1400 },
+      ],
+      gaps: [{ after: "a", px: 36 }],
+      rails: [
+        { id: "r1", activeLeft: 16, activeRight: 364, textOverflow: false },
+      ],
+      proseMinWidth: 348,
+      nav: { buttons: 2, hasPaintedSvg: true, nextDisabledAtStart: false },
+      footer: { bottom: 768, viewportH: 768, stickyBarH: 64, occluded: false },
+    },
     images: { total: 12, broken: [] },
     videos: [
       {
@@ -205,8 +225,9 @@ describe("computeVerificationReport — clone-side checks", () => {
     // 9 since Reset 2B item 5 added the interaction_sweep
     // check; 11 since Build 49 (B49-3 markup_hygiene +
     // B49-5 section_paint); 12 since Build 50 (B50-B2
-    // bundle_coherence).
-    expect(r.checks).toHaveLength(12);
+    // bundle_coherence); 18 since Build 64 (WS1c Phase-2
+    // mobile checks ride the same report).
+    expect(r.checks).toHaveLength(18);
     expect(r.checks.every((c) => c.state === "VERIFIED_PASS")).toBe(true);
   });
 
@@ -677,18 +698,18 @@ describe("price format signatures", () => {
   });
 });
 
-describe("auto-patch planner + guard", () => {
-  function formWithMedia(): CloneForm {
-    const form = blankForm();
-    form.images = [
-      { url: "./blobs/dead", alt: "", included: true },
-      { url: "./blobs/ok", alt: "", included: true },
-    ] as CloneForm["images"];
-    form.priceFormat = null;
-    return form;
-  }
+function formWithMedia(): CloneForm {
+  const form = blankForm();
+  form.images = [
+    { url: "./blobs/dead", alt: "", included: true },
+    { url: "./blobs/ok", alt: "", included: true },
+  ] as CloneForm["images"];
+  form.priceFormat = null;
+  return form;
+}
 
-  test("planner emits ONLY allowlist types, driven by real failures", () => {
+describe("Build 64 — verifier de-mutation (all four patch types abolished)", () => {
+  test("a failing report mutates NOTHING: the form is byte-identical after the run", () => {
     const t = goodTelemetry();
     t.images.broken = [
       {
@@ -700,132 +721,51 @@ describe("auto-patch planner + guard", () => {
     ];
     t.priceSamples = ["₫526000"];
     const form = formWithMedia();
+    const before = JSON.stringify(form);
     const report = compute({ telemetry: t });
-    const patches = planVerificationPatches({
-      report,
-      telemetry: t,
-      manifest: goodManifest(),
-      form,
-      fabricatedTexts: [],
-    });
-    const types = patches.map((p) => p.type).sort();
-    expect(types).toEqual(["currency_format", "rebind_broken_image"]);
+    expect(JSON.stringify(form)).toBe(before);
+    expect(report.patchesApplied).toEqual([]);
+    expect(report.patchesRejected).toEqual([]);
   });
 
-  test("code faults produce NO patch (needs_code_fix route only)", () => {
-    const t = goodTelemetry();
-    t.videos[0]!.isPlaying = false;
-    t.consoleErrors = ["boom"];
-    const report = compute({ telemetry: t });
-    const patches = planVerificationPatches({
-      report,
-      telemetry: t,
-      manifest: goodManifest(),
-      form: formWithMedia(),
-      fabricatedTexts: [],
-    });
-    expect(patches).toHaveLength(0);
+  test("the patch machinery is gone from the verifier and the editor (source lock)", () => {
+    const verificationSrc = readFileSync("client/src/verification.ts", "utf8");
+    const editorSrc = readFileSync("client/src/editor.tsx", "utf8");
+    for (const banned of [
+      "planVerificationPatches",
+      "applyVerificationPatch",
+      "PATCH_ALLOWLIST",
+      "guardVerificationPatch",
+    ]) {
+      expect(verificationSrc).not.toContain(banned);
+      expect(editorSrc).not.toContain(banned);
+    }
   });
 
-  test("clear_fabricated_fallback only for gate-proven texts present in the form", () => {
-    const form = formWithMedia();
-    form.productName = "Giày thật";
-    (form as unknown as Record<string, unknown>).tagline =
-      "Text bịa mẫu không có trên nguồn";
-    const report = compute();
-    const patches = planVerificationPatches({
-      report,
-      telemetry: goodTelemetry(),
-      manifest: null,
-      form,
-      fabricatedTexts: ["Text bịa mẫu không có trên nguồn", "Không hề có trong form này"],
-    });
-    expect(patches).toHaveLength(1);
-    expect(patches[0]!.type).toBe("clear_fabricated_fallback");
-    const after = applyVerificationPatch(form, patches[0]!);
-    expect(JSON.stringify(after)).not.toContain("Text bịa mẫu");
-    expect(guardVerificationPatch(form, after).ok).toBe(true);
-  });
-
-  test("rebind patch applies 1:1 and passes the guard (media count unchanged)", () => {
-    const form = formWithMedia();
-    const before = countFormMedia(form);
-    const after = applyVerificationPatch(form, {
-      type: "rebind_broken_image",
-      description: "test",
-      from: "./blobs/dead",
-      to: "https://cdn.example.com/hero.jpg",
-    });
-    expect(countFormMedia(after)).toBe(before);
-    expect(guardVerificationPatch(form, after).ok).toBe(true);
-    expect(JSON.stringify(after)).toContain("https://cdn.example.com/hero.jpg");
-  });
-
-  test("guard REJECTS a patch that shrinks media count", () => {
-    const form = formWithMedia();
-    const shrunk = applyVerificationPatch(form, {
-      type: "clear_fabricated_fallback",
-      description: "test",
-      text: "./blobs/dead",
-    });
-    // Clearing the media URL text deletes a media reference.
-    expect(countFormMedia(shrunk)).toBeLessThan(countFormMedia(form));
-    const guard = guardVerificationPatch(form, shrunk);
-    expect(guard.ok).toBe(false);
-    if (!guard.ok) expect(guard.reason).toContain("media");
-  });
-
-  test("guard REJECTS a patch that shrinks accounted regions", () => {
-    const form = formWithMedia();
-    form.coverageJson = JSON.stringify({
-      score: { total: 12, unaccounted: 2 },
-    });
-    const shrunk: CloneForm = {
-      ...form,
-      coverageJson: JSON.stringify({ score: { total: 11, unaccounted: 2 } }),
-    };
-    expect(countFormRegions(form)).toBe(10);
-    expect(countFormRegions(shrunk)).toBeLessThan(countFormRegions(form));
-    expect(guardVerificationPatch(form, shrunk).ok).toBe(false);
-  });
-
-  test("currency_format patch sets the source signature on the form", () => {
-    const form = formWithMedia();
-    const after = applyVerificationPatch(form, {
-      type: "currency_format",
-      description: "test",
-      priceFormat: VND_FMT,
-    });
-    expect(after.priceFormat).toEqual(VND_FMT);
-    expect(guardVerificationPatch(form, after).ok).toBe(true);
-  });
-
-  test("countdown_config patch rewrites the unit list to the source format", () => {
-    const form = formWithMedia();
-    form.countdownUnits = [
-      { unit: "days", label: "Days", initialValue: "0" },
-      { unit: "hours", label: "Hrs", initialValue: "1" },
-      { unit: "minutes", label: "Min", initialValue: "2" },
-      { unit: "seconds", label: "Sec", initialValue: "3" },
-    ];
-    const after = applyVerificationPatch(form, {
-      type: "countdown_config",
-      description: "test",
-      countdownFormat: "MM:SS",
-    });
-    expect((after.countdownUnits ?? []).map((u) => u.unit)).toEqual([
-      "minutes",
-      "seconds",
-    ]);
-  });
-
-  test("non-allowlist patch types are refused by applyVerificationPatch", () => {
-    const form = formWithMedia();
-    const after = applyVerificationPatch(form, {
-      type: "delete_module" as never,
-      description: "cheat",
-    });
-    expect(after).toBe(form);
+  test("forged patches of ALL FOUR abolished types are no-ops — no application path exists", () => {
+    // Main's integration condition (Build 64): the removal
+    // is proven per type, not in aggregate. There is no
+    // applier left to feed a forged patch to; the lock is
+    // that none of the four type ids survives as CODE in
+    // either file — in verification.ts they may appear only
+    // inside the abolition comment, in editor.tsx not at all.
+    const verificationLines = readFileSync(
+      "client/src/verification.ts",
+      "utf8",
+    ).split("\n");
+    const editorSrc = readFileSync("client/src/editor.tsx", "utf8");
+    for (const type of [
+      "currency_format",
+      "rebind_broken_image",
+      "clear_fabricated_fallback",
+      "countdown_config",
+    ]) {
+      expect(editorSrc).not.toContain(type);
+      const hits = verificationLines.filter((l) => l.includes(type));
+      for (const line of hits) {
+        expect(line.trimStart().startsWith("//")).toBe(true);
+      }
+    }
   });
 });
 

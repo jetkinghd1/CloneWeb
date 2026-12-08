@@ -1529,7 +1529,7 @@ export function detailsBlockHtml(
           : chart.image
             ? `<img src="${esc(chart.image)}" alt="${esc(chart.title || chart.label)}" loading="lazy" style="display:block;margin:0 auto;max-width:100%">`
             : "";
-      return `<div style="margin:12px 0"><button type="button" data-size-chart-open aria-haspopup="dialog" style="background:none;border:0;padding:0;cursor:pointer;display:inline-flex;align-items:center;gap:6px;font:inherit;font-size:15px;font-weight:800;color:#1c1c1e;text-decoration:underline;text-underline-offset:4px">${icon}<span>${esc(chart.label)}</span></button><div data-size-chart-modal role="dialog" aria-modal="true" aria-label="${esc(chart.title || chart.label)}" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:999;align-items:center;justify-content:center;padding:16px"><div style="background:#fff;color:#1c1c1e;border-radius:12px;max-width:640px;width:100%;max-height:86vh;overflow:auto;padding:20px;position:relative"><button type="button" data-size-chart-close aria-label="Close size chart" style="position:absolute;right:10px;top:8px;background:none;border:0;font-size:22px;line-height:1;cursor:pointer;color:#5b6672;padding:4px 8px">×</button>${chart.title ? `<h3 style="text-align:center;margin:0 0 12px;font-size:18px">${esc(chart.title)}</h3>` : ""}${table}${chart.notes.length > 0 ? `<div data-size-chart-notes style="margin-top:12px;text-align:center">${chart.notes.map((n) => `<p style="margin:4px 0;font-size:13px;line-height:1.5;color:#39424d">${esc(n)}</p>`).join("")}</div>` : ""}</div></div><script>(function(){var m=document.querySelector('[data-size-chart-modal]');var o=document.querySelector('[data-size-chart-open]');var c=document.querySelector('[data-size-chart-close]');if(!m||!o)return;function show(v){m.style.display=v?'flex':'none';}if(o)o.addEventListener('click',function(){show(true)});if(c)c.addEventListener('click',function(){show(false)});if(m)m.addEventListener('click',function(e){if(e.target===m)show(false)});document.addEventListener('keydown',function(e){if(e.key==='Escape')show(false)});})();</script></div>`;
+      return `<div style="margin:12px 0"><button type="button" data-size-chart-open aria-haspopup="dialog" style="background:none;border:0;padding:0;cursor:pointer;display:inline-flex;align-items:center;gap:6px;font:inherit;font-size:15px;font-weight:800;color:#1c1c1e;text-decoration:underline;text-underline-offset:4px">${icon}<span>${esc(chart.label)}</span></button><div data-size-chart-modal role="dialog" aria-modal="true" aria-label="${esc(chart.title || chart.label)}" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:999;align-items:center;justify-content:center;padding:16px"><div style="background:#fff;color:#1c1c1e;border-radius:12px;max-width:640px;width:100%;max-height:86vh;overflow:auto;padding:20px;position:relative"><button type="button" data-size-chart-close aria-label="Close size chart" style="position:absolute;right:10px;top:8px;background:none;border:0;font-size:22px;line-height:1;cursor:pointer;color:#5b6672;padding:4px 8px">×</button>${chart.title ? `<h3 style="text-align:center;margin:0 0 12px;font-size:18px">${esc(chart.title)}</h3>` : ""}${table}${chart.notes.length > 0 ? `<div data-size-chart-notes style="margin-top:12px;text-align:center">${chart.notes.map((n) => `<p style="margin:4px 0;font-size:13px;line-height:1.5;color:#39424d">${esc(n)}</p>`).join("")}</div>` : ""}</div></div><script>(function(){var w=document.currentScript.parentElement;if(!w)return;var m=w.querySelector('[data-size-chart-modal]');var o=w.querySelector('[data-size-chart-open]');var c=w.querySelector('[data-size-chart-close]');if(!m||!o)return;function show(v){m.style.display=v?'flex':'none';}o.addEventListener('click',function(){show(true)});if(c)c.addEventListener('click',function(){show(false)});m.addEventListener('click',function(e){if(e.target===m)show(false)});document.addEventListener('keydown',function(e){if(e.key==='Escape')show(false)});})();</script></div>`;
     }
     case "bundle": {
       // Universal Bundle Cloning: the standalone HTML export ships
@@ -1852,7 +1852,7 @@ function genericCarouselHtml(slides: string[], compTag: string, accent: string):
   };
   const perDesktop = perOf("data-slides-desktop", 1);
   const perMobile = perOf("data-slides-mobile", perDesktop);
-  return `<div class="cspc" data-per-desktop="${perDesktop}" data-per-mobile="${perMobile}" style="--cspc-accent:${accent}"><div class="cspc-view"><div class="cspc-track">${slides.map((s) => `<div class="cspc-slide">${s}</div>`).join("")}</div></div><button type="button" class="cspc-nav prev" aria-label="Previous slide">‹</button><button type="button" class="cspc-nav next" aria-label="Next slide">›</button><div class="cspc-dots"></div>${GENERIC_CAROUSEL_SCRIPT}</div>`;
+  return `<div class="cspc" data-per-desktop="${perDesktop}" data-per-mobile="${perMobile}" style="--cspc-accent:${accent}"><div class="cspc-view"><div class="cspc-track">${slides.map((s) => `<div class="cspc-slide">${s}</div>`).join("")}</div></div><button type="button" class="cspc-nav prev" aria-label="Previous slide"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><button type="button" class="cspc-nav next" aria-label="Next slide"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button><div class="cspc-dots"></div>${GENERIC_CAROUSEL_SCRIPT}</div>`;
 }
 
 function cleanGenericSlide(slideHtml: string, accent: string): string {
@@ -2072,7 +2072,7 @@ const CAROUSEL_CSS = (
 // rested the Stepprs testimonials track mid-slide, with
 // card text clipped at the viewport edge (mobile-fidelity
 // CONTAIN). Identical logic in CAROUSEL_SCRIPT_LIQUID.
-const CAROUSEL_SCRIPT = `<script>(function(){var s=document.currentScript;var root=s&&s.parentElement;if(!root)return;var comp=root.querySelector("splide-component");if(!comp)return;var list=comp.querySelector(".splide__list");if(!list)return;var kids=[];for(var i=0;i<list.children.length;i++){var ch=list.children[i];if(/--clone/.test(String(ch.className||""))){ch.style.display="none";}else{kids.push(ch);}}if(kids.length===0)return;for(var q=0;q<kids.length;q++){kids[q].removeAttribute("aria-hidden");}function num(n,d){var v=parseFloat(comp.getAttribute(n));return isFinite(v)&&v>0?v:d;}var perM=num("data-slides-mobile",1),perD=num("data-slides-desktop",1);var move=num("data-per-move-desktop",1);var loop=comp.getAttribute("data-type")==="loop";var destroy=comp.getAttribute("data-destroy-desktop")==="true";var idx=0;function mobile(){return window.matchMedia("(max-width: 749px)").matches;}function active(){return !(destroy&&!mobile());}function per(){return mobile()?perM:perD;}function maxI(){return Math.max(0,kids.length-Math.ceil(per()));}function stride(){if(kids.length>1){var d=kids[1].offsetLeft-kids[0].offsetLeft;if(d>0)return d;}return kids.length?kids[0].offsetWidth:0;}var base=0,phase=0;if(loop&&active()&&kids.length>=2){var pc=Math.min(kids.length,Math.ceil(per()));for(var a=kids.length-pc;a<kids.length;a++){var c1=kids[a].cloneNode(true);c1.classList.add("splide__slide--clone");c1.setAttribute("aria-hidden","true");c1.removeAttribute("id");list.insertBefore(c1,list.firstChild);}for(var b=0;b<pc;b++){var c2=kids[b].cloneNode(true);c2.classList.add("splide__slide--clone");c2.setAttribute("aria-hidden","true");c2.removeAttribute("id");list.appendChild(c2);}base=pc*(stride()||0);}var dotsBox=comp.querySelector(".splide__pagination");function paintDots(){if(!dotsBox)return;var m=maxI();if(dotsBox.children.length!==m+1){dotsBox.innerHTML="";for(var k=0;k<=m;k++){(function(k){var b=document.createElement("button");b.type="button";b.setAttribute("aria-label","Go to slide "+(k+1));b.addEventListener("click",function(){go(k);});dotsBox.appendChild(b);})(k);}}for(var j=0;j<dotsBox.children.length;j++){var on=j===idx;dotsBox.children[j].classList.toggle("is-active",on);dotsBox.children[j].style.opacity=on?"1":"0.35";}}function go(n){var m=maxI();if(loop){idx=((n%(m+1))+(m+1))%(m+1);}else{idx=Math.max(0,Math.min(m,n));}list.style.transform="translateX("+(-(base+phase+idx*stride()))+"px)";paintDots();}var prev=comp.querySelector(".splide__arrow--prev"),next=comp.querySelector(".splide__arrow--next");if(prev){prev.removeAttribute("disabled");prev.addEventListener("click",function(e){e.preventDefault();go(idx-move);});}if(next){next.removeAttribute("disabled");next.addEventListener("click",function(e){e.preventDefault();go(idx+move);});}window.addEventListener("resize",function(){go(idx);});var off=parseFloat(comp.getAttribute("data-csp-initial-offset"))||0;if(off>0&&stride()>0){phase=mobile()?0:off%stride();go(Math.floor(off/stride()));}else{go(0);}if(comp.getAttribute("data-autoplay")==="true"){var t=setInterval(function(){if(active())go(idx+move);},num("data-autoplay-speed",5)*1000);comp.addEventListener("pointerdown",function(){clearInterval(t);},{once:true});}})();</script>`;
+const CAROUSEL_SCRIPT = `<script>(function(){var s=document.currentScript;var root=s&&s.parentElement;if(!root)return;var comp=root.querySelector("splide-component");if(!comp)return;var list=comp.querySelector(".splide__list");if(!list)return;var kids=[];for(var i=0;i<list.children.length;i++){var ch=list.children[i];if(/--clone/.test(String(ch.className||""))){ch.style.display="none";}else{kids.push(ch);}}if(kids.length===0)return;for(var q=0;q<kids.length;q++){kids[q].removeAttribute("aria-hidden");}function num(n,d){var v=parseFloat(comp.getAttribute(n));return isFinite(v)&&v>0?v:d;}var perM=num("data-slides-mobile",1),perD=num("data-slides-desktop",1);var move=num("data-per-move-desktop",1);var loop=comp.getAttribute("data-type")==="loop";var destroy=comp.getAttribute("data-destroy-desktop")==="true";var idx=0;function mobile(){return window.matchMedia("(max-width: 749px)").matches;}function active(){return !(destroy&&!mobile());}function per(){return mobile()?perM:perD;}function maxI(){return Math.max(0,kids.length-Math.ceil(per()));}function stride(){if(kids.length>1){var d=kids[1].offsetLeft-kids[0].offsetLeft;if(d>0)return d;}return kids.length?kids[0].offsetWidth:0;}var base=0,phase=0;if(loop&&active()&&kids.length>=2){var pc=Math.min(kids.length,Math.ceil(per()));for(var a=kids.length-pc;a<kids.length;a++){var c1=kids[a].cloneNode(true);c1.classList.add("splide__slide--clone");c1.setAttribute("aria-hidden","true");c1.removeAttribute("id");list.insertBefore(c1,list.firstChild);}for(var b=0;b<pc;b++){var c2=kids[b].cloneNode(true);c2.classList.add("splide__slide--clone");c2.setAttribute("aria-hidden","true");c2.removeAttribute("id");list.appendChild(c2);}base=pc*(stride()||0);}var dotsBox=comp.querySelector(".splide__pagination");function paintDots(){if(!dotsBox)return;var m=maxI();if(dotsBox.children.length!==m+1){dotsBox.innerHTML="";for(var k=0;k<=m;k++){(function(k){var b=document.createElement("button");b.type="button";b.setAttribute("aria-label","Go to slide "+(k+1));b.addEventListener("click",function(){go(k);});dotsBox.appendChild(b);})(k);}}for(var j=0;j<dotsBox.children.length;j++){var on=j===idx;dotsBox.children[j].classList.toggle("is-active",on);dotsBox.children[j].style.opacity=on?"1":"0.35";}}function paintNav(){if(!prev&&!next)return;if(loop){if(prev)prev.disabled=false;if(next)next.disabled=false;return;}if(prev)prev.disabled=idx<=0;if(next)next.disabled=idx>=maxI();}function go(n){var m=maxI();if(loop){idx=((n%(m+1))+(m+1))%(m+1);}else{idx=Math.max(0,Math.min(m,n));}list.style.transform="translateX("+(-(base+phase+idx*stride()))+"px)";paintDots();paintNav();}var prev=comp.querySelector(".splide__arrow--prev"),next=comp.querySelector(".splide__arrow--next");if(prev){prev.removeAttribute("disabled");prev.addEventListener("click",function(e){e.preventDefault();go(idx-move);});}if(next){next.removeAttribute("disabled");next.addEventListener("click",function(e){e.preventDefault();go(idx+move);});}window.addEventListener("resize",function(){go(idx);});var off=parseFloat(comp.getAttribute("data-csp-initial-offset"))||0;if(off>0&&stride()>0){phase=mobile()?0:off%stride();go(Math.floor(off/stride()));}else{go(0);}if(comp.getAttribute("data-autoplay")==="true"){var t=setInterval(function(){if(active())go(idx+move);},num("data-autoplay-speed",5)*1000);comp.addEventListener("pointerdown",function(){clearInterval(t);},{once:true});}})();</script>`;
 
 const PRESERVED_MEDIA_SCRIPT = `<script>(function(){var s=document.currentScript;var root=s&&s.parentElement;if(!root)return;function wire(b){if(/arrow|prev|next|swiper-button/i.test(b.className||""))return;var card=b.parentElement,vid=null;while(card&&root.contains(card)){var v=card.querySelector("video");if(v){vid=v;break;}card=card.parentElement;}if(!vid)return;function paint(){var playing=!vid.paused&&!vid.ended;b.style.opacity=playing?"0":"";b.style.pointerEvents=playing?"none":"";}function toggle(ev){if(ev)ev.preventDefault();if(vid.paused){var pr=vid.play();if(pr&&pr.catch)pr.catch(function(){});}else{vid.pause();}paint();}b.addEventListener("click",toggle);vid.addEventListener("click",toggle);vid.addEventListener("play",paint);vid.addEventListener("pause",paint);vid.addEventListener("ended",paint);paint();}var btns=root.querySelectorAll("button");for(var i=0;i<btns.length;i++){wire(btns[i]);}})();</script>`;
 
@@ -2093,6 +2093,19 @@ export const PRESERVED_DISCLOSURE_SCRIPT = `<script>(function(){var s=document.c
 
 export function sectionHasDisclosureGroup(html: string): boolean {
   return /aria-expanded/i.test(html);
+}
+
+/** Build 64 (WS2): the preserved-modal runtime. Sections
+ *  whose dialog trigger was wired at build time
+ *  (wirePreservedModals: trigger carries
+ *  data-csp-modal-open, body is a native <dialog
+ *  data-csp-modal>) get open/close behaviour: showModal
+ *  on the trigger, close on the marked close buttons,
+ *  on backdrop click, and on Esc (native). */
+export const PRESERVED_MODAL_SCRIPT = `<script>(function(){var s=document.currentScript;var root=s&&s.parentElement;if(!root)return;var opens=root.querySelectorAll("[data-csp-modal-open]");for(var i=0;i<opens.length;i++){(function(btn){btn.addEventListener("click",function(){var id=btn.getAttribute("data-csp-modal-open");var d=root.querySelector('[data-csp-modal="'+id+'"]');if(d&&typeof d.showModal==="function"){try{d.showModal();}catch(e){d.setAttribute("open","");}}});})(opens[i]);}var closes=root.querySelectorAll("[data-csp-modal-close]");for(var j=0;j<closes.length;j++){(function(btn){btn.addEventListener("click",function(){var d=btn.closest("dialog");if(d&&typeof d.close==="function")d.close();});})(closes[j]);}var dialogs=root.querySelectorAll("dialog[data-csp-modal]");for(var k=0;k<dialogs.length;k++){(function(d){d.addEventListener("click",function(e){if(e.target===d&&typeof d.close==="function")d.close();});})(dialogs[k]);}})();</script>`;
+
+export function sectionHasModal(html: string): boolean {
+  return /data-csp-modal-open/i.test(html);
 }
 
 /** Fail-closed token sweep (CS-1, Handoff 4A): after every
@@ -2791,6 +2804,10 @@ export function cardRailBeltCss(
 ): string {
   const b = p.cardRailBelt;
   if (!b || b.cols < 2) return "";
+  // Build 64 (WS3, ruling Q-C): an ultra-compact rail is
+  // the one card kind allowed a 2-col mobile formation —
+  // no forced stack; the distilled formation governs.
+  if (b.compact) return "";
   const track = beltClassSelector(b.trackCls);
   if (!track) return "";
   return (
@@ -2885,6 +2902,101 @@ export function mediaFitBeltCss(
     "#" + scopeId + " img" + belt.cls.trim().split(/\s+/).map((t) => "." + t).join("");
   return `<style>${sel}{object-fit:contain!important;}</style>`;
 }
+
+/** Build 64 (WS3 — Gemini consolidated ruling Q-C/Q-E):
+ *  the SectionShell law, one owner for every preserved
+ *  section's outer formation on BOTH surfaces:
+ *  - margin-block 0 on the shell and its root child (the
+ *    stamp-69 dead bands were stacked section margins +
+ *    desktop padding surviving at phone width);
+ *  - at <=767px the root child's padding-block becomes
+ *    clamp(24px, 5vw, 40px) and fixed heights/min-heights
+ *    collapse to auto — renderer-owned mobile formation,
+ *    never foreign breakpoint parsing;
+ *  - a prose-dominant section additionally gets the
+ *    FreeformProse shell: a 760px reading column with
+ *    16px inline padding (its internal inline box widths
+ *    are stripped by stripProseInlineBoxes). */
+export function isProseDominantSection(html: string): boolean {
+  if (/<(img|video|table|iframe|form)\b/i.test(html)) return false;
+  const clean = html
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ");
+  const text = clean
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (text.length < 400) return false;
+  // Build 64 (EXIT adjudication — the PACKAGE regression):
+  // total text length alone is not prose. A stats band's
+  // expanded blocks carry 593 chars of FRAGMENTED text
+  // (stat values + labels, longest block 113) and the
+  // old rule shelled it, capping its root column at 760px
+  // — 54% of the 1400px primary at 1920. Prose means the
+  // text lives in long paragraphs: the longest single
+  // paragraph block must reach 150 chars. Measured on the
+  // four pinned captures this keeps every genuine prose
+  // section shelled (FAQ answers 180-199, rich text 191-203)
+  // and drops only the fragmented structures.
+  let longest = 0;
+  for (const m of clean.matchAll(
+    /<(?:p|h[1-6]|li|blockquote)[^>]*>([\s\S]*?)<\/(?:p|h[1-6]|li|blockquote)>/gi,
+  )) {
+    const block = (m[1] ?? "")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (block.length > longest) longest = block.length;
+  }
+  return longest >= 150;
+}
+
+const PROSE_INLINE_BOX_PROPS =
+  /^(width|min-width|max-width|margin|margin-top|margin-right|margin-bottom|margin-left|padding|padding-top|padding-right|padding-bottom|padding-left)$/;
+
+/** Strip the internal inline box sizing of a prose
+ *  section: width/max-width/margin/padding declarations
+ *  in style attributes (the source's desktop column
+ *  widths pinning prose into a narrow strip at phone
+ *  width — the Phase-2 prose-width failure). Declarations
+ *  carrying a [[csp-…]] settings placeholder are kept:
+ *  they are bindings, not measurements. */
+export function stripProseInlineBoxes(html: string): string {
+  return html.replace(/style="([^"]*)"/gi, (_m, body: string) => {
+    const kept = body
+      .split(";")
+      .map((d) => d.trim())
+      .filter((d) => {
+        if (!d) return false;
+        if (d.includes("[[")) return true;
+        const prop = (d.split(":")[0] ?? "").trim().toLowerCase();
+        return !PROSE_INLINE_BOX_PROPS.test(prop);
+      });
+    return kept.length > 0 ? `style="${kept.join(";")}"` : "";
+  });
+}
+
+export function sectionShellCss(scopeId: string, prose: boolean): string {
+  let css =
+    `#${scopeId}{margin-block:0}` +
+    `#${scopeId}>*{margin-block:0}` +
+    `@media (max-width:767px){` +
+    `#${scopeId}>div:first-of-type,#${scopeId}>section:first-of-type{padding-block:clamp(24px,5vw,40px)!important;min-height:0!important;height:auto!important}` +
+    `#${scopeId} [style*="min-height"]{min-height:0!important}` +
+    `}`;
+  if (prose) {
+    css +=
+      `#${scopeId}.csp-prose-shell>div:first-of-type,#${scopeId}.csp-prose-shell>section:first-of-type{width:100%;max-width:760px;margin-inline:auto;padding-inline:16px;box-sizing:border-box}`;
+  }
+  return `<style>${css}</style>`;
+}
+
+/** Build 64 (WS3): sticky-bar clearance — when the fixed
+ *  bar ships, the document gains bottom room equal to the
+ *  bar plus the safe area plus 16px, so the footer can
+ *  scroll fully clear of it (the stamp-69 Stepprs footer
+ *  line sat under the bar). No bar -> no rule -> 0. */
+export const STICKY_CLEARANCE_STYLE = `<style>:root{--csp-sticky-bar-h:80px}body{padding-bottom:calc(var(--csp-sticky-bar-h) + env(safe-area-inset-bottom, 0px) + 16px)}</style>`;
 
 export function preservedSectionHtml(
   p: PreservedSectionForm,
@@ -3173,7 +3285,10 @@ export function preservedSectionHtml(
   // playback contract (ambient vs click-to-play) — the
   // same normalization the Liquid export applies.
   html = applyVideoPlaybackContract(html);
-  return `<div class="csp-preserved-scope" id="${scopeId}" data-preserved-section="${esc(p.id)}" data-csp-module="${esc(moduleAttr)}"${srcSecAttr}${remAttr}>${css.trim() ? `<style>${css}</style>` : ""}${surfaceBelt}${buttonBelt}${multicolumnBelt}${multicolumnWrapperBelt}${multicolumnInfoPadBelt}${multicolumnCardBgBelt}${structuralBelts}${cardFrameCss(scopeId, p, html)}${iconBarBeltCss(scopeId, p)}${cardRailBeltCss(scopeId, p)}${mediaStoryBeltCss(scopeId, p)}${mediaFitBeltCss(scopeId, p.mediaFitBelt)}${stripBeltCss(scopeId, p, html)}${accordionBeltCss(scopeId, p, html, css)}${dawnMediaBelt}<style>${preservedOverflowGuardCss(scopeId)}</style>${isLibrarySlider && !carouselCfg ? `<style>${PRESERVED_SLIDER_CSS(scopeId)}</style>` : ""}${carouselCfg ? `<style>${CAROUSEL_CSS(scopeId, carouselCfg, slideSelfFormed(html))}</style>` : ""}${isGenericSlider ? `<style>${PRESERVED_GENERIC_SLIDER_CSS(scopeId)}</style>` : ""}${html}${carouselCfg ? CAROUSEL_SCRIPT : isLibrarySlider ? PRESERVED_SLIDER_SCRIPT : ""}${isGenericSlider ? PRESERVED_GENERIC_SLIDER_SCRIPT : ""}${hasPlayableMedia ? PRESERVED_MEDIA_SCRIPT : ""}${sectionHasDisclosureGroup(html) ? PRESERVED_DISCLOSURE_SCRIPT : ""}${sectionHasVariantGallery(html) ? VARIANT_GALLERY_SCRIPT : ""}${needsFontFallback ? PRESERVED_FONT_FALLBACK_SCRIPT : ""}${isBar ? ANNOUNCEMENT_HYDRATION_SCRIPT : ""}</div>`;
+  // Build 64 (WS3): the SectionShell + FreeformProse shell.
+  const proseShell = isProseDominantSection(html);
+  if (proseShell) html = stripProseInlineBoxes(html);
+  return `<div class="csp-preserved-scope${proseShell ? " csp-prose-shell" : ""}" id="${scopeId}" data-preserved-section="${esc(p.id)}" data-csp-module="${esc(moduleAttr)}"${srcSecAttr}${remAttr}>${sectionShellCss(scopeId, proseShell)}${css.trim() ? `<style>${css}</style>` : ""}${surfaceBelt}${buttonBelt}${multicolumnBelt}${multicolumnWrapperBelt}${multicolumnInfoPadBelt}${multicolumnCardBgBelt}${structuralBelts}${cardFrameCss(scopeId, p, html)}${iconBarBeltCss(scopeId, p)}${cardRailBeltCss(scopeId, p)}${mediaStoryBeltCss(scopeId, p)}${mediaFitBeltCss(scopeId, p.mediaFitBelt)}${stripBeltCss(scopeId, p, html)}${accordionBeltCss(scopeId, p, html, css)}${dawnMediaBelt}<style>${preservedOverflowGuardCss(scopeId)}</style>${isLibrarySlider && !carouselCfg ? `<style>${PRESERVED_SLIDER_CSS(scopeId)}</style>` : ""}${carouselCfg ? `<style>${CAROUSEL_CSS(scopeId, carouselCfg, slideSelfFormed(html))}</style>` : ""}${isGenericSlider ? `<style>${PRESERVED_GENERIC_SLIDER_CSS(scopeId)}</style>` : ""}${html}${carouselCfg ? CAROUSEL_SCRIPT : isLibrarySlider ? PRESERVED_SLIDER_SCRIPT : ""}${isGenericSlider ? PRESERVED_GENERIC_SLIDER_SCRIPT : ""}${hasPlayableMedia ? PRESERVED_MEDIA_SCRIPT : ""}${sectionHasDisclosureGroup(html) ? PRESERVED_DISCLOSURE_SCRIPT : ""}${sectionHasModal(html) ? PRESERVED_MODAL_SCRIPT : ""}${sectionHasVariantGallery(html) ? VARIANT_GALLERY_SCRIPT : ""}${needsFontFallback ? PRESERVED_FONT_FALLBACK_SCRIPT : ""}${isBar ? ANNOUNCEMENT_HYDRATION_SCRIPT : ""}</div>`;
 }
 
 /** Build 48 (B1): the captured flow as ENTRIES — generic
@@ -3699,7 +3814,7 @@ export function sectionHtml(
         ""
       ).trim();
       const badge = (form.priceBadge ?? "").trim();
-      return sectionWrap(
+      return STICKY_CLEARANCE_STYLE + sectionWrap(
         form,
         "sticky_bar",
         `<div data-sticky-bar data-sticky-atc style="position:fixed;left:0;right:0;bottom:0;z-index:80;background:rgba(255,255,255,.98);border-top:1px solid #d5dbe1;box-shadow:0 -6px 24px rgba(0,0,0,.14);padding:10px 16px;transform:translateY(110%);transition:transform .3s ease">${SMOOTH_SCROLL_STYLE}<div style="max-width:1100px;margin:0 auto;display:flex;align-items:center;gap:12px">${thumb ? `<img src="${esc(thumb.url)}" alt="" loading="lazy" style="width:44px;height:44px;border-radius:8px;object-fit:cover;flex:none">` : ""}<div style="flex:1;min-width:0"><div style="font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(form.productName)}</div><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span data-sticky-price style="color:${accent};font-weight:800">${esc(money(form, stickyTier?.price || form.price))}</span>${compare ? `<span data-sticky-compare style="color:#8a94a0;text-decoration:line-through;font-size:13px">${esc(money(form, compare))}</span>` : ""}${badge ? `<span style="background:${accent};color:#fff;font-size:11px;font-weight:800;padding:2px 8px;border-radius:999px">${esc(badge)}</span>` : ""}</div></div><a data-sticky-atc-button href="${esc(href)}" style="background:${accent};color:#fff;padding:11px 20px;border-radius:999px;font-weight:700;text-decoration:none;flex:none">${esc(btnLabel)}</a></div></div><script>(function(){var bar=document.querySelector('[data-sticky-atc]');if(!bar)return;var main=document.querySelector('[data-atc-button]');function show(v){bar.style.transform=v?'translateY(0)':'translateY(110%)';}if(main&&'IntersectionObserver' in window){var io=new IntersectionObserver(function(es){es.forEach(function(e){show(!e.isIntersecting&&window.scrollY>120);});},{threshold:0});io.observe(main);}else{window.addEventListener('scroll',function(){show(window.scrollY>600);},{passive:true});}{var sp=bar.querySelector('[data-sticky-price]');var sc=bar.querySelector('[data-sticky-compare]');var lastRev=-1;var applyS=function(d){if(!d||typeof d.revision!=='number'||d.revision<lastRev)return;lastRev=d.revision;if(sp&&d.priceText)sp.textContent=d.priceText;if(sc)sc.textContent=d.compareText||'';};if(window.__cspPurchase)window.__cspPurchase.subscribe(applyS);document.addEventListener('csp:bundle-tier-change',function(e){applyS(e&&e.detail);});}})();</script>`,

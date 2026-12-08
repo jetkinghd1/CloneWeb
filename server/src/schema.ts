@@ -179,6 +179,44 @@ export const verificationJobs = sqliteTable("verification_jobs", {
     .$defaultFn(() => new Date()),
 });
 
+// Auto-ingestion capture jobs (Build 64 WS4, Gemini ruling
+// Q-D): a pasted link becomes a job BEFORE any draft exists.
+// The app page claims the job (session + active pairing,
+// same gate as verification claims), fires bridge:sync_capture
+// through the Companion relay, then builds the draft from the
+// fresh Vault entry and settles READY with the analysis id.
+// States: queued -> claimed -> capturing -> building_draft ->
+// ready | failed; claimed/capturing with no Companion ->
+// needs_companion_capture (auto-resuming: the job becomes
+// claimable again when its claim window lapses). A job NEVER
+// produces a geometry-less server-fetch draft.
+export const captureJobs = sqliteTable("capture_jobs", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  url: text("url").notNull(),
+  state: text("state", {
+    enum: [
+      "queued",
+      "claimed",
+      "capturing",
+      "building_draft",
+      "needs_companion_capture",
+      "ready",
+      "failed",
+      "expired",
+    ],
+  }).notNull(),
+  analysisId: integer("analysis_id"),
+  failReason: text("fail_reason").notNull().default(""),
+  createdAt: integer("created_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+  claimedAt: integer("claimed_at", { mode: "timestamp_ms" }),
+  expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
 // Singleton (id = 1): the SHA-256 hash of the auto-verification
 // pairing secret. The secret itself is generated in the Companion
 // popup, kept in the extension's local storage, and typed ONCE

@@ -12,14 +12,15 @@
 //
 // Ba trạng thái trung thực (§7/§7b): VERIFIED_PASS / VERIFIED_FAIL
 // (kèm selector + bằng chứng) / UNVERIFIED (kèm mã lý do). Vá tự
-// động: TỐI ĐA 1 vòng, CHỈ các loại trong allowlist
-// (PATCH_ALLOWLIST), và mọi patch đều qua guard: patch nào làm giảm
-// số vùng đã đối chiếu (accounted regions) hoặc số media đều bị
-// loại. Lỗi tầng code/renderer mang nhãn needs_code_fix và KHÔNG
-// thử lại lúc runtime.
+// động: KHÔNG CÒN TỒN TẠI (Build 64, quyết định của Main mở rộng
+// WS1a cho cả 4 loại patch) — verifiers must never mutate
+// artifacts under test; một verdict FAIL là một finding, và sửa
+// chữa thuộc về đường dựng draft kèm ghi sổ provenance, không
+// nằm trong verifier. Lỗi tầng code/renderer mang nhãn
+// needs_code_fix và KHÔNG thử lại lúc runtime.
 
 import { bytesToBase64 } from "@hatch/space-sdk/client";
-import type { CloneForm } from "./clone-shared";
+
 import {
   currencySymbol,
   parsePriceCandidates,
@@ -117,9 +118,46 @@ export interface ProbeVideo {
   restPaused?: boolean;
 }
 
+/** Build 64 (WS1c — Gemini consolidated ruling Q-A): the
+ *  Phase-2 mobile facts the probe measures inside the SAME
+ *  Stage-3 job, after the emulator host resizes the frame
+ *  to 380x768. Raw facts only — verdicts live in
+ *  buildMobileChecks. */
+export interface ProbeMobileFacts {
+  viewport: { w: number; h: number };
+  videosInDom: number;
+  videosPainted: number;
+  phase1Videos: number;
+  bands: { id: string; top: number; bottom: number }[];
+  gaps: { after: string; px: number }[];
+  rails: {
+    id: string;
+    activeLeft: number;
+    activeRight: number;
+    textOverflow: boolean;
+  }[];
+  proseMinWidth: number | null;
+  nav: {
+    buttons: number;
+    hasPaintedSvg: boolean;
+    nextDisabledAtStart: boolean | null;
+  };
+  footer: {
+    bottom: number;
+    viewportH: number;
+    stickyBarH: number;
+    occluded: boolean;
+  } | null;
+}
+
 export interface CloneProbeTelemetry {
   url: string;
   capturedAt: string;
+  /** Build 64 (WS1c): "pending" = Phase 1 posted, the
+   *  mobile Phase 2 has not run yet; "done" = the mobile
+   *  facts below are final. Absent on pre-Build-64 probes. */
+  phase2?: "pending" | "done" | null;
+  mobile?: ProbeMobileFacts | null;
   images: { total: number; broken: ProbeBrokenImage[] };
   videos: ProbeVideo[];
   countdown: {
@@ -2102,6 +2140,9 @@ export function computeVerificationReport(input: {
     push({ ...def("bundle_coherence"), state: "UNVERIFIED", reason: "probe_error" });
   }
 
+  // Build 64 (WS1c): Phase-2 mobile checks ride the same
+  // report — one job, one verdict set (ruling Q-A).
+  checks.push(...buildMobileChecks(t, input.manifest));
   base.checks = checks;
   {
     const parity = computeParityChecks(t, input.manifest, exp);
@@ -2132,6 +2173,206 @@ export function computeVerificationReport(input: {
   if (base.checkReconciliation.systemFailure && base.shipStatus === "CLONE_READY")
     base.shipStatus = "IN_PROGRESS";
   return base;
+}
+
+/** Build 64 (WS1c — Gemini consolidated ruling Q-A): the
+ *  Phase-2 mobile checks. The formal Stage-3 runner now
+ *  measures the clone at 380x768 in the SAME job (the probe's
+ *  mobile phase, driven by the emulator host); these checks
+ *  judge those facts. Before this build the mobile phase
+ *  existed only as a human toggle on the verify page, so the
+ *  whole mobile defect family (video lost at 380px, 600px
+ *  dead bands, settled review clipping, glyph-less carousel
+ *  nav, sticky bar over the footer line) passed formal
+ *  reports while the manual eye passes caught it. When the
+ *  mobile facts are absent the checks are UNVERIFIED —
+ *  never silently PASS. */
+export function buildMobileChecks(
+  t: CloneProbeTelemetry,
+  manifest: SourceBehaviorManifest | null,
+): VerificationCheck[] {
+  const out: VerificationCheck[] = [];
+  const m = t.mobile ?? null;
+  const unverified = (id: string, label: string, reason: string) =>
+    out.push({
+      id,
+      label,
+      state: "UNVERIFIED",
+      reason: "probe_target_not_present",
+      evidence: reason,
+    });
+  if (!m) {
+    const why =
+      t.phase2 === "pending"
+        ? "Phase 2 (mobile 380x768) chưa chạy xong trong lượt kiểm chứng này"
+        : "Đầu dò chưa có pha mobile (gói kiểm chứng đời cũ hoặc không qua emulator)";
+    unverified("mobile_media_dom_conservation", "Mobile · video/construct còn nguyên trong DOM ở 380px", why);
+    unverified("mobile_inter_band_dead_space", "Mobile · khoảng chết giữa các band ≤ 96px", why);
+    unverified("mobile_active_card_containment", "Mobile · thẻ active của rail nằm trong [8, 372], chữ không tràn", why);
+    unverified("mobile_prose_width", "Mobile · khối prose ≥ 316px", why);
+    unverified("mobile_carousel_nav", "Mobile · nút carousel có glyph sơn ≥10px, next không bị khoá oan", why);
+    unverified("mobile_footer_clearance", "Mobile · footer không bị thanh dính che ở cuối trang", why);
+    return out;
+  }
+  // --- media DOM conservation --------------------------------
+  if (m.phase1Videos > 0 && m.videosInDom === 0) {
+    out.push({
+      id: "mobile_media_dom_conservation",
+      label: "Mobile · video/construct còn nguyên trong DOM ở 380px",
+      state: "VERIFIED_FAIL",
+      evidence: `Phase 1 (desktop) có ${m.phase1Videos} video, ở 380px DOM còn 0 — video bị gỡ theo viewport`,
+      needsCodeFix: true,
+    });
+  } else if (m.videosInDom > 0 && m.videosPainted < m.videosInDom) {
+    out.push({
+      id: "mobile_media_dom_conservation",
+      label: "Mobile · video/construct còn nguyên trong DOM ở 380px",
+      state: "VERIFIED_FAIL",
+      evidence: `${m.videosPainted}/${m.videosInDom} video sơn được ở 380px (hộp ≥200x110, opacity ≥0.15)`,
+      needsCodeFix: true,
+    });
+  } else {
+    out.push({
+      id: "mobile_media_dom_conservation",
+      label: "Mobile · video/construct còn nguyên trong DOM ở 380px",
+      state: "VERIFIED_PASS",
+      evidence: `${m.videosInDom} video trong DOM ở 380px, ${m.videosPainted} sơn được (Phase 1: ${m.phase1Videos})`,
+    });
+  }
+  // --- inter-band dead space ----------------------------------
+  // Exception (ruling Q-A): a gap the SOURCE itself carries
+  // at desktop excuses the mobile gap up to 0.65x of it.
+  let sourceMaxGap = 0;
+  const spans = new Map<string, { top: number; bottom: number }>();
+  for (const s of manifest?.roleBoxes ?? []) {
+    if (!s.paintSpan) continue;
+    const key = s.sourceSectionId || s.key;
+    const cur = spans.get(key);
+    if (!cur) {
+      spans.set(key, { top: s.paintSpan.leafTop, bottom: s.paintSpan.leafBottom });
+    } else {
+      cur.top = Math.min(cur.top, s.paintSpan.leafTop);
+      cur.bottom = Math.max(cur.bottom, s.paintSpan.leafBottom);
+    }
+  }
+  const ordered = [...spans.values()].sort((a, b) => a.top - b.top);
+  for (let i = 1; i < ordered.length; i++) {
+    sourceMaxGap = Math.max(sourceMaxGap, ordered[i]!.top - ordered[i - 1]!.bottom);
+  }
+  const gapLimit = Math.max(96, Math.round(0.65 * sourceMaxGap));
+  const worstGap = m.gaps.reduce((a, g) => Math.max(a, g.px), 0);
+  const worstBand = m.gaps.find((g) => g.px === worstGap);
+  if (worstGap > gapLimit) {
+    out.push({
+      id: "mobile_inter_band_dead_space",
+      label: "Mobile · khoảng chết giữa các band ≤ 96px",
+      state: "VERIFIED_FAIL",
+      evidence: `Khoảng chết ${worstGap}px sau band “${worstBand?.after ?? "?"}” ở 380px (trần ${gapLimit}px${sourceMaxGap > 0 ? `, nguồn desktop gap lớn nhất ${sourceMaxGap}px` : ""})`,
+      needsCodeFix: true,
+    });
+  } else {
+    out.push({
+      id: "mobile_inter_band_dead_space",
+      label: "Mobile · khoảng chết giữa các band ≤ 96px",
+      state: "VERIFIED_PASS",
+      evidence: `Khoảng chết lớn nhất ${worstGap}px ở 380px (trần ${gapLimit}px)`,
+    });
+  }
+  // --- active card containment --------------------------------
+  const badRail = m.rails.find(
+    (r) => r.activeLeft < 8 || r.activeRight > 372 || r.textOverflow,
+  );
+  if (badRail) {
+    out.push({
+      id: "mobile_active_card_containment",
+      label: "Mobile · thẻ active của rail nằm trong [8, 372], chữ không tràn",
+      state: "VERIFIED_FAIL",
+      evidence: `Rail ${badRail.id}: thẻ active [${badRail.activeLeft}, ${badRail.activeRight}]${badRail.textOverflow ? " + chữ tràn hộp" : ""} ở 380px`,
+      needsCodeFix: true,
+    });
+  } else {
+    out.push({
+      id: "mobile_active_card_containment",
+      label: "Mobile · thẻ active của rail nằm trong [8, 372], chữ không tràn",
+      state: "VERIFIED_PASS",
+      evidence: `${m.rails.length} rail đo ở 380px, mọi thẻ active nằm trong [8, 372]`,
+    });
+  }
+  // --- prose width ---------------------------------------------
+  if (m.proseMinWidth !== null && m.proseMinWidth < 316) {
+    out.push({
+      id: "mobile_prose_width",
+      label: "Mobile · khối prose ≥ 316px",
+      state: "VERIFIED_FAIL",
+      evidence: `Khối prose hẹp nhất ${m.proseMinWidth}px ở 380px (< 316px)`,
+      needsCodeFix: true,
+    });
+  } else {
+    out.push({
+      id: "mobile_prose_width",
+      label: "Mobile · khối prose ≥ 316px",
+      state: "VERIFIED_PASS",
+      evidence:
+        m.proseMinWidth === null
+          ? "Không có khối prose dài ở 380px"
+          : `Khối prose hẹp nhất ${m.proseMinWidth}px ở 380px`,
+    });
+  }
+  // --- carousel nav ---------------------------------------------
+  if (m.nav.buttons === 0) {
+    unverified(
+      "mobile_carousel_nav",
+      "Mobile · nút carousel có glyph sơn ≥10px, next không bị khoá oan",
+      "Không có nút điều hướng carousel nào trên trang ở 380px",
+    );
+  } else if (!m.nav.hasPaintedSvg) {
+    out.push({
+      id: "mobile_carousel_nav",
+      label: "Mobile · nút carousel có glyph sơn ≥10px, next không bị khoá oan",
+      state: "VERIFIED_FAIL",
+      evidence: `${m.nav.buttons} nút carousel ở 380px nhưng không nút nào có glyph SVG sơn ≥10x10 (nút trắng trên trắng)`,
+      needsCodeFix: true,
+    });
+  } else if (m.nav.nextDisabledAtStart === true) {
+    out.push({
+      id: "mobile_carousel_nav",
+      label: "Mobile · nút carousel có glyph sơn ≥10px, next không bị khoá oan",
+      state: "VERIFIED_FAIL",
+      evidence: "Nút next bị disabled ở vị trí đầu rail dù còn slide phía sau",
+      needsCodeFix: true,
+    });
+  } else {
+    out.push({
+      id: "mobile_carousel_nav",
+      label: "Mobile · nút carousel có glyph sơn ≥10px, next không bị khoá oan",
+      state: "VERIFIED_PASS",
+      evidence: `${m.nav.buttons} nút carousel có glyph sơn được ở 380px`,
+    });
+  }
+  // --- footer clearance -----------------------------------------
+  if (!m.footer) {
+    unverified(
+      "mobile_footer_clearance",
+      "Mobile · footer không bị thanh dính che ở cuối trang",
+      "Không đo được footer ở 380px",
+    );
+  } else if (m.footer.occluded) {
+    out.push({
+      id: "mobile_footer_clearance",
+      label: "Mobile · footer không bị thanh dính che ở cuối trang",
+      state: "VERIFIED_FAIL",
+      evidence: `Footer bottom ${m.footer.bottom}px bị thanh dính cao ${m.footer.stickyBarH}px che ở cuối trang (viewport ${m.footer.viewportH}px)`,
+      needsCodeFix: true,
+    });
+  } else {
+    out.push({
+      id: "mobile_footer_clearance",
+      label: "Mobile · footer không bị thanh dính che ở cuối trang",
+      state: "VERIFIED_PASS",
+      evidence: `Footer hiện trọn ở cuối trang 380px (thanh dính ${m.footer.stickyBarH}px)`,
+    });
+  }
+  return out;
 }
 
 /** Build 55C (R6b, Gemini Option C semantics): does the
@@ -3259,208 +3500,18 @@ function computeParityChecks(
 }
 
 // ---------------------------------------------------------------------
-// Auto-patch — MAX 1 round, allowlist ONLY, guard against shrinkage.
+// Auto-patch — ABOLISHED (Build 64 WS1a, extended by Main's
+// decision to all four patch types: currency_format,
+// rebind_broken_image, clear_fabricated_fallback,
+// countdown_config). The verifier NEVER mutates the artifact
+// under test: report 210 showed even clear_fabricated_fallback
+// being applied to CloudSole mid-run, so a parity verdict could
+// pass against an object the verifier itself had just edited.
+// Any repair worth keeping belongs to the draft-building path
+// with a provenance record — never to this module. The report's
+// patchesApplied/patchesRejected arrays stay in the schema and
+// remain permanently empty.
 // ---------------------------------------------------------------------
-
-export const PATCH_ALLOWLIST = [
-  "rebind_broken_image",
-  "currency_format",
-  "clear_fabricated_fallback",
-  "countdown_config",
-] as const;
-export type VerificationPatchType = (typeof PATCH_ALLOWLIST)[number];
-
-export interface VerificationPatch {
-  type: VerificationPatchType;
-  description: string;
-  from?: string;
-  to?: string;
-  priceFormat?: PriceFormat;
-  text?: string;
-  countdownFormat?: string;
-}
-
-export function planVerificationPatches(input: {
-  report: VerificationReport;
-  telemetry: CloneProbeTelemetry | null;
-  manifest: SourceBehaviorManifest | null;
-  form: CloneForm;
-  /** Texts the grounding gate proved fabricated (code
-   *  fabricated_content_detected on the draft's diff) — the only
-   *  legal input for clear_fabricated_fallback. */
-  fabricatedTexts: string[];
-}): VerificationPatch[] {
-  const patches: VerificationPatch[] = [];
-  const t = input.telemetry;
-  const check = (id: string) =>
-    input.report.checks.find((c) => c.id === id) ??
-    input.report.parityChecks.find((c) => c.id === id);
-  // rebind_broken_image: a broken frame whose element itself
-  // carries an alternate URL (data-src / srcset / product .js).
-  if (t && check("images")?.state === "VERIFIED_FAIL") {
-    for (const b of t.images.broken) {
-      const alt = b.alternates.find((a) => a && a !== b.src);
-      if (alt) {
-        patches.push({
-          type: "rebind_broken_image",
-          description: `Gắn lại ảnh hỏng ${b.src || b.selector} → URL thay thế ${alt}`,
-          from: b.src,
-          to: alt,
-        });
-      }
-    }
-  }
-  // currency_format: the SOURCE manifest's signature is the
-  // authority; the draft's stored format is what gets corrected.
-  const fmt = input.manifest?.priceFormat ?? null;
-  if (
-    fmt &&
-    (check("prices")?.state === "VERIFIED_FAIL" ||
-      check("parity_prices")?.state === "VERIFIED_FAIL") &&
-    JSON.stringify(input.form.priceFormat ?? null) !== JSON.stringify(fmt)
-  ) {
-    patches.push({
-      type: "currency_format",
-      description: `Đặt lại định dạng giá theo chữ ký nguồn (${fmt.symbol} ${fmt.position}, nghìn “${fmt.thousandsSep || "—"}”, thập phân ${fmt.decimals})`,
-      priceFormat: fmt,
-    });
-  }
-  // clear_fabricated_fallback: only texts the grounding gate
-  // already proved fabricated, and only when the text still sits
-  // in the form.
-  const formJson = JSON.stringify(input.form);
-  for (const text of input.fabricatedTexts) {
-    const trimmed = (text ?? "").trim();
-    if (trimmed.length >= 8 && formJson.includes(trimmed)) {
-      patches.push({
-        type: "clear_fabricated_fallback",
-        description: `Gỡ text mặc định bịa khỏi fallback: “${trimmed.slice(0, 60)}…”`,
-        text: trimmed,
-      });
-    }
-  }
-  // countdown_config: source format recovered by the Companion
-  // disagrees with the units the clone renders with.
-  const cdFmt = input.manifest?.countdown.format ?? null;
-  if (
-    cdFmt &&
-    input.manifest?.countdown.present &&
-    (check("countdown")?.state === "VERIFIED_FAIL" ||
-      check("parity_countdown")?.state === "VERIFIED_FAIL")
-  ) {
-    const current = (input.form.countdownUnits ?? [])
-      .map((u) => (u.unit ?? "").toLowerCase())
-      .join(",");
-    const want =
-      cdFmt === "HH:MM:SS"
-        ? "hours,minutes,seconds"
-        : cdFmt === "MM:SS"
-          ? "minutes,seconds"
-          : "";
-    if (want && current && current !== want) {
-      patches.push({
-        type: "countdown_config",
-        description: `Đồng bộ đơn vị countdown theo nguồn (${cdFmt})`,
-        countdownFormat: cdFmt,
-      });
-    }
-  }
-  return patches;
-}
-
-/** Media references carried by the form (stored ./blobs tokens +
- *  external media URLs), counted on the serialized form — the
- *  guard's media yardstick. */
-export function countFormMedia(form: CloneForm): number {
-  const json = JSON.stringify(form);
-  const stored = json.match(/\.\/blobs\/[A-Za-z0-9_-]+/g) ?? [];
-  const external =
-    json.match(/https?:\/\/[^"'\s)]+?\.(?:png|jpe?g|webp|gif|svg|mp4|webm|mov)/gi) ??
-    [];
-  return stored.length + external.length;
-}
-
-/** Accounted regions: the coverage score's accounted total when
- *  the draft carries one (the production case — every fresh
- *  analysis records coverageJson), else the structural fallback of
- *  generic Tier-2 captures the form carries. */
-export function countFormRegions(form: CloneForm): number {
-  try {
-    const cov = form.coverageJson ? JSON.parse(form.coverageJson) : null;
-    const score = cov?.score;
-    if (score && typeof score.total === "number") {
-      const unaccounted =
-        typeof score.unaccounted === "number" ? score.unaccounted : 0;
-      return score.total - unaccounted;
-    }
-  } catch {
-    // fall through to the structural count
-  }
-  return (form.genericBlocks ?? []).length;
-}
-
-/** The guard: a patch whose result shrinks accounted regions or
- *  media count is REJECTED — passing the gate by deleting content
- *  is exactly the cheating this pipeline forbids. */
-export function guardVerificationPatch(
-  before: CloneForm,
-  after: CloneForm,
-): { ok: true } | { ok: false; reason: string } {
-  const mediaBefore = countFormMedia(before);
-  const mediaAfter = countFormMedia(after);
-  if (mediaAfter < mediaBefore) {
-    return {
-      ok: false,
-      reason: `Số media giảm ${mediaBefore} → ${mediaAfter}`,
-    };
-  }
-  const regionsBefore = countFormRegions(before);
-  const regionsAfter = countFormRegions(after);
-  if (regionsAfter < regionsBefore) {
-    return {
-      ok: false,
-      reason: `Số vùng đã đối chiếu giảm ${regionsBefore} → ${regionsAfter}`,
-    };
-  }
-  return { ok: true };
-}
-
-/** Apply ONE allowlisted patch to a form copy. Pure: returns a new
- *  form; the caller runs guardVerificationPatch before committing. */
-export function applyVerificationPatch(
-  form: CloneForm,
-  patch: VerificationPatch,
-): CloneForm {
-  if (!PATCH_ALLOWLIST.includes(patch.type)) return form;
-  if (patch.type === "currency_format" && patch.priceFormat) {
-    return { ...form, priceFormat: patch.priceFormat };
-  }
-  if (patch.type === "countdown_config" && patch.countdownFormat) {
-    const units =
-      patch.countdownFormat === "HH:MM:SS"
-        ? ["hours", "minutes", "seconds"]
-        : ["minutes", "seconds"];
-    const prev = form.countdownUnits ?? [];
-    return {
-      ...form,
-      countdownUnits: units.map((unit, i) => ({
-        ...(prev[i] ?? { label: "", initialValue: "" }),
-        unit,
-      })),
-    };
-  }
-  if (patch.type === "rebind_broken_image" && patch.from && patch.to) {
-    const json = JSON.stringify(form);
-    if (!json.includes(patch.from)) return form;
-    return JSON.parse(json.split(patch.from).join(patch.to)) as CloneForm;
-  }
-  if (patch.type === "clear_fabricated_fallback" && patch.text) {
-    const json = JSON.stringify(form);
-    if (!json.includes(patch.text)) return form;
-    return JSON.parse(json.split(patch.text).join("")) as CloneForm;
-  }
-  return form;
-}
 
 // ---------------------------------------------------------------------
 // Bridge v2 client — verification + manifest relay endpoints.

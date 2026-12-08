@@ -64,6 +64,13 @@
       "when": 1796263355888,
       "tag": "0009_capture_vault_verdict",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1796263355889,
+      "tag": "0010_add_capture_jobs",
+      "breakpoints": true
     }
   ]
 }

@@ -15,7 +15,15 @@ describe("Build 56 · G-TIERA — announcement bar preservation (Stepprs capture
 
   test("the bar section exists and carries the sale message + timer", () => {
     expect(bar).toBeTruthy();
-    expect(bar!.html).toContain("CYBER WEEK SALE");
+    // Build 64 (EXIT adjudication): the sale NAME is seasonal
+    // copy — the source's live bar already reads "HOLIDAY
+    // SALE" where this test pinned "CYBER WEEK SALE" (a
+    // capture-generation drift, pre-existing on canonical
+    // 0b37d93). Assert the SHAPE instead: a non-empty sale
+    // heading + the timer. Never hardcode a season's name.
+    const head = /data-sbf-head[^>]*>([^<]+)</.exec(bar!.html);
+    expect(head?.[1]?.trim().length).toBeGreaterThan(0);
+    expect(head?.[1]).toMatch(/SALE/i);
     expect(bar!.html).toContain("sbf-timer");
   });
   test("the bar element itself is the section root (its padding rule can scope)", () => {
