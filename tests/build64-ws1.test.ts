@@ -109,7 +109,11 @@ describe("Build 64 WS1b — conservation manifest + ledger", () => {
     // video unit (the unit exists only on painted evidence).
     expect(counts[4]).not.toContain("capability_video");
     expect(counts[4]).toContain("capability_sticky_atc");
-  });
+    // Explicit timeout: this test parses all 4 pinned capture
+    // payloads; under full-suite load it crossed bun's 5s
+    // default and timed out on the merged tree (solo re-run
+    // 13/13 pass). Heavy parse tests carry their own budget.
+  }, 30000);
 
   test("units record WHICH sources agreed (Main's formalization condition)", () => {
     // Steppillow: the companion never observed a tick
