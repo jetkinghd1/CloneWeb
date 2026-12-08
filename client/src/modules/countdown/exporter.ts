@@ -41,6 +41,7 @@ function countdownScript(): string {
   return `<script>(function(){
 var s=document.currentScript;var r=s&&s.previousElementSibling;if(!r||!r.hasAttribute("data-countdown")){r=s?s.parentElement:null;}
 if(!r)return;
+if(r.__cspCdMounted)return;r.__cspCdMounted=1;
 var mode=r.getAttribute("data-mode")||"unknown";
 var dur=parseInt(r.getAttribute("data-duration-sec")||"0",10)||0;
 var key=r.getAttribute("data-storage-key")||"";

@@ -16,6 +16,10 @@
 // ---------------------------------------------------------------------
 
 import { sanitizeSnippet } from "./coverage";
+import {
+  playbackModeFromContract,
+  videoHtmlContractsFromHtml,
+} from "../../client/src/video-playback";
 
 export interface PreservedSetting {
   id: string;
@@ -48,7 +52,25 @@ export interface AnimationRecord {
   action: "kept" | "neutralized";
 }
 
+/** Build 63 (WS-A): the polymorphic media slot — a preserved
+ *  section's media carried FIRST-CLASS through the draft IR
+ *  (the Build 62 `icon` schema-strip lesson: a field the
+ *  schema does not declare does not survive a save). For
+ *  videos the slot records the playable src, the poster and
+ *  the playback mode resolved from the video's own HTML
+ *  contract at extraction; probe facts may refine the mode
+ *  later in stampVideoPlaybackModes (facts outrank
+ *  contracts), and both renderers normalize the stamped
+ *  <video> through applyVideoPlaybackContract. */
+export interface MediaSlot {
+  kind: "video";
+  src: string;
+  posterUrl: string;
+  playbackMode: "ambient_autoplay" | "click_to_play" | "";
+}
+
 export interface PreservedSectionData {
+  mediaSlots?: MediaSlot[];
   html: string;
   css: string;
   settings: PreservedSetting[];
@@ -473,6 +495,67 @@ function pruneDataIslandsAndLoadingStates(node: El): void {
   }
 }
 
+/** Build 63 (WS-0 — Gemini ruling 2026-12-08): Stage-0
+ *  Pre-Extraction DOM Hygiene. Hidden DOM was never
+ *  sanitized before extraction, so modeled extractors ate
+ *  it raw: Shopify's variant-picker a11y announcements
+ *  ("Choosing a selection results in a full page refresh.")
+ *  shipped as buy-box sales bullets on an unseen store, sr-only text
+ *  leaked as content, and closed cart drawers fed countdown
+ *  detection a SUBTOTAL + 1-minute timer. The signatures are
+ *  structural, never theme classes of one store:
+ *  - the `hidden` attribute;
+ *  - ids in the a11y-* namespace (theme a11y helpers);
+ *  - the screen-reader class family (visually-hidden /
+ *    sr-only / screen-reader-text) — the cross-theme
+ *    convention for text that exists only for assistive
+ *    tech;
+ *  - the clip:rect(0,...) visually-hidden inline pattern;
+ *  - cart-drawer roots (#CartDrawer / cart-drawer tag or
+ *    class) — a closed drawer is chrome, never page content.
+ *  Returns the number of subtrees pruned. */
+const SR_ONLY_CLASS_TOKENS = new Set([
+  "visually-hidden",
+  "sr-only",
+  "screen-reader-text",
+]);
+
+export function isStage0HygieneNode(el: El): boolean {
+  const id = attrOf(el, "id");
+  if (el.attrs.some(([k]) => k === "hidden")) return true;
+  if (/^a11y-/i.test(id)) return true;
+  if (/^cartdrawer$/i.test(id.replace(/[-_]/g, ""))) return true;
+  if (el.tag === "cart-drawer") return true;
+  const cls = attrOf(el, "class");
+  if (cls) {
+    const tokens = cls.split(/\s+/);
+    if (tokens.some((t) => SR_ONLY_CLASS_TOKENS.has(t))) return true;
+    if (tokens.some((t) => t.toLowerCase() === "cart-drawer")) return true;
+  }
+  const style = attrOf(el, "style");
+  if (/clip\s*:\s*rect\(\s*0/i.test(style)) return true;
+  return false;
+}
+
+export function pruneStage0Hygiene(root: El): number {
+  let removed = 0;
+  const visit = (el: El): void => {
+    el.children = el.children.filter((c) => {
+      if (typeof c === "string") return true;
+      if (isStage0HygieneNode(c)) {
+        removed++;
+        return false;
+      }
+      return true;
+    });
+    for (const c of el.children) {
+      if (typeof c !== "string") visit(c);
+    }
+  };
+  visit(root);
+  return removed;
+}
+
 export function sanitizeForPreservation(
   html: string,
   sourceOrigin: string,
@@ -489,6 +572,9 @@ export function sanitizeForPreservation(
   const root = parseHtml(out);
   pruneLoopClones(root);
   pruneDataIslandsAndLoadingStates(root);
+  // Build 63 (WS-0): Stage-0 hygiene — hidden/a11y/drawer
+  // subtrees never reach any construct's extraction.
+  pruneStage0Hygiene(root);
   // Build 48 (B7, addendum): shared-placeholder lazy
   // promotion. On slider-driven pages the live DOM gives
   // every offscreen slide the SAME resolved src (the active
@@ -2393,7 +2479,36 @@ export function buildPreservedSection(args: {
       .join(";");
     css = `#csp-sec-${sectionId}{${decls}}\n` + css;
   }
+  // Build 63 (WS-A): derive the section's media slots from
+  // its final HTML — each <video>'s playable src (own
+  // src/data-src or its <source> child's), poster, and the
+  // playback mode its own HTML contract proves.
+  const mediaSlots: MediaSlot[] = [];
+  {
+    const contracts = videoHtmlContractsFromHtml(finalHtml);
+    const videoRe = /<video\b([^>]*)>([\s\S]*?)<\/video>/gi;
+    let vm: RegExpExecArray | null;
+    let vi = 0;
+    while ((vm = videoRe.exec(finalHtml)) !== null) {
+      const attrs = vm[1] ?? "";
+      const body = vm[2] ?? "";
+      const src =
+        attrs.match(/\s(?:data-src|src)=["']([^"']+)["']/i)?.[1] ??
+        body.match(/<source[^>]*\s(?:data-src|src)=["']([^"']+)["']/i)?.[1] ??
+        "";
+      const poster =
+        attrs.match(/\sposter=["']([^"']+)["']/i)?.[1] ?? "";
+      mediaSlots.push({
+        kind: "video",
+        src,
+        posterUrl: poster,
+        playbackMode: playbackModeFromContract(contracts[vi]) ?? "",
+      });
+      vi++;
+    }
+  }
   return {
+    mediaSlots: mediaSlots.length > 0 ? mediaSlots : undefined,
     html: finalHtml,
     css,
     sourceRemPx,

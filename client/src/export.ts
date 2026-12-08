@@ -1199,6 +1199,35 @@ function upsellInnerHtml(form: CloneForm, accent: string): string | null {
 // own call-to-action button (the page's verbatim text) follows.
 export function statsRingsHtml(form: CloneForm, accent: string): string {
   const stats = form.stats.filter((s) => s.value.trim());
+  // Build 63 (WS-D): the stats_band visual variant measured
+  // from the source's gauge geometry. "ring" (and the
+  // unmeasured legacy default) keep the SVG-ring rendering
+  // below byte-identical; "bar" renders a measured progress
+  // bar; "plain" renders the value + label with no gauge —
+  // the variant the source itself painted.
+  const variant = (form.statsVariant ?? "").trim().toLowerCase();
+  if (variant === "bar" || variant === "plain") {
+    const splitLabel = (label: string): { title: string; rest: string } => {
+      const t = label.trim();
+      const colon = t.indexOf(":");
+      return colon > 0
+        ? { title: t.slice(0, colon + 1), rest: t.slice(colon + 1).trim() }
+        : { title: "", rest: t };
+    };
+    const cells = stats
+      .map((s) => {
+        const pct = Number.parseFloat(s.value.replace(/[^0-9.]/g, ""));
+        const filled = Number.isFinite(pct) ? Math.max(0, Math.min(100, pct)) : 0;
+        const { title, rest } = splitLabel(s.label);
+        const labelHtml = `<p style="margin:0;font-size:16px;line-height:1.55;color:#39424d">${title ? `<strong style="color:#1c1c1e">${esc(title)}</strong> ` : ""}${esc(rest)}</p>`;
+        if (variant === "bar") {
+          return `<div data-stat-bar-cell style="display:flex;gap:18px;align-items:center"><div style="flex:1;min-width:0">${labelHtml}<div style="margin-top:8px;height:10px;background:#f3e2d8;border-radius:999px;overflow:hidden"><div data-stat-bar style="width:${filled}%;height:100%;background:${accent};border-radius:999px"></div></div></div><strong style="flex:none;font-size:22px;color:#1c1c1e">${esc(s.value.trim())}</strong></div>`;
+        }
+        return `<div data-stat-plain-cell style="display:flex;gap:18px;align-items:center"><strong data-stat-plain style="flex:none;font-size:28px;line-height:1.1;color:#1c1c1e">${esc(s.value.trim())}</strong><div style="flex:1;min-width:0">${labelHtml}</div></div>`;
+      })
+      .join("");
+    return `<div data-stats-${variant}><style>[data-stats-${variant}] .cspstats-grid{display:grid;grid-template-columns:1fr;gap:18px}@container csp-page (min-width:768px){[data-stats-${variant}] .cspstats-grid{grid-template-columns:repeat(3,1fr)}}</style><div class="cspstats-grid">${cells}</div><p style="margin:14px 0 0;font-size:13px;color:#5b6672">* Results according to clinical/consumer studies.</p>${form.statsCta?.trim() ? `${SMOOTH_SCROLL_STYLE}<div style="text-align:center;margin-top:18px"><a href="#${BUY_BOX_ANCHOR_ID}" style="display:inline-block;background:${accent};color:#fff;padding:13px 34px;border-radius:999px;font-weight:800;text-decoration:none">${esc(form.statsCta.trim())}</a></div>` : ""}</div>`;
+  }
   const ring = (pct: number) => {
     const c = 2 * Math.PI * 34;
     const filled = Math.max(0, Math.min(100, pct));
@@ -2047,6 +2076,25 @@ const CAROUSEL_SCRIPT = `<script>(function(){var s=document.currentScript;var ro
 
 const PRESERVED_MEDIA_SCRIPT = `<script>(function(){var s=document.currentScript;var root=s&&s.parentElement;if(!root)return;function wire(b){if(/arrow|prev|next|swiper-button/i.test(b.className||""))return;var card=b.parentElement,vid=null;while(card&&root.contains(card)){var v=card.querySelector("video");if(v){vid=v;break;}card=card.parentElement;}if(!vid)return;function paint(){var playing=!vid.paused&&!vid.ended;b.style.opacity=playing?"0":"";b.style.pointerEvents=playing?"none":"";}function toggle(ev){if(ev)ev.preventDefault();if(vid.paused){var pr=vid.play();if(pr&&pr.catch)pr.catch(function(){});}else{vid.pause();}paint();}b.addEventListener("click",toggle);vid.addEventListener("click",toggle);vid.addEventListener("play",paint);vid.addEventListener("pause",paint);vid.addEventListener("ended",paint);paint();}var btns=root.querySelectorAll("button");for(var i=0;i<btns.length;i++){wire(btns[i]);}})();</script>`;
 
+/** Build 63 (WS-E): the disclosure_group runtime for
+ *  preserved sections whose accordions are NOT native
+ *  <details> — button[aria-expanded] + panel divs whose
+ *  toggle behaviour lived in the source theme's JS (which
+ *  the clone never ships). At init the runtime enforces
+ *  the CAPTURED rest state (the trigger's aria-expanded as
+ *  preserved): a closed-at-capture panel is hidden even if
+ *  the distilled CSS paints it, an open one stays open.
+ *  Clicks flip aria-expanded and the panel's hidden state
+ *  together — the construct's behaviour, cloned. Panel
+ *  resolution: aria-controls id, else the trigger's item
+ *  container's panel-marked descendant, else the trigger's
+ *  next element sibling. */
+export const PRESERVED_DISCLOSURE_SCRIPT = `<script>(function(){var s=document.currentScript;var root=s&&s.parentElement;if(!root)return;function panelFor(t){var id=t.getAttribute("aria-controls");if(id){var p=root.querySelector('[id="'+id+'"]');if(p)return p;}var box=t.parentElement;for(var up=0;up<3&&box&&root.contains(box);up++){var cand=box.querySelector("[data-disclosure-panel],.accordion__content,.collapsible__content,.faq__answer,.disclosure__panel");if(cand&&cand!==t&&!cand.contains(t))return cand;box=box.parentElement;}var n=t.nextElementSibling;return n||null;}function apply(t){var open=t.getAttribute("aria-expanded")==="true";var p=panelFor(t);if(p)p.hidden=!open;}var ts=root.querySelectorAll("[aria-expanded]");for(var i=0;i<ts.length;i++){(function(t){apply(t);t.addEventListener("click",function(){var open=t.getAttribute("aria-expanded")==="true";t.setAttribute("aria-expanded",open?"false":"true");apply(t);});})(ts[i]);}})();</script>`;
+
+export function sectionHasDisclosureGroup(html: string): boolean {
+  return /aria-expanded/i.test(html);
+}
+
 /** Fail-closed token sweep (CS-1, Handoff 4A): after every
  *  substitution pass, NO raw [[csp-…]] placeholder may reach a
  *  rendered surface — a legacy stored draft whose block values
@@ -2753,6 +2801,43 @@ export function cardRailBeltCss(
   );
 }
 
+/** Build 63 (WS-A): the media_story construct's laws.
+ *  (1) Phone stack law: a measured split/stack story keeps
+ *  its foreign fractional widths (.col-6/.col-8 wrappers
+ *  distilled without their parent grid) at phone width —
+ *  content paints in the left half with the right half
+ *  empty (the unseen store's half-width disease). At ≤767px the two
+ *  MEASURED boxes (media wrapper + text block, addressed
+ *  by their captured class chains) go full width. Desktop
+ *  formation is NOT re-imposed: the pinned stores prove
+ *  their preserved desktop splits.
+ *  (2) Hero collapse: a scroll-scrub stage (section taller
+ *  than 2.5 viewports with a video) collapses to a single
+ *  ≤85vh contained hero — the measured media box is capped
+ *  and its media paints contained, never zoom-cropped. */
+export function mediaStoryBeltCss(
+  scopeId: string,
+  p: PreservedSectionForm,
+): string {
+  const b = p.mediaStoryBelt;
+  if (!b) return "";
+  const media = beltClassSelector(b.mediaCls);
+  const text = beltClassSelector(b.textCls);
+  let css = "";
+  if (media && text) {
+    css +=
+      `@media (max-width:767px){` +
+      `#${scopeId} ${media},#${scopeId} ${text}{width:100%!important;max-width:100%!important;flex:0 0 100%!important}` +
+      `}`;
+  }
+  if (b.heroCollapse && media) {
+    css +=
+      `#${scopeId} ${media}{max-height:85vh!important;overflow:hidden}` +
+      `#${scopeId} ${media} img,#${scopeId} ${media} video{width:100%;height:100%;max-height:85vh;object-fit:contain!important}`;
+  }
+  return css ? `<style>${css}</style>` : "";
+}
+
 /** Build 58 (A5b): the accordion belt's CSS — a preserved
  *  DETAILS/SUMMARY section keeps its measured summary
  *  formation: flex row + measured vertical padding, the
@@ -2783,6 +2868,22 @@ export function accordionBeltCss(
     if (title) out += `#${scopeId} details summary ${title}{margin:0;flex:1}`;
   }
   return `<style>${out}</style>`;
+}
+
+/** Build 63 (WS-B): the callout_badge mediaFit law — the
+ *  measured contain fit for a compact seal/badge image,
+ *  pinned against the clone's generic cover frame rules
+ *  (which zoom-cropped the source's guarantee seal).
+ *  Scoped to the badge image's own captured class chain
+ *  inside the section. */
+export function mediaFitBeltCss(
+  scopeId: string,
+  belt: { cls: string; fit: string } | null | undefined,
+): string {
+  if (!belt || !belt.cls || belt.fit !== "contain") return "";
+  const sel =
+    "#" + scopeId + " img" + belt.cls.trim().split(/\s+/).map((t) => "." + t).join("");
+  return `<style>${sel}{object-fit:contain!important;}</style>`;
 }
 
 export function preservedSectionHtml(
@@ -3072,7 +3173,7 @@ export function preservedSectionHtml(
   // playback contract (ambient vs click-to-play) — the
   // same normalization the Liquid export applies.
   html = applyVideoPlaybackContract(html);
-  return `<div class="csp-preserved-scope" id="${scopeId}" data-preserved-section="${esc(p.id)}" data-csp-module="${esc(moduleAttr)}"${srcSecAttr}${remAttr}>${css.trim() ? `<style>${css}</style>` : ""}${surfaceBelt}${buttonBelt}${multicolumnBelt}${multicolumnWrapperBelt}${multicolumnInfoPadBelt}${multicolumnCardBgBelt}${structuralBelts}${cardFrameCss(scopeId, p, html)}${iconBarBeltCss(scopeId, p)}${cardRailBeltCss(scopeId, p)}${stripBeltCss(scopeId, p, html)}${accordionBeltCss(scopeId, p, html, css)}${dawnMediaBelt}<style>${preservedOverflowGuardCss(scopeId)}</style>${isLibrarySlider && !carouselCfg ? `<style>${PRESERVED_SLIDER_CSS(scopeId)}</style>` : ""}${carouselCfg ? `<style>${CAROUSEL_CSS(scopeId, carouselCfg, slideSelfFormed(html))}</style>` : ""}${isGenericSlider ? `<style>${PRESERVED_GENERIC_SLIDER_CSS(scopeId)}</style>` : ""}${html}${carouselCfg ? CAROUSEL_SCRIPT : isLibrarySlider ? PRESERVED_SLIDER_SCRIPT : ""}${isGenericSlider ? PRESERVED_GENERIC_SLIDER_SCRIPT : ""}${hasPlayableMedia ? PRESERVED_MEDIA_SCRIPT : ""}${sectionHasVariantGallery(html) ? VARIANT_GALLERY_SCRIPT : ""}${needsFontFallback ? PRESERVED_FONT_FALLBACK_SCRIPT : ""}${isBar ? ANNOUNCEMENT_HYDRATION_SCRIPT : ""}</div>`;
+  return `<div class="csp-preserved-scope" id="${scopeId}" data-preserved-section="${esc(p.id)}" data-csp-module="${esc(moduleAttr)}"${srcSecAttr}${remAttr}>${css.trim() ? `<style>${css}</style>` : ""}${surfaceBelt}${buttonBelt}${multicolumnBelt}${multicolumnWrapperBelt}${multicolumnInfoPadBelt}${multicolumnCardBgBelt}${structuralBelts}${cardFrameCss(scopeId, p, html)}${iconBarBeltCss(scopeId, p)}${cardRailBeltCss(scopeId, p)}${mediaStoryBeltCss(scopeId, p)}${mediaFitBeltCss(scopeId, p.mediaFitBelt)}${stripBeltCss(scopeId, p, html)}${accordionBeltCss(scopeId, p, html, css)}${dawnMediaBelt}<style>${preservedOverflowGuardCss(scopeId)}</style>${isLibrarySlider && !carouselCfg ? `<style>${PRESERVED_SLIDER_CSS(scopeId)}</style>` : ""}${carouselCfg ? `<style>${CAROUSEL_CSS(scopeId, carouselCfg, slideSelfFormed(html))}</style>` : ""}${isGenericSlider ? `<style>${PRESERVED_GENERIC_SLIDER_CSS(scopeId)}</style>` : ""}${html}${carouselCfg ? CAROUSEL_SCRIPT : isLibrarySlider ? PRESERVED_SLIDER_SCRIPT : ""}${isGenericSlider ? PRESERVED_GENERIC_SLIDER_SCRIPT : ""}${hasPlayableMedia ? PRESERVED_MEDIA_SCRIPT : ""}${sectionHasDisclosureGroup(html) ? PRESERVED_DISCLOSURE_SCRIPT : ""}${sectionHasVariantGallery(html) ? VARIANT_GALLERY_SCRIPT : ""}${needsFontFallback ? PRESERVED_FONT_FALLBACK_SCRIPT : ""}${isBar ? ANNOUNCEMENT_HYDRATION_SCRIPT : ""}</div>`;
 }
 
 /** Build 48 (B1): the captured flow as ENTRIES — generic

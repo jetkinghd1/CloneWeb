@@ -44,6 +44,7 @@ import {
   topLevelSectionSequence,
 } from "../../client/src/geometry-adapter";
 import {
+  playbackModeFromContract,
   resolveVideoPlaybackMode,
   videoHtmlContractsFromHtml,
   type VideoPlaybackMode,
@@ -62,6 +63,7 @@ import {
   splitCssRules,
   type PreservedSectionData,
 } from "./preservation";
+import { filterStage0Geometry, hygienicHtml } from "./hygiene";
 import {
   countdownSentinel,
   detectCountdown,
@@ -847,6 +849,14 @@ export const formDraftSchema = z.object({
   // first-class module claimed, provenance "source"). All defaulted
   // so analyses saved before Wave 0 parse unchanged.
   coverageJson: z.string().default(""),
+  // Build 63 (WS-C): Region Coverage Gate record — painted
+  // source landmarks that mapped to NO construct in this
+  // draft (e.g. "footer"). Non-empty = the clone silently
+  // dropped a region; Stage-3 readiness blocks on it
+  // (UNMAPPED_SOURCE_REGION). Computed at draft build from
+  // the full page HTML, never from the section inventory
+  // (the inventory is what dropped the region).
+  regionCoverageGaps: z.array(z.string()).default([]),
   // Wave 0 (2026-12-01): the evidence envelope — per-field-group
   // provenance for the core IR values (split-media layout,
   // marquee strips, color gallery, countdown presence), as a
@@ -969,6 +979,46 @@ export const formDraftSchema = z.object({
             cardW: z.number(),
             gapPx: z.number(),
             trackCls: z.string(),
+          })
+          .nullable()
+          .optional(),
+        // Build 63 (WS-A): the media_story media slot —
+        // the section's videos carried first-class through
+        // the IR (kind/src/poster/playbackMode). Declared
+        // here so a serialize round-trip can never strip it
+        // (the Build 62 icon-strip lesson).
+        mediaSlots: z
+          .array(
+            z.object({
+              kind: z.literal("video"),
+              src: z.string(),
+              posterUrl: z.string(),
+              playbackMode: z.string(),
+            }),
+          )
+          .optional(),
+        // Build 63 (WS-A): the media_story construct's
+        // measured formation (see
+        // deriveMediaStoryBeltsBySection).
+        mediaStoryBelt: z
+          .object({
+            layout: z.enum(["split", "stack"]),
+            mediaSide: z.enum(["left", "right", "top"]),
+            splitPct: z.number(),
+            heroCollapse: z.boolean(),
+            mediaCls: z.string(),
+            textCls: z.string(),
+            mediaSrc: z.string(),
+          })
+          .nullable()
+          .optional(),
+        // Build 63 (WS-B): the callout_badge mediaFit belt
+        // (see deriveMediaFitBelts).
+        mediaFitBelt: z
+          .object({
+            cls: z.string(),
+            fit: z.literal("contain"),
+            mediaSrc: z.string(),
           })
           .nullable()
           .optional(),
@@ -1142,6 +1192,10 @@ export const formDraftSchema = z.object({
   // from the page (e.g. "The Future Is Foot Pain-Free" / "CLAIM
   // OFFER"), read deterministically around the results rows.
   statsHeading: z.string().default(""),
+  // Build 63 (WS-D): the stats_band visual variant measured
+  // from the capture's gauge geometry (ring|bar|plain; ""
+  // = unmeasured, legacy rendering).
+  statsVariant: z.string().default(""),
   statsCta: z.string().default(""),
   // Per-frame images the USER assigns in the form (Before/After pair,
   // expert portrait, eBook cover, intro media). Extraction never fills
@@ -2430,6 +2484,136 @@ function fileKeyOf(u: string): string {
   const path = (u.split("?")[0] ?? u).toLowerCase();
   const file = path.slice(path.lastIndexOf("/") + 1);
   return file || path;
+}
+
+/** Build 63: the media identity keys a preserved section
+ *  carries — its media slots' srcs + posters (posters
+ *  deref'd through the section's settings) and every
+ *  img/video/source src in its html (setting placeholders
+ *  deref'd the same way). Belt stampers pair measured
+ *  geometry to sections by these keys when the geometry
+ *  map's section key is a sec-N group, not a full id. */
+function sectionMediaKeys(p: PreservedSection): Set<string> {
+  const keys = new Set<string>();
+  const deref = (raw: string): string => {
+    const m = /^\[\[csp-set:([^\]]+)\]\]$/.exec((raw ?? "").trim());
+    if (m) return p.settings.find((s) => s.id === m[1])?.value ?? "";
+    return raw ?? "";
+  };
+  const add = (raw: string) => {
+    const k = fileKeyOf(deref(raw));
+    if (k) keys.add(k);
+  };
+  for (const slot of p.mediaSlots ?? []) {
+    add(slot.src);
+    add(slot.posterUrl);
+  }
+  for (const m of p.html.matchAll(
+    /<(?:img|video|source)\b[^>]*\s(?:data-src|src)=["']([^"']+)["']/gi,
+  )) {
+    add(m[1]!);
+  }
+  return keys;
+}
+
+/** Build 63 (WS-B): the callout_badge mediaFit belt — a
+ *  compact image the source paints CONTAIN (badge seals,
+ *  guarantee marks, compact product thumbs paired with
+ *  copy) must keep contain in the clone: the generic
+ *  frame rules paint cover, which zoom-crops the seal
+ *  (an unseen store's guarantee badge lost its "30" and its edges).
+ *  Signature: captured computed objectFit "contain" on an
+ *  IMG whose long side is ≤240px, in a section that also
+ *  carries copy. Paired to sections by media identity. */
+export interface MediaFitBelt {
+  cls: string;
+  fit: "contain";
+  mediaSrc: string;
+}
+
+export function deriveMediaFitBelts(
+  map: GeometryEntry[],
+): MediaFitBelt[] {
+  const out: MediaFitBelt[] = [];
+  if (!Array.isArray(map)) return out;
+  const bySec = new Map<string, GeometryEntry[]>();
+  for (const e of map) {
+    if (!e.sec) continue;
+    const arr = bySec.get(e.sec);
+    if (arr) arr.push(e);
+    else bySec.set(e.sec, [e]);
+  }
+  const firstTokens = (cls: string): string =>
+    (cls ?? "").split(/\s+/).filter(Boolean).slice(0, 3).join(" ");
+  for (const entries of bySec.values()) {
+    const hasCopy = entries.some((e) => (e.text ?? "").length >= 20);
+    if (!hasCopy) continue;
+    for (const e of entries) {
+      if (e.tag !== "IMG") continue;
+      if (e.styles?.objectFit !== "contain") continue;
+      if (Math.max(e.rect[2], e.rect[3]) > 240) continue;
+      const cls = firstTokens(e.cls ?? "");
+      if (!cls || !e.src) continue;
+      out.push({ cls, fit: "contain", mediaSrc: e.src });
+    }
+  }
+  return out;
+}
+
+/** Build 63 (WS-D): the stats_band visual variant, read
+ *  from the stats region's own geometry: an SVG/CANVAS
+ *  gauge inside the % cells → "ring"; a wide thin filled
+ *  bar inside a cell → "bar"; otherwise "plain" (the
+ *  source's discs are CSS/text — Stepprs + Steppillow
+ *  measure plain, and plain never re-renders them). */
+export function deriveStatsVariant(
+  map: GeometryEntry[],
+): "ring" | "bar" | "plain" | "" {
+  if (!Array.isArray(map) || map.length === 0) return "";
+  const bySec = new Map<string, GeometryEntry[]>();
+  for (const e of map) {
+    if (!e.sec) continue;
+    const arr = bySec.get(e.sec);
+    if (arr) arr.push(e);
+    else bySec.set(e.sec, [e]);
+  }
+  for (const entries of bySec.values()) {
+    const pctCells = entries.filter((e) =>
+      /^\d{1,3}(?:[.,]\d+)?%$/.test((e.text ?? "").trim()),
+    );
+    if (pctCells.length < 2) continue;
+    if (
+      entries.some((e) =>
+        ["SVG", "CANVAS", "CIRCLE", "PATH"].includes(e.tag),
+      )
+    )
+      return "ring";
+    // A CSS disc gauge: the % value sits in a square
+    // container (the pinned stores' 70x70 percentage discs
+    // carry no SVG — the ring is pure CSS on the source).
+    if (
+      pctCells.some(
+        (e) =>
+          e.rect[2] >= 40 &&
+          e.rect[2] <= 160 &&
+          Math.abs(e.rect[2] - e.rect[3]) <= 6,
+      )
+    )
+      return "ring";
+    const bar = entries.some((e) => {
+      const bg = e.styles?.backgroundColor ?? "";
+      return (
+        e.rect[3] >= 4 &&
+        e.rect[3] <= 24 &&
+        e.rect[2] >= 120 &&
+        bg !== "" &&
+        !/rgba?\([^)]*,\s*0\s*\)/.test(bg) &&
+        bg !== "transparent"
+      );
+    });
+    return bar ? "bar" : "plain";
+  }
+  return "";
 }
 
 function dedupeVideos(videos: DraftVideo[]): DraftVideo[] {
@@ -6642,7 +6826,19 @@ export function extractFooter(html: string): {
       break;
     }
   }
-  const footIdx = html.indexOf("<footer");
+  let footIdx = html.indexOf("<footer");
+  if (footIdx < 0) {
+    // Build 63 (WS-C): the site_footer construct's landmark
+    // is structural, not one tag — themes without a literal
+    // <footer> element carry the landmark as a
+    // role="contentinfo" region or a footer-group section
+    // (id/class naming the footer). The extraction zone
+    // starts at whichever landmark the page actually has.
+    const alt = /<(?:section|div|footer)[^>]*(?:role="contentinfo"|(?:id|class)="[^"]*footer)/i.exec(
+      html,
+    );
+    if (alt) footIdx = alt.index;
+  }
   // Build 56 (R4 restored): the newsletter lives in its OWN
   // section when its heading sits before the <footer>
   // element (a footer-group newsletter section, Shrine-
@@ -6690,6 +6886,51 @@ export function extractFooter(html: string): {
     ? columns.filter((c) => normHead(c.heading) !== normHead(newsletter))
     : columns;
   return { newsletter, newsletterSub, splitSections, columns: kept.slice(0, 5) };
+}
+
+/** Build 63 (WS-C): does the source page carry a painted
+ *  footer landmark? Structural signatures only: a <footer>
+ *  element, a role="contentinfo" region, or a footer-group
+ *  section wrapper. This reads the FULL page HTML — the
+ *  section inventory that builds preserved sections only
+ *  walks <main>, which is exactly how an unseen store's footer fell
+ *  out of its clone without a trace. */
+export function footerLandmarkPresent(html: string): boolean {
+  if (!html) return false;
+  if (/<footer\b/i.test(html)) return true;
+  if (/role="contentinfo"/i.test(html)) return true;
+  if (
+    /<(?:section|div)[^>]*(?:id|class)="[^"]*footer/i.test(html) &&
+    /<\/main>/i.test(html)
+  )
+    return true;
+  return false;
+}
+
+/** Build 63 (WS-C): the Region Coverage evaluation for the
+ *  footer landmark — the draft covers it when it carries
+ *  footer content in ANY construct: extracted columns /
+ *  newsletter, a detected footer module, or a preserved
+ *  section sourced from the footer region. Returns the
+ *  gap list (["footer"] or []). */
+export function regionCoverageGapsOf(
+  html: string,
+  draft: FormDraft,
+): string[] {
+  const gaps: string[] = [];
+  if (footerLandmarkPresent(html)) {
+    const covered =
+      (draft.footerColumns ?? []).length > 0 ||
+      !!(draft.footerNewsletter ?? "").trim() ||
+      (draft.detectedSections ?? []).includes("footer") ||
+      (draft.preservedSections ?? []).some((s) =>
+        /footer/i.test(
+          `${s.sourceSectionId ?? ""} ${s.label ?? ""} ${s.regionId ?? ""}`,
+        ),
+      );
+    if (!covered) gaps.push("footer");
+  }
+  return gaps;
 }
 
 // Assemble the final detected-section order: the inference pass's
@@ -7685,6 +7926,7 @@ function basicDraft(facts: ShopifyFacts): FormDraft {
     countdownWarnings: [],
     extractionWarnings: [],
     coverageJson: "",
+    regionCoverageGaps: [],
     evidenceJson: "",
     timingJson: "",
     schemaTruncations: [],
@@ -7697,6 +7939,7 @@ function basicDraft(facts: ShopifyFacts): FormDraft {
     animations: [],
     ebookPoints: [],
     statsHeading: "",
+    statsVariant: "",
     statsCta: "",
     detectedSections: ["gallery", "product_details"],
     emptyModules: [],
@@ -8689,6 +8932,45 @@ export function applyCountdownModelToDraft(
   draft: FormDraft,
   model: CountdownModel | null,
 ): FormDraft {
+  // Build 63 (WS-F — Gemini ruling 2026-12-08): a promo
+  // countdown is a WALL-CLOCK deadline, never a short loop.
+  // An unseen store's page mounted a 1-MINUTE looping timer harvested
+  // from the cart drawer (with a stray SUBTOTAL label): two
+  // shapes are rejected as page countdowns unless the user
+  // confirmed the model by hand —
+  //  (a) an evergreen duration under 300s: no real promo
+  //      runs under five minutes; sub-300s timers are cart /
+  //      session / scarcity-widget clocks, and rendering one
+  //      as an evergreen mints a fresh deadline at every
+  //      expiry — the visible 01:00 loop.
+  //  (b) a model whose placement IS the cart drawer: drawer
+  //      chrome is not page content (WS-0 strips it from
+  //      extraction inputs; this is the model-level belt for
+  //      models harvested from scripts/configs).
+  // Rejection clears the render fields (the null path) but
+  // KEEPS the detection provenance + the reason, so the
+  // draft records why there is no clock — never a silent
+  // drop, never a fake one.
+  if (model && model.end_behavior.user_confirmed !== true) {
+    const secs = model.end_behavior.evergreen_seconds ?? 0;
+    const rejectReason =
+      model.placement === "cart_drawer"
+        ? "cart_drawer_countdown_rejected"
+        : model.end_behavior.mode === "evergreen_duration" &&
+            secs > 0 &&
+            secs < 300
+          ? "short_evergreen_rejected"
+          : "";
+    if (rejectReason) {
+      const diag = model.diagnostics;
+      applyCountdownModelToDraft(draft, null);
+      draft.countdownDetectionSource = diag.detection_source;
+      draft.countdownDetectionConfidence = diag.confidence;
+      draft.countdownWarnings = [rejectReason];
+      draft.countdownDiagReason = rejectReason;
+      return draft;
+    }
+  }
   if (!model) {
     draft.countdownRenderTier = 0;
     draft.countdownPlacement = "";
@@ -9635,6 +9917,7 @@ export function applyCoverageToDraft(
             css: data.css,
             settings: data.settings,
             blocks: data.blocks,
+            mediaSlots: data.mediaSlots,
             detailsOpenFlags: data.detailsOpenFlags,
             appWidget: data.appWidget,
             sourceRemPx: data.sourceRemPx,
@@ -9859,6 +10142,7 @@ export function applyCoverageToDraft(
             css: data.css,
             settings: data.settings,
             blocks: data.blocks,
+            mediaSlots: data.mediaSlots,
             detailsOpenFlags: data.detailsOpenFlags,
             appWidget: data.appWidget,
             sourceRemPx: data.sourceRemPx,
@@ -10090,6 +10374,98 @@ export function applyCoverageToDraft(
           (g) => (g.items ?? []).length >= 3,
         );
         if (hasCardGroup) p.cardRailBelt = belt;
+      }
+    } catch { /* belt is additive */ }
+    // Build 63 (WS-A): the media_story construct — measured
+    // formation for sections holding ONE media box + ONE
+    // text block (not carousels, not card rails: those
+    // constructs own their formations).
+    try {
+      const stories = deriveMediaStoryBeltsBySection(
+        fullMap,
+        (opts as { viewportH?: number }).viewportH ?? 0,
+      );
+      // Pairing: full section id first; for sec-N groups
+      // (nested sections) pair by media identity — the
+      // belt's captured media src file key against the
+      // section's slot srcs and html media srcs.
+      const byId = new Map<string, MediaStoryBelt>();
+      const byMediaKey = new Map<string, MediaStoryBelt>();
+      for (const { key, belt } of stories) {
+        if (!byId.has(key)) byId.set(key, belt);
+        if (belt.mediaSrc) {
+          const k = fileKeyOf(belt.mediaSrc);
+          if (k && !byMediaKey.has(k)) byMediaKey.set(k, belt);
+        }
+      }
+      for (const p of preservedSections) {
+        if (p.carousel || p.cardRailBelt) continue;
+        if (!/<(?:img|video)\b/i.test(p.html)) continue;
+        let belt = p.sourceSectionId
+          ? byId.get(p.sourceSectionId)
+          : undefined;
+        if (!belt && byMediaKey.size > 0) {
+          const keys = new Set<string>();
+          for (const slot of p.mediaSlots ?? []) {
+            const k = fileKeyOf(slot.src);
+            if (k) keys.add(k);
+            // A video's geometry identity is its POSTER
+            // (the map's src for a VIDEO entry) — pair on
+            // the slot's poster too, deref'd through the
+            // section's settings like the video stamper.
+            const posterSetting = /^\[\[csp-set:([^\]]+)\]\]$/.exec(
+              (slot.posterUrl ?? "").trim(),
+            );
+            const poster = posterSetting
+              ? (p.settings.find((s) => s.id === posterSetting[1])?.value ?? "")
+              : slot.posterUrl;
+            const pk = fileKeyOf(poster ?? "");
+            if (pk) keys.add(pk);
+          }
+          for (const m of p.html.matchAll(
+            /<(?:img|video|source)\b[^>]*\s(?:data-src|src)=["']([^"']+)["']/gi,
+          )) {
+            const raw = m[1]!;
+            const setting = /^\[\[csp-set:([^\]]+)\]\]$/.exec(raw.trim());
+            const v = setting
+              ? (p.settings.find((s) => s.id === setting[1])?.value ?? "")
+              : raw;
+            const k = fileKeyOf(v);
+            if (k) keys.add(k);
+          }
+          for (const k of keys) {
+            const found = byMediaKey.get(k);
+            if (found) {
+              belt = found;
+              break;
+            }
+          }
+        }
+        if (belt) p.mediaStoryBelt = belt;
+      }
+    } catch { /* belt is additive */ }
+    // Build 63 (WS-B): the callout_badge mediaFit belt —
+    // compact contain-painted images (seals/badges) paired
+    // to their sections by media identity.
+    try {
+      const fits = deriveMediaFitBelts(fullMap);
+      if (fits.length > 0) {
+        const byKey = new Map<string, MediaFitBelt>();
+        for (const f of fits) {
+          const k = fileKeyOf(f.mediaSrc);
+          if (k && !byKey.has(k)) byKey.set(k, f);
+        }
+        for (const p of preservedSections) {
+          if (p.mediaFitBelt) continue;
+          const keys = sectionMediaKeys(p);
+          for (const k of keys) {
+            const f = byKey.get(k);
+            if (f) {
+              p.mediaFitBelt = f;
+              break;
+            }
+          }
+        }
       }
     } catch { /* belt is additive */ }
     // Build 57 (WS2): the structural belts — contained
@@ -12294,6 +12670,9 @@ export function buildDeterministicDraft(
     inputSource?: "pasted_html" | "browser_snapshot";
     /** Wave 1: Companion geometry probes for split resolution. */
     layoutProbes?: LayoutProbeShape[];
+    /** Build 63 (WS-A): captured viewport height (vault
+     *  path) for the media_story hero-collapse signature. */
+    viewportH?: number;
     /** Role-Box geometry (2026-12-01): the split section's
      *  media role classifies the frame mode (IR Promotion). */
     roleBoxes?: RoleBoxSection[];
@@ -12315,6 +12694,11 @@ export function buildDeterministicDraft(
     }[];
   },
 ): DeterministicBuildResult {
+  // Build 63 (WS-0): Stage-0 hygiene — hidden/a11y/drawer
+  // DOM is stripped before ANY extractor reads this HTML
+  // (server-fetch path and, via draftFromVaultPayload, the
+  // vault path both enter here).
+  html = hygienicHtml(html);
   const inputSource = opts?.inputSource ?? "pasted_html";
   const stylesheets = opts?.stylesheets ?? [];
   const facts = opts?.productJsonRaw
@@ -13028,6 +13412,11 @@ export function buildDeterministicDraft(
     draft.cloneabilityTriggers = cv.triggers;
   }
 
+  // Build 63 (WS-C): Region Coverage Gate — record any
+  // painted source landmark that mapped to no construct,
+  // before the draft is sanitized + saved. A gap here is a
+  // Stage-3 readiness blocker, never a silent drop.
+  draft.regionCoverageGaps = regionCoverageGapsOf(html, draft);
   const sanitized = sanitizeDraftTraces(draft, url);
   sanitized.stepStatuses = [
     {
@@ -14484,8 +14873,18 @@ export function deriveFeatureMediaAspect(
  *  No facts -> no stamps (legacy rendering; verification
  *  reports the missing field). */
 export function stampVideoPlaybackModes(draft: FormDraft, payload: VaultPayload, pageUrl: string): void {
-  const facts = payload.videos;
-  if (!Array.isArray(facts) || facts.length === 0) return;
+  // Build 63 (WS-A): a capture with NO probe facts (the
+  // pinned Dec-7 Steppillow capture carries videos:null)
+  // no longer skips stamping entirely — that early return
+  // shipped its preserved intro video unstamped, and the
+  // renderers left it a static poster. Facts still outrank
+  // contracts wherever a fact pairs; where none does, the
+  // video's own HTML contract resolves the mode through
+  // playbackModeFromContract (strict: no evidence → no
+  // stamp, verification reports the missing field).
+  const facts: VideoProbeFact[] = Array.isArray(payload.videos)
+    ? (payload.videos as VideoProbeFact[])
+    : [];
   const enumerated = extractVideoPlayers(payload.renderedHtml, pageUrl);
   // Build 61 (WS2/Q4): modes resolve through the conflict
   // rule (resolveVideoPlaybackMode): an in-viewport probe
@@ -14507,7 +14906,7 @@ export function stampVideoPlaybackModes(draft: FormDraft, payload: VaultPayload,
     if (!src) return undefined;
     const keyed = factByKey.get(fileKeyOf(src));
     const fact = keyed ?? facts[ordinal];
-    if (!fact) return undefined;
+    if (!fact) return playbackModeFromContract(contracts[ordinal]);
     return resolveVideoPlaybackMode(fact, contracts[ordinal]);
   };
   const modeByKey = new Map<string, VideoPlaybackMode>();
@@ -14560,13 +14959,38 @@ export function stampVideoPlaybackModes(draft: FormDraft, payload: VaultPayload,
         return `<video data-csp-playback="${mode}"${attrs}>${body}</video>`;
       },
     );
+    // Build 63 (WS-A): keep the section's media slots in
+    // step with the final stamps — a paired probe fact may
+    // have refined the extraction-time contract mode, and
+    // the slot is the IR record verification reads.
+    if (section.mediaSlots && section.mediaSlots.length > 0) {
+      const stamps = [
+        ...section.html.matchAll(/data-csp-playback="([a-z_]+)"/gi),
+      ].map((mm) => mm[1]!);
+      section.mediaSlots.forEach((slot, i) => {
+        if (stamps[i]) slot.playbackMode = stamps[i]!;
+      });
+    }
   }
 }
 
 export function draftFromVaultPayload(
-  payload: VaultPayload,
+  payloadIn: VaultPayload,
   url: string,
 ): { draft: FormDraft; pageTitle: string } {
+  // Build 63 (WS-0): the draft path works on a hygienic
+  // copy of the payload — hidden geometry nodes (and their
+  // descendants) and hidden HTML subtrees are stripped
+  // before role-box derivation, belts, semantic scans and
+  // every other construct extraction below. The caller's
+  // payload object is untouched (witnesses keep raw data).
+  const payload: VaultPayload = {
+    ...payloadIn,
+    renderedHtml: hygienicHtml(payloadIn.renderedHtml),
+    elementGeometryMap: filterStage0Geometry(
+      payloadIn.elementGeometryMap as unknown as GeometryEntry[],
+    ) as unknown as VaultPayload["elementGeometryMap"],
+  };
   const stylesheets: HeadingStylesheetInput[] = payload.cssBundle.map(
     (css, i) => ({ url: `${url}#vault-css-${i}`, css }),
   );
@@ -14602,8 +15026,23 @@ export function draftFromVaultPayload(
       cls: string;
       styles?: { backgroundColor?: string };
     }[],
+    // Build 63 (WS-A): the capture's viewport height — the
+    // media_story hero-collapse signature is relative to it.
+    viewportH: payload.capturedViewport?.innerHeight ?? 0,
   });
   const draft = built.draft;
+  // Build 63 (WS-D): the stats_band visual variant from the
+  // capture's gauge geometry (pinned Stepprs/Steppillow
+  // measure "plain" — their preserved stats never
+  // re-render through this field's Tier-A path, and plain
+  // keeps the legacy rendering untouched).
+  try {
+    draft.statsVariant = deriveStatsVariant(
+      payload.elementGeometryMap as unknown as GeometryEntry[],
+    );
+  } catch {
+    draft.statsVariant = "";
+  }
   // Build 56 (G-TIERA): the features grid's measured media
   // aspect from the same capture map.
   try {
@@ -15421,6 +15860,168 @@ export function deriveIconBarBeltsBySection(
  *  ≤767px) on grid formations whose distilled CSS keeps
  *  desktop columns at phone width (CloudSole FBW: 180px
  *  cards, badges and prices wrapping into each other). */
+/** Build 63 (WS-A — Gemini ruling 2026-12-08): the
+ *  media_story construct's measured formation. A story
+ *  section is ONE media box + ONE text block: side-by-side
+ *  at desktop (split, with the measured split % and media
+ *  side) or media over text (stack). A section taller than
+ *  2.5 viewports carrying a video is a scroll-scrub stage —
+ *  heroCollapse marks it for the ≤85vh contained-hero
+ *  render. Signatures are DOM + geometry only. The belt
+ *  records the two boxes' class chains (first tokens —
+ *  geometry class strings are length-capped at capture) so
+ *  the render law can address exactly the measured boxes:
+ *  at phone width both boxes go full-width (the half-width
+ *  disease is foreign fractional widths — .col-6/.col-8 —
+ *  surviving their distilled parent). Desktop formation
+ *  stays with the preserved CSS, which the pinned stores
+ *  prove; the belt never re-forms a working desktop. */
+export interface MediaStoryBelt {
+  layout: "split" | "stack";
+  mediaSide: "left" | "right" | "top";
+  splitPct: number;
+  heroCollapse: boolean;
+  mediaCls: string;
+  textCls: string;
+  /** The media element's captured src — the pairing key
+   *  for sections the geometry map keys as sec-N (nested
+   *  sections inside a Dawn main section carry no full id
+   *  in the map; media identity is the join, the same key
+   *  the video-mode stamper pairs by). */
+  mediaSrc: string;
+}
+
+export function deriveMediaStoryBeltsBySection(
+  map: GeometryEntry[],
+  viewportH: number,
+): { key: string; belt: MediaStoryBelt }[] {
+  const bySec = new Map<string, GeometryEntry[]>();
+  if (Array.isArray(map)) {
+    for (const e of map) {
+      if (!e.sec) continue;
+      const key = e.sec.replace(/^shopify-section-/, "");
+      const arr = bySec.get(key);
+      if (arr) arr.push(e);
+      else bySec.set(key, [e]);
+    }
+  }
+  const out: { key: string; belt: MediaStoryBelt }[] = [];
+  const firstTokens = (cls: string): string =>
+    (cls ?? "").split(/\s+/).filter(Boolean).slice(0, 3).join(" ");
+  for (const [key, entries] of bySec) {
+    const self = entries.find((e) => e.secSelf);
+    const byNid = new Map(entries.map((e) => [e.nid, e]));
+    const isDescendantOf = (e: GeometryEntry, rootNid: number): boolean => {
+      let cur: GeometryEntry | undefined = e;
+      while (cur && cur.parentNid) {
+        if (cur.parentNid === rootNid) return true;
+        cur = byNid.get(cur.parentNid);
+      }
+      return false;
+    };
+    // The story region is found from the MEDIA, not from
+    // the group box: a sec-N group can span a whole Dawn
+    // main region (buy box + every nested section), so the
+    // story container is the media's own ancestor — the
+    // highest whose area stays within ~4.5x the media's
+    // (beyond that sits the page/section wrapper). A group
+    // can hold several stories; each media candidate gets
+    // its own belt, paired downstream by media identity.
+    const mediaCandidates = entries
+      .filter(
+        (e) =>
+          (e.tag === "IMG" || e.tag === "VIDEO") &&
+          e.rect[2] >= 120 &&
+          e.rect[3] >= 80,
+      )
+      .sort((a, b) => b.rect[2] * b.rect[3] - a.rect[2] * a.rect[3])
+      .slice(0, 4);
+    for (const media of mediaCandidates) {
+      const mediaArea = media.rect[2] * media.rect[3];
+      let container: GeometryEntry = media;
+      {
+        let cur: GeometryEntry | undefined = byNid.get(media.parentNid);
+        while (cur && cur.tag !== "MAIN") {
+          const a = cur.rect[2] * cur.rect[3];
+          if (a > mediaArea * 4.5) break;
+          if (cur.rect[2] >= media.rect[2]) container = cur;
+          cur = byNid.get(cur.parentNid);
+        }
+      }
+      const [, , sw, sh] = self ? self.rect : container.rect;
+      if (sw < 280 || sh < 120) continue;
+      const [mx, my, mw, mh] = media.rect;
+      // The media WRAPPER: the ancestor-or-self whose box
+      // is the media box (within 4px) and which carries
+      // classes — the element foreign fractional widths
+      // actually size.
+      let mediaBoxEl: GeometryEntry = media;
+      {
+        let cur: GeometryEntry | undefined = media;
+        while (cur) {
+          const sameBox =
+            Math.abs(cur.rect[0] - mx) <= 4 &&
+            Math.abs(cur.rect[1] - my) <= 4 &&
+            Math.abs(cur.rect[2] - mw) <= 4 &&
+            Math.abs(cur.rect[3] - mh) <= 4;
+          if (sameBox && (cur.cls ?? "").trim()) mediaBoxEl = cur;
+          if (!sameBox) break;
+          cur = byNid.get(cur.parentNid);
+        }
+      }
+      // The text block: the largest element INSIDE the
+      // story container holding a heading + real copy,
+      // disjoint from the media box, not an ancestor of
+      // the media.
+      let text: GeometryEntry | null = null;
+      for (const e of entries) {
+        if (e.tag === "MAIN") continue;
+        if (e !== container && !isDescendantOf(e, container.nid)) continue;
+        if ((e.text ?? "").length < 40) continue;
+        if (isDescendantOf(media, e.nid)) continue;
+        if (isDescendantOf(e, media.nid)) continue;
+        const hasHeading = entries.some(
+          (h) =>
+            /^H[1-4]$/.test(h.tag) &&
+            (h.text ?? "").length > 2 &&
+            (h === e || isDescendantOf(h, e.nid)),
+        );
+        if (!hasHeading) continue;
+        const [ex, ey, ew, eh] = e.rect;
+        const overlapX = Math.min(ex + ew, mx + mw) - Math.max(ex, mx);
+        const overlapY = Math.min(ey + eh, my + mh) - Math.max(ey, my);
+        const sideBySide = overlapY > 0.5 * Math.min(eh, mh) && overlapX <= 8;
+        const stacked = ey >= my + mh - 8 && ew >= container.rect[2] * 0.6;
+        if (!sideBySide && !stacked) continue;
+        if (!text || ew * eh > text.rect[2] * text.rect[3]) text = e;
+      }
+      if (!text) continue;
+      const [tx, ty, tw, th] = text.rect;
+      const overlapY = Math.min(ty + th, my + mh) - Math.max(ty, my);
+      const sideBySide = overlapY > 0.5 * Math.min(th, mh);
+      const heroCollapse =
+        media.tag === "VIDEO" &&
+        viewportH > 0 &&
+        container.rect[3] > 2.5 * viewportH;
+      out.push({
+        key,
+        belt: {
+          layout: sideBySide ? "split" : "stack",
+          mediaSide: sideBySide ? (mx < tx ? "left" : "right") : "top",
+          splitPct: sideBySide
+            ? Math.round((mw / (mw + tw)) * 100)
+            : 100,
+          heroCollapse,
+          mediaCls: firstTokens(mediaBoxEl.cls ?? ""),
+          textCls: firstTokens(text.cls ?? ""),
+          mediaSrc: media.src ?? "",
+        },
+      });
+    }
+  }
+  return out;
+}
+
 export interface CardRailBelt {
   cols: number;
   cardW: number;
@@ -20923,7 +21524,18 @@ export const Actions = {
         draft,
         SERVER_BUILD_ID,
       );
-      const allBlockers = [...gate.blockers, ...provBlockers];
+      // Build 63 (WS-C): Region Coverage Gate — a draft
+      // that dropped a painted source landmark (recorded
+      // at build time in regionCoverageGaps) never reaches
+      // Stage 3 judgement.
+      const coverageBlockers = (draft.regionCoverageGaps ?? []).map(
+        (g) => `UNMAPPED_SOURCE_REGION:${g}`,
+      );
+      const allBlockers = [
+        ...gate.blockers,
+        ...provBlockers,
+        ...coverageBlockers,
+      ];
       return {
         capturedViewport,
         ready: allBlockers.length === 0 && source !== null,

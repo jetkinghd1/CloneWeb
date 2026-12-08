@@ -256,9 +256,20 @@ describe("Architecture D shell contract (grep-level)", () => {
         // the clone itself still renders only on the bridge
         // canvas / export.
         const imgs = src.match(/<img\b[\s\S]{0,300}?>/g) ?? [];
-        expect(imgs.length).toBe(1);
-        expect(imgs[0]).toContain("onError");
-        expect(imgs[0]).toContain('alt=""');
+        const dashboard = imgs.filter((t) => t.includes("onError"));
+        expect(dashboard.length).toBe(1);
+        expect(dashboard[0]).toContain('alt=""');
+        // Build 63 (WS-G — Gemini ruling 2026-12-08) scoped
+        // exception: the step-2 CONFIRMATION screen renders
+        // the fetched product's own HTTPS thumbnails as
+        // plain <img data-confirm-media> so the owner can
+        // verify the right product was fetched. Architecture
+        // D bans storefront rendering in the shell, not
+        // confirmation-UI thumbnails; every non-dashboard
+        // <img> in App.tsx must carry the confirm marker.
+        const confirm = imgs.filter((t) => !t.includes("onError"));
+        expect(confirm.length).toBeGreaterThan(0);
+        for (const t of confirm) expect(t).toContain("data-confirm-media");
       } else {
         expect(src.match(/<img[\s\n]/g) ?? []).toEqual([]);
       }
