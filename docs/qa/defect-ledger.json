@@ -2235,10 +2235,10 @@
   {
    "id": "B63-MIREL-ACCEPTANCE",
    "build": 63,
-   "class": "A",
+   "class": "B",
    "page": "unseen-store-witness",
    "status": "OPEN",
-   "title": "Mirel acceptance readout (dual-viewport formations per construct + the >=2 named eye-defect flips on the rebuilt draft) stays OPEN: analysis 228 was a server fetch with NO vault capture (vaultCaptureId 0, no geometry/manifest), so no construct can be measured against that store yet. Per Main's 2026-12-08 09:24 direction the capture is Main-owned (Main is driving the Companion in the owner's Chrome itself; the owner declined per-page manual capture and link-paste auto-ingestion is the next build's headline item, out of Build 63 scope). Build 63's publish bar is met without it via the two other named flips, both measured on the production path: wizard step-2 real photos (WS-G) and the Steppillow intro video playing (WS-A). This entry closes only when the capture exists and the rebuilt draft is measured — it is not deferred and not terminal."
+   "title": "Mirel acceptance readout (dual-viewport formations per construct + the named eye-defect flips on the rebuilt draft) — OWNER_DEFERRED -> the consolidated build after Build 63 (owner decision 2026-12-08 08:52, relayed by Main 09:53): owner declined manual capture; auto-ingestion round fetches Mirel itself. Factual basis: analysis 228 was a server fetch with NO vault capture (vaultCaptureId 0, no geometry/manifest), so no construct can be measured against that store yet; Main's browser agent also proved it cannot click the Companion toolbar icon (browser automation cannot see Chrome's toolbar). Build 63's publish bar is carried without it by the two remaining named flips, both measured on the production path — wizard step-2 real photos (WS-G) and the Steppillow intro video playing (WS-A) — plus the Stepprs 9/11 non-regression proof (freeze/rolebox/package/mobile gates all PASS on the pinned captures). This entry closes in the consolidated build, when its auto-capture fetches Mirel and the rebuilt draft is measured."
   }
  ],
  "headlineScoreRule": "The 0-100 headline score is RETIRED as a quality claim. Pages report SHIP_STATUS (BLOCKED | IN_PROGRESS | CLONE_READY), locked sections X/N, P0 hard blockers, and open ledger defects (docs/qa/scoreboard.md).",
