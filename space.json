@@ -1,8 +1,8 @@
 {
-  "runtime": "typescript",
-  "platformVersion": 31,
   "entry": "client/dist/index.html",
+  "managedCronJobs": [],
   "name": "Clone Studio Pro",
-  "slug": "clone-studio-pro",
-  "managedCronJobs": []
+  "platformVersion": 32,
+  "runtime": "typescript",
+  "slug": "clone-studio-pro"
 }
