@@ -163,6 +163,13 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
     consoleErrors: collected.errors,
     failedRequests: collected.failed,
     priceSamples: [],
+    // Build 64 (WS1c): Phase 2 (mobile 380x768) runs in the
+    // SAME job — the emulator host resizes the frame after
+    // this telemetry lands and calls __cspRunMobilePhase;
+    // the mobile pass re-posts this object with phase2
+    // "done" and the mobile facts attached.
+    phase2: "pending",
+    mobile: null,
     marqueePresent: false,
     marqueeStrips: [],
     roleBoxes: [],
@@ -476,6 +483,280 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
       return sleep(150);
     });
     return chain;
+  }
+
+  // Build 64 (WS1c — ruling Q-A): Phase 2 of the SAME
+  // Stage-3 job. The emulator host resizes the frame to
+  // 380x768 after the Phase-1 telemetry lands and calls
+  // window.__cspRunMobilePhase(); this pass scrolls in
+  // steps (350ms settle), measures the mobile facts, and
+  // re-posts the telemetry with phase2 "done". Raw facts
+  // only — verdicts live in buildMobileChecks
+  // (verification.ts). Serialized into the page: page
+  // globals only, no attribute-API writes.
+  function measureMobilePhase(): any {
+    if ((telemetry as any).phase2 === "done") return Promise.resolve();
+    const win: any = doc.defaultView || w;
+    const vh = win.innerHeight || 768;
+    const maxY = Math.max(
+      0,
+      ((doc.documentElement && doc.documentElement.scrollHeight) || 0) - vh,
+    );
+    let chain: any = Promise.resolve();
+    const stepPx = Math.max(280, Math.floor(vh * 0.9));
+    for (let y = stepPx; y < maxY; y += stepPx) {
+      const yy = y;
+      chain = chain.then(function () {
+        win.scrollTo(0, yy);
+        return sleep(350);
+      });
+    }
+    chain = chain.then(function () {
+      win.scrollTo(0, maxY);
+      return sleep(350);
+    });
+    // Collect the scrollable rails first (synchronous),
+    // then visit each with a settle before measuring it.
+    let railEls: any[] = [];
+    chain = chain.then(function () {
+      try {
+        doc.querySelectorAll("*").forEach(function (el: any) {
+          if (railEls.length >= 6) return;
+          let cs: any = null;
+          try {
+            cs = win.getComputedStyle(el);
+          } catch (e) {
+            return;
+          }
+          if (!cs || (cs.overflowX !== "auto" && cs.overflowX !== "scroll"))
+            return;
+          if (el.scrollWidth <= el.clientWidth + 4) return;
+          const kids = Array.prototype.slice
+            .call(el.children || [])
+            .filter(function (k: any) {
+              const kr = k.getBoundingClientRect();
+              return kr.width >= 60 && kr.height >= 40;
+            });
+          if (kids.length >= 2) railEls.push(el);
+        });
+      } catch (e) {}
+    });
+    const facts: any = {
+      viewport: { w: 0, h: 0 },
+      videosInDom: 0,
+      videosPainted: 0,
+      phase1Videos: (telemetry.videos || []).length,
+      bands: [],
+      gaps: [],
+      rails: [],
+      proseMinWidth: null,
+      nav: { buttons: 0, hasPaintedSvg: false, nextDisabledAtStart: null },
+      footer: null,
+    };
+    // Visit each collected rail with a settle, then measure
+    // its active card. The visits are chained at EXECUTION
+    // time (railEls is populated by the collection step
+    // above), not at build time.
+    chain = chain.then(function () {
+      let sub: any = Promise.resolve();
+      for (const rail of railEls) {
+        sub = sub
+          .then(function () {
+            try {
+              rail.scrollIntoView({ block: "center" });
+            } catch (e) {}
+            return sleep(350);
+          })
+          .then(function () {
+            try {
+              const kids = Array.prototype.slice
+                .call(rail.children || [])
+                .filter(function (k: any) {
+                  const kr = k.getBoundingClientRect();
+                  return kr.width >= 60 && kr.height >= 40;
+                });
+              // The active card: the first card intersecting
+              // the rail's visible window.
+              const railRect = rail.getBoundingClientRect();
+              let active: any = null;
+              for (const k of kids) {
+                const kr = k.getBoundingClientRect();
+                if (
+                  kr.right > railRect.left + 4 &&
+                  kr.left < railRect.right - 4
+                ) {
+                  active = k;
+                  break;
+                }
+              }
+              if (active) {
+                const ar = active.getBoundingClientRect();
+                let overflow = false;
+                const leaves = active.querySelectorAll("*");
+                for (let li = 0; li < leaves.length && !overflow; li++) {
+                  const leaf: any = leaves[li];
+                  if (
+                    leaf.children.length === 0 &&
+                    leaf.scrollWidth > leaf.clientWidth + 1 &&
+                    (leaf.textContent || "").trim().length > 0
+                  ) {
+                    overflow = true;
+                  }
+                }
+                facts.rails.push({
+                  id: String(
+                    rail.getAttribute("data-source-section-id") ||
+                      rail.className ||
+                      rail.tagName,
+                  ).slice(0, 60),
+                  activeLeft: Math.round(ar.left),
+                  activeRight: Math.round(ar.right),
+                  textOverflow: overflow,
+                });
+              }
+            } catch (e) {}
+          });
+      }
+      return sub;
+    });
+    return chain.then(function () {
+      facts.viewport = { w: win.innerWidth || 0, h: vh };
+      try {
+        const vids = Array.prototype.slice.call(doc.querySelectorAll("video"));
+        facts.videosInDom = vids.length;
+        for (const v of vids) {
+          const r = v.getBoundingClientRect();
+          let op = 1;
+          try {
+            op = parseFloat(win.getComputedStyle(v).opacity || "1");
+          } catch (e) {}
+          if (r.width >= 200 && r.height >= 110 && op >= 0.15)
+            facts.videosPainted++;
+        }
+      } catch (e) {}
+      try {
+        const sy = win.scrollY || 0;
+        const seen = new Set<any>();
+        const roots: any[] = [];
+        doc
+          .querySelectorAll(
+            "[data-preserved-section], [data-source-section-id], main > section, footer",
+          )
+          .forEach(function (el: any) {
+            let nested = false;
+            let par = el.parentElement;
+            while (par) {
+              if (seen.has(par)) {
+                nested = true;
+                break;
+              }
+              par = par.parentElement;
+            }
+            if (nested) return;
+            const r = el.getBoundingClientRect();
+            if (r.height < 8 || r.width < 100) return;
+            seen.add(el);
+            roots.push({
+              id: String(
+                el.getAttribute("data-source-section-id") ||
+                  el.getAttribute("data-preserved-section") ||
+                  el.tagName,
+              ).slice(0, 60),
+              top: Math.round(r.top + sy),
+              bottom: Math.round(r.bottom + sy),
+            });
+          });
+        roots.sort(function (a: any, b: any) {
+          return a.top - b.top;
+        });
+        facts.bands = roots.slice(0, 40);
+        for (let i = 1; i < facts.bands.length; i++) {
+          const gap = facts.bands[i].top - facts.bands[i - 1].bottom;
+          if (gap > 4)
+            facts.gaps.push({
+              after: facts.bands[i - 1].id,
+              px: Math.round(gap),
+            });
+        }
+      } catch (e) {}
+      try {
+        let minW: number | null = null;
+        doc.querySelectorAll("p").forEach(function (p: any) {
+          const txt = String(p.textContent || "")
+            .replace(/\s+/g, " ")
+            .trim();
+          if (txt.length < 80) return;
+          const r = p.getBoundingClientRect();
+          if (r.width < 40) return;
+          if (minW === null || r.width < minW) minW = Math.round(r.width);
+        });
+        facts.proseMinWidth = minW;
+      } catch (e) {}
+      try {
+        const btns: any[] = [];
+        doc.querySelectorAll("button, [role='button']").forEach(function (b: any) {
+          const label = String(
+            b.getAttribute("aria-label") || b.className || "",
+          );
+          if (!/slide|prev|next|carousel/i.test(label)) return;
+          const r = b.getBoundingClientRect();
+          if (r.width < 12 || r.height < 12) return;
+          btns.push(b);
+        });
+        facts.nav.buttons = btns.length;
+        for (const b of btns) {
+          const svg = b.querySelector ? b.querySelector("svg") : null;
+          if (svg) {
+            const sr = svg.getBoundingClientRect();
+            if (sr.width >= 10 && sr.height >= 10)
+              facts.nav.hasPaintedSvg = true;
+          }
+          const label = String(b.getAttribute("aria-label") || "");
+          if (/next/i.test(label) && facts.nav.nextDisabledAtStart === null) {
+            facts.nav.nextDisabledAtStart = !!(
+              b.disabled || b.getAttribute("aria-disabled") === "true"
+            );
+          }
+        }
+      } catch (e) {}
+      try {
+        const foot =
+          doc.querySelector("footer") ||
+          doc.querySelector('[role="contentinfo"]');
+        let stickyH = 0;
+        doc.querySelectorAll("*").forEach(function (el: any) {
+          let cs: any = null;
+          try {
+            cs = win.getComputedStyle(el);
+          } catch (e) {
+            return;
+          }
+          if (!cs || cs.position !== "fixed") return;
+          const r = el.getBoundingClientRect();
+          if (r.height >= 30 && Math.abs(r.bottom - vh) <= 2)
+            stickyH = Math.max(stickyH, Math.round(r.height));
+        });
+        if (foot) {
+          const fr = foot.getBoundingClientRect();
+          facts.footer = {
+            bottom: Math.round(fr.bottom),
+            viewportH: vh,
+            stickyBarH: stickyH,
+            occluded: stickyH > 0 && fr.bottom > vh - stickyH + 2,
+          };
+        }
+      } catch (e) {}
+      telemetry.mobile = facts;
+      telemetry.phase2 = "done";
+      const cfg = w.__CSP_VERIFY_CONFIG__ || {};
+      return w
+        .fetch(cfg.bridgeBase + "/telemetry", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ runId: cfg.runId, telemetry: telemetry }),
+        })
+        .catch(function () {});
+    });
   }
 
   function run(): any {
@@ -2006,6 +2287,16 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
             body: JSON.stringify({ runId: cfg.runId, telemetry: telemetry }),
           })
           .catch(function () {});
+      })
+      .then(function () {
+        // Build 64 (WS1c): Phase 1 has posted — expose the
+        // mobile Phase-2 entry point for the emulator host
+        // (it resizes the frame to 380x768, then calls this).
+        try {
+          w.__cspRunMobilePhase = function () {
+            return measureMobilePhase();
+          };
+        } catch (e) {}
       });
   }
 
@@ -2179,6 +2470,35 @@ export function emulatorHostPage(capturedW: number, capturedH: number): string {
   btnM.addEventListener("click",function(){target=MOBILE;mark();fit();});
   frame.addEventListener("load",function(){fit();});
   mark(); fit();
+  // Build 64 (WS1c): Phase 2 driver — when the frame's
+  // Phase-1 telemetry lands on the bridge (same origin),
+  // resize the frame to Mobile and call the probe's mobile
+  // phase inside the frame. One job, two phases; the probe
+  // re-posts the telemetry with phase2 "done" + mobile
+  // facts. Bounded: gives up after ~90 polls.
+  var p2Attempts=0, p2Started=false;
+  function phase2(){
+    if(p2Started||p2Attempts>90) return;
+    p2Attempts++;
+    var cfg=null;
+    try{ cfg=frame.contentWindow.__CSP_VERIFY_CONFIG__; }catch(e){}
+    if(!cfg||!cfg.runId){ setTimeout(phase2,800); return; }
+    fetch("/telemetry/"+encodeURIComponent(cfg.runId)).then(function(r){ return r.ok?r.json():null; }).then(function(body){
+      if(!body||!body.telemetry){ setTimeout(phase2,800); return; }
+      if(body.telemetry.phase2==="done") return;
+      p2Started=true;
+      target=MOBILE; mark(); fit();
+      var tries=0;
+      setTimeout(function callProbe(){
+        tries++;
+        var fn=null;
+        try{ fn=frame.contentWindow.__cspRunMobilePhase; }catch(e){}
+        if(typeof fn==="function"){ try{ fn(); }catch(e){} return; }
+        if(tries<25) setTimeout(callProbe,700);
+      },1300);
+    }).catch(function(){ setTimeout(phase2,800); });
+  }
+  frame.addEventListener("load",function(){ setTimeout(phase2,1500); });
 })();
 </script>
 </body></html>`;

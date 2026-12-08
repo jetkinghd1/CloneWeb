@@ -2239,6 +2239,118 @@
    "page": "unseen-store-witness",
    "status": "OPEN",
    "title": "Mirel acceptance readout (dual-viewport formations per construct + the named eye-defect flips on the rebuilt draft) — OWNER_DEFERRED -> the consolidated build after Build 63 (owner decision 2026-12-08 08:52, relayed by Main 09:53): owner declined manual capture; auto-ingestion round fetches Mirel itself. Factual basis: analysis 228 was a server fetch with NO vault capture (vaultCaptureId 0, no geometry/manifest), so no construct can be measured against that store yet; Main's browser agent also proved it cannot click the Companion toolbar icon (browser automation cannot see Chrome's toolbar). Build 63's publish bar is carried without it by the two remaining named flips, both measured on the production path — wizard step-2 real photos (WS-G) and the Steppillow intro video playing (WS-A) — plus the Stepprs 9/11 non-regression proof (freeze/rolebox/package/mobile gates all PASS on the pinned captures). This entry closes in the consolidated build, when its auto-capture fetches Mirel and the rebuilt draft is measured."
+  },
+  {
+   "id": "B64-WS1-VERIFIER-DE-MUTATION",
+   "build": 64,
+   "class": "A",
+   "page": "verification-plane",
+   "status": "CODE_COMMITTED",
+   "title": "Verifier auto-patch abolished ENTIRELY (Gemini ruling Q-E.5 + Main's scope extension, Build 64): all four patch types removed from the verifier loop — currency_format, rebind_broken_image, clear_fabricated_fallback, countdown_config. The principle is general ('verifiers must never mutate artifacts under test') and report 210 showed clear_fabricated_fallback was ALSO applied to CloudSole mid-run, not just currency_format. planVerificationPatches/applyVerificationPatch/PATCH_ALLOWLIST/guard deleted from verification.ts; the editor's patch round deleted with them; report patch arrays remain in the schema, permanently empty. Any repair worth keeping must live in the draft-building path with a provenance record, never in the verifier."
+  },
+  {
+   "id": "B64-WS1-CONSERVATION-GATE",
+   "build": 64,
+   "class": "A",
+   "page": "all-stores",
+   "status": "CODE_COMMITTED",
+   "title": "Module loss is a build-time hard failure (ruling Q-B): CaptureConservationManifest from the RAW capture (landmarks + countdown/marquee/video/dialog/sticky capabilities) -> DraftConservationLedger on every vault-built draft; a DROPPED unit on a desktop capture throws ConservationError, and Stage-3 readiness blocks stored DROPPED drafts (CONSERVATION_DROPPED:<id>). Main's formalizations folded in: (i) capability_dialog_trigger counts only a trigger INSIDE the buy-box root (the shopify-section holding the product form) pointing at a content-dialog body — the raw page's 65-146 dialog-shaped hits are not units; (ii) every unit records WHICH evidence sources agreed (sources[] in the ledger) — the Steppillow countdown's two sources are companion_cluster + geometry_timer_text (observedTick=false; never recorded as an observed tick). SECOND-CHECKPOINT DISPOSITION (Main, conditional acceptance): conservationHtmlGaps is NOT wired as a separate post-assembly call — the ledger's disposition evaluation already reads the assembled draft incl. preserved-section HTML; the standalone path is flagged UNVERIFIED. CONDITION: the WS5 two-phase Stage-3 batch is the arbiter — if any unit slips through there in a DROPPED-equivalent form, the second checkpoint must be truly wired before Build 64 counts as closed."
+  },
+  {
+   "id": "B64-WS1-MOBILE-PHASE2",
+   "build": 64,
+   "class": "A",
+   "page": "verification-plane",
+   "status": "CODE_COMMITTED",
+   "title": "Formal Stage-3 runner gains the in-run mobile Phase 2 at 380x768 (ruling Q-A): media DOM conservation, inter-band dead space <=96px (0.65x source-gap exception), active-card containment [8,372], prose >=316px, carousel nav painted glyph + next-enabled, footer clearance above the sticky bar. Absent facts read UNVERIFIED, never PASS. Separate mobile suites rejected (split-brain)."
+  },
+  {
+   "id": "B64-WS2-COUNTDOWN-OBSERVED-RECOVERY",
+   "build": 64,
+   "class": "A",
+   "page": "steppillow",
+   "status": "CODE_COMMITTED",
+   "title": "Steppillow parity_countdown root-caused: the only timer lives in the cart drawer (pruned by Stage-0 hygiene), so detectCountdown saw no model. Recovery rebuilds the model ONLY from the Companion's observed MM:SS reading (observedCountdownModel; >=300s floor kept; H:MM:SS wall-clock readings refuse). Steppillow draft: tier 1, 600s, source companion_observed."
+  },
+  {
+   "id": "B64-WS2-MARQUEE-OBSERVED-RECOVERY",
+   "build": 64,
+   "class": "A",
+   "page": "cloudsole",
+   "status": "CODE_COMMITTED",
+   "title": "CloudSole marquee root-caused: the strip is app-injected — absent from rendered HTML and geometry; it exists only in the Companion manifest's marqueeStrips. buildDraftFromVault merges the manifest strips into the payload; the draft recovers marqueeItems verbatim from the observation. Conservation evidence discipline tightened in the same pass (markup-only announcement evidence, two-sided motion only, timer/bare-number deltas excluded)."
+  },
+  {
+   "id": "B64-WS2-SIZECHART-DEAD-BUTTON",
+   "build": 64,
+   "class": "A",
+   "page": "steppillow",
+   "status": "CODE_COMMITTED",
+   "title": "Stamp-69 Sizing-chart P0 root-caused (report 211): the size-chart block renders TWICE in the package and its script used document.querySelector, wiring only the first trigger/modal pair — the second button was dead. Script now scopes to document.currentScript.parentElement on preview + Liquid; the canvas mirror wires every pair by its wrapper. General law: construct scripts never bind document-global first matches. RECORDED AS THE REAL MECHANISM, superseding the ruling's Stage-0 hypothesis: hygienicHtml was measured to KEEP the modal-opener + modal-dialog markup intact — Stage-0 did not strip this modal; the double render + document-global script binding is the proven cause."
+  },
+  {
+   "id": "B64-WS2-REFERENCED-MODAL",
+   "build": 64,
+   "class": "A",
+   "page": "all-stores",
+   "status": "CODE_COMMITTED",
+   "title": "Preserved sections whose dialog body lives at page level (outside the region slice) now receive the body by injection (injectReferencedModals) and wire it as a native <dialog> (wirePreservedModals + PRESERVED_MODAL_SCRIPT on both surfaces) — Zero Dead Triggers for preserved buy-box dialogs. Conservation dialog unit counts content dialogs only: the Dawn media-gallery lightbox (media-modal / data-media-id) is structurally excluded (CloudSole false unit removed)."
+  },
+  {
+   "id": "B64-WS2-MONEY-FORMAT-ANCHOR",
+   "build": 64,
+   "class": "B",
+   "page": "cloudsole",
+   "status": "CODE_COMMITTED",
+   "title": "Money format contract anchored on the buy box (ruling Q-E): extractPriceFormat votes FIRST on the price-class elements inside the buy-box slice, then the slice, then the page — widget strings can no longer outvote the buy box's own text (CloudSole anchors $47.00/2dp from its buy box; counterfactual bare-$45 page anchors 0dp). All price surfaces already route through the single money()/formatPriceDisplay funnel."
+  },
+  {
+   "id": "B64-WS3-SECTION-SHELL",
+   "build": 64,
+   "class": "A",
+   "page": "all-stores",
+   "status": "CODE_COMMITTED",
+   "title": "SectionShell law on both surfaces (ruling Q-E): margin-block 0 on shell + root child; at <=767px the root child's padding-block clamps to clamp(24px,5vw,40px) and fixed heights/min-heights collapse — the stamp-69 mobile dead-band family (Stepprs ~150px, Steppillow ~600px). FreeformProse shell: prose-dominant sections get the 760px reading column and their internal inline width/margin/padding stripped at render (bindings preserved)."
+  },
+  {
+   "id": "B64-WS3-CAROUSEL-RAIL",
+   "build": 64,
+   "class": "A",
+   "page": "all-stores",
+   "status": "CODE_COMMITTED",
+   "title": "CarouselRail laws: glyph-less preserved nav buttons gain an inline 18x18 SVG chevron at build (ensureCarouselNavGlyphs — the Steppillow glyph-less nav); both splide scripts now set prev/next disabled from the real index (paintNav; loop never disables); the modeled .cspc carousel paints SVG chevrons instead of text glyphs; the card-rail forced-stack law exempts measured ultra-compact rails (heading <=22 chars, no prose leaf, height <=220px — ruling Q-C's only 2-col-allowed kind)."
+  },
+  {
+   "id": "B64-WS3-STICKY-CLEARANCE",
+   "build": 64,
+   "class": "B",
+   "page": "stepprs",
+   "status": "CODE_COMMITTED",
+   "title": "Sticky-bar clearance invariant (ruling Q-E): when the sticky bar ships, the document gains padding-bottom = var(--csp-sticky-bar-h, 80px) + safe-area + 16px so the footer scrolls fully clear of the bar (stamp-69 Stepprs footer line sat under it); no bar -> no rule."
+  },
+  {
+   "id": "B64-WS4-AUTO-INGESTION",
+   "build": 64,
+   "class": "A",
+   "page": "unseen-store-witness",
+   "status": "CODE_COMMITTED",
+   "title": "Auto-ingestion (ruling Q-D): capture_jobs queue (queued -> claimed -> capturing -> building_draft -> ready | failed; needs_companion_capture parks and auto-resumes via the claim loop; a lapsed claim re-queues, bounded by the job window). The app page claims jobs, probes the Companion, fires bridge:sync_capture, builds from the Vault and settles READY. Vault <24h short-circuits the enqueue. analyzeUrl REFUSES a URL with no usable Vault capture (CAPTURE_REQUIRED:<jobId>) — geometry-less server-fetch drafts are deleted from production. Mirel cold-paste acceptance rides this path at Main's post-publish run (B63-MIREL-ACCEPTANCE stays OWNER_DEFERRED until that run measures the rebuilt draft)."
+  },
+  {
+   "id": "B64-WS2-INTRO-VIDEO-380",
+   "build": 64,
+   "class": "B",
+   "page": "steppillow",
+   "status": "CODE_COMMITTED",
+   "title": "Stamp-69 Steppillow intro video lost at 380px: NOT REPRODUCED on current code (fresh draft preview AND fresh served package both paint the ambient video 350x350 at 380x768, readyState 4, single DOM, no viewport-conditional unmount found). Recorded as NOT-REPRODUCED + GUARDED, never as fixed: the WS1 mobile_media_dom_conservation Phase-2 check is the standing guard, and the WS5 formal two-phase batch is the final arbiter — if Phase 2 reds on the same draft there, this reopens as a real defect. Same fresh-package 380px check for CloudSole rides the WS5 batch."
+  },
+  {
+   "id": "B64-EXIT-CONSERVATION-ADJUDICATION",
+   "build": 64,
+   "class": "A",
+   "page": "cloudsole",
+   "status": "CODE_COMMITTED",
+   "title": "EXIT unit-gate adjudication (Main's chain: 1859 pass / 7 fail): three Build-61 tests threw ConservationError on the MANIFEST-derived CloudSole payload while the production Vault path built clean. Verdicts, all measured: (1) capability_sticky_atc = MANIFEST OVER-DETECTION — the probe 'sticky' record is the product media modal (visibility:hidden, opacity 0); the probe channel now counts only a VISIBLE non-modal/dialog sticky record. (2) capability_countdown = MANIFEST OVER-DETECTION on that payload shape — its cluster textAt0 is serialized product JSON and its geometry 'timer text' was '30-Day Trial' marketing copy (TIMER_TEXT DAYS branch in 60-120-char section texts). All four channels are now VALIDATED: cluster requires a timer-shaped observed reading (<=40 chars); geometry requires a short leaf (<=48 chars) with a colon time or HRS/MINS/SECS unit; ticks require a short timer leaf that changed; a new html_timer_text channel reads timer leaves / <countdown-timer> in markup. Unit fires at >=2 validated sources. CORRECTION to the WS1 readout: Steppillow's true second source is html_timer_text (its drawer <countdown-timer> element) — geometry never carried it; FeetyFirst's cluster is likewise JSON garbage and its unit now rests on geometry+tick+html. (3) landmark_announcement = INGRESS FIELD LOSS — vaultArgsFromManifest dropped the manifest's marqueeStrips (Single-Path Ingress violation); the converter now carries them and the draft's observed-strip recovery fires on that path too. No assert was loosened anywhere. Also at EXIT: migration 0010_add_capture_jobs + journal idx 9 (the capture_jobs materialize risk flagged at WS4 is closed), and the Build 62 emulator-host lock was re-scoped from a bare-identifier ban to a no-DEFINE lock (the WS1c Phase-2 driver must READ the frame's config; both user labels verified intact)."
   }
  ],
  "headlineScoreRule": "The 0-100 headline score is RETIRED as a quality claim. Pages report SHIP_STATUS (BLOCKED | IN_PROGRESS | CLONE_READY), locked sections X/N, P0 hard blockers, and open ledger defects (docs/qa/scoreboard.md).",

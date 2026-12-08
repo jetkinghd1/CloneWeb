@@ -2104,6 +2104,119 @@ function recreateIconImages(root: El): number {
   return n;
 }
 
+/** Build 64 (WS2 — Gemini consolidated ruling Q-E.6):
+ *  dialog wiring for preserved sections. A page-level
+ *  modal body referenced by a trigger inside the section
+ *  (the caller injects the referenced modal's markup into
+ *  the section slice — see injectReferencedModals in
+ *  actions.ts) is converted to a native <dialog> and the
+ *  trigger is bound to it: the source's own machinery (a
+ *  <modal-dialog> custom element + theme JS) never ships
+ *  in a clone, so an unwired trigger is a dead button —
+ *  the Steppillow "Sizing chart" P0 (report 211), whose
+ *  modal lived at page level, outside every section
+ *  slice, and was lost entirely. Native <dialog> +
+ *  showModal gives open/close/Esc semantics with no
+ *  custom-element dependency; the renderers add
+ *  PRESERVED_MODAL_SCRIPT when a section carries the
+ *  binding marks. */
+export function wirePreservedModals(root: El): boolean {
+  const byId = new Map<string, El>();
+  walk(
+    root,
+    (el) => {
+      const id = attrOf(el, "id");
+      if (id) byId.set(id, el);
+    },
+    root,
+  );
+  let wired = false;
+  walk(
+    root,
+    (el) => {
+      const ref = attrOf(el, "data-modal");
+      if (!ref || !ref.startsWith("#")) return;
+      const id = ref.slice(1);
+      const modal = byId.get(id);
+      if (!modal) return;
+      // The trigger: the button inside the opener host (or
+      // the host itself when it is the control).
+      let trigger: El = el;
+      walk(
+        el,
+        (inner) => {
+          if (inner.tag === "button" || inner.tag === "a") trigger = inner;
+        },
+        el,
+      );
+      setAttr(trigger, "data-csp-modal-open", id);
+      // Convert the body to a native dialog.
+      modal.tag = "dialog";
+      setAttr(modal, "data-csp-modal", id);
+      modal.attrs = modal.attrs.filter(([k]) => k !== "hidden");
+      walk(
+        modal,
+        (inner) => {
+          const cls = attrOf(inner, "class");
+          if (
+            inner.tag === "button" &&
+            (/close|toggle/i.test(cls) ||
+              /close/i.test(attrOf(inner, "aria-label")))
+          ) {
+            setAttr(inner, "data-csp-modal-close", id);
+          }
+        },
+        modal,
+      );
+      wired = true;
+    },
+    root,
+  );
+  return wired;
+}
+
+const NAV_CHEVRON_PREV =
+  '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" data-csp-nav-glyph="prev"><path d="M15 5l-7 7 7 7"/></svg>';
+const NAV_CHEVRON_NEXT =
+  '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" data-csp-nav-glyph="next"><path d="M9 5l7 7-7 7"/></svg>';
+
+/** Build 64 (WS3 — CarouselRail law): a preserved carousel's
+ *  nav buttons must PAINT a glyph. On the source the chevron
+ *  comes from the theme's SVG sprite / icon font, which
+ *  distillation does not carry — the clone shipped empty
+ *  buttons (Steppillow's glyph-less nav, stamp-69 eye
+ *  pass). Chevrons are CSS/SVG-recreatable chrome (the
+ *  standing CSS-recreation rule): a nav button with no
+ *  painted child gets an inline 18x18 chevron, direction
+ *  from its class/aria-label. Buttons that already carry
+ *  an svg/img are left untouched. */
+export function ensureCarouselNavGlyphs(root: El): number {
+  let added = 0;
+  walk(
+    root,
+    (el) => {
+      if (el.tag !== "button" && el.tag !== "a") return;
+      const cls = attrOf(el, "class");
+      const label = attrOf(el, "aria-label");
+      const isPrev =
+        /(?:--prev|__prev|\bprev\b)/i.test(cls) || /previous|\bprev\b/i.test(label);
+      const isNext =
+        /(?:--next|__next|\bnext\b)/i.test(cls) || /\bnext\b/i.test(label);
+      if (!isPrev && !isNext) return;
+      const hasGlyph = el.children.some(
+        (c) => typeof c !== "string" && (c.tag === "svg" || c.tag === "img"),
+      );
+      if (hasGlyph) return;
+      const svgHtml = isPrev ? NAV_CHEVRON_PREV : NAV_CHEVRON_NEXT;
+      const frag = parseHtml(svgHtml);
+      for (const child of frag.children) el.children.push(child);
+      added++;
+    },
+    root,
+  );
+  return added;
+}
+
 export function buildPreservedSection(args: {
   sectionId: string;
   rawHtml: string;
@@ -2128,6 +2241,11 @@ export function buildPreservedSection(args: {
     sectionId,
   );
   const root = parseHtml(sanitized.html);
+  // Build 64 (WS2): wire any referenced modal body the
+  // caller injected into this slice to its trigger.
+  wirePreservedModals(root);
+  // Build 64 (WS3): carousel nav buttons paint a chevron.
+  ensureCarouselNavGlyphs(root);
   recreateIconImages(root);
   const distilled = distillSectionCss(args.cssTexts, root, sectionId);
   // Build 59 (WS2/D1): icon-font classes from the section's

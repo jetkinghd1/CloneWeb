@@ -52,7 +52,16 @@ describe("Build 62 · WS-A — emulator on the formal route", () => {
     expect(host).toContain('src="./pkg/index.html"');
     expect(host).toContain("Captured 1456×975");
     expect(host).toContain("Mobile 380×768");
-    expect(host).not.toContain("__CSP_VERIFY_CONFIG__");
+    // Build 64 (EXIT adjudication): the host must never
+    // DEFINE the verify config — it lives only in the
+    // package page. The WS1c Phase-2 driver READS the
+    // config from the frame (frame.contentWindow) to learn
+    // the runId; a read is not a definition. The lock is
+    // therefore on the assignment shape, not the bare
+    // identifier (the old substring lock predates the
+    // driver and would ban the read it now requires).
+    expect(host).not.toMatch(/__CSP_VERIFY_CONFIG__\s*=\s*\{/);
+    expect(host).toContain("__cspRunMobilePhase");
     const inner = byPath.get("pkg/index.html") ?? "";
     expect(inner).toContain("__CSP_VERIFY_CONFIG__");
     expect(inner).toContain("clone");

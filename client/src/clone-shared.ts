@@ -180,6 +180,8 @@ export interface PreservedSectionForm {
     cardW: number;
     gapPx: number;
     trackCls: string;
+    /** Build 64 (WS3): ultra-compact rail exemption. */
+    compact?: boolean;
   } | null;
   /** Build 63 (WS-A): the media_story media slot — the
    *  section's videos carried first-class through the IR

@@ -41,7 +41,11 @@ type Draft, type ModuleState,
 } from "./clone-shared";
 import { type ExportOptions } from "./export";
 import { EditorView } from "./editor";
-import { type AutoVerificationJobRef } from "./bridge-transport";
+import {
+  probeCompanionVersion,
+  windowCompanionChannel,
+  type AutoVerificationJobRef,
+} from "./bridge-transport";
 import { ImagePicker } from "./image-picker";
 import { buildLocalPreviewFiles } from "./shopify-export";
 import {
@@ -1262,6 +1266,14 @@ export function App() {
   );
   const [urlError, setUrlError] = useState("");
   const [analyzeError, setAnalyzeError] = useState("");
+  // Build 64 (WS4): the auto-ingestion wait — analyzeUrl
+  // refused a URL with no Vault capture and queued a capture
+  // job; this card watches the job until the runner settles
+  // it READY (then the fresh draft opens by itself) or FAILED.
+  const [captureWait, setCaptureWait] = useState<{
+    jobId: number;
+    url: string;
+  } | null>(null);
   // Recovery state: a full analysis (fetch + extraction) regularly
   // takes longer than the action transport waits for a response, so
   // the call can come back "could not confirm the result" while the
@@ -1520,6 +1532,18 @@ export function App() {
     onError: (e, v) => {
       if (!shouldApplyRunResult(activeRunIdRef.current, v.runId)) return;
       const message = e instanceof Error ? e.message : "";
+      // Build 64 (WS4): no Vault capture for this URL — the
+      // server queued an auto-ingestion capture job instead
+      // of building a geometry-less draft. Switch to the
+      // capture-wait card; the claim loop below drives the
+      // Companion capture and this card opens the draft when
+      // the job settles READY.
+      const capMatch = /CAPTURE_REQUIRED:(\d+):/.exec(message);
+      if (capMatch) {
+        setAnalyzeError("");
+        setCaptureWait({ jobId: Number(capMatch[1]), url: v.url });
+        return;
+      }
       // The transport gives up on long analyses before the server
       // does ("could not confirm the result" / confirmation
       // timeout): the run is still going and will save its row, so
@@ -1550,6 +1574,133 @@ export function App() {
     enabled: analyze.isPending || analyzeRecovering,
     refetchInterval: 2500,
   });
+
+  // Build 64 (WS4): the auto-ingestion claim loop. While the
+  // app is open, this page claims queued capture jobs, checks
+  // the Companion is actually there (probe, never memory),
+  // fires bridge:sync_capture through the relay, builds the
+  // draft from the fresh Vault entry and settles the job.
+  // Companion absent -> NEEDS_COMPANION_CAPTURE: the job
+  // parks and a later claim resumes it by itself when the
+  // Companion returns — the owner never captures by hand.
+  const captureRunningRef = useRef(false);
+  useEffect(() => {
+    let stopped = false;
+    const runJob = async (job: { id: number; url: string }) => {
+      const settle = (
+        to: "capturing" | "building_draft" | "needs_companion_capture" | "ready" | "failed",
+        extra?: { reason?: string; analysisId?: number },
+      ) =>
+        api
+          .setCaptureJobState({ jobId: job.id, to, ...extra })
+          .catch(() => null);
+      const version = await probeCompanionVersion(
+        windowCompanionChannel,
+      ).catch(() => "");
+      if (stopped) return;
+      if (!version) {
+        await settle("needs_companion_capture", {
+          reason: "companion_absent",
+        });
+        return;
+      }
+      await settle("capturing");
+      let reply: { ok: boolean; error?: unknown; outcomes?: { url: string; status: string; reason: string }[] };
+      try {
+        reply = (await windowCompanionChannel.request(
+          "bridge:sync_capture",
+          { urls: [job.url] },
+          300_000,
+        )) as typeof reply;
+      } catch (e) {
+        await settle("failed", {
+          reason: `sync_channel_error: ${String(e instanceof Error ? e.message : e).slice(0, 200)}`,
+        });
+        return;
+      }
+      if (stopped) return;
+      if (!reply.ok) {
+        await settle("failed", {
+          reason: `sync_channel_error: ${String(reply.error ?? "companion_no_reply").slice(0, 200)}`,
+        });
+        return;
+      }
+      const outcome =
+        reply.outcomes?.find((o) => o.url === job.url) ?? reply.outcomes?.[0];
+      if (!outcome || outcome.status !== "captured") {
+        await settle("failed", {
+          reason: outcome?.reason ?? "capture_failed",
+        });
+        return;
+      }
+      await settle("building_draft");
+      try {
+        const built = await api.buildDraftFromVault({ url: job.url });
+        await settle("ready", { analysisId: built.id });
+      } catch (e) {
+        await settle("failed", {
+          reason: `build_failed: ${String(e instanceof Error ? e.message : e).slice(0, 200)}`,
+        });
+      }
+    };
+    const poll = async () => {
+      if (stopped || captureRunningRef.current) return;
+      try {
+        const r = await api.claimCaptureJobFromPage({});
+        if (stopped || !r.job) return;
+        captureRunningRef.current = true;
+        try {
+          await runJob(r.job);
+        } finally {
+          captureRunningRef.current = false;
+        }
+      } catch {
+        // Not paired yet or a session hiccup — next tick retries.
+      }
+    };
+    void poll();
+    const t = setInterval(() => void poll(), 15_000);
+    return () => {
+      stopped = true;
+      clearInterval(t);
+    };
+  }, []);
+
+  // Build 64 (WS4): watch the capture job this analyze run is
+  // waiting on; READY opens the fresh draft, FAILED/EXPIRED
+  // surfaces the reason on the card.
+  const captureWaitPoll = useQuery({
+    queryKey: ["captureJob", captureWait?.jobId],
+    queryFn: () => api.getCaptureJob({ jobId: captureWait!.jobId }),
+    enabled: captureWait !== null,
+    refetchInterval: 3000,
+  });
+  useEffect(() => {
+    const job = captureWaitPoll.data?.job;
+    if (!captureWait || !job) return;
+    if (job.state === "ready" && job.analysisId) {
+      const id = job.analysisId;
+      setCaptureWait(null);
+      void (async () => {
+        try {
+          const full = await api.getAnalysis({ id });
+          applyFreshAnalysis(full);
+        } catch {
+          setAnalyzeError(
+            "Đã chụp và dựng xong bản clone — mở lại từ mục “Các trang đã clone” bên dưới.",
+          );
+        }
+      })();
+    } else if (job.state === "failed" || job.state === "expired") {
+      setCaptureWait(null);
+      setAnalyzeError(
+        job.state === "expired"
+          ? "Hàng chờ chụp đã hết hạn (30 phút không có máy nào nhận). Dán lại link để xếp hàng lại."
+          : `Chụp tự động thất bại: ${job.failReason || "không rõ lý do"}. Dán lại link để thử lại.`,
+      );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [captureWaitPoll.data, captureWait]);
 
   const reopenSeqRef = useRef(0);
   function reopenAnalysis(
@@ -2224,6 +2375,33 @@ export function App() {
             <p className="mt-2 text-sm font-semibold text-[var(--danger)]">
               {analyzeError}
             </p>
+          )}
+          {captureWait && (
+            <div
+              className="mt-3 rounded-lg border border-[#3b82f6] bg-[#0b1e3a] p-3 text-sm"
+              role="status"
+            >
+              <p className="font-bold text-[#93c5fd]">
+                📸 Đang chụp trang tự động qua Companion — không cần chụp tay
+              </p>
+              <p className="mt-1 text-[var(--dim)]">
+                {captureWaitPoll.data?.job?.state === "needs_companion_capture"
+                  ? "Chưa thấy Companion: hãy mở Chrome có Companion (bật tiện ích Clone Studio Companion), hệ thống sẽ tự chụp tiếp — không cần dán lại link."
+                  : captureWaitPoll.data?.job?.state === "building_draft"
+                    ? "Đã chụp xong, đang dựng bản clone từ bản chụp…"
+                    : captureWaitPoll.data?.job?.state === "capturing" ||
+                        captureWaitPoll.data?.job?.state === "claimed"
+                      ? "Companion đang mở trang và chụp toàn bộ (kèm hình học)…"
+                      : "Đã xếp hàng chụp — máy này sẽ tự nhận việc trong vài giây…"}
+              </p>
+              <button
+                type="button"
+                onClick={() => setCaptureWait(null)}
+                className="mt-2 rounded-lg bg-[#1e3a5f] px-3 py-1.5 font-display font-bold text-[#bfdbfe] hover:bg-[#274b7a]"
+              >
+                Huỷ chờ
+              </button>
+            </div>
           )}
           {lastAnalysis && !analyze.isPending && !analyzeRecovering && lastAnalysis.partial && (
             <div

@@ -65,10 +65,16 @@ import {
 } from "./preservation";
 import { filterStage0Geometry, hygienicHtml } from "./hygiene";
 import {
+  assertConservation,
+  buildConservationManifest,
+  evaluateConservationLedger,
+} from "./conservation";
+import {
   countdownSentinel,
   detectCountdown,
 } from "../../client/src/modules/countdown/detect";
 import type { CountdownModel } from "../../client/src/modules/countdown/schema";
+import { DEFAULT_COUNTDOWN_TOKENS } from "../../client/src/modules/countdown/schema";
 import {
   coverageHtmlToText,
   extractElementAt,
@@ -857,6 +863,29 @@ export const formDraftSchema = z.object({
   // the full page HTML, never from the section inventory
   // (the inventory is what dropped the region).
   regionCoverageGaps: z.array(z.string()).default([]),
+  // Build 64 (WS1b): the DraftConservationLedger — every
+  // unit of the CaptureConservationManifest (derived at
+  // Phase 0 from the RAW capture) with its disposition in
+  // this draft (EMITTED / EXEMPT_CONTRACT / DROPPED). A
+  // DROPPED unit fails the vault draft build with a
+  // ConservationError (see server/src/conservation.ts).
+  conservationLedger: z
+    .array(
+      z.object({
+        id: z.string(),
+        kind: z.string(),
+        label: z.string(),
+        evidence: z.string(),
+        // Build 64 (Main's formalization note): WHICH
+        // evidence channels agreed on this unit — the
+        // ledger must never claim more agreement than the
+        // manifest actually measured.
+        sources: z.array(z.string()).default([]),
+        disposition: z.string(),
+        detail: z.string(),
+      }),
+    )
+    .default([]),
   // Wave 0 (2026-12-01): the evidence envelope — per-field-group
   // provenance for the core IR values (split-media layout,
   // marquee strips, color gallery, countdown presence), as a
@@ -979,6 +1008,7 @@ export const formDraftSchema = z.object({
             cardW: z.number(),
             gapPx: z.number(),
             trackCls: z.string(),
+            compact: z.boolean().optional(),
           })
           .nullable()
           .optional(),
@@ -3482,6 +3512,86 @@ function priceFormatFromRendered(
  *  the placeholder's decimals family — its separator NAME is not
  *  trusted for the char, the rendered string outranks it).
  *  Null when the page offers neither. */
+/** Signature vote over one text corpus: rendered price
+ *  strings whose parsed value lands on a known target vote
+ *  for their format signature; the dominant signature wins. */
+function priceFormatVote(
+  text: string,
+  targets: number[],
+): PriceFormat | null {
+  const re = new RegExp(
+    `[${PRICE_FORMAT_SYMBOLS}]\\s*\\d[\\d.,]*\\d|\\d[\\d.,]*\\d\\s*[${PRICE_FORMAT_SYMBOLS}]|[${PRICE_FORMAT_SYMBOLS}]\\s*\\d|\\d\\s*[${PRICE_FORMAT_SYMBOLS}]`,
+    "g",
+  );
+  // A rendered string like "526.000" is ambiguous in isolation
+  // (dot-thousands vs dot-decimal) — the KNOWN product price
+  // resolves it: score the string under both readings and keep
+  // the reading that lands on a target value. Signatures then
+  // vote: the store's real format dominates its page, stray
+  // strings (a script template, a foreign widget) are minority.
+  const bySig = new Map<
+    string,
+    { fmt: PriceFormat; count: number; longest: number }
+  >();
+  for (const m of text.matchAll(re)) {
+    const rendered = m[0].trim();
+    const digits = rendered.replace(/[^0-9.,' ]/g, "").trim();
+    if (!digits) continue;
+    const readings: number[] = [];
+    const asInt = Number(digits.replace(/[.,' ]/g, ""));
+    if (Number.isFinite(asInt)) readings.push(asInt);
+    const lastSep = Math.max(
+      digits.lastIndexOf("."),
+      digits.lastIndexOf(","),
+    );
+    if (lastSep > 0) {
+      const asDecimal = Number(
+        digits.slice(0, lastSep).replace(/[.,' ]/g, "") +
+          "." +
+          digits.slice(lastSep + 1),
+      );
+      if (Number.isFinite(asDecimal)) readings.push(asDecimal);
+    }
+    const value = readings.find((r) =>
+      targets.some((t) => Math.abs(t - r) < 0.011),
+    );
+    if (value === undefined) continue;
+    const fmt = priceFormatFromRendered(rendered, value);
+    if (!fmt) continue;
+    const key = JSON.stringify(fmt);
+    const entry = bySig.get(key) ?? { fmt, count: 0, longest: 0 };
+    entry.count += 1;
+    entry.longest = Math.max(entry.longest, rendered.length);
+    bySig.set(key, entry);
+  }
+  const winner = [...bySig.values()].sort(
+    (a, b) => b.count - a.count || b.longest - a.longest,
+  )[0];
+  return winner ? winner.fmt : null;
+}
+
+/** The buy-box slice of the page: the window around the
+ *  product form (the /cart/add form or the product-form
+ *  element), else the window around the first price-class
+ *  element. The money format contract is anchored HERE
+ *  (Build 64 WS2, ruling Q-E): the buy box is where the
+ *  shopper reads the price, and its own text — cross-checked
+ *  against the product-JSON value — outranks a page-wide
+ *  vote that upsell/app widgets can swamp (the CloudSole
+ *  readout: the clone rendered the widget's decimals style
+ *  against the buy box's own). */
+function buyBoxSlice(html: string): string {
+  const formAt = html.search(/product-form|\/cart\/add/i);
+  if (formAt >= 0) {
+    return html.slice(Math.max(0, formAt - 6000), formAt + 6000);
+  }
+  const priceAt = html.search(/class="[^"]*price/i);
+  if (priceAt >= 0) {
+    return html.slice(Math.max(0, priceAt - 2000), priceAt + 4000);
+  }
+  return "";
+}
+
 export function extractPriceFormat(
   html: string,
   priceMajor: string,
@@ -3492,56 +3602,29 @@ export function extractPriceFormat(
     .map((s) => Number((s ?? "").replace(/[^0-9.]/g, "")))
     .filter((n) => Number.isFinite(n) && n > 0);
   if (targets.length > 0) {
-    const text = htmlToText(html);
-    const re = new RegExp(
-      `[${PRICE_FORMAT_SYMBOLS}]\\s*\\d[\\d.,]*\\d|\\d[\\d.,]*\\d\\s*[${PRICE_FORMAT_SYMBOLS}]|[${PRICE_FORMAT_SYMBOLS}]\\s*\\d|\\d\\s*[${PRICE_FORMAT_SYMBOLS}]`,
-      "g",
-    );
-    // A rendered string like "526.000" is ambiguous in isolation
-    // (dot-thousands vs dot-decimal) — the KNOWN product price
-    // resolves it: score the string under both readings and keep
-    // the reading that lands on a target value. Signatures then
-    // vote: the store's real format dominates its page, stray
-    // strings (a script template, a foreign widget) are minority.
-    const bySig = new Map<
-      string,
-      { fmt: PriceFormat; count: number; longest: number }
-    >();
-    for (const m of text.matchAll(re)) {
-      const rendered = m[0].trim();
-      const digits = rendered.replace(/[^0-9.,' ]/g, "").trim();
-      if (!digits) continue;
-      const readings: number[] = [];
-      const asInt = Number(digits.replace(/[.,' ]/g, ""));
-      if (Number.isFinite(asInt)) readings.push(asInt);
-      const lastSep = Math.max(
-        digits.lastIndexOf("."),
-        digits.lastIndexOf(","),
-      );
-      if (lastSep > 0) {
-        const asDecimal = Number(
-          digits.slice(0, lastSep).replace(/[.,' ]/g, "") +
-            "." +
-            digits.slice(lastSep + 1),
-        );
-        if (Number.isFinite(asDecimal)) readings.push(asDecimal);
+    const slice = buyBoxSlice(html);
+    if (slice) {
+      // The price-CLASS elements inside the buy-box slice are
+      // the buy box's own price display — vote on their text
+      // alone before widening to the slice (widget price
+      // strings inside the slice window must not outvote the
+      // element that IS the price).
+      const priceEls = [
+        ...slice.matchAll(
+          /class="[^"]*price[^"]*"[^>]*>([\s\S]{0,300}?)<\//gi,
+        ),
+      ]
+        .map((m) => htmlToText(m[1] ?? ""))
+        .join(" ");
+      if (priceEls.trim()) {
+        const anchored = priceFormatVote(priceEls, targets);
+        if (anchored) return anchored;
       }
-      const value = readings.find((r) =>
-        targets.some((t) => Math.abs(t - r) < 0.011),
-      );
-      if (value === undefined) continue;
-      const fmt = priceFormatFromRendered(rendered, value);
-      if (!fmt) continue;
-      const key = JSON.stringify(fmt);
-      const entry = bySig.get(key) ?? { fmt, count: 0, longest: 0 };
-      entry.count += 1;
-      entry.longest = Math.max(entry.longest, rendered.length);
-      bySig.set(key, entry);
+      const anchored = priceFormatVote(htmlToText(slice), targets);
+      if (anchored) return anchored;
     }
-    const winner = [...bySig.values()].sort(
-      (a, b) => b.count - a.count || b.longest - a.longest,
-    )[0];
-    if (winner) return winner.fmt;
+    const winner = priceFormatVote(htmlToText(html), targets);
+    if (winner) return winner;
   }
   const rawFormat = /money_format\s*=\s*"([^"]*)"/.exec(html)?.[1] ?? "";
   const format = rawFormat.replace(/\\u([0-9a-f]{4})/gi, (_, h: string) =>
@@ -7927,6 +8010,7 @@ function basicDraft(facts: ShopifyFacts): FormDraft {
     extractionWarnings: [],
     coverageJson: "",
     regionCoverageGaps: [],
+    conservationLedger: [],
     evidenceJson: "",
     timingJson: "",
     schemaTruncations: [],
@@ -9895,9 +9979,12 @@ export function applyCoverageToDraft(
         // 32KB — a whole shopify section legitimately exceeds
         // it); legacy Tier 2 captures keep the snippet input.
         const range = rangeOf.get(a.regionId);
-        const rawHtml = isFlipCandidate && range
-          ? html.slice(range.start, range.end).slice(0, 200_000)
-          : snippet.slice(0, 60_000);
+        const rawHtml = injectReferencedModals(
+          isFlipCandidate && range
+            ? html.slice(range.start, range.end).slice(0, 200_000)
+            : snippet.slice(0, 60_000),
+          html,
+        );
         const data: PreservedSectionData = buildPreservedSection({
           sectionId,
           rawHtml,
@@ -14485,6 +14572,236 @@ export async function claimOldestQueuedVerificationJob(
   return { id: pick.id, analysisId: pick.analysisId };
 }
 
+// --- Auto-ingestion capture jobs (Build 64 WS4, ruling Q-D) --
+// A pasted link becomes a capture job BEFORE any draft exists:
+// the app page claims it, fires bridge:sync_capture through
+// the Companion relay, builds the draft from the fresh Vault
+// entry and settles READY. The geometry-less server-fetch
+// draft is gone from production: analyzeUrl refuses a URL
+// with no usable Vault capture and enqueues one of these
+// instead. Honesty rules mirror the verification jobs: a job
+// nobody claims inside its window EXPIRES; a claim is one
+// run; a lapsed claim returns to the queue (auto-resume)
+// instead of dying, bounded by the job's own expiry.
+
+export const CAPTURE_JOB_QUEUE_TTL_MS = 30 * 60_000;
+export const CAPTURE_JOB_CLAIM_TTL_MS = 10 * 60_000;
+/** Vault freshness for the enqueue short-circuit: a capture
+ *  younger than this builds the draft immediately, no job. */
+export const CAPTURE_VAULT_FRESH_MS = 24 * 60 * 60_000;
+
+export type CaptureJobState =
+  | "queued"
+  | "claimed"
+  | "capturing"
+  | "building_draft"
+  | "needs_companion_capture"
+  | "ready"
+  | "failed"
+  | "expired";
+
+export interface CaptureJobLike {
+  state: CaptureJobState;
+  createdAt: Date;
+  claimedAt: Date | null;
+  expiresAt: Date;
+  updatedAt?: Date;
+}
+
+const CAPTURE_ACTIVE_STATES: readonly CaptureJobState[] = [
+  "claimed",
+  "capturing",
+  "building_draft",
+];
+
+/** The state a capture job is effectively in at `now`. */
+export function effectiveCaptureJobState(
+  job: CaptureJobLike,
+  now: Date,
+): CaptureJobState {
+  if (
+    job.state === "ready" ||
+    job.state === "failed" ||
+    job.state === "expired"
+  ) {
+    return job.state;
+  }
+  if (now.getTime() > job.expiresAt.getTime()) return "expired";
+  if (
+    CAPTURE_ACTIVE_STATES.includes(job.state) &&
+    job.claimedAt &&
+    now.getTime() > job.claimedAt.getTime() + CAPTURE_JOB_CLAIM_TTL_MS
+  ) {
+    // The runner died mid-capture: the job re-queues itself
+    // (auto-resume) rather than expiring silently.
+    return "queued";
+  }
+  return job.state;
+}
+
+/** Claimable = effectively queued, or parked on
+ *  needs_companion_capture (the Companion may be back — the
+ *  claim loop is the resume mechanism). Oldest first. */
+export function pickClaimableCaptureJob<
+  T extends CaptureJobLike & { id: number },
+>(jobs: readonly T[], now: Date): T | null {
+  const claimable = jobs
+    .filter((j) => {
+      const s = effectiveCaptureJobState(j, now);
+      return s === "queued" || s === "needs_companion_capture";
+    })
+    .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+  return claimable[0] ?? null;
+}
+
+const CAPTURE_JOB_TRANSITIONS: Record<string, readonly CaptureJobState[]> = {
+  claimed: ["capturing", "needs_companion_capture", "failed"],
+  capturing: ["building_draft", "needs_companion_capture", "failed"],
+  building_draft: ["ready", "failed"],
+  needs_companion_capture: ["failed"],
+  queued: [],
+};
+
+/** Guarded state transitions for setCaptureJobState: the
+ *  runner may only advance a job along the pipeline, park it
+ *  on the Companion, or fail it — never resurrect or skip. */
+export function captureJobTransitionAllowed(
+  from: CaptureJobState,
+  to: CaptureJobState,
+): boolean {
+  return (CAPTURE_JOB_TRANSITIONS[from] ?? []).includes(to);
+}
+
+export const captureJobView = z.object({
+  id: z.number(),
+  url: z.string(),
+  state: z.enum([
+    "queued",
+    "claimed",
+    "capturing",
+    "building_draft",
+    "needs_companion_capture",
+    "ready",
+    "failed",
+    "expired",
+  ]),
+  analysisId: z.number().nullable(),
+  failReason: z.string(),
+  createdAt: z.string(),
+  claimedAt: z.string().nullable(),
+  expiresAt: z.string(),
+});
+
+type CaptureJobRow = typeof schema.captureJobs.$inferSelect;
+
+export function captureJobToView(
+  row: CaptureJobRow,
+  now: Date,
+): z.infer<typeof captureJobView> {
+  return {
+    id: row.id,
+    url: row.url,
+    state: effectiveCaptureJobState(row, now),
+    analysisId: row.analysisId ?? null,
+    failReason: row.failReason,
+    createdAt: row.createdAt.toISOString(),
+    claimedAt: row.claimedAt ? row.claimedAt.toISOString() : null,
+    expiresAt: row.expiresAt.toISOString(),
+  };
+}
+
+/** Persist lazy expiry + lapsed-claim requeue so every
+ *  reader sees one truth (the verification sweep pattern). */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function sweepCaptureJobs(db: any, now: Date): Promise<void> {
+  const rows = (await db
+    .select()
+    .from(schema.captureJobs)) as CaptureJobRow[];
+  for (const row of rows) {
+    const eff = effectiveCaptureJobState(row, now);
+    if (eff === "expired" && row.state !== "expired") {
+      await db
+        .update(schema.captureJobs)
+        .set({ state: "expired", updatedAt: now })
+        .where(eq(schema.captureJobs.id, row.id));
+    } else if (
+      eff === "queued" &&
+      CAPTURE_ACTIVE_STATES.includes(row.state)
+    ) {
+      await db
+        .update(schema.captureJobs)
+        .set({ state: "queued", claimedAt: null, updatedAt: now })
+        .where(eq(schema.captureJobs.id, row.id));
+    }
+  }
+}
+
+/** The atomic claim, app-page channel only (session + active
+ *  pairing gate lives in the action): sweep, pick the oldest
+ *  claimable job, take it with a state-guarded update — a
+ *  racing claim updates zero rows and gets null. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function claimOldestCaptureJob(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  db: any,
+  now: Date,
+): Promise<{ id: number; url: string } | null> {
+  await sweepCaptureJobs(db, now);
+  const rows = (await db
+    .select()
+    .from(schema.captureJobs)
+    .orderBy(asc(schema.captureJobs.id))) as CaptureJobRow[];
+  const pick = pickClaimableCaptureJob(rows, now);
+  if (!pick) return null;
+  const claimed = await db
+    .update(schema.captureJobs)
+    .set({ state: "claimed", claimedAt: now, updatedAt: now })
+    .where(
+      and(
+        eq(schema.captureJobs.id, pick.id),
+        eq(schema.captureJobs.state, pick.state),
+      ),
+    )
+    .returning({ id: schema.captureJobs.id });
+  if (!claimed[0]) return null;
+  return { id: pick.id, url: pick.url };
+}
+
+/** Enqueue-or-reuse: a live job for the same URL is returned
+ *  instead of stacking a duplicate (one URL = one capture in
+ *  flight). Returns the job id. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function ensureCaptureJobQueued(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  db: any,
+  url: string,
+  now: Date,
+): Promise<number> {
+  await sweepCaptureJobs(db, now);
+  const rows = (await db
+    .select()
+    .from(schema.captureJobs)
+    .where(eq(schema.captureJobs.url, url))
+    .orderBy(asc(schema.captureJobs.id))) as CaptureJobRow[];
+  const live = rows.find((r) => {
+    const s = effectiveCaptureJobState(r, now);
+    return s !== "ready" && s !== "failed" && s !== "expired";
+  });
+  if (live) return live.id;
+  const inserted = await db
+    .insert(schema.captureJobs)
+    .values({
+      url,
+      state: "queued",
+      analysisId: null,
+      failReason: "",
+      claimedAt: null,
+      expiresAt: new Date(now.getTime() + CAPTURE_JOB_QUEUE_TTL_MS),
+    })
+    .returning({ id: schema.captureJobs.id });
+  return inserted[0]!.id as number;
+}
+
 const analysisSummary = z.object({
   id: z.number(),
   url: z.string(),
@@ -14536,6 +14853,14 @@ export interface VaultPayload {
   shopifyProductJson: string;
   elementGeometryMap: unknown[];
   tickDeltas: unknown[];
+  /** Build 64 (WS2): the Companion's live marquee-strip
+   *  texts (its captureMarquee observation). The strip is
+   *  often app-injected, so it can be ABSENT from both the
+   *  rendered HTML and the geometry map while the companion
+   *  manifest — and parity — record it. Merged in from the
+   *  source manifest at draft build (buildDraftFromVault);
+   *  future capture contracts may carry it natively. */
+  marqueeStrips?: string[];
   /** Build 47 (M4b): the sensor's countdown observation. */
   countdown?: {
     present: boolean;
@@ -14607,6 +14932,11 @@ export function parseVaultPayload(json: string): VaultPayload | null {
         ? p.elementGeometryMap
         : [],
       tickDeltas: Array.isArray(p.tickDeltas) ? p.tickDeltas : [],
+      marqueeStrips: Array.isArray(p.marqueeStrips)
+        ? p.marqueeStrips.filter(
+            (x): x is string => typeof x === "string" && x.trim().length > 0,
+          )
+        : undefined,
       countdown:
         p.countdown && typeof p.countdown === "object"
           ? (p.countdown as VaultPayload["countdown"])
@@ -14974,10 +15304,68 @@ export function stampVideoPlaybackModes(draft: FormDraft, payload: VaultPayload,
   }
 }
 
+/** Build 64 (WS2): rebuild a countdown model from the
+ *  Companion's own observation (the vault payload's
+ *  countdown record) when HTML detection found none. Only
+ *  duration-shaped readings (MM:SS) qualify — a wall-clock
+ *  H:MM:SS reading carries no honest evergreen total, so
+ *  it stays unrecovered (and the conservation gate fails
+ *  the build loudly rather than fabricating a deadline).
+ *  The Build 63 WS-F floor applies: totals under 300s are
+ *  session clocks, never promo countdowns. */
+export function observedCountdownModel(
+  cd: VaultPayload["countdown"],
+): CountdownModel | null {
+  if (!cd?.present || cd.format !== "MM:SS") return null;
+  const m = /^(\d{1,3}):(\d{2})$/.exec((cd.textAt0 ?? "").trim());
+  if (!m) return null;
+  const mins = Number(m[1]);
+  const secs = Number(m[2]);
+  const total = mins * 60 + secs;
+  if (total < 300) return null;
+  return {
+    placement: "buy_box",
+    layout: "inline_colon",
+    units: [
+      {
+        unit: "minutes",
+        label: "Minutes",
+        initial_static_value: String(mins).padStart(2, "0"),
+      },
+      {
+        unit: "seconds",
+        label: "Seconds",
+        initial_static_value: String(secs).padStart(2, "0"),
+      },
+    ],
+    separator: ":",
+    end_behavior: {
+      mode: "evergreen_duration",
+      evergreen_seconds: total,
+      expiry_action: "show_zero",
+      source: "static_digits_inferred",
+      confidence: "medium",
+    },
+    tokens: DEFAULT_COUNTDOWN_TOKENS,
+    diagnostics: {
+      tier: "tier1_preset",
+      fetch_status: "ok",
+      detection_source: "dom_scoring",
+      confidence: 80,
+      gate_status: "pass",
+      warnings: ["companion_observed_recovery"],
+    },
+  };
+}
+
 export function draftFromVaultPayload(
   payloadIn: VaultPayload,
   url: string,
 ): { draft: FormDraft; pageTitle: string } {
+  // Build 64 (WS1b): Phase 0 — the conservation manifest is
+  // derived from the RAW payload, before hygiene or routing
+  // can erase the evidence a unit existed.
+  const conservationUnits = buildConservationManifest(payloadIn);
   // Build 63 (WS-0): the draft path works on a hygienic
   // copy of the payload — hidden geometry nodes (and their
   // descendants) and hidden HTML subtrees are stripped
@@ -15031,6 +15419,20 @@ export function draftFromVaultPayload(
     viewportH: payload.capturedViewport?.innerHeight ?? 0,
   });
   const draft = built.draft;
+  // Build 64 (WS2): companion-observed marquee recovery —
+  // when HTML extraction found no strip but the companion
+  // recorded the strip's text live (app-injected strips
+  // leave no markup in the snapshot), the draft carries
+  // the observed strip verbatim as its marquee content.
+  if (
+    (draft.marqueeItems ?? []).length === 0 &&
+    (payload.marqueeStrips ?? []).length > 0
+  ) {
+    draft.marqueeItems = (payload.marqueeStrips ?? [])
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .slice(0, 8);
+  }
   // Build 63 (WS-D): the stats_band visual variant from the
   // capture's gauge geometry (pinned Stepprs/Steppillow
   // measure "plain" — their preserved stats never
@@ -15147,6 +15549,33 @@ export function draftFromVaultPayload(
     draft.countdownGateStatus = "";
     draft.countdownDetectionSource = `${draft.countdownDetectionSource || "dom_scoring"}+companion_observed`;
   }
+  // Build 64 (WS2): companion-observed countdown recovery.
+  // The Steppillow case: the page's only timer element is a
+  // <countdown-timer data-duration="599"> inside the cart
+  // drawer — Stage-0 hygiene (Build 63 WS-0) prunes the
+  // drawer, so detectCountdown sees no model and the draft
+  // lands tier 0, while the Companion INDEPENDENTLY observed
+  // the clock on the live page (text-cluster "10:00", MM:SS)
+  // and parity rightly fails the clone for lacking it
+  // (report 211). The two-source agreement (ruling Q-B) is
+  // made executable here: when the companion observed a
+  // duration-shaped (MM:SS) clock and the draft has none,
+  // the model is rebuilt FROM THE OBSERVATION — minutes/
+  // seconds units seeded from the observed reading, an
+  // evergreen of the observed total. The WS-F floors stand:
+  // an observed total under 300s stays unrendered (a short
+  // loop is a session clock, not a promo), and nothing here
+  // touches the HTML-harvest path's cart-drawer rejection.
+  if (payload.countdown?.present && draft.countdownRenderTier === 0) {
+    const observed = observedCountdownModel(payload.countdown);
+    if (observed) {
+      applyCountdownModelToDraft(draft, observed);
+      draft.countdownDetectionSource = "companion_observed";
+      if (!draft.detectedSections.includes("countdown")) {
+        draft.detectedSections = [...draft.detectedSections, "countdown"];
+      }
+    }
+  }
   const inv = buildSourceInventory(
     payload.renderedHtml,
     url,
@@ -15172,7 +15601,84 @@ export function draftFromVaultPayload(
         600,
       );
   }
+  // Build 64 (WS1b): the conservation checkpoint — every
+  // manifest unit dispositioned against the finished draft;
+  // on a full desktop capture a DROPPED unit is a hard
+  // ConservationError (the draft does not ship silently
+  // missing a module the source provably had). Partial /
+  // legacy payloads (no real captured viewport) record the
+  // ledger without the throw — they are not production
+  // captures.
+  const conservationEntries = evaluateConservationLedger(
+    conservationUnits,
+    draft,
+  );
+  draft.conservationLedger = conservationEntries;
+  if ((payloadIn.capturedViewport?.innerWidth ?? 0) >= 1024) {
+    assertConservation(conservationEntries);
+  }
   return { draft, pageTitle: built.pageTitle };
+}
+
+/** Build 64 (WS2): referenced-modal injection. A dialog
+ *  trigger inside a section slice (a modal-opener with
+ *  data-modal="#Id") names a body that usually lives at
+ *  PAGE level, outside every section slice — slicing
+ *  loses it and the clone ships a dead trigger (the
+ *  Steppillow Sizing chart P0). For each referenced id,
+ *  extract the body's outer HTML from the full page and
+ *  append it to the slice; buildPreservedSection then
+ *  wires it to a native <dialog> (wirePreservedModals).
+ *  Tag-balanced extraction on the body's own tag name —
+ *  structural, no store/theme assumptions. */
+export function injectReferencedModals(
+  rawHtml: string,
+  fullHtml: string,
+): string {
+  const refs = new Set<string>();
+  for (const m of rawHtml.matchAll(/data-modal="#([A-Za-z0-9_-]+)"/gi)) {
+    if (m[1]) refs.add(m[1]);
+  }
+  if (refs.size === 0) return rawHtml;
+  let out = rawHtml;
+  for (const id of refs) {
+    if (out.includes(`id="${id}"`)) continue; // already inside
+    const idAt = fullHtml.indexOf(`id="${id}"`);
+    if (idAt < 0) continue;
+    const tagStart = fullHtml.lastIndexOf("<", idAt);
+    if (tagStart < 0) continue;
+    const tagMatch = /^<([a-z0-9-]+)/i.exec(fullHtml.slice(tagStart, tagStart + 40));
+    if (!tagMatch) continue;
+    const tag = tagMatch[1]!.toLowerCase();
+    // Scan forward balancing this tag's open/close.
+    const tagRe = new RegExp(`<(/?)${tag}\\b[^>]*?(/?)>`, "gi");
+    tagRe.lastIndex = tagStart;
+    let depth = 0;
+    let end = -1;
+    let mm: RegExpExecArray | null;
+    while ((mm = tagRe.exec(fullHtml))) {
+      if (mm[2] === "/") {
+        if (depth === 0) {
+          end = tagRe.lastIndex;
+          break;
+        }
+        continue;
+      }
+      if (mm[1] === "/") {
+        depth--;
+        if (depth === 0) {
+          end = tagRe.lastIndex;
+          break;
+        }
+      } else {
+        depth++;
+      }
+    }
+    if (end > tagStart) {
+      out += fullHtml.slice(tagStart, end);
+    }
+  }
+  return out;
 }
 
 /** The static half of Gate 3 (§12 P0s), computed from a draft
@@ -16027,6 +16533,12 @@ export interface CardRailBelt {
   cardW: number;
   gapPx: number;
   trackCls: string;
+  /** Build 64 (WS3, ruling Q-C): every card in the rail is
+   *  ultra-compact (heading <=22 chars, no prose leaf, short
+   *  measured height) — the ONLY card kind allowed a 2-col
+   *  mobile formation; the rail's forced-stack law exempts
+   *  it and the distilled formation governs. */
+  compact?: boolean;
 }
 
 export function deriveCardRailBeltsBySection(
@@ -16088,6 +16600,8 @@ export function deriveCardRailBeltsBySection(
       );
       if (cards.length < 3) continue;
       let qualified = 0;
+      let maxHeadingLen = 0;
+      let anyProse = false;
       for (const card of cards) {
         const sub = descendants(card.nid);
         const hasMedia = sub.some((e) => e.hm || /^(img|video|picture)$/i.test(e.tag ?? ""));
@@ -16097,6 +16611,21 @@ export function deriveCardRailBeltsBySection(
             (e.text ?? "").trim().length > 0,
         );
         if (hasMedia && hasHeading) qualified++;
+        for (const e of sub) {
+          const t = (e.text ?? "").trim();
+          if (/^h[234]$/.test((e.tag ?? "").toLowerCase())) {
+            maxHeadingLen = Math.max(maxHeadingLen, t.length);
+          }
+          // A prose leaf: a long text run in a paragraph-like
+          // element (own text, not an aggregate container).
+          if (
+            /^(p|span|div)$/i.test(e.tag ?? "") &&
+            t.length >= 60 &&
+            !sub.some((o) => o.parentNid === e.nid)
+          ) {
+            anyProse = true;
+          }
+        }
       }
       if (qualified < 3 || qualified < cards.length * 0.75) continue;
       // Rows-fit test: every card at the first row's y, and
@@ -16138,6 +16667,11 @@ export function deriveCardRailBeltsBySection(
           cardW: Math.round(medW),
           gapPx: gaps.length > 0 ? Math.round(median(gaps)) : 0,
           trackCls,
+          compact:
+            maxHeadingLen > 0 &&
+            maxHeadingLen <= 22 &&
+            !anyProse &&
+            medH <= 220,
         };
       }
     }
@@ -19306,6 +19840,36 @@ export const Actions = {
       return { id: finalId, url, pageTitle, source, draft };
       };
       try {
+        // Build 64 (WS4, ruling Q-D): the geometry-less
+        // server-fetch draft is DELETED from production.
+        // A URL with no usable Vault capture gets a capture
+        // job (auto-ingestion: the app page claims it, the
+        // Companion captures the page with full geometry,
+        // the draft builds from the Vault) — never a draft
+        // fetched server-side without geometry (the Mirel
+        // analysis-228 failure shape).
+        {
+          const gateDb = ctx.db<typeof schema>();
+          const vrows = await gateDb
+            .select({
+              id: schema.captureVault.id,
+              expiresAt: schema.captureVault.expiresAt,
+            })
+            .from(schema.captureVault)
+            .where(eq(schema.captureVault.url, url))
+            .limit(1);
+          const vrow = vrows[0];
+          if (!vrow || vrow.expiresAt.getTime() <= Date.now()) {
+            const jobId = await ensureCaptureJobQueued(
+              gateDb,
+              url,
+              new Date(),
+            );
+            throw new Error(
+              `CAPTURE_REQUIRED:${jobId}: Trang này chưa có bản chụp trong Vault — hệ thống đã xếp hàng chụp tự động qua Companion (job #${jobId}). Mở Chrome có Companion, trang sẽ tự được chụp và dựng bản clone; không cần chụp tay.`,
+            );
+          }
+        }
         const result = await runAnalyzePipeline();
         await updateAnalysisJob({
           status: result.draft.partial
@@ -20535,6 +21099,148 @@ export const Actions = {
     },
   }),
 
+  enqueueCaptureJob: defineAction({
+    description:
+      "Queues an auto-ingestion capture job for a pasted product URL (Build 64 WS4). A Vault capture younger than 24h short-circuits: no job is created and the caller builds the draft from the Vault directly. Otherwise the job waits for the app page's claim loop to capture the page through the Companion — a geometry-less server-fetch draft is never produced.",
+    request: z.object({
+      url: z.string().trim().min(1).max(2048),
+    }),
+    response: z.object({
+      jobId: z.number().nullable(),
+      state: z.string(),
+      vaultFresh: z.boolean(),
+    }),
+    async handler(ctx, args) {
+      let raw = args.url.trim();
+      if (!/^https?:\/\//i.test(raw)) raw = `https://${raw}`;
+      let url: string;
+      try {
+        url = new URL(raw).toString();
+      } catch {
+        throw new Error("Link không hợp lệ.");
+      }
+      const db = ctx.db<typeof schema>();
+      const now = new Date();
+      const rows = await db
+        .select()
+        .from(schema.captureVault)
+        .where(eq(schema.captureVault.url, url))
+        .limit(1);
+      const row = rows[0];
+      if (
+        row &&
+        row.expiresAt.getTime() > now.getTime() &&
+        now.getTime() - row.capturedAt.getTime() < CAPTURE_VAULT_FRESH_MS
+      ) {
+        return { jobId: null, state: "vault_fresh", vaultFresh: true };
+      }
+      const jobId = await ensureCaptureJobQueued(db, url, now);
+      return { jobId, state: "queued", vaultFresh: false };
+    },
+  }),
+
+  claimCaptureJobFromPage: defineAction({
+    description:
+      "Claims the oldest claimable auto-ingestion capture job for the app page (Build 64 WS4). Session-authenticated and gated on an ACTIVE pairing, exactly like claimVerificationJobFromPage: the page is the one surface that can drive the Companion relay.",
+    request: z.object({}),
+    response: z.object({
+      job: z
+        .object({ id: z.number(), url: z.string() })
+        .nullable(),
+      error: z.string().nullable(),
+    }),
+    async handler(ctx) {
+      const db = ctx.db<typeof schema>();
+      const pairing = await db
+        .select({ id: schema.appPairing.id })
+        .from(schema.appPairing)
+        .where(eq(schema.appPairing.id, 1))
+        .limit(1);
+      if (!pairing[0]) return { job: null, error: "not_paired" };
+      const job = await claimOldestCaptureJob(db, new Date());
+      return { job, error: null };
+    },
+  }),
+
+  setCaptureJobState: defineAction({
+    description:
+      "Advances a claimed capture job along its pipeline (capturing -> building_draft -> ready | needs_companion_capture | failed). Transitions are guarded by the lifecycle map; ready requires the built draft's analysis id.",
+    request: z.object({
+      jobId: z.number().int().positive(),
+      to: z.enum([
+        "capturing",
+        "building_draft",
+        "needs_companion_capture",
+        "ready",
+        "failed",
+      ]),
+      reason: z.string().max(500).optional(),
+      analysisId: z.number().int().positive().optional(),
+    }),
+    response: z.object({
+      ok: z.boolean(),
+      state: z.string(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const now = new Date();
+      await sweepCaptureJobs(db, now);
+      const rows = await db
+        .select()
+        .from(schema.captureJobs)
+        .where(eq(schema.captureJobs.id, args.jobId))
+        .limit(1);
+      const job = rows[0];
+      if (!job) return { ok: false, state: "missing" };
+      if (!captureJobTransitionAllowed(job.state, args.to)) {
+        return { ok: false, state: job.state };
+      }
+      if (args.to === "ready" && !args.analysisId) {
+        return { ok: false, state: job.state };
+      }
+      const set: {
+        state: CaptureJobState;
+        updatedAt: Date;
+        failReason?: string;
+        analysisId?: number;
+      } = { state: args.to, updatedAt: now };
+      if (args.to === "failed" || args.to === "needs_companion_capture") {
+        set.failReason = (args.reason ?? "").slice(0, 500);
+      }
+      if (args.to === "ready") set.analysisId = args.analysisId;
+      const updated = await db
+        .update(schema.captureJobs)
+        .set(set)
+        .where(
+          and(
+            eq(schema.captureJobs.id, args.jobId),
+            eq(schema.captureJobs.state, job.state),
+          ),
+        )
+        .returning({ id: schema.captureJobs.id });
+      return { ok: !!updated[0], state: args.to };
+    },
+  }),
+
+  getCaptureJob: defineAction({
+    description:
+      "Returns one auto-ingestion capture job's live view (effective state) for the waiting UI card, or null when no such job exists.",
+    request: z.object({ jobId: z.number().int().positive() }),
+    response: z.object({
+      job: captureJobView.nullable(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.captureJobs)
+        .where(eq(schema.captureJobs.id, args.jobId))
+        .limit(1);
+      const job = rows[0];
+      return { job: job ? captureJobToView(job, new Date()) : null };
+    },
+  }),
+
   completeVerificationJob: defineAction({
     description:
       "Settles a claimed auto-verification job with the stored report it produced. The report must belong to the job's analysis and the job must still be in the claimed state — anything else is rejected.",
@@ -21347,6 +22053,34 @@ export const Actions = {
           `VAULT_CORRUPT: payload của capture #${row.id} không đọc được.`,
         );
       }
+      // Build 64 (WS2): merge the companion manifest's live
+      // marquee observation into the payload — app-injected
+      // strips (the CloudSole case) exist only in the
+      // manifest, and both the conservation manifest and
+      // the draft's marquee recovery read them from here.
+      if (!(payload.marqueeStrips?.length)) {
+        try {
+          const mans = await db
+            .select()
+            .from(schema.sourceManifests)
+            .where(eq(schema.sourceManifests.url, args.url))
+            .limit(1);
+          const manJson = mans[0]?.manifestJson;
+          if (manJson) {
+            const man = JSON.parse(manJson) as {
+              marqueeStrips?: unknown;
+            };
+            if (Array.isArray(man.marqueeStrips)) {
+              payload.marqueeStrips = man.marqueeStrips.filter(
+                (x): x is string =>
+                  typeof x === "string" && x.trim().length > 0,
+              );
+            }
+          }
+        } catch {
+          // No manifest row — the payload stands alone.
+        }
+      }
       const { draft, pageTitle } = draftFromVaultPayload(payload, args.url);
       // Build 56 (R3 restored): measured buy-box slide
       // geometry from the capture's geometry map
@@ -21531,10 +22265,18 @@ export const Actions = {
       const coverageBlockers = (draft.regionCoverageGaps ?? []).map(
         (g) => `UNMAPPED_SOURCE_REGION:${g}`,
       );
+      // Build 64 (WS1b): a stored draft whose conservation
+      // ledger carries a DROPPED unit (built before the
+      // hard gate, or via a partial payload) is likewise
+      // blocked from Stage 3.
+      const conservationBlockers = (draft.conservationLedger ?? [])
+        .filter((e) => e.disposition === "DROPPED")
+        .map((e) => `CONSERVATION_DROPPED:${e.id}`);
       const allBlockers = [
         ...gate.blockers,
         ...provBlockers,
         ...coverageBlockers,
+        ...conservationBlockers,
       ];
       return {
         capturedViewport,

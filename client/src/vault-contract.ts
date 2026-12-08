@@ -150,6 +150,14 @@ export interface VaultArgs {
     via: string | null;
     observedTick: boolean;
   } | null;
+  /** Build 64 (EXIT adjudication): the companion's observed
+   *  marquee strips. The converter used to DROP this field
+   *  (Single-Path Ingress violation): a manifest-derived
+   *  payload arrived with marqueeStrips undefined, the
+   *  draft's observed-strip recovery never fired, and the
+   *  announcement landmark read DROPPED on that path while
+   *  the production Vault path built clean. */
+  marqueeStrips?: string[];
   /** Build 56 (G-PROBE): BehaviorProbe 2.1 raw facts,
    *  recorded by Companion 2.1.0+ at the end of the
    *  capture session. Absent on older captures — the
@@ -288,6 +296,10 @@ export function vaultArgsFromManifest(
       (raw?.countdown as VaultArgs["countdown"]) ??
       (manifest.countdown as VaultArgs["countdown"]) ??
       null,
+    marqueeStrips:
+      (raw?.marqueeStrips as string[]) ??
+      (manifest.marqueeStrips as string[]) ??
+      undefined,
     behaviorProbe:
       (raw?.behaviorProbe as VaultArgs["behaviorProbe"]) ??
       (manifest.behaviorProbe as VaultArgs["behaviorProbe"]) ??
