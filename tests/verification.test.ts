@@ -59,6 +59,15 @@ const EXPECTED: VerificationExpectation = {
   // Handoff 3A: the healthy fixture's draft has the measured
   // bundle Total behavior on, so parity_bundle_total binds.
   bundleShowTotal: true,
+  // Build 65 (WS1): the healthy fixture's draft records a
+  // t0 rest state and the probe measures the same indices.
+  restState: {
+    initialTierIndex: 1,
+    initialVariantId: null,
+    initialOptionIndices: [1, 2],
+    initialGallerySlideIndex: 3,
+    initialCarouselSlideIndex: null,
+  },
 };
 
 function goodTelemetry(): CloneProbeTelemetry {
@@ -70,6 +79,28 @@ function goodTelemetry(): CloneProbeTelemetry {
     // tight, the active rail card is contained, prose is
     // wide, nav glyphs paint, the footer is clear.
     phase2: "done",
+    // Build 65 (WS3): healthy desktop Y-projection fact.
+    deadSpace: { desktopMaxGapPx: 60 },
+    // Build 65 (WS5): healthy section-identity population.
+    sectionRoots: { total: 3, withSourceId: 3 },
+    // Build 65 (WS1): healthy Phase-0 rest facts matching
+    // EXPECTED.restState above.
+    restState: {
+      tierIndex: 1,
+      radioChecked: [1],
+      selectIndices: [2],
+      controls: [1, 2],
+      galleryIndex: 3,
+    },
+    // Build 65 (WS2): healthy provenance facts — the one
+    // text node traces to the sec-main pool above.
+    sectionTexts: [
+      {
+        id: "sec-main",
+        texts: ["Welcome to the fixture store with the best insoles"],
+      },
+    ],
+    faqPairs: [],
     mobile: {
       viewport: { w: 380, h: 768 },
       videosInDom: 1,
@@ -84,6 +115,8 @@ function goodTelemetry(): CloneProbeTelemetry {
         { id: "r1", activeLeft: 16, activeRight: 364, textOverflow: false },
       ],
       proseMinWidth: 348,
+      tableFirstColMinWidth: 180,
+      deadSpaceMaxGapPx: 60,
       nav: { buttons: 2, hasPaintedSvg: true, nextDisabledAtStart: false },
       footer: { bottom: 768, viewportH: 768, stickyBarH: 64, occluded: false },
     },
@@ -170,6 +203,13 @@ function goodManifest(): SourceBehaviorManifest {
     url: "https://example.com/products/x",
     capturedAt: new Date().toISOString(),
     source: "chrome-companion",
+    // Build 65 (WS2): healthy provenance data matching
+    // goodTelemetry's sectionTexts below.
+    sectionTextPools: {
+      "sec-main":
+        "welcome to the fixture store with the best insoles for tired feet",
+    },
+    faqPairs: [],
     videos: [
       {
         playing: true,
@@ -226,8 +266,10 @@ describe("computeVerificationReport — clone-side checks", () => {
     // check; 11 since Build 49 (B49-3 markup_hygiene +
     // B49-5 section_paint); 12 since Build 50 (B50-B2
     // bundle_coherence); 18 since Build 64 (WS1c Phase-2
-    // mobile checks ride the same report).
-    expect(r.checks).toHaveLength(18);
+    // mobile checks ride the same report); 20 since
+    // Build 65 (WS3 desktop + mobile Y-projection checks);
+    // 21 since Build 65 (WS5 section-identity population).
+    expect(r.checks).toHaveLength(21);
     expect(r.checks.every((c) => c.state === "VERIFIED_PASS")).toBe(true);
   });
 

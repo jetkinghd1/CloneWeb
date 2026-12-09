@@ -3010,6 +3010,9 @@ export function EditorView({
     const expected: VerificationExpectation = {
       currency: form.currency ?? "USD",
       priceFormat: form.priceFormat ?? null,
+      // Build 65 (WS1): the Phase-0 rest-state gate reads
+      // the draft's recorded t0 indices from here.
+      restState: form.restState ?? null,
       hasCountdown:
         (form.countdownUnits?.length ?? 0) > 0 ||
         (form.countdownRenderTier ?? 0) >= 1,

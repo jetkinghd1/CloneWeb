@@ -94,6 +94,74 @@ export function parsePriceCandidates(value: string): number[] {
   return out;
 }
 
+/** Build 65 (WS1/Q7): derive a PriceFormat from ONE
+ *  rendered price string — the buy-box payable oracle.
+ *  Separator rules mirror the server's renderer-side
+ *  derivation: with both separators the last is decimal;
+ *  a lone separator followed by exactly 3 digits is a
+ *  thousands separator (0 decimals); followed by 1–2
+ *  digits it is the decimal separator. */
+export function priceFormatFromRenderedString(s: string): PriceFormat | null {
+  const str = (s ?? "").trim();
+  if (!str) return null;
+  let symbol = "";
+  const symbolChars = new Set(
+    Object.values(CURRENCY_SYMBOLS).flatMap((s) => [...s]),
+  );
+  for (const ch of str) {
+    if (symbolChars.has(ch)) {
+      symbol = ch;
+      break;
+    }
+  }
+  if (!symbol) return null;
+  const symAt = str.indexOf(symbol);
+  const numPart = str.replace(symbol, "").trim();
+  if (!/^\d/.test(numPart) && !/\d$/.test(numPart)) return null;
+  const position: PriceFormat["position"] =
+    symAt === 0 || str.search(/\d/) > symAt ? "prefix" : "suffix";
+  const symbolSpace =
+    position === "prefix"
+      ? /^\S\s/.test(str.slice(symAt + 1)) || /\s/.test(str.charAt(symAt + 1))
+      : /\s/.test(str.charAt(symAt - 1));
+  const digits = numPart.replace(/[^\d.,]/g, "");
+  const lastDot = digits.lastIndexOf(".");
+  const lastComma = digits.lastIndexOf(",");
+  let thousandsSep = "";
+  let decimalSep = ".";
+  let decimals = 0;
+  if (lastDot >= 0 && lastComma >= 0) {
+    if (lastComma > lastDot) {
+      decimalSep = ",";
+      thousandsSep = ".";
+      decimals = digits.length - lastComma - 1;
+    } else {
+      decimalSep = ".";
+      thousandsSep = ",";
+      decimals = digits.length - lastDot - 1;
+    }
+  } else if (lastComma >= 0 || lastDot >= 0) {
+    const at = Math.max(lastComma, lastDot);
+    const sep = digits.charAt(at);
+    const after = digits.length - at - 1;
+    if (after === 3) {
+      thousandsSep = sep;
+      decimals = 0;
+    } else if (after === 1 || after === 2) {
+      decimalSep = sep;
+      decimals = after;
+    }
+  }
+  return {
+    symbol,
+    position,
+    thousandsSep,
+    decimalSep,
+    decimals,
+    symbolSpace: !!symbolSpace,
+  };
+}
+
 export function formatPriceDisplay(
   value: string,
   currency: string,

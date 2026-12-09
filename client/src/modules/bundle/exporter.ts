@@ -22,6 +22,23 @@ import {
   type BundleTextStyle,
   type BundleTypography,
 } from "./schema";
+import { parseStoredPrice } from "../../price-format";
+
+/** Build 65 (WS2): a compare-at price renders ONLY when it
+ *  is numerically GREATER than the price — equal or lower
+ *  compare-at (the CloudSole $62.00 = $62.00 FBW case, or
+ *  "$62" vs "$62.00" string-different equals) is not a
+ *  discount and must not render as one. */
+export function compareAtRenders(
+  price: string,
+  compareAtPrice: string,
+): boolean {
+  if (!compareAtPrice || compareAtPrice === price) return false;
+  const p = parseStoredPrice(price);
+  const c = parseStoredPrice(compareAtPrice);
+  if (p != null && c != null) return c > p;
+  return true;
+}
 
 /** One typography element as CSS declarations (font size, weight,
  *  style, letter spacing, line height) — the exported fragment
@@ -118,7 +135,7 @@ export function bundleCustomLiquid(
       const inline = tokens.badgeStyle === "inline" ? badgeHtml : "";
       const priceHtml = t.price
         ? `<span class="csp-bundle-price" data-bundle-part="price"><strong>${esc(formatBundleMoney(t.price, data.currency, data.priceFormat))}</strong>${
-            t.compareAtPrice && t.compareAtPrice !== t.price
+            compareAtRenders(t.price, t.compareAtPrice)
               ? `<s>${esc(formatBundleMoney(t.compareAtPrice, data.currency, data.priceFormat))}</s>`
               : ""
           }${t.unitSuffix ? `<span class="csp-bundle-unit">${esc(t.unitSuffix)}</span>` : ""}${
@@ -140,7 +157,7 @@ export function bundleCustomLiquid(
         ? `<span class="csp-bundle-variants csp-bundle-variants--selects">${groups
             .map(
               (g) =>
-                `<select class="csp-bundle-select" data-bundle-variant-select aria-label="Variant">${g.options
+                `<select class="csp-bundle-select" data-bundle-variant-select autocomplete="off" aria-label="Variant">${g.options
                   .map((o) => `<option${o === g.selected ? " selected" : ""}>${esc(o)}</option>`)
                   .join("")}</select>`,
             )
@@ -173,7 +190,7 @@ export function bundleCustomLiquid(
   // discipline) — textContent, no setAttribute.
   const priceTable = data.tiers.map((t) => ({
     p: t.price ? formatBundleMoney(t.price, data.currency, data.priceFormat) : "",
-    c: t.compareAtPrice
+    c: compareAtRenders(t.price, t.compareAtPrice)
       ? formatBundleMoney(t.compareAtPrice, data.currency, data.priceFormat)
       : "",
   }));

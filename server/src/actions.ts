@@ -886,6 +886,20 @@ export const formDraftSchema = z.object({
       }),
     )
     .default([]),
+  // Build 65 (WS1): the source's t0 rest state, recorded
+  // from the capture by deriveRestState. null = the whole
+  // record is absent (pre-Build-65 draft); null FIELDS =
+  // that channel was not observed in the capture.
+  restState: z
+    .object({
+      initialTierIndex: z.number().nullable(),
+      initialVariantId: z.number().nullable(),
+      initialOptionIndices: z.array(z.number().nullable()),
+      initialGallerySlideIndex: z.number().nullable(),
+      initialCarouselSlideIndex: z.number().nullable(),
+    })
+    .nullable()
+    .default(null),
   // Wave 0 (2026-12-01): the evidence envelope — per-field-group
   // provenance for the core IR values (split-media layout,
   // marquee strips, color gallery, countdown presence), as a
@@ -1012,6 +1026,11 @@ export const formDraftSchema = z.object({
           })
           .nullable()
           .optional(),
+        // Build 65 (WS3): painted span oracle + mobile
+        // flatten targets (see deriveSectionSpans).
+        spanPx: z.number().optional(),
+        spanRho: z.number().optional(),
+        mobileFlatten: z.array(z.string()).nullable().optional(),
         // Build 63 (WS-A): the media_story media slot —
         // the section's videos carried first-class through
         // the IR (kind/src/poster/playbackMode). Declared
@@ -2590,6 +2609,98 @@ export function deriveMediaFitBelts(
   return out;
 }
 
+/** Build 65 (WS3): per-section painted span + mobile
+ *  flatten targets, from the capture geometry. W_span is
+ *  the union of the section's PAINTED leaf rects (the
+ *  width the source section actually occupies); rho =
+ *  W_span / capture width separates "the source is narrow"
+ *  (freeze) from "the clone lost width" (repair). Flatten
+ *  targets are multi-column containers (grid >= 2 cols, or
+ *  a flex row of >= 2 wide painted children) whose items
+ *  are NOT all <= 48px tall (icon-led rows and pill rows
+ *  are exempt — they are meant to stay in a row). */
+export function deriveSectionSpans(
+  map: GeometryEntry[],
+  viewportW: number,
+): Map<
+  string,
+  { spanPx: number; rho: number; flattenSelectors: string[] }
+> {
+  const out = new Map<
+    string,
+    { spanPx: number; rho: number; flattenSelectors: string[] }
+  >();
+  if (!Array.isArray(map) || !(viewportW > 0)) return out;
+  const bySec = new Map<string, GeometryEntry[]>();
+  for (const e of map) {
+    if (!e.sec) continue;
+    let key = e.sec.replace(/^shopify-section-/, "");
+    if (key.startsWith("MainProduct-")) key = key.slice("MainProduct-".length);
+    const arr = bySec.get(key);
+    if (arr) arr.push(e);
+    else bySec.set(key, [e]);
+  }
+  const painted = (e: GeometryEntry) =>
+    !!e.rect &&
+    e.rect[2] > 0 &&
+    e.rect[3] > 0 &&
+    e.styles?.visibility !== "hidden" &&
+    e.styles?.display !== "none";
+  const cssEsc = (t: string) => t.replace(/[^a-zA-Z0-9_-]/g, "\\$&");
+  for (const [key, entries] of bySec) {
+    const leaves = entries.filter(painted);
+    if (leaves.length === 0) continue;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    for (const e of leaves) {
+      minX = Math.min(minX, e.rect[0]);
+      maxX = Math.max(maxX, e.rect[0] + e.rect[2]);
+    }
+    const spanPx = Math.round(maxX - minX);
+    if (!(spanPx > 0)) continue;
+    const byParent = new Map<number, GeometryEntry[]>();
+    for (const e of leaves) {
+      const arr = byParent.get(e.parentNid);
+      if (arr) arr.push(e);
+      else byParent.set(e.parentNid, [e]);
+    }
+    const flattenSelectors: string[] = [];
+    for (const e of leaves) {
+      const kids = byParent.get(e.nid) ?? [];
+      if (kids.length < 2) continue;
+      const gridCols = e.styles?.gridCols ?? "";
+      let cols = 0;
+      const rep = /repeat\(\s*(\d+)/.exec(gridCols);
+      if (rep) cols = parseInt(rep[1] ?? "0", 10);
+      else if (gridCols && gridCols !== "none") {
+        cols = gridCols.trim().split(/\s+/).length;
+      }
+      const flexRow =
+        (e.styles?.flexDirection === "row" ||
+          e.styles?.flexDirection === "row-reverse") &&
+        kids.filter((k) => k.rect[2] >= 120).length >= 2;
+      if (!(cols >= 2 || flexRow)) continue;
+      // Exemption: icon-led / pill rows — every painted
+      // child is short (<= 48px).
+      if (kids.every((k) => k.rect[3] <= 48)) continue;
+      const tokens = (e.cls ?? "")
+        .split(/\s+/)
+        .filter(Boolean)
+        .slice(0, 2);
+      if (tokens.length === 0) continue;
+      const sel = "." + tokens.map(cssEsc).join(".");
+      if (!flattenSelectors.includes(sel)) flattenSelectors.push(sel);
+      if (flattenSelectors.length >= 6) break;
+    }
+    out.set(key, {
+      spanPx,
+      rho: Math.round((spanPx / viewportW) * 1000) / 1000,
+      flattenSelectors,
+    });
+  }
+  return out;
+}
+
 /** Build 63 (WS-D): the stats_band visual variant, read
  *  from the stats region's own geometry: an SVG/CANVAS
  *  gauge inside the % cells → "ring"; a wide thin filled
@@ -3592,6 +3703,96 @@ function buyBoxSlice(html: string): string {
   return "";
 }
 
+/** Build 65 (WS2): the compare-at suppression rule —
+ *  returns the compare-at string only when it is
+ *  numerically greater than the price, else "". */
+export function compareAtOrEmpty(price: string, compareAt: string): string {
+  const p = Number((price ?? "").replace(/[^0-9.]/g, ""));
+  const c = Number((compareAt ?? "").replace(/[^0-9.]/g, ""));
+  if (Number.isFinite(p) && Number.isFinite(c) && c <= p) return "";
+  return compareAt ?? "";
+}
+
+/** Build 65 (WS1): record the source's t0 REST STATE from
+ *  the capture — the indices every purchase/gallery control
+ *  rests at on cold load. Every channel is measured from a
+ *  named source; a channel with no signal stays null (the
+ *  rest-state boot leaves unobserved channels alone — it
+ *  never invents a default). The draft's own bundle model
+ *  supplies the tier index; the product JSON supplies the
+ *  variant; the buy-box markup supplies option groups; the
+ *  selected variant's featured media supplies the gallery
+ *  slide (Dawn activates the selected variant's media). */
+export function deriveRestState(
+  payload: VaultPayload,
+  draft: { bundleTiers?: { selected?: boolean }[] },
+): {
+  initialTierIndex: number | null;
+  initialVariantId: number | null;
+  initialOptionIndices: (number | null)[];
+  initialGallerySlideIndex: number | null;
+  initialCarouselSlideIndex: number | null;
+} {
+  const tierAt = (draft.bundleTiers ?? []).findIndex((t) => t.selected);
+  let variantId: number | null = null;
+  let gallery: number | null = null;
+  try {
+    const j = JSON.parse(payload.shopifyProductJson || "{}") as {
+      selected_or_first_available_variant?: {
+        id?: number;
+        featured_media?: { id?: number };
+      };
+      media?: { id?: number }[];
+    };
+    const sel = j.selected_or_first_available_variant;
+    if (typeof sel?.id === "number") variantId = sel.id;
+    const fm = sel?.featured_media?.id;
+    if (typeof fm === "number" && Array.isArray(j.media)) {
+      const at = j.media.findIndex((m) => m?.id === fm);
+      if (at >= 0) gallery = at;
+    }
+  } catch {
+    /* product JSON absent/unparseable — channels stay null */
+  }
+  // Option controls in the buy-box slice, in DOM order:
+  // radio groups (one entry per name) and <select> elements.
+  const slice = buyBoxSlice(payload.renderedHtml ?? "");
+  const optionIndices: (number | null)[] = [];
+  if (slice) {
+    type Ctrl = { at: number; index: number | null };
+    const ctrls: Ctrl[] = [];
+    const radioGroups = new Map<string, { at: number; tags: string[] }>();
+    for (const m of slice.matchAll(/<input\b[^>]*>/gi)) {
+      const tag = m[0];
+      if (!/type\s*=\s*"radio"/i.test(tag) && !/type\s*=\s*'radio'/i.test(tag)) continue;
+      const name = /name\s*=\s*"([^"]+)"/i.exec(tag)?.[1] ?? "";
+      const g = radioGroups.get(name) ?? { at: m.index ?? 0, tags: [] };
+      g.tags.push(tag);
+      radioGroups.set(name, g);
+    }
+    for (const g of radioGroups.values()) {
+      const at = g.tags.findIndex(
+        (t) => /\bchecked\b/i.test(t) || /aria-checked\s*=\s*"true"/i.test(t),
+      );
+      ctrls.push({ at: g.at, index: at >= 0 ? at : null });
+    }
+    for (const m of slice.matchAll(/<select\b[^>]*>([\s\S]*?)<\/select>/gi)) {
+      const opts = [...(m[1] ?? "").matchAll(/<option\b[^>]*>/gi)].map((o) => o[0]);
+      const at = opts.findIndex((t) => /\bselected\b/i.test(t));
+      ctrls.push({ at: m.index ?? 0, index: at >= 0 ? at : 0 });
+    }
+    ctrls.sort((a, b) => a.at - b.at);
+    for (const c of ctrls) optionIndices.push(c.index);
+  }
+  return {
+    initialTierIndex: tierAt >= 0 ? tierAt : null,
+    initialVariantId: variantId,
+    initialOptionIndices: optionIndices,
+    initialGallerySlideIndex: gallery,
+    initialCarouselSlideIndex: null,
+  };
+}
+
 export function extractPriceFormat(
   html: string,
   priceMajor: string,
@@ -3616,6 +3817,17 @@ export function extractPriceFormat(
       ]
         .map((m) => htmlToText(m[1] ?? ""))
         .join(" ");
+      // Build 65 (WS1/Q7): the PAYABLE price's rendering is
+      // the only format oracle — the compare-at rendering
+      // must never set the format (it can carry different
+      // decimals). Vote price-major alone first.
+      const payableOnly = [targets[0]!];
+      if (priceEls.trim()) {
+        const anchored = priceFormatVote(priceEls, payableOnly);
+        if (anchored) return anchored;
+      }
+      const sliceAnchored = priceFormatVote(htmlToText(slice), payableOnly);
+      if (sliceAnchored) return sliceAnchored;
       if (priceEls.trim()) {
         const anchored = priceFormatVote(priceEls, targets);
         if (anchored) return anchored;
@@ -8011,6 +8223,7 @@ function basicDraft(facts: ShopifyFacts): FormDraft {
     coverageJson: "",
     regionCoverageGaps: [],
     conservationLedger: [],
+    restState: null,
     evidenceJson: "",
     timingJson: "",
     schemaTruncations: [],
@@ -12804,7 +13017,13 @@ export function buildDeterministicDraft(
     draft.productName = facts.title;
     draft.brand = facts.vendor;
     draft.price = facts.priceMajor;
-    draft.compareAtPrice = facts.compareMajor;
+    // Build 65 (WS2): a compare-at that is not greater than
+    // the price is not a discount — suppress it at the IR
+    // level so no surface can render it as one.
+    draft.compareAtPrice = compareAtOrEmpty(
+      facts.priceMajor,
+      facts.compareMajor,
+    );
     // The store's own declared currency (Shopify.currency /
     // money_format in the page) wins over the USD schema default:
     // a VND store's prices shown as "$526000" was the FeetyFirst
@@ -15614,6 +15833,30 @@ export function draftFromVaultPayload(
     draft,
   );
   draft.conservationLedger = conservationEntries;
+  // Build 65 (WS3): stamp each preserved section's painted
+  // span (W_span,source + rho) and mobile flatten targets
+  // from the capture geometry — the desktop width oracle
+  // and the mobile formation contract.
+  try {
+    const spans = deriveSectionSpans(
+      payloadIn.elementGeometryMap as unknown as GeometryEntry[],
+      payloadIn.capturedViewport?.innerWidth ?? 0,
+    );
+    for (const p of draft.preservedSections ?? []) {
+      if (!p.sourceSectionId) continue;
+      const s = spans.get(p.sourceSectionId);
+      if (!s) continue;
+      p.spanPx = s.spanPx;
+      p.spanRho = s.rho;
+      if (s.flattenSelectors.length > 0) {
+        p.mobileFlatten = s.flattenSelectors;
+      }
+    }
+  } catch { /* span data is additive */ }
+  // Build 65 (WS1): record the t0 rest state from the
+  // capture (the render/boot/verifier contract for cold-load
+  // control fidelity).
+  draft.restState = deriveRestState(payloadIn, draft);
   if ((payloadIn.capturedViewport?.innerWidth ?? 0) >= 1024) {
     assertConservation(conservationEntries);
   }
@@ -17826,7 +18069,11 @@ export const Actions = {
         if (facts.title) draft.productName = facts.title;
         if (facts.vendor) draft.brand = facts.vendor;
         if (facts.priceMajor) draft.price = facts.priceMajor;
-        if (facts.compareMajor) draft.compareAtPrice = facts.compareMajor;
+        if (facts.compareMajor)
+          draft.compareAtPrice = compareAtOrEmpty(
+            facts.priceMajor,
+            facts.compareMajor,
+          );
         if (facts.colorValues.length > 0) {
           draft.colors = facts.colorValues.map((name) => {
             const found = draft.colors.find(

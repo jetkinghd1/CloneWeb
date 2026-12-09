@@ -46,7 +46,10 @@ import {
   windowCompanionChannel,
   type AutoVerificationJobRef,
 } from "./bridge-transport";
-import { transferCapturedManifestToVault } from "./capture-ingest";
+import {
+  runSyncCaptureWithWatchdog,
+  transferCapturedManifestToVault,
+} from "./capture-ingest";
 import { fetchBridgeManifest } from "./verification";
 import { ImagePicker } from "./image-picker";
 import { buildLocalPreviewFiles } from "./shopify-export";
@@ -1609,11 +1612,33 @@ export function App() {
       await settle("capturing");
       let reply: { ok: boolean; error?: unknown; outcomes?: { url: string; status: string; reason: string }[] };
       try {
-        reply = (await windowCompanionChannel.request(
-          "bridge:sync_capture",
-          { urls: [job.url] },
-          300_000,
-        )) as typeof reply;
+        // Build 65 (WS4): the sync runs under the heartbeat
+        // watchdog — 20s of capture silence (or the 135s
+        // attempt ceiling) aborts the sync window and ONE
+        // retry runs; a second wedge settles FAILED here
+        // instead of expiring silently at the job TTL.
+        const watched = await runSyncCaptureWithWatchdog(job.url, {
+          requestSync: () =>
+            windowCompanionChannel.request(
+              "bridge:sync_capture",
+              { urls: [job.url] },
+              300_000,
+            ) as Promise<typeof reply>,
+          fetchHeartbeat: async () => {
+            const r = (await windowCompanionChannel
+              .request("bridge:capture_status", {}, 5_000)
+              .catch(() => null)) as {
+              body?: { heartbeat?: { phase: string; url: string; at: number } | null };
+              heartbeat?: { phase: string; url: string; at: number } | null;
+            } | null;
+            return r?.body?.heartbeat ?? r?.heartbeat ?? null;
+          },
+          abort: () =>
+            windowCompanionChannel
+              .request("bridge:abort_capture", {}, 5_000)
+              .catch(() => null),
+        });
+        reply = watched.reply;
       } catch (e) {
         await settle("failed", {
           reason: `sync_channel_error: ${String(e instanceof Error ? e.message : e).slice(0, 200)}`,

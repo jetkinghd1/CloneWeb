@@ -183,6 +183,17 @@ export interface PreservedSectionForm {
     /** Build 64 (WS3): ultra-compact rail exemption. */
     compact?: boolean;
   } | null;
+  /** Build 65 (WS3): the section's painted span on the
+   *  source (W_span,source) and its ratio to the capture
+   *  width (rho) — the desktop width oracle: the clone's
+   *  section max-width derives from the span, never from a
+   *  hardcoded cap. Absent = unmeasured. */
+  spanPx?: number;
+  spanRho?: number;
+  /** Build 65 (WS3): class signatures of multi-column
+   *  containers the mobile formation flattens to one
+   *  column (icon/pill rows exempt at derivation). */
+  mobileFlatten?: string[] | null;
   /** Build 63 (WS-A): the media_story media slot — the
    *  section's videos carried first-class through the IR
    *  (see MediaSlot in server/src/preservation.ts). */
@@ -926,6 +937,18 @@ export interface CloneForm {
   // initially-selected color (payload selected variant or
   // Companion-observed swatch). Absent/"" = unmeasured.
   defaultColorName?: string;
+  // Build 65 (WS1): the source's t0 REST STATE — the indices
+  // every purchase/gallery control rests at on cold load,
+  // recorded from the capture (never inferred at render).
+  // null entries = that channel was not observed in the
+  // capture; the rest-state boot leaves it alone.
+  restState?: {
+    initialTierIndex: number | null;
+    initialVariantId: number | null;
+    initialOptionIndices: (number | null)[];
+    initialGallerySlideIndex: number | null;
+    initialCarouselSlideIndex: number | null;
+  } | null;
   // Bundle price propagation (Reset 2B item 6), Companion-
   // measured: "main" | "sticky" surfaces that follow tier clicks.
   bundlePriceSyncTargets?: string[];
@@ -4070,6 +4093,7 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
     useCaseFullBleed: draft.useCaseFullBleed ?? base.useCaseFullBleed,
     useCaseHeadingAlign: draft.useCaseHeadingAlign ?? base.useCaseHeadingAlign,
     defaultColorName: draft.defaultColorName ?? base.defaultColorName,
+    restState: draft.restState ?? base.restState ?? null,
     bundlePriceSyncTargets:
       draft.bundlePriceSyncTargets ?? base.bundlePriceSyncTargets,
     bundleShowTotal: draft.bundleShowTotal ?? base.bundleShowTotal,

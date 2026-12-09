@@ -43,6 +43,10 @@ describe("Build 56 · G-PROBE — Companion 2.1.0 lockstep + probe presence", ()
     expect(src).toContain("videoWidth");
     expect(src).toContain("afterSecondOpen");
     expect(src).toContain("featured_media");
-    expect(src).toContain("behaviorProbe: behaviorProbe");
+    // Build 65 (WS4): two-stage capture — Stage A locks
+    // with behaviorProbe: null, the capped probe attaches
+    // after (or is flagged in timedOutProbes).
+    expect(src).toContain("behaviorProbe: null");
+    expect(src).toContain("stageAManifest.behaviorProbe = behaviorProbe");
   });
 });

@@ -42,6 +42,14 @@ async function call(method, path, body) {
   return { ok: true, status: res.status, body: parsed };
 }
 
+// Build 65 (WS4): the latest capture heartbeat (capture.js
+// posts phase beats; the app's claim loop watches them via
+// bridge:capture_status — 20s of silence = wedged capture)
+// and the running sync window id (bridge:abort_capture
+// closes it to unstick a wedged sync).
+var cspLastCaptureHeartbeat = null;
+var cspSyncWinId = null;
+
 var HANDLERS = {
   // Build 43 (WS1/WS4): generic clone runner (defined below;
   // function declarations hoist across the script).
@@ -50,6 +58,31 @@ var HANDLERS = {
   },
   "bridge:sync_capture": function (p) {
     return cspSyncCapture(p || {});
+  },
+  // Build 65 (WS4): capture heartbeat read + abort. The
+  // claim loop polls status while a sync runs; silence
+  // past 20s (or the 135s ceiling) triggers the abort —
+  // closing the sync window unsticks the wedged capture
+  // and lets the sync chain settle with an outcome.
+  "bridge:capture_status": function () {
+    return {
+      ok: true,
+      status: 200,
+      body: { heartbeat: cspLastCaptureHeartbeat },
+    };
+  },
+  "bridge:abort_capture": function () {
+    var id = cspSyncWinId;
+    cspSyncWinId = null;
+    if (id == null) return { ok: true, status: 200, body: { aborted: false } };
+    return chrome.windows
+      .remove(id)
+      .then(function () {
+        return { ok: true, status: 200, body: { aborted: true } };
+      })
+      .catch(function () {
+        return { ok: true, status: 200, body: { aborted: false } };
+      });
   },
   "bridge:health": function () {
     return call("GET", "/health");
@@ -477,6 +510,7 @@ function cspSyncCapture(payload) {
           .create({ url: url, width: 1470, height: 950, focused: true })
           .then(function (w) {
             winId = w.id;
+            cspSyncWinId = w.id;
             tabId = w.tabs && w.tabs[0] ? w.tabs[0].id : null;
           })
       : chrome.tabs.update(tabId, { url: url });
@@ -603,6 +637,16 @@ function cspSyncCapture(payload) {
 
 chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
   if (!msg) return;
+  if (msg.type === "csp-capture-heartbeat") {
+    // Build 65 (WS4): capture.js phase beats — stored for
+    // the app's claim-loop watchdog (bridge:capture_status).
+    cspLastCaptureHeartbeat = {
+      phase: String(msg.phase || ""),
+      url: String(msg.url || ""),
+      at: typeof msg.at === "number" ? msg.at : Date.now(),
+    };
+    return;
+  }
   if (msg.type === "CSP_CAPTURE_TILES") {
     cspCaptureTiles(sender, msg.max).then(sendResponse, function () {
       sendResponse({ ok: false, tiles: [] });

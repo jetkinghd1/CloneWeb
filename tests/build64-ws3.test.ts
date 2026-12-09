@@ -159,7 +159,7 @@ describe("Build 64 WS3 — sticky clearance + card formation law", () => {
     );
     const mods = modulesFromDetected(draft.detectedSections ?? []);
     const withBar = buildPreviewHtml(form, mods);
-    expect(withBar).toContain("--csp-sticky-bar-h:80px");
+    expect(withBar).toContain("--csp-sticky-bar-h:88px");
     expect(withBar).toContain("body{padding-bottom:calc(var(--csp-sticky-bar-h)");
     const noBar = buildPreviewHtml({ ...form, stickyBar: false }, mods);
     expect(noBar).not.toContain("--csp-sticky-bar-h");

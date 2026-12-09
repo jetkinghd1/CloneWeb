@@ -157,7 +157,10 @@ describe("Build 47 · M4b — the sensor's countdown observation wins over tick 
     const cap = await Bun.file("tools/chrome-companion/capture.js").text();
     expect(cap).toContain("function observeCountdown()");
     expect(cap).toContain("countdown: countdownObs,");
-    expect(cap).toContain("capture_timeout: capture exceeded 45s");
+    // Build 65 (WS4): the fixed 45s ceiling became the
+    // adaptive-budget Stage-A timeout — same failure
+    // contract, new mechanism (ruling Q-capture).
+    expect(cap).toContain("TIMEOUT_STAGE_A: capture exceeded adaptive budget");
     const sw = await Bun.file("tools/chrome-companion/sw.js").text();
     expect(sw).toContain("capture_timeout: no result in 90s");
   });

@@ -25,6 +25,7 @@ import {
   currencySymbol,
   parsePriceCandidates,
   parseStoredPrice,
+  priceFormatFromRenderedString,
   type PriceFormat,
 } from "./price-format";
 import {
@@ -137,6 +138,12 @@ export interface ProbeMobileFacts {
     textOverflow: boolean;
   }[];
   proseMinWidth: number | null;
+  /** Build 65 (WS3): narrowest table first-cell width
+   *  (comparison label column; floor 140px). */
+  tableFirstColMinWidth?: number | null;
+  /** Build 65 (WS3): largest internal gap in the page-wide
+   *  Y-axis painted-leaf projection at 380px. */
+  deadSpaceMaxGapPx?: number | null;
   nav: {
     buttons: number;
     hasPaintedSvg: boolean;
@@ -158,6 +165,35 @@ export interface CloneProbeTelemetry {
    *  facts below are final. Absent on pre-Build-64 probes. */
   phase2?: "pending" | "done" | null;
   mobile?: ProbeMobileFacts | null;
+  /** Build 65 (WS3): desktop page-wide Y-projection
+   *  dead-space fact (largest internal gap of the merged
+   *  painted-leaf interval union). */
+  deadSpace?: { desktopMaxGapPx: number } | null;
+  /** Build 65 (WS5): section-root identity population —
+   *  how many modeled/preserved construct roots the clone
+   *  rendered, and how many carry data-source-section-id. */
+  sectionRoots?: { total: number; withSourceId: number } | null;
+  /** Build 65 (WS1): Phase-0 rest-state facts — measured
+   *  after load + fonts.ready + 2 rAF, BEFORE any
+   *  interactive probe touches the page. Absent on
+   *  pre-Build-65 probes. */
+  restState?: {
+    tierIndex: number | null;
+    radioChecked: (number | null)[];
+    selectIndices: (number | null)[];
+    /** Interleaved option controls in DOM order — the same
+     *  ordering deriveRestState records on the source. */
+    controls: (number | null)[];
+    galleryIndex: number | null;
+  } | null;
+  /** Build 65 (WS2): painted content text nodes per clone
+   *  section (data-source-section-id), for the
+   *  parity_content_provenance gate. */
+  sectionTexts?: { id: string; texts: string[] }[] | null;
+  /** Build 65 (WS2): the clone's FAQ (question, answer)
+   *  pairs as painted — the pair-binding input for the
+   *  provenance gate. */
+  faqPairs?: { q: string; a: string }[] | null;
   images: { total: number; broken: ProbeBrokenImage[] };
   videos: ProbeVideo[];
   countdown: {
@@ -621,6 +657,16 @@ export interface SourceBehaviorManifest {
    *  excluded, deduped by normalized URL. */
   videosScoped?: { total: number; regions: ParityScanRegion[] } | null;
   priceSamples: string[];
+  /** Build 65 (WS2): per-section source text pools for the
+   *  content-provenance gate — normalized text of each
+   *  source section (keyed by section id without the
+   *  "shopify-section-" prefix), derived from renderedHtml
+   *  by deriveManifestFields. */
+  sectionTextPools?: Record<string, string>;
+  /** Build 65 (WS2): source FAQ (question, answer) pairs
+   *  derived from renderedHtml — the binding oracle for
+   *  the provenance gate's pair rule. */
+  faqPairs?: { q: string; a: string }[];
   currencySymbol: string;
   priceFormat: PriceFormat | null;
   marqueePresent: boolean;
@@ -694,6 +740,110 @@ export interface SourceBehaviorManifest {
  *  here from the geometry map + tick deltas so every existing
  *  parity consumer (including the version locks, which require
  *  roleBoxes) sees the same manifest shape as a 1.x capture. */
+/** Build 65 (WS2): content-provenance evaluation — pure.
+ *  A clone text node is TRACED when its normalized form is
+ *  a substring of the source section's pool, or >= 0.90 of
+ *  its words appear in the pool. Price/timer/number-shaped
+ *  nodes are dynamic and out of scope. Two binding rules
+ *  ride on top: (a) MULTIPLICITY — a normalized text may
+ *  not appear more times in the clone section than in the
+ *  source pool (a duplicated card title is fabrication
+ *  even though the text itself is sourced); (b) FAQ PAIRS
+ *  — a clone (Q, A) pair traces only when the SAME
+ *  question in the source carries that answer (a shifted
+ *  answer fails even inside the right section). */
+export function evaluateContentProvenance(
+  sections: { id: string; texts: string[] }[],
+  pools: Record<string, string>,
+  faq?: {
+    clone: { q: string; a: string }[];
+    source: { q: string; a: string }[];
+  } | null,
+): {
+  checked: number;
+  failed: { section: string; text: string }[];
+  unverifiedSections: number;
+} {
+  const norm = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/[^a-z0-9à-ỹ]+/gi, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  const isDynamic = (n: string) => {
+    if (/^\d{1,2}:\d{2}(:\d{2})?$/.test(n)) return true;
+    const digits = (n.match(/\d/g) ?? []).length;
+    return n.length > 0 && digits / n.length >= 0.5;
+  };
+  const countOccurrences = (hay: string, needle: string) => {
+    if (!needle) return 0;
+    let n = 0;
+    let at = hay.indexOf(needle);
+    while (at >= 0) {
+      n++;
+      at = hay.indexOf(needle, at + needle.length);
+    }
+    return n;
+  };
+  let checked = 0;
+  let unverifiedSections = 0;
+  const failed: { section: string; text: string }[] = [];
+  for (const sec of sections) {
+    const pool = pools[sec.id];
+    if (!pool) {
+      unverifiedSections++;
+      continue;
+    }
+    const poolWords = new Set(pool.split(" ").filter(Boolean));
+    const cloneCounts = new Map<string, number>();
+    for (const raw of sec.texts) {
+      const n = norm(raw);
+      if (n.length < 12 || isDynamic(n)) continue;
+      cloneCounts.set(n, (cloneCounts.get(n) ?? 0) + 1);
+    }
+    for (const raw of sec.texts) {
+      const n = norm(raw);
+      if (n.length < 12 || isDynamic(n)) continue;
+      checked++;
+      const traced = (() => {
+        if (pool.includes(n)) {
+          // Multiplicity: the clone may not repeat a text
+          // more often than the source section does.
+          return (cloneCounts.get(n) ?? 0) <= countOccurrences(pool, n);
+        }
+        const words = n.split(" ").filter(Boolean);
+        const hit = words.filter((w) => poolWords.has(w)).length;
+        return words.length === 0 || hit / words.length >= 0.9;
+      })();
+      if (!traced) failed.push({ section: sec.id, text: raw });
+    }
+  }
+  if (faq && faq.source.length > 0) {
+    const srcByQ = new Map(faq.source.map((p) => [norm(p.q), norm(p.a)]));
+    for (const pair of faq.clone) {
+      checked++;
+      const srcA = srcByQ.get(norm(pair.q));
+      if (srcA === undefined) {
+        failed.push({ section: "faq", text: `Q không có ở nguồn: ${pair.q}` });
+        continue;
+      }
+      const a = norm(pair.a);
+      if (a.length >= 15 && !srcA.includes(a)) {
+        const words = a.split(" ").filter(Boolean);
+        const srcWords = new Set(srcA.split(" ").filter(Boolean));
+        const hit = words.filter((w) => srcWords.has(w)).length;
+        if (words.length === 0 || hit / words.length < 0.9) {
+          failed.push({
+            section: "faq",
+            text: `Đáp án không thuộc câu hỏi “${pair.q.slice(0, 50)}”`,
+          });
+        }
+      }
+    }
+  }
+  return { checked, failed, unverifiedSections };
+}
+
 export function deriveManifestFields(
   manifest: SourceBehaviorManifest | null,
 ): SourceBehaviorManifest | null {
@@ -773,6 +923,127 @@ export function deriveManifestFields(
     }
   } catch {
     // As above: the stored field stands.
+  }
+  // Build 65 (WS2): per-section source text pools for the
+  // content-provenance gate. Sections are the renderedHtml
+  // chunks between shopify-section roots; the pool is the
+  // chunk's normalized visible text (scripts/styles out).
+  try {
+    const html = typeof raw.renderedHtml === "string" ? raw.renderedHtml : "";
+    if (html && !out.sectionTextPools) {
+      const pools: Record<string, string> = {};
+      const re = /id="shopify-section-([^"]+)"/g;
+      const marks: { id: string; at: number }[] = [];
+      let mm: RegExpExecArray | null;
+      while ((mm = re.exec(html)) !== null) {
+        marks.push({ id: mm[1] ?? "", at: mm.index });
+      }
+      for (let i = 0; i < marks.length; i++) {
+        const start = marks[i]!.at;
+        const end = i + 1 < marks.length ? marks[i + 1]!.at : html.length;
+        const chunk = html.slice(start, end);
+        const text = chunk
+          .replace(/<script\b[\s\S]*?<\/script>/gi, " ")
+          .replace(/<style\b[\s\S]*?<\/style>/gi, " ")
+          .replace(/<[^>]+>/g, " ")
+          .replace(/&[a-z#0-9]+;/gi, " ")
+          .toLowerCase()
+          .replace(/[^a-z0-9à-ỹ]+/gi, " ")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, 8000);
+        if (text) pools[marks[i]!.id] = text;
+      }
+      if (Object.keys(pools).length > 0) out.sectionTextPools = pools;
+    }
+  } catch {
+    // As above: no pools, the gate reports UNVERIFIED.
+  }
+  // Build 65 (WS2): source FAQ pairs from renderedHtml
+  // (details-scoped: the question is the summary, the
+  // answer is the same element's remaining text — the
+  // subtree pairing the extractor uses, re-derived here
+  // so the gate compares like with like).
+  try {
+    const html = typeof raw.renderedHtml === "string" ? raw.renderedHtml : "";
+    if (html && !out.faqPairs) {
+      const body = html
+        .replace(/<header\b[\s\S]*?<\/header>/gi, " ")
+        .replace(/<footer\b[\s\S]*?<\/footer>/gi, " ")
+        .replace(/<nav\b[\s\S]*?<\/nav>/gi, " ");
+      const pairs: { q: string; a: string }[] = [];
+      const textOf = (s: string) =>
+        s
+          .replace(/<[^>]+>/g, " ")
+          .replace(/&[a-z#0-9]+;/gi, " ")
+          .replace(/\s+/g, " ")
+          .trim();
+      for (const m of body.matchAll(/<details[^>]*>([\s\S]*?)<\/details>/gi)) {
+        const inner = m[1] ?? "";
+        const sm = inner.match(/<summary[^>]*>([\s\S]*?)<\/summary>/i);
+        if (!sm) continue;
+        const q = textOf(sm[1] ?? "").slice(0, 300);
+        const a = textOf(inner.slice((sm.index ?? 0) + sm[0].length)).slice(0, 1200);
+        if (q.length >= 6 && a.length >= 15) pairs.push({ q, a });
+        if (pairs.length >= 12) break;
+      }
+      if (pairs.length > 0) out.faqPairs = pairs;
+    }
+  } catch {
+    // As above.
+  }
+  // Build 65 (WS1/Q7): the price ORACLE is the buy-box
+  // root's t0 payable string — never a page-wide first
+  // sample (the Companion's body-text sampling crowned
+  // CloudSole's "$45" free-shipping threshold over the
+  // $47.00 buy-box price, reports 210/217/221). Re-derive
+  // from the capture's own renderedHtml: price-class leaves
+  // near the product form whose value equals the selected
+  // variant's price; the first non-strikethrough match is
+  // the payable string and it alone sets the format.
+  try {
+    const html = typeof raw.renderedHtml === "string" ? raw.renderedHtml : "";
+    const pj = out.shopifyProductJson;
+    if (html && pj) {
+      const j = JSON.parse(pj) as {
+        selected_or_first_available_variant?: { price?: number };
+      };
+      const cents = j.selected_or_first_available_variant?.price;
+      if (typeof cents === "number" && cents > 0) {
+        const target = cents / 100;
+        const formAt = html.search(/product-form|\/cart\/add/i);
+        const win =
+          formAt >= 0
+            ? html.slice(Math.max(0, formAt - 6000), formAt + 6000)
+            : html;
+        const leaves = [
+          ...win.matchAll(
+            /(<[^>]*class="[^"]*price[^"]*"[^>]*>)([\s\S]{0,300}?)<\//gi,
+          ),
+        ];
+        for (const leaf of leaves) {
+          const tag = leaf[1] ?? "";
+          const text = (leaf[2] ?? "")
+            .replace(/<[^>]+>/g, " ")
+            .replace(/\s+/g, " ")
+            .trim();
+          if (!text || /<s[\s>]|<del[\s>]/i.test(tag)) continue;
+          const vals = parsePriceCandidates(text);
+          if (!vals.some((v) => Math.abs(v - target) < 0.005)) continue;
+          const fmt = priceFormatFromRenderedString(text);
+          if (fmt) {
+            out.priceFormat = fmt;
+            out.priceSamples = [
+              text,
+              ...(out.priceSamples ?? []).filter((s) => s !== text),
+            ].slice(0, 8);
+          }
+          break;
+        }
+      }
+    }
+  } catch {
+    // As above: the stored samples stand.
   }
   if (!Array.isArray(out.roleBoxes) || out.roleBoxes.length === 0) {
     try {
@@ -907,6 +1178,14 @@ export interface VerificationCheck {
   selector?: string;
   /** Renderer/code fault: the Fixer route, never a runtime retry. */
   needsCodeFix?: boolean;
+  /** Build 65 (WS5): the population contract — every
+   *  population-shaped check reports how many units were
+   *  expected (the source/draft population), how many were
+   *  actually measured, and how many passed. A check whose
+   *  measured < expected may never report PASS: the report
+   *  assembler downgrades it to FAIL (the population was
+   *  silently truncated — the geometry "8/10 PASS" class). */
+  population?: { expected: number; measured: number; passed: number };
 }
 
 // ---------------------------------------------------------------------
@@ -1104,6 +1383,16 @@ export interface VerificationExpectation {
    *  class — internal coherence is not correctness). */
   expectedSelectedTierTotal?: string | null;
   expectedSelectedTierCompareAt?: string | null;
+  /** Build 65 (WS1): the draft's recorded t0 rest state —
+   *  the parity_rest_state Phase-0 gate compares the
+   *  clone's cold-load control indices against it. */
+  restState?: {
+    initialTierIndex: number | null;
+    initialVariantId: number | null;
+    initialOptionIndices: (number | null)[];
+    initialGallerySlideIndex: number | null;
+    initialCarouselSlideIndex: number | null;
+  } | null;
   /** Build 52 (A7): the MAIN surface's own resting
    *  expectation. The single-quote expectation conflated two
    *  draft facts: tier/total/sticky rest on the selected
@@ -2140,6 +2429,83 @@ export function computeVerificationReport(input: {
     push({ ...def("bundle_coherence"), state: "UNVERIFIED", reason: "probe_error" });
   }
 
+  // Build 65 (WS3): desktop Y-projection dead space — the
+  // clone's largest internal painted-leaf gap fails when
+  // it exceeds max(140px, 1.4x the source's largest
+  // inter-section gap) (Gemini ruling Q5).
+  {
+    const srcGap = sourceMaxInterSectionGap(input.manifest);
+    const cloneGap = t.deadSpace?.desktopMaxGapPx ?? null;
+    if (cloneGap === null) {
+      push({
+        id: "desktop_dead_space_projection",
+        label: "Desktop · khoảng chết chiếu Y ≤ max(140px, 1.4× nguồn)",
+        state: "UNVERIFIED",
+        reason: "probe_target_not_present",
+        evidence: "Đầu dò chưa ghi khoảng chết chiếu Y ở desktop",
+      });
+    } else {
+      const limit = Math.max(140, Math.round(1.4 * srcGap));
+      if (cloneGap > limit) {
+        push({
+          id: "desktop_dead_space_projection",
+          label: "Desktop · khoảng chết chiếu Y ≤ max(140px, 1.4× nguồn)",
+          state: "VERIFIED_FAIL",
+          evidence: `Khoảng chết chiếu Y lớn nhất ${cloneGap}px ở desktop (trần ${limit}px${srcGap > 0 ? `, gap nguồn lớn nhất ${srcGap}px` : ""})`,
+          needsCodeFix: true,
+        });
+      } else {
+        push({
+          id: "desktop_dead_space_projection",
+          label: "Desktop · khoảng chết chiếu Y ≤ max(140px, 1.4× nguồn)",
+          state: "VERIFIED_PASS",
+          evidence: `Khoảng chết chiếu Y lớn nhất ${cloneGap}px ở desktop (trần ${limit}px)`,
+        });
+      }
+    }
+  }
+  // Build 65 (WS5): section-identity population — every
+  // modeled/preserved construct root must carry
+  // data-source-section-id; a root without it is invisible
+  // to per-section measurement (provenance, geometry
+  // pairing) and the population contract fails the check.
+  {
+    const roots = t.sectionRoots ?? null;
+    if (!roots) {
+      push({
+        id: "population_section_identity",
+        label: "Population · mọi section có data-source-section-id",
+        state: "UNVERIFIED",
+        reason: "probe_target_not_present",
+        evidence: "Probe chưa đếm section root / định danh nguồn",
+      });
+    } else if (roots.withSourceId < roots.total) {
+      push({
+        id: "population_section_identity",
+        label: "Population · mọi section có data-source-section-id",
+        state: "VERIFIED_FAIL",
+        evidence: `${roots.withSourceId}/${roots.total} section root mang data-source-section-id — ${roots.total - roots.withSourceId} section vô hình với phép đo theo section`,
+        needsCodeFix: true,
+        population: {
+          expected: roots.total,
+          measured: roots.withSourceId,
+          passed: roots.withSourceId,
+        },
+      });
+    } else {
+      push({
+        id: "population_section_identity",
+        label: "Population · mọi section có data-source-section-id",
+        state: "VERIFIED_PASS",
+        evidence: `${roots.withSourceId}/${roots.total} section root mang data-source-section-id`,
+        population: {
+          expected: roots.total,
+          measured: roots.withSourceId,
+          passed: roots.withSourceId,
+        },
+      });
+    }
+  }
   // Build 64 (WS1c): Phase-2 mobile checks ride the same
   // report — one job, one verdict set (ruling Q-A).
   checks.push(...buildMobileChecks(t, input.manifest));
@@ -2149,6 +2515,25 @@ export function computeVerificationReport(input: {
     base.parityChecks = parity.checks;
     base.moduleVerdicts = parity.moduleVerdicts;
     base.accounting = parity.accounting;
+  }
+  // Build 65 (WS5): the population invariant — a check
+  // that reports a population may not PASS while it
+  // measured FEWER units than expected (a truncated
+  // population wearing a PASS is the geometry "8/10 PASS"
+  // class). Applies to clone-side and parity checks alike.
+  for (const list of [base.checks, base.parityChecks]) {
+    for (const c of list) {
+      if (
+        c.state === "VERIFIED_PASS" &&
+        c.population &&
+        c.population.measured < c.population.expected
+      ) {
+        c.state = "VERIFIED_FAIL";
+        c.needsCodeFix = true;
+        c.evidence =
+          `${c.evidence ?? ""} · POPULATION: đo ${c.population.measured}/${c.population.expected} — quần thể bị cắt ngắn, PASS bị hạ thành FAIL`.trim();
+      }
+    }
   }
   base.p0Blockers = evaluateP0Blockers({
     blocked: base.blocked ?? null,
@@ -2187,6 +2572,33 @@ export function computeVerificationReport(input: {
  *  reports while the manual eye passes caught it. When the
  *  mobile facts are absent the checks are UNVERIFIED —
  *  never silently PASS. */
+/** Build 65 (WS3): the source's largest inter-section
+ *  painted gap, from the manifest role boxes' paint spans
+ *  (sections ordered by leafTop; gap = next top - prev
+ *  bottom, max). 0 when the manifest carries no spans. */
+export function sourceMaxInterSectionGap(
+  manifest: SourceBehaviorManifest | null,
+): number {
+  const spans = new Map<string, { top: number; bottom: number }>();
+  for (const s of manifest?.roleBoxes ?? []) {
+    if (!s.paintSpan) continue;
+    const key = s.sourceSectionId || s.key;
+    const cur = spans.get(key);
+    if (!cur) {
+      spans.set(key, { top: s.paintSpan.leafTop, bottom: s.paintSpan.leafBottom });
+    } else {
+      cur.top = Math.min(cur.top, s.paintSpan.leafTop);
+      cur.bottom = Math.max(cur.bottom, s.paintSpan.leafBottom);
+    }
+  }
+  const ordered = [...spans.values()].sort((a, b) => a.top - b.top);
+  let max = 0;
+  for (let i = 1; i < ordered.length; i++) {
+    max = Math.max(max, ordered[i]!.top - ordered[i - 1]!.bottom);
+  }
+  return Math.round(max);
+}
+
 export function buildMobileChecks(
   t: CloneProbeTelemetry,
   manifest: SourceBehaviorManifest | null,
@@ -2210,6 +2622,7 @@ export function buildMobileChecks(
     unverified("mobile_inter_band_dead_space", "Mobile · khoảng chết giữa các band ≤ 96px", why);
     unverified("mobile_active_card_containment", "Mobile · thẻ active của rail nằm trong [8, 372], chữ không tràn", why);
     unverified("mobile_prose_width", "Mobile · khối prose ≥ 316px", why);
+    unverified("mobile_dead_space_projection", "Mobile · khoảng chết trong section (chiếu Y) ≤ 120px", why);
     unverified("mobile_carousel_nav", "Mobile · nút carousel có glyph sơn ≥10px, next không bị khoá oan", why);
     unverified("mobile_footer_clearance", "Mobile · footer không bị thanh dính che ở cuối trang", why);
     return out;
@@ -2242,23 +2655,7 @@ export function buildMobileChecks(
   // --- inter-band dead space ----------------------------------
   // Exception (ruling Q-A): a gap the SOURCE itself carries
   // at desktop excuses the mobile gap up to 0.65x of it.
-  let sourceMaxGap = 0;
-  const spans = new Map<string, { top: number; bottom: number }>();
-  for (const s of manifest?.roleBoxes ?? []) {
-    if (!s.paintSpan) continue;
-    const key = s.sourceSectionId || s.key;
-    const cur = spans.get(key);
-    if (!cur) {
-      spans.set(key, { top: s.paintSpan.leafTop, bottom: s.paintSpan.leafBottom });
-    } else {
-      cur.top = Math.min(cur.top, s.paintSpan.leafTop);
-      cur.bottom = Math.max(cur.bottom, s.paintSpan.leafBottom);
-    }
-  }
-  const ordered = [...spans.values()].sort((a, b) => a.top - b.top);
-  for (let i = 1; i < ordered.length; i++) {
-    sourceMaxGap = Math.max(sourceMaxGap, ordered[i]!.top - ordered[i - 1]!.bottom);
-  }
+  const sourceMaxGap = sourceMaxInterSectionGap(manifest);
   const gapLimit = Math.max(96, Math.round(0.65 * sourceMaxGap));
   const worstGap = m.gaps.reduce((a, g) => Math.max(a, g.px), 0);
   const worstBand = m.gaps.find((g) => g.px === worstGap);
@@ -2299,12 +2696,26 @@ export function buildMobileChecks(
     });
   }
   // --- prose width ---------------------------------------------
+  // Build 65 (WS3): the sample covers ALL text containers;
+  // table first cells carry their own 140px floor (the
+  // comparison label-column formation).
   if (m.proseMinWidth !== null && m.proseMinWidth < 316) {
     out.push({
       id: "mobile_prose_width",
       label: "Mobile · khối prose ≥ 316px",
       state: "VERIFIED_FAIL",
       evidence: `Khối prose hẹp nhất ${m.proseMinWidth}px ở 380px (< 316px)`,
+      needsCodeFix: true,
+    });
+  } else if (
+    m.tableFirstColMinWidth != null &&
+    m.tableFirstColMinWidth < 140
+  ) {
+    out.push({
+      id: "mobile_prose_width",
+      label: "Mobile · khối prose ≥ 316px",
+      state: "VERIFIED_FAIL",
+      evidence: `Cột nhãn bảng hẹp nhất ${m.tableFirstColMinWidth}px ở 380px (< 140px — cột tiêu chí của bảng so sánh bị bóp)`,
       needsCodeFix: true,
     });
   } else {
@@ -2315,7 +2726,30 @@ export function buildMobileChecks(
       evidence:
         m.proseMinWidth === null
           ? "Không có khối prose dài ở 380px"
-          : `Khối prose hẹp nhất ${m.proseMinWidth}px ở 380px`,
+          : `Khối prose hẹp nhất ${m.proseMinWidth}px ở 380px${m.tableFirstColMinWidth != null ? `, cột nhãn bảng hẹp nhất ${m.tableFirstColMinWidth}px` : ""}`,
+    });
+  }
+  // --- Y-projection dead space (mobile) -------------------------
+  if (m.deadSpaceMaxGapPx == null) {
+    unverified(
+      "mobile_dead_space_projection",
+      "Mobile · khoảng chết trong section (chiếu Y) ≤ 120px",
+      "Đầu dò chưa ghi khoảng chết chiếu Y ở 380px",
+    );
+  } else if (m.deadSpaceMaxGapPx > 120) {
+    out.push({
+      id: "mobile_dead_space_projection",
+      label: "Mobile · khoảng chết trong section (chiếu Y) ≤ 120px",
+      state: "VERIFIED_FAIL",
+      evidence: `Khoảng chết chiếu Y lớn nhất ${m.deadSpaceMaxGapPx}px ở 380px (> 120px) — khoảng trống nằm BÊN TRONG một section, check khoảng cách giữa các band không thấy được`,
+      needsCodeFix: true,
+    });
+  } else {
+    out.push({
+      id: "mobile_dead_space_projection",
+      label: "Mobile · khoảng chết trong section (chiếu Y) ≤ 120px",
+      state: "VERIFIED_PASS",
+      evidence: `Khoảng chết chiếu Y lớn nhất ${m.deadSpaceMaxGapPx}px ở 380px`,
     });
   }
   // --- carousel nav ---------------------------------------------
@@ -2794,6 +3228,132 @@ function computeParityChecks(
       state: "VERIFIED_PASS",
       evidence: `${t.accordion.itemCount} mục khớp nguồn`,
     });
+  }
+  // Build 65 (WS1): parity_rest_state — Phase-0 gate. The
+  // clone's cold-load control indices must equal the
+  // capture's recorded t0 indices on every recorded
+  // channel (the stamp-72 last-item family shipped because
+  // no check ever compared rest state). Measured BEFORE
+  // any interactive probe; the probe resets rest state
+  // after its sweeps.
+  {
+    const want = exp.restState ?? null;
+    const got = t.restState ?? null;
+    if (!want) {
+      out.push({
+        id: "parity_rest_state",
+        label: "Parity · trạng thái nghỉ (Phase 0)",
+        state: "UNVERIFIED",
+        reason: "no_source_runtime_snapshot",
+        evidence: "Bản nháp không ghi restState từ capture (UNVERIFIED_MISSING_FIELD)",
+      });
+    } else if (!got) {
+      out.push({
+        id: "parity_rest_state",
+        label: "Parity · trạng thái nghỉ (Phase 0)",
+        state: "UNVERIFIED",
+        reason: "probe_target_not_present",
+        evidence: "Probe không đo được rest state ở Phase 0",
+      });
+    } else {
+      const diffs: string[] = [];
+      if (
+        want.initialTierIndex != null &&
+        got.tierIndex !== want.initialTierIndex
+      ) {
+        diffs.push(
+          `tier ${got.tierIndex ?? "—"} ≠ nguồn ${want.initialTierIndex}`,
+        );
+      }
+      if (
+        want.initialGallerySlideIndex != null &&
+        got.galleryIndex !== want.initialGallerySlideIndex
+      ) {
+        diffs.push(
+          `gallery ${got.galleryIndex ?? "—"} ≠ nguồn ${want.initialGallerySlideIndex}`,
+        );
+      }
+      const wc = want.initialOptionIndices ?? [];
+      if (wc.length > 0 && got.controls.length === wc.length) {
+        for (let i = 0; i < wc.length; i++) {
+          if (wc[i] != null && got.controls[i] !== wc[i]) {
+            diffs.push(`control[${i}] ${got.controls[i] ?? "—"} ≠ nguồn ${wc[i]}`);
+          }
+        }
+      }
+      const channels =
+        (want.initialTierIndex != null ? 1 : 0) +
+        (want.initialGallerySlideIndex != null ? 1 : 0) +
+        wc.filter((v) => v != null).length;
+      out.push({
+        id: "parity_rest_state",
+        label: "Parity · trạng thái nghỉ (Phase 0)",
+        state: diffs.length === 0 ? "VERIFIED_PASS" : "VERIFIED_FAIL",
+        evidence:
+          diffs.length === 0
+            ? `Mọi kênh đã ghi khớp t0 (tier ${want.initialTierIndex ?? "—"}, gallery ${want.initialGallerySlideIndex ?? "—"}, ${wc.length} control)`
+            : `Lệch rest state: ${diffs.slice(0, 4).join(" · ")}`,
+        population: {
+          expected: channels,
+          measured: channels,
+          passed: channels - diffs.length,
+        },
+      });
+    }
+  }
+  // Build 65 (WS2): parity_content_provenance — every
+  // painted content text node in a clone section must
+  // trace to a captured span in the SAME source section
+  // (normalized containment >= 0.90). Catches the binding
+  // family the count checks cannot see: shifted FAQ
+  // answers, duplicated FBW titles, injected placeholder
+  // prose. Dynamic price/timer tokens are out of scope.
+  {
+    const pools = manifest?.sectionTextPools ?? null;
+    const secs = t.sectionTexts ?? null;
+    if (!pools || !secs || secs.length === 0) {
+      out.push({
+        id: "parity_content_provenance",
+        label: "Parity · nguồn gốc nội dung",
+        state: "UNVERIFIED",
+        reason: "no_source_runtime_snapshot",
+        evidence: !pools
+          ? "Manifest nguồn không có text pool theo section"
+          : "Probe không ghi được text theo section",
+      });
+    } else {
+      const prov = evaluateContentProvenance(secs, pools, {
+        clone: t.faqPairs ?? [],
+        source: manifest?.faqPairs ?? [],
+      });
+      if (prov.checked === 0) {
+        out.push({
+          id: "parity_content_provenance",
+          label: "Parity · nguồn gốc nội dung",
+          state: "UNVERIFIED",
+          reason: "probe_target_not_present",
+          evidence: "Không section nào đối chiếu được với nguồn",
+        });
+      } else {
+        out.push({
+          id: "parity_content_provenance",
+          label: "Parity · nguồn gốc nội dung",
+          state: prov.failed.length === 0 ? "VERIFIED_PASS" : "VERIFIED_FAIL",
+          evidence:
+            prov.failed.length === 0
+              ? `${prov.checked} nút chữ đều truy được về section nguồn`
+              : `Chữ không thuộc section nguồn: ${prov.failed
+                  .slice(0, 3)
+                  .map((f) => `[${f.section}] “${f.text.slice(0, 60)}”`)
+                  .join(" · ")}`,
+          population: {
+            expected: prov.checked,
+            measured: prov.checked,
+            passed: prov.checked - prov.failed.length,
+          },
+        });
+      }
+    }
   }
   // prices
   if (currencyMismatch) {
@@ -3479,6 +4039,15 @@ function computeParityChecks(
                 ...flowLines,
                 `${evaluation.passCount} module PASS · ${srcBoxes.length} section nguồn · ${cloneBoxes.length} section clone`,
               ].join(" · "),
+            population: {
+              expected: evaluation.accounting.totalSourceSections,
+              measured:
+                evaluation.accounting.passed +
+                evaluation.accounting.failed +
+                evaluation.accounting.unverified +
+                evaluation.accounting.exempt,
+              passed: evaluation.accounting.passed,
+            },
           });
         }
       }

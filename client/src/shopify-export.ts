@@ -80,6 +80,8 @@ import {
   isProseDominantSection,
   stripProseInlineBoxes,
   sectionShellCss,
+  normalizeBooleanStateAttrs,
+  cspRestStateBootScript,
   sectionHasVariantGallery,
   generatedCodeForNode,
   genericBlocksHtml,
@@ -600,6 +602,9 @@ function productDetailsSection(form: CloneForm): BuiltSection {
     // buyBoxColumnHtml; the exported details section needs it
     // too or every #csp-buy-box link in the package is dead.
     body = buyBoxAnchorHtml() + parts.join("");
+    // Build 65 (WS1): the rest-state boot ships in the
+    // exported section too — one owner on every surface.
+    if (form.restState) body += cspRestStateBootScript(form.restState);
   }
   const blocks: BuiltSection["blocks"] = {};
   const blockOrder: string[] = [];
@@ -1144,11 +1149,14 @@ function preservedSectionLiquid(
   // playback contract — identical normalization to the
   // preview surface (preservedSectionHtml).
   cleanHtml = applyVideoPlaybackContract(cleanHtml);
+  // Build 65 (WS1): boolean-state normalization, identical
+  // to the preview surface.
+  cleanHtml = normalizeBooleanStateAttrs(cleanHtml);
   // Build 64 (WS3): the SectionShell + FreeformProse shell,
   // identical to the preview surface.
   const proseShell = isProseDominantSection(cleanHtml);
   if (proseShell) cleanHtml = stripProseInlineBoxes(cleanHtml);
-  const shellCssText = sectionShellCss(`csp-sec-${p.id}`, proseShell).replace(/^<style>|<\/style>$/g, "");
+  const shellCssText = sectionShellCss(`csp-sec-${p.id}`, proseShell, { spanPx: p.spanPx, spanRho: p.spanRho, flattenSelectors: p.mobileFlatten, hasTable: /<table\b/i.test(cleanHtml) }).replace(/^<style>|<\/style>$/g, "");
   const liquid = `<div class="csp-preserved-scope${proseShell ? " csp-prose-shell" : ""}" id="csp-sec-${p.id}" data-preserved-section="${p.id}"${remAttr}>
 <style>${shellCssText}${cleanCss.trim() || shellCssText ? "\n" : ""}${cleanCss}${cleanCss.trim() ? "\n" : ""}${guard}${carouselCss ? `\n${carouselCss}` : ""}${multicolumnWrapperCss ? `\n${multicolumnWrapperCss}` : ""}${multicolumnInfoPadCss ? `\n${multicolumnInfoPadCss}` : ""}${multicolumnCardBgCss ? `\n${multicolumnCardBgCss}` : ""}${structuralCss ? `\n${structuralCss.replace(/^<style>|<\/style>$/g, "")}` : ""}${cardFrameCssText ? `\n${cardFrameCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}${iconBarCssText ? `\n${iconBarCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}${cardRailCssText ? `\n${cardRailCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}${mediaStoryCssText ? `\n${mediaStoryCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}${mediaFitCssText ? `\n${mediaFitCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}${stripBeltCssText ? `\n${stripBeltCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}${accordionBeltCssText ? `\n${accordionBeltCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}</style>
 ${cleanHtml}${carouselScript}${disclosureScript}${modalScript}${variantGalleryScript}

@@ -31,6 +31,33 @@
     });
   }
 
+  // Build 65 (WS4): the adaptive capture budget — the fixed
+  // 45s ceiling deterministically killed long/scrollytelling
+  // pages (Mirel cold-paste jobs 2+3). The budget scales
+  // with the page's own size: clamp(30s + screens*1.8s +
+  // sections*0.8s, 45s, 120s). Pure + named so the verify
+  // suite can extract and unit-test the exact formula.
+  function adaptiveBudgetMs(screens, sections) {
+    var raw = 30000 + screens * 1800 + sections * 800;
+    return Math.max(45000, Math.min(120000, raw));
+  }
+
+  // Build 65 (WS4): phase heartbeats — the service worker
+  // stores the latest {phase, url, at} and the app's claim
+  // loop watches it: 20s of silence means the capture is
+  // wedged (the CloudSole job-4 loss: claimed, never
+  // returned, expired silently at the job TTL).
+  function captureHeartbeat(phase) {
+    try {
+      chrome.runtime.sendMessage({
+        type: "csp-capture-heartbeat",
+        phase: phase,
+        url: window.location.href,
+        at: Date.now(),
+      });
+    } catch (e) {}
+  }
+
   var PRICE_SYMBOLS = "₫$€£¥₹₽₩";
 
   function derivePriceFormat(rendered) {
@@ -513,10 +540,51 @@
   }
 
   function capturePrices() {
-    var bodyText = String((document.body && document.body.innerText) || "");
     var re = /[₫$€£¥₹₽₩]\s?\d[\d.,]*|\d[\d.,]*\s?[₫$€£¥₹₽₩]/g;
+    // Build 65 (WS1/Q7): the price ORACLE is the buy-box
+    // root's t0 payable string — the largest painted
+    // non-strikethrough price leaf inside the buy-box root.
+    // Page-wide first-sample sampling crowned promo copy
+    // ("FREE SHIPPING OVER $45") over the real $47.00 price.
+    var oracle = null;
+    try {
+      var form = document.querySelector('form[action*="/cart/add"]');
+      var root = form;
+      while (root && root.parentElement && root.tagName !== "SECTION") {
+        root = root.parentElement;
+        if (root.tagName === "MAIN") break;
+      }
+      root = root || form;
+      if (root) {
+        var leaves = root.querySelectorAll("*");
+        var best = null;
+        for (var li = 0; li < leaves.length; li++) {
+          var el = leaves[li];
+          if (el.children.length > 0) continue;
+          var txt = String(el.textContent || "").trim();
+          if (!txt || txt.length > 24) continue;
+          var mm = txt.match(re);
+          if (!mm || mm[0] !== txt) continue;
+          var cs = window.getComputedStyle(el);
+          if (!cs || cs.display === "none" || cs.visibility === "hidden") continue;
+          if (/line-through/.test(cs.textDecorationLine || "")) continue;
+          var r = el.getBoundingClientRect();
+          if (r.width === 0 || r.height === 0) continue;
+          var fs = parseFloat(cs.fontSize) || 0;
+          if (!best || fs > best.fs) best = { txt: txt, fs: fs };
+        }
+        if (best) oracle = best.txt;
+      }
+    } catch (e) {
+      oracle = null;
+    }
+    var bodyText = String((document.body && document.body.innerText) || "");
     var seen = {};
     var samples = [];
+    if (oracle) {
+      seen[oracle] = true;
+      samples.push(oracle);
+    }
     var matches = bodyText.match(re) || [];
     for (var i = 0; i < matches.length; i++) {
       var v = matches[i].trim();
@@ -1797,7 +1865,6 @@
             return captureGeometry().then(function (geo) {
             return countdownPromise.then(function (countdownObs) {
             return ingestionPromise.then(function (ing) {
-              return captureBehaviorProbe().then(function (behaviorProbe) {
               return requestRegionTiles().then(function (tiles) {
             var prices = capturePrices();
             // Build 50 (B50-A1): the viewport is ALSO
@@ -1819,13 +1886,13 @@
               tickDeltas: geo.tickDeltas,
               regionTiles: tiles,
               countdown: countdownObs,
-              behaviorProbe: behaviorProbe,
+              behaviorProbe: null,
               renderedHtml: ing.renderedHtml,
               htmlOversize: ing.htmlOversize === true,
               cssBundle: ing.resolvedStylesheets,
               shopifyProductJson: ing.sameOriginProductJs,
             };
-            return {
+            var stageAManifest = {
               url: window.location.href,
               capturedAt: new Date().toISOString(),
               source: "chrome-companion",
@@ -1845,7 +1912,7 @@
               videosScoped: null,
               semantics: null,
               countdown: countdownObs,
-              behaviorProbe: behaviorProbe,
+              behaviorProbe: null,
               gallery: gallery,
               accordions: {
                 itemCount: captureAccordions().itemCount,
@@ -1864,7 +1931,28 @@
               selectedVariant: captureSelectedVariant(),
               bundleBehavior: bundleBehavior,
             };
-              });
+            // Build 65 (WS4): Stage-A is LOCKED here — DOM,
+            // CSS, geometry, product JSON and prices are
+            // final, and the heartbeat says so BEFORE the
+            // BehaviorProbe runs. The probe is Stage-B,
+            // capped at 4s: a timeout ships the Stage-A
+            // manifest flagged (timedOutProbes) instead of
+            // losing the whole capture.
+            captureHeartbeat("stage_a_locked");
+            return Promise.race([
+              captureBehaviorProbe(),
+              sleep(4000).then(function () {
+                return null;
+              }),
+            ]).then(function (behaviorProbe) {
+              stageAManifest.behaviorProbe = behaviorProbe;
+              if (stageAManifest.rawV2)
+                stageAManifest.rawV2.behaviorProbe = behaviorProbe;
+              if (!behaviorProbe)
+                stageAManifest.timedOutProbes = ["behaviorProbe"];
+              captureHeartbeat("manifest_ready");
+              return stageAManifest;
+            });
             });
             });
             });
@@ -1919,16 +2007,27 @@
       try {
         var doc = document.documentElement;
         var H = Math.max(doc.scrollHeight || 0, document.body ? document.body.scrollHeight || 0 : 0);
-        var step = Math.max(300, Math.floor(window.innerHeight * 0.9));
+        // Build 65 (WS4): scrollytelling fast-stride — a
+        // page taller than 20 viewports (pinned/sticky
+        // heroes unspooling over tens of thousands of px)
+        // strides 3 checkpoints at a time with a shorter
+        // settle; lazy loaders still fire on the jumps.
+        var tall = H > window.innerHeight * 20;
+        var step = Math.max(
+          300,
+          Math.floor(window.innerHeight * 0.9 * (tall ? 3 : 1)),
+        );
         var y = 0;
         var steps = 0;
         window.scrollTo(0, 0);
+        captureHeartbeat("scroll_progress");
         function next() {
           y += step;
           steps++;
-          if (y < H && steps < 60) {
+          if (steps % 6 === 0) captureHeartbeat("scroll_progress");
+          if (y < H && steps < 90) {
             window.scrollTo(0, y);
-            setTimeout(next, 90);
+            setTimeout(next, tall ? 50 : 90);
           } else {
             window.scrollTo(0, 0);
             setTimeout(res, 150);
@@ -2005,25 +2104,46 @@
   }
 
   function capture() {
+    captureHeartbeat("window_open");
     var fontsReady = document.fonts
       ? Promise.race([
           document.fonts.ready,
           sleep(2500),
         ])
       : Promise.resolve();
+    // Build 65 (WS4): the budget adapts to THIS page —
+    // screens of scroll + section count — instead of the
+    // fixed 45s that killed Mirel's cold paste twice.
+    var docEl = document.documentElement;
+    var pageH = Math.max(
+      docEl ? docEl.scrollHeight || 0 : 0,
+      document.body ? document.body.scrollHeight || 0 : 0,
+    );
+    var screens = Math.max(
+      1,
+      Math.ceil(pageH / Math.max(1, window.innerHeight || 900)),
+    );
+    var sections = 0;
+    try {
+      sections = document.querySelectorAll(
+        "main > section, main > div, body > section",
+      ).length;
+    } catch (e) {}
+    var budgetMs = adaptiveBudgetMs(screens, sections);
     var work = (function () {
       return scrollPass()
         .then(function () {
           return fontsReady;
         })
         .then(function () {
+          captureHeartbeat("probing");
           return captureNow();
         })
         .catch(function () {
           return captureNow();
         });
     })();
-    var timeout = sleep(45000).then(function () {
+    var timeout = sleep(budgetMs).then(function () {
       return {
         url: window.location.href,
         capturedAt: new Date().toISOString(),
@@ -2032,7 +2152,14 @@
         companionVersion: COMPANION_VERSION,
         probeContractVersion: PROBE_CONTRACT_VERSION,
         transportVersion: "2.0",
-        captureError: "capture_timeout: capture exceeded 45s",
+        captureError:
+          "TIMEOUT_STAGE_A: capture exceeded adaptive budget " +
+          Math.round(budgetMs / 1000) +
+          "s (screens=" +
+          screens +
+          ", sections=" +
+          sections +
+          ")",
         rawV2: null,
       };
     });
