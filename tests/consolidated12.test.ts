@@ -328,8 +328,13 @@ describe("item 7 — UGC is the source's video carousel construct", () => {
     expect(region).toContain("width:56px;height:56px");
     expect(region).not.toContain("clamp(46px,19%,72px)");
     expect(region.split("data-ugc-timeline=").length - 1).toBe(4);
-    // Posters only in the static render — no autoplaying video.
-    expect(region).not.toContain("<video");
+    // Build 74 (Gemini UGC-controls ruling): the video
+    // rests in the frame — paused, poster shown, no
+    // autoplay, no controls attribute; the toggle +
+    // timeline are the only chrome.
+    expect(region).toContain("<video");
+    expect(region).not.toContain("autoplay");
+    expect(region).not.toContain(" controls");
   });
   test("export carries the same construct + the click-to-play script", () => {
     // Frame ratio ≈5:6 per the latest direct measurement (435×520

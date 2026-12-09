@@ -979,13 +979,36 @@ function ugcSliderHtml(form: CloneForm, accent: string): string {
     .map((im, i) => {
       const poster =
         im.url && im.url !== im.video ? im.url : im.url;
-      const play = im.video
-        ? `<button type="button" data-ugc-play="${i}" aria-label="Play video ${i + 1}" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:${playPx}px;height:${playPx}px;border-radius:50%;border:0;background:${accent};cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 2px rgba(255,255,255,.85),0 6px 20px rgba(0,0,0,.35)"><span aria-hidden="true" style="width:32%;height:36%;background:#fff;clip-path:polygon(0 0,100% 50%,0 100%);margin-left:6%"></span></button>`
-        : "";
-      const timeline = im.video
-        ? `<div data-ugc-timeline="${i}" aria-hidden="true" style="position:absolute;left:0;bottom:0;height:5px;width:20%;background:${accent}"></div>`
-        : "";
-      return `<div class="cspugc-card"><div class="cspugc-frame" data-ugc-frame="${i}"${im.video ? ` data-video="${esc(im.video)}"` : ""}><img src="${esc(poster)}" alt="${esc(im.alt)}" loading="lazy" draggable="false" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block">${play}${timeline}</div></div>`;
+      if (!im.video) {
+        return `<div class="cspugc-card"><div class="cspugc-frame" data-ugc-frame="${i}"><img src="${esc(poster)}" alt="${esc(im.alt)}" loading="lazy" draggable="false" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block"></div></div>`;
+      }
+      // Build 74 (Gemini UGC-controls ruling): the
+      // Source-Measured Video Chrome spec decides the
+      // player. native → the plain <video controls>
+      // element and ZERO custom chrome. custom → controls
+      // stay false forever; only the measured sub-slots
+      // mount. Unmeasured (legacy) → the library's custom
+      // centre-toggle + progress bar.
+      const spec =
+        playerForVideo(form, im.video, im.url)?.chromeSpec ?? {
+          chromeKind: "custom" as const,
+          playToggle: "center_overlay" as const,
+          timeline: "progress_bar" as const,
+          muteControl: false,
+          initialAudio: "unmuted" as const,
+        };
+      if (spec.chromeKind === "native") {
+        return `<div class="cspugc-card"><div class="cspugc-frame" data-ugc-frame="${i}"><video src="${esc(im.video)}" poster="${esc(poster)}" controls preload="metadata" playsinline style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;background:#000"></video></div></div>`;
+      }
+      const play = `<button type="button" data-ugc-play="${i}" data-ugc-toggle data-playing="false" aria-label="Play video ${i + 1}" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:${playPx}px;height:${playPx}px;border-radius:50%;border:0;background:${accent};cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 2px rgba(255,255,255,.85),0 6px 20px rgba(0,0,0,.35);z-index:3"><span aria-hidden="true" style="width:32%;height:36%;background:#fff;clip-path:polygon(0 0,100% 50%,0 100%);margin-left:6%"></span></button>`;
+      const timeline =
+        spec.timeline && spec.timeline !== "none"
+          ? `<div data-ugc-timeline="${i}" aria-hidden="true" style="position:absolute;left:0;bottom:0;height:5px;width:0;background:${accent}"></div>${spec.timeline === "progress_with_duration" ? `<span data-ugc-time="${i}" style="position:absolute;right:8px;bottom:10px;font-size:11px;font-weight:700;color:#fff;text-shadow:0 1px 4px rgba(0,0,0,.6)">0:00 / 0:00</span>` : ""}`
+          : "";
+      // The <video> element exists at rest (paused,
+      // poster shown, NO controls attribute ever) — the
+      // toggle + timeline are the only chrome.
+      return `<div class="cspugc-card"><div class="cspugc-frame" data-ugc-frame="${i}"><video src="${esc(im.video)}" poster="${esc(poster)}" preload="metadata" playsinline${spec.initialAudio === "muted" ? " muted" : ""} data-ugc-video="${i}" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;background:#000"></video>${play}${timeline}</div></div>`;
     })
     .join("");
   const dots = items
@@ -1035,7 +1058,7 @@ ${arrows}</div>
 ${nav}
 </div>
 <script>
-(function(){var w=document.currentScript.parentElement;if(!w)return;var view=w.querySelector('.cspugc-view');var track=w.querySelector('[data-ugc-track]');var cards=w.querySelectorAll('.cspugc-card');var dots=w.querySelectorAll('[data-ugc-dot]');var prev=w.querySelector('[data-ugc-prev]');var next=w.querySelector('[data-ugc-next]');var i=0;function step(){return cards.length?cards[0].offsetWidth:0;}function paint(dx){track.style.transform='translateX('+(-i*step()+22+(dx||0))+'px)';dots.forEach(function(d,k){d.classList.toggle('on',k===i)});}function go(n){var len=cards.length;if(!len)return;i=((n%len)+len)%len;paint(0);}dots.forEach(function(d,k){d.addEventListener('click',function(){go(k)})});if(prev)prev.addEventListener('click',function(){go(i-1)});if(next)next.addEventListener('click',function(){go(i+1)});w.querySelectorAll('[data-ugc-play]').forEach(function(b){b.addEventListener('click',function(){var f=b.closest('[data-ugc-frame]');var url=f?f.getAttribute('data-video'):null;if(!url)return;var v=document.createElement('video');v.src=url;v.playsInline=true;v.setAttribute('playsinline','');f.innerHTML='';f.appendChild(v);var tl=document.createElement('div');tl.setAttribute('aria-hidden','true');tl.style.cssText='position:absolute;left:0;bottom:0;height:5px;width:0;background:${accent}';f.appendChild(tl);var tg=document.createElement('button');tg.type='button';tg.setAttribute('data-ugc-toggle','');tg.setAttribute('aria-label','Play video');tg.style.cssText='position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:${playPx}px;height:${playPx}px;border-radius:50%;border:0;background:${accent};cursor:pointer;display:none;align-items:center;justify-content:center;box-shadow:0 0 0 2px rgba(255,255,255,.85),0 6px 20px rgba(0,0,0,.35);z-index:3';tg.innerHTML='<span aria-hidden="true" style="width:32%;height:36%;background:#fff;clip-path:polygon(0 0,100% 50%,0 100%);margin-left:6%"></span>';f.appendChild(tg);function toggle(){if(v.paused)v.play().catch(function(){});else v.pause();}v.addEventListener('click',toggle);tg.addEventListener('click',toggle);v.addEventListener('play',function(){tg.style.display='none';});v.addEventListener('pause',function(){tg.style.display='flex';});v.addEventListener('timeupdate',function(){if(v.duration>0)tl.style.width=(v.currentTime/v.duration*100)+'%';});v.play().catch(function(){});});});var sx=null,dx=0;view.addEventListener('pointerdown',function(e){if(e.target.closest('button')||e.target.closest('video'))return;e.preventDefault();try{view.setPointerCapture(e.pointerId);}catch(_){}sx=e.clientX;dx=0;track.style.transition='none';});view.addEventListener('pointermove',function(e){if(sx===null)return;dx=e.clientX-sx;paint(dx);});function endDrag(){if(sx===null)return;track.style.transition='';var th=Math.max(48,view.clientWidth*0.18);if(dx<=-th)go(i+1);else if(dx>=th)go(i-1);else go(i);sx=null;dx=0;}view.addEventListener('pointerup',endDrag);view.addEventListener('pointercancel',endDrag);paint(0);})();
+(function(){var w=document.currentScript.parentElement;if(!w)return;var view=w.querySelector('.cspugc-view');var track=w.querySelector('[data-ugc-track]');var cards=w.querySelectorAll('.cspugc-card');var dots=w.querySelectorAll('[data-ugc-dot]');var prev=w.querySelector('[data-ugc-prev]');var next=w.querySelector('[data-ugc-next]');var i=0;function step(){return cards.length?cards[0].offsetWidth:0;}function paint(dx){track.style.transform='translateX('+(-i*step()+22+(dx||0))+'px)';dots.forEach(function(d,k){d.classList.toggle('on',k===i)});}function go(n){var len=cards.length;if(!len)return;i=((n%len)+len)%len;paint(0);}dots.forEach(function(d,k){d.addEventListener('click',function(){go(k)})});if(prev)prev.addEventListener('click',function(){go(i-1)});if(next)next.addEventListener('click',function(){go(i+1)});w.querySelectorAll('[data-ugc-toggle]').forEach(function(b){var f=b.closest('[data-ugc-frame]');if(!f)return;var v=f.querySelector('video');if(!v)return;var tl=f.querySelector('[data-ugc-timeline]');var tm=f.querySelector('[data-ugc-time]');function fmt(x){x=Math.max(0,Math.floor(x||0));return Math.floor(x/60)+':'+('0'+(x%60)).slice(-2);}function toggle(){if(v.paused)v.play().catch(function(){});else v.pause();}b.addEventListener('click',toggle);v.addEventListener('click',toggle);v.addEventListener('play',function(){b.setAttribute('data-playing','true');b.style.display='none';});v.addEventListener('pause',function(){b.setAttribute('data-playing','false');b.style.display='flex';});v.addEventListener('timeupdate',function(){if(v.duration>0){if(tl)tl.style.width=(v.currentTime/v.duration*100)+'%';if(tm)tm.textContent=fmt(v.currentTime)+' / '+fmt(v.duration);}});});var sx=null,dx=0;view.addEventListener('pointerdown',function(e){if(e.target.closest('button')||e.target.closest('video'))return;e.preventDefault();try{view.setPointerCapture(e.pointerId);}catch(_){}sx=e.clientX;dx=0;track.style.transition='none';});view.addEventListener('pointermove',function(e){if(sx===null)return;dx=e.clientX-sx;paint(dx);});function endDrag(){if(sx===null)return;track.style.transition='';var th=Math.max(48,view.clientWidth*0.18);if(dx<=-th)go(i+1);else if(dx>=th)go(i-1);else go(i);sx=null;dx=0;}view.addEventListener('pointerup',endDrag);view.addEventListener('pointercancel',endDrag);paint(0);})();
 </script>
 </div>`;
 }

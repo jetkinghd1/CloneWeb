@@ -458,16 +458,21 @@ describe("item 9 — videos fill their frame (object-fit: cover)", () => {
     // autoplay loop with NO play button — the playable construct
     // is pinned by the portrait case below instead.
     expect(introRegion).not.toContain("data-video-play");
-    // The UGC module is the video-carousel construct: poster cards
-    // with a centred play button; the <video> appears only after a
-    // click, so the static canvas carries posters, not videos.
+    // The UGC module is the video-carousel construct.
+    // Build 74 (Gemini UGC-controls ruling, 2026-12-09)
+    // supersedes the click-created player: the <video>
+    // now rests IN the frame (paused, poster shown,
+    // preload none via the page pass) and the centre
+    // toggle + timeline are its only chrome — never a
+    // controls attribute, never autoplay.
     const ugcFrame = canvas.indexOf("data-ugc-frame");
     expect(ugcFrame).toBeGreaterThan(-1);
     const ugcRegion = canvas.slice(ugcFrame, canvas.indexOf("data-reviews-carousel"));
     expect(ugcRegion).toContain("data-ugc-play");
-    expect(ugcRegion).not.toContain("<video");
-    const poster = ugcRegion.match(/<img\b[^>]*>/);
-    expect(poster?.[0]).toContain("object-fit:cover");
+    const ugcVideo = ugcRegion.match(/<video\b[^>]*>/);
+    expect(ugcVideo?.[0]).toContain("object-fit:cover");
+    expect(ugcVideo?.[0]).not.toContain("controls");
+    expect(ugcVideo?.[0]).not.toContain("autoplay");
     // The rule is format-independent: a portrait source assigned to
     // the intro renders with the identical frame + cover construct.
     const portrait = buildPreviewHtml({

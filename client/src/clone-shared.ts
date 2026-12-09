@@ -3,6 +3,7 @@
 // in-app self-checks both run against.
 
 import type { PriceFormat } from "./price-format";
+import type { VideoChromeSpec } from "./video-playback";
 import type { ApiResponse } from "./api";
 import type { api } from "./api";
 import { DEFAULT_ICON_WIDTH, defaultIconFor } from "./icons";
@@ -502,6 +503,11 @@ export interface VideoPlayerAttrs {
    *  holds no probe video facts — renderers then use the
    *  standard click-to-play behaviour. */
   playbackMode?: "ambient_autoplay" | "click_to_play";
+  /** Build 74 (Gemini UGC-controls ruling): the
+   *  Source-Measured Video Chrome spec for this slot —
+   *  native controls iff the source exhibits them,
+   *  otherwise the measured custom sub-slots. */
+  chromeSpec?: VideoChromeSpec;
 }
 
 // Look up the source player a clone video corresponds to — by its
@@ -516,11 +522,16 @@ export function playerForVideo(
   const players = form.videoPlayers ?? [];
   // Step 2 sanitize, enforced again at lookup: even a legacy
   // stored entry that still carries source attributes comes back
-  // as URL + poster only.
-  const strip = (p: VideoPlayerAttrs): VideoPlayerAttrs => ({
-    src: p.src,
-    poster: p.poster,
-  });
+  // as URL + poster only. Build 74: the DERIVED IR fields
+  // (playbackMode, chromeSpec — measured by the pipeline,
+  // never raw source attributes) ride through the lookup,
+  // or renderers could never consume them.
+  const strip = (p: VideoPlayerAttrs): VideoPlayerAttrs => {
+    const out: VideoPlayerAttrs = { src: p.src, poster: p.poster };
+    if (p.playbackMode !== undefined) out.playbackMode = p.playbackMode;
+    if (p.chromeSpec !== undefined) out.chromeSpec = p.chromeSpec;
+    return out;
+  };
   if (url) {
     const bySrc = players.find((p) => p.src && p.src === url);
     if (bySrc) return strip(bySrc);
