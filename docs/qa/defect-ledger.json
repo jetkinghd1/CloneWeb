@@ -2463,6 +2463,54 @@
    "page": "all",
    "status": "CODE_COMMITTED",
    "title": "Gemini UGC-controls ruling (Contract B) implemented as Source-Measured Video Chrome: VideoChromeSpec IR derived from capture facts + HTML contracts (deriveChromeSpec), stamped on draft videoPlayers + preserved sections (data-csp-chrome); UGC player renders the video at rest with custom centre toggle (data-playing) + measured timeline/duration, controls never set for custom; native spec emits plain <video controls> with zero custom chrome; applyVideoPlaybackContract honours data-csp-chrome=custom; parity_videos asserts controls === (kind === native) + custom trigger visible; playerForVideo lookup now carries the derived IR fields (was stripping them, which silently disabled the spec in renderers)"
+  },
+  {
+   "id": "B75-WS1-MEASUREMENT-PLANE",
+   "build": 75,
+   "class": "A",
+   "page": "all",
+   "status": "CODE_COMMITTED",
+   "title": "Measurement plane: geometry adapter exposes section id as element id property (source role boxes carry canonical sourceSectionIds, not heading hashes); layout-frame/dead-space pairing canonicalises the shopify-section- prefix both sides + DOM-order fallback; emulator frame flex:none + 40-try fit + resize re-fit (no shrink-to-host drift); Phase-2 completion barrier (probe deadline 60s + finalizePhase2 always posts phase2Status; report phase2_completion check fails INCOMPLETE); editor waits 80s; every by-URL vault lookup orders capturedAt desc (latest valid capture); draft metadata persists vaultCapturedViewport"
+  },
+  {
+   "id": "B75-WS2-STAMPING-PACKAGE",
+   "build": 75,
+   "class": "A",
+   "page": "all",
+   "status": "CODE_COMMITTED",
+   "title": "Stamping 100%: announcement-bar preserved section carries sourceSectionId (region's own, else first header-group section before main); secByRegion identity map reads the FULL inventory (header/footer regions included); package assembly asserts every construct root carries data-source-section-id and fails naming the root. Unified schema: buy-box nested slots (faq/testimonials/upsell) honour the Tier B preserved substitution — Mirel's preserved FAQ mounts nested and its package builds; editor onSettled reason carries the build error after package_build_failed"
+  },
+  {
+   "id": "B75-WS3-REST-BINDING",
+   "build": 75,
+   "class": "A",
+   "page": "all",
+   "status": "CODE_COMMITTED",
+   "title": "Rest-state media binding: deriveRestState gallery channel binds to the RESOLVED variant's featured media (media identity) over the geometry-active slide and the fallback variant; carousel rest guard — preserved sections render data-autoplay=false unless autoplayVerified (a captured attribute is a config remnant, not a verified behaviour), both surfaces; intro echo-drop records echoCoveredModules and compareDraftWithSource credits it (no false missing-module critical)"
+  },
+  {
+   "id": "B75-WS4-PROVENANCE-ORDER-FBW",
+   "build": 75,
+   "class": "A",
+   "page": "all",
+   "status": "CODE_COMMITTED",
+   "title": "Provenance pools union the product data bound to the buy-box section (title+description — the Stepprs headline lives only there); currency-bearing texts are price-family for provenance (price parity owns amounts); probe excludes leaves inside nested [data-csp-app-slot] subtrees; pools/marquee-DOM-evidence derivation moved above the geometry early-return in deriveManifestFields; marquee source-0 with ticker DOM evidence verdicts UNVERIFIED_SOURCE_PROBE, never a clone FAIL (CloudSole); interleaver insertion no longer treats unkeyed (MAX-key) parts as barriers — CloudSole buy box (domIndex 0) renders at its source position on both surfaces; FBW money-pair VALUES through normalizePricePair on both surfaces (compare-at == price collapses, CloudSole $62/$62); CloudSole sticky adjudicated CLOSED_INVALID — geometry-derived presence is false and the clone renders none, matching the source"
+  },
+  {
+   "id": "B75-WS5-HYGIENE",
+   "build": 75,
+   "class": "A",
+   "page": "all",
+   "status": "CODE_COMMITTED",
+   "title": "Hygiene bundle: ATC label constant — pageLabels strips any trailing price suffix from the extracted button text on every surface (owner ruling 2026-11-29; FeetyFirst 'ADD TO CART — $39.95'); footer legal line — the (c) capture stops at the legal row and labels dedupe case-insensitively (FeetyFirst 2x / Steppillow 3x duplication + mid-word truncation closed at extraction); FAQ repeater ids uniquified per item on the preview surface and per block.id on the Liquid surface (all FeetyFirst answers carried row 1's aria-labelledby); probe sectionPaint now exempts data-csp-overlay roots like effective-paint already did (FeetyFirst sticky_bar false FAIL). LayoutFrame/mobile-flatten are Build 74 mechanisms whose verdicts were dark until WS1 pairing — re-measured at stamp-75 acceptance, no new layout code claimed here"
+  },
+  {
+   "id": "B75-WS6-VIDEO-PARITY",
+   "build": 75,
+   "class": "A",
+   "page": "all",
+   "status": "CODE_COMMITTED",
+   "title": "parity_videos custom-chrome protocol: the probe's trigger search names the chrome contract's own toggles ([data-ugc-play]/[data-ugc-toggle]) before generic buttons, and when no trigger node exists it activates like a user — scroll to centre + click the hit target at the video's centre (a bare v.play() bypassed the chrome wiring and proved nothing); the verdict's click/chrome scope is decided by the SOURCE mode at the entry's index (manifest.videoModes) — an ambient source video judged as click-to-play rides the ambient count only (the Stepprs intro was the phantom fifth click-to-play failure); sabotage polarity proven (click that does not start playback FAILs)"
   }
  ],
  "headlineScoreRule": "The 0-100 headline score is RETIRED as a quality claim. Pages report SHIP_STATUS (BLOCKED | IN_PROGRESS | CLONE_READY), locked sections X/N, P0 hard blockers, and open ledger defects (docs/qa/scoreboard.md).",

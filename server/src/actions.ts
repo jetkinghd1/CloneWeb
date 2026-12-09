@@ -678,6 +678,13 @@ export const formDraftSchema = z.object({
   // snapshot. 0 / "" = not vault-built.
   vaultCaptureId: z.number().int().min(0).default(0),
   vaultCapturedAt: z.string().max(64).default(""),
+  // Build 75 (WS1, ruling J.4): the capture's viewport
+  // rides the draft metadata with the capture id/time —
+  // the measurement plane locks to THIS basis.
+  vaultCapturedViewport: z
+    .object({ innerWidth: z.number(), innerHeight: z.number() })
+    .nullable()
+    .default(null),
   // Build 62 (WS-A): the build that created this draft
   // (BUILD_ID at creation). Stage 3 asserts it equals the
   // live build — a draft from an older build is a stale
@@ -982,6 +989,11 @@ export const formDraftSchema = z.object({
         // (coverage domIndex) — the render interleaver's key.
         domIndex: z.number().optional(),
       sourceSectionId: z.string().optional(),
+        // Build 75 (WS3): a VERIFIED source auto-advance
+        // behaviour for this section's carousel — the only
+        // condition under which the clone may rotate at
+        // rest. Absent = no rotation (ruling J.3).
+        autoplayVerified: z.boolean().optional(),
         basis: z.string().default(""),
         // WS3-V4 (Handoff 4A): "announcement_bar" marks the ONE
         // preserved top bar; absent/"" = body flow.
@@ -1514,6 +1526,13 @@ export const formDraftSchema = z.object({
   // footers are valid — see extractFooter).
   footerLegalText: z.string().default(""),
   detectedSections: z.array(z.enum(MODULE_IDS)),
+  // Build 75 (WS3): modules whose inventory item is
+  // covered by a preserved section after an echo-drop
+  // (the intro module dropped because its heading echoes
+  // the preserved section that IS the intro) — the draft
+  // diff credits these instead of flagging a missing
+  // module. Absent on older drafts.
+  echoCoveredModules: z.array(z.string()).optional(),
   // Build 48 (B1): the assembly's DOM-order key map (module id
   // -> source region domIndex), persisted with the draft so
   // renderers can interleave the preserved/generic flow at
@@ -3893,8 +3912,20 @@ export function deriveRestState(
   };
   let variants: Variant[] = [];
   let mediaCount = 0;
+  let mediaList: { id?: number }[] = [];
   let featuredGallery: number | null = null;
   let fallbackVariant: Variant | null = null;
+  // Build 75 (WS3, ruling J.2): the gallery channel binds
+  // to a variant through MEDIA IDENTITY — the index of
+  // the variant's featured media in the product media
+  // list (the list the clone's gallery renders, in
+  // order).
+  const featuredIndexFor = (v: Variant | null): number | null => {
+    const fm = v?.featured_media?.id;
+    if (typeof fm !== "number" || mediaList.length === 0) return null;
+    const at = mediaList.findIndex((m) => m?.id === fm);
+    return at >= 0 ? at : null;
+  };
   try {
     const j = JSON.parse(payload.shopifyProductJson || "{}") as {
       selected_or_first_available_variant?: Variant;
@@ -3903,17 +3934,14 @@ export function deriveRestState(
       media?: { id?: number }[];
     };
     variants = Array.isArray(j.variants) ? j.variants : [];
-    mediaCount = Array.isArray(j.media) ? j.media.length : 0;
+    mediaList = Array.isArray(j.media) ? j.media : [];
+    mediaCount = mediaList.length;
     fallbackVariant =
       j.selected_or_first_available_variant ??
       variants.find((v) => v.available) ??
       variants[0] ??
       null;
-    const fm = fallbackVariant?.featured_media?.id;
-    if (typeof fm === "number" && Array.isArray(j.media)) {
-      const at = j.media.findIndex((m) => m?.id === fm);
-      if (at >= 0) featuredGallery = at;
-    }
+    featuredGallery = featuredIndexFor(fallbackVariant);
   } catch {
     /* product JSON absent/unparseable — channels stay null */
   }
@@ -4093,6 +4121,16 @@ export function deriveRestState(
   } catch {
     /* geometry absent — featured-media fallback below */
   }
+  // Build 75 (WS3, ruling J.2): the resolved variant's
+  // featured media WINS over the geometry-active slide —
+  // the source's displayed slide can belong to another
+  // option value when the source's own UI state diverged
+  // (Steppillow stamp 74: Grey swatch, orange image), and
+  // the clone's rest contract is channel coherence with
+  // the resolved t0 variant. Geometry stands only when
+  // the variant carries no featured media.
+  const resolvedGallery = featuredIndexFor(variant);
+  if (resolvedGallery != null) gallery = resolvedGallery;
   if (gallery == null) gallery = featuredGallery;
   const channelsExpected =
     (tierAt >= 0 || (draft.bundleTiers ?? []).length > 0 ? 1 : 0) +
@@ -7489,16 +7527,34 @@ export function extractFooter(html: string): {
     const copy = /©\s*\d{4}[^<]{0,80}/.exec(
       zone.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "),
     );
-    if (copy) parts.push(copy[0].trim().replace(/\s+/g, " "));
+    if (copy) {
+      // Build 75 (WS5, ruling J.5): the © capture must stop
+      // at the legal row — after tag-stripping, the footer
+      // bottom is one text run ("© 2026, Brand Privacy
+      // policy Refund policy … Powered by Shopify"), and
+      // the unbounded capture swept the legal labels into
+      // the copyright part, so the assembled line printed
+      // every legal link twice and truncated mid-word
+      // (FeetyFirst 2×, Steppillow 3×).
+      let c = copy[0].trim().replace(/\s+/g, " ");
+      const cut = c.search(
+        /\b(?:privacy|terms|refund|returns?|shipping|contact|impressum|datenschutz|widerruf|policies|powered by)\b/i,
+      );
+      if (cut > 0) c = c.slice(0, cut).trim().replace(/[\s,·—-]+$/, "");
+      if (c) parts.push(c);
+    }
     const legalLabels: string[] = [];
+    const legalSeen = new Set<string>();
     for (const a of zone.matchAll(/<a\b[^>]*>([\s\S]*?)<\/a>/gi)) {
       const t = htmlToText(a[1] ?? "").replace(/\s+/g, " ").trim();
+      const key = t.toLowerCase();
       if (
         t &&
         t.length <= 60 &&
         /privacy|terms|refund|returns?|shipping|contact|impressum|datenschutz|widerruf|legal|policy|policies/i.test(t) &&
-        !legalLabels.includes(t)
+        !legalSeen.has(key)
       ) {
+        legalSeen.add(key);
         legalLabels.push(t);
       }
       if (legalLabels.length >= 8) break;
@@ -8445,6 +8501,7 @@ function basicDraft(facts: ShopifyFacts): FormDraft {
     cloneabilityTriggers: [],
     vaultCaptureId: 0,
     vaultCapturedAt: "",
+    vaultCapturedViewport: null,
     createdBuildId: "",
     reviews: [],
     stats: [],
@@ -8691,6 +8748,14 @@ export function dropPhantomIntro(draft: FormDraft): void {
     draft.detectedSections = draft.detectedSections.filter(
       (id) => id !== "intro",
     );
+    // Build 75 (WS3): record the coverage — the preserved
+    // section that echoed the heading IS the intro's
+    // rendering (it mounts at its DOM position in the
+    // flow); the draft diff must credit it, not flag a
+    // missing intro module (Steppillow stamp 74).
+    draft.echoCoveredModules = [
+      ...new Set([...(draft.echoCoveredModules ?? []), "intro"]),
+    ];
     // Build 59 (F7): release the intro's stamped section
     // claim in the same operation. The render flow
     // suppresses the preserved twin of any section a
@@ -10798,6 +10863,19 @@ export function applyCoverageToDraft(
         if (data.css.trim().length > 0 || /\sstyle\s*=/i.test(el)) {
           preservedSections.push({
             id: "sec-announcement-bar",
+            // Build 75 (WS2): the bar carries a source
+            // identity like every other preserved section
+            // (it was the one unstamped root on Stepprs +
+            // CloudSole) — the region's own section when
+            // the inventory found one, else the first
+            // header-group section the document opens
+            // before <main> (the bar is header chrome and
+            // precedes it).
+            sourceSectionId:
+              barRegion?.sourceSectionId ??
+              /id="shopify-section-([^"]+)"/.exec(
+                html.slice(0, mainStart > 0 ? mainStart : html.length),
+              )?.[1],
             regionId: barRegion?.id ?? "announcement-bar-timer-scan",
             label: (barRegion?.selector ?? "announcement bar (timer scan)").slice(0, 120),
             order: 0,
@@ -10977,11 +11055,18 @@ export function applyCoverageToDraft(
   // Build 48 (B2/Q1): the same stamp for source section
   // identity — preserved sections and generic blocks carry
   // the top-level source section they were segmented from.
-  const secByRegion = new Map(
-    scoped
-      .filter((r) => r.sourceSectionId)
-      .map((r) => [r.id, r.sourceSectionId!] as const),
-  );
+  // Build 75 (WS2): the map reads the FULL inventory, not
+  // only the reconciler-scoped subset — header/footer
+  // regions (the announcement bar's home) are outside the
+  // reconciler scope but still own their sections'
+  // identity.
+  const secByRegion = new Map<string, string>();
+  for (const r of inv.regions) {
+    if (r.sourceSectionId) secByRegion.set(r.id, r.sourceSectionId);
+  }
+  for (const r of scoped) {
+    if (r.sourceSectionId) secByRegion.set(r.id, r.sourceSectionId);
+  }
   for (const p of preservedSections) {
     const sec = secByRegion.get(p.regionId);
     if (sec) p.sourceSectionId = sec;
@@ -11994,6 +12079,9 @@ export function compareDraftWithSource(
   // Module inventory: missing + phantom + order.
   for (const s of inv.sections) {
     if (detected.has(s)) continue;
+    // Build 75 (WS3): an echo-dropped module is covered
+    // by the preserved section that renders it.
+    if ((draft.echoCoveredModules ?? []).includes(s)) continue;
     if (IMPORTANT_MODULES.has(s)) {
       push("critical", "missing_module", `Thiếu module quan trọng: ${s}.`, s);
     } else {
@@ -13076,6 +13164,7 @@ function emptyDeterministicBase(): FormDraft {
     cloneabilityTriggers: [],
     vaultCaptureId: 0,
     vaultCapturedAt: "",
+    vaultCapturedViewport: null,
     reviews: [],
     stats: [],
     expertName: "",
@@ -18381,13 +18470,21 @@ export const Actions = {
         capturedAt: string;
         verdict: string;
         triggers: string[];
+        viewport: { innerWidth: number; innerHeight: number } | null;
       } | null = null;
       try {
+        // Build 75 (WS1, ruling J.4): capture selection =
+        // the LATEST valid capture for the URL — every
+        // by-URL vault lookup orders by capturedAt desc
+        // (the unordered limit(1) resolved decade-old
+        // 2026-12-03 captures over the pinned 12-07 set
+        // in the stamp-74 acceptance batch).
         const vrows = await ctx
           .db<typeof schema>()
           .select()
           .from(schema.captureVault)
           .where(eq(schema.captureVault.url, url))
+          .orderBy(desc(schema.captureVault.capturedAt))
           .limit(1);
         const vrow = vrows[0];
         if (vrow && vrow.expiresAt.getTime() > Date.now()) {
@@ -18409,6 +18506,7 @@ export const Actions = {
               capturedAt: vrow.capturedAt.toISOString(),
               verdict: vrow.cloneabilityVerdict,
               triggers: vTriggers,
+              viewport: vp.capturedViewport ?? null,
             };
           }
         }
@@ -18715,6 +18813,7 @@ export const Actions = {
           draft.cloneabilityTriggers = vaultStamp.triggers;
         }
         draft.vaultCapturedAt = vaultStamp.capturedAt;
+        draft.vaultCapturedViewport = vaultStamp.viewport;
       }
       const inferenceStart = Date.now();
       try {
@@ -20817,6 +20916,7 @@ export const Actions = {
             })
             .from(schema.captureVault)
             .where(eq(schema.captureVault.url, url))
+            .orderBy(desc(schema.captureVault.capturedAt))
             .limit(1);
           const vrow = vrows[0];
           if (!vrow || vrow.expiresAt.getTime() <= Date.now()) {
@@ -22085,6 +22185,7 @@ export const Actions = {
         .select()
         .from(schema.captureVault)
         .where(eq(schema.captureVault.url, url))
+        .orderBy(desc(schema.captureVault.capturedAt))
         .limit(1);
       const row = rows[0];
       if (
@@ -22809,6 +22910,7 @@ export const Actions = {
         })
         .from(schema.captureVault)
         .where(eq(schema.captureVault.url, args.url))
+        .orderBy(desc(schema.captureVault.capturedAt))
         .limit(1);
       let id: number;
       if (existing[0]) {
@@ -22908,6 +23010,7 @@ export const Actions = {
         .select()
         .from(schema.captureVault)
         .where(eq(schema.captureVault.url, args.url))
+        .orderBy(desc(schema.captureVault.capturedAt))
         .limit(1);
       const row = rows[0];
       if (!row) return { entry: null, payloadJson: null };
@@ -22986,6 +23089,7 @@ export const Actions = {
         .select()
         .from(schema.captureVault)
         .where(eq(schema.captureVault.url, args.url))
+        .orderBy(desc(schema.captureVault.capturedAt))
         .limit(1);
       const row = rows[0];
       if (!row) {
@@ -23081,6 +23185,7 @@ export const Actions = {
       // degrade-never-throw rule).
       draft.vaultCaptureId = row.id;
       draft.vaultCapturedAt = row.capturedAt.toISOString();
+      draft.vaultCapturedViewport = payload.capturedViewport ?? null;
       draft.createdBuildId = SERVER_BUILD_ID;
       // Drafts inherit the vault snapshot's stored verdict
       // (Carbon Q5) — never a fresh path evaluation. Build 48
@@ -23193,6 +23298,7 @@ export const Actions = {
         .select()
         .from(schema.captureVault)
         .where(eq(schema.captureVault.url, row.url))
+        .orderBy(desc(schema.captureVault.capturedAt))
         .limit(1);
       const vrow = vrows[0];
       if (vrow && vrow.expiresAt.getTime() > Date.now()) {

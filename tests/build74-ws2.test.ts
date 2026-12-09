@@ -92,7 +92,13 @@ describe("Build 74 WS2 — variant precedence + geometry gallery", () => {
     expect(rest.initialVariantId).toBe(target.id);
     expect(rest.initialOptionIndices).toEqual([2, 1]);
     expect(rest.initialTierIndex).toBe(1);
-    expect(rest.initialGallerySlideIndex).toBe(5);
+    // Build 75 (WS3, ruling J.2): the gallery channel
+    // binds to the resolved variant's featured media
+    // (Navy = media index 2) — it supersedes this
+    // fixture's geometry-active slide (index 5), which
+    // is exactly the divergent-source-state class the
+    // ruling closes (Grey swatch ↔ orange image).
+    expect(rest.initialGallerySlideIndex).toBe(2);
     expect(rest.channelsExpected).toBe(4);
   });
 

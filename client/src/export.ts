@@ -2682,6 +2682,38 @@ const CSP_MONEY_TOKEN =
  *  The modeled FBW path goes through the card_rail belt +
  *  this normaliser; the legacy donor-DOM expansion keeps
  *  no price semantics of its own. */
+/** Build 75 (WS4, ruling J.4): a block-item VALUE that is
+ *  exactly a money pair (compare-at + price, nothing
+ *  else) — Dawn's price__sale leaf is captured as one
+ *  text value ("$62.00 AUD … $62.00 AUD"), so the
+ *  element-level normaliser above never sees an <s> to
+ *  remove. The pair goes through normalizePricePair:
+ *  compare-at ≤ price collapses to the price alone;
+ *  a real discount keeps both tokens verbatim. */
+export function normalizeMoneyPairValue(v: string): string {
+  const t = v.trim();
+  if (!t) return v;
+  const tokens = t.match(new RegExp(CSP_MONEY_TOKEN.source, "g")) ?? [];
+  if (tokens.length !== 2) return v;
+  const rest = t
+    .replace(new RegExp(CSP_MONEY_TOKEN.source, "g"), " ")
+    .replace(/\b(?:AUD|USD|EUR|GBP|CAD|NZD)\b|[$€£¥₫]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (rest.length > 0) return v;
+  const { priceCents, compareAtCents } = normalizePricePair(
+    tokens[1]!,
+    tokens[0]!,
+  );
+  if (priceCents !== null && compareAtCents === null) {
+    // Keep the price token WITH its currency suffix as
+    // written ("$62.00 AUD", not "$62.00").
+    const at = t.indexOf(tokens[1]!, t.indexOf(tokens[0]!) + tokens[0]!.length);
+    return (at >= 0 ? t.slice(at) : tokens[1]!).trim();
+  }
+  return v;
+}
+
 export function normalizeItemPricePairs(itemHtml: string): string {
   const compareRe =
     /<(s|del)\b[^>]*>([\s\S]*?)<\/\1>|<([a-z0-9]+)\b[^>]*class="[^"]*compare[^"]*"[^>]*>([\s\S]*?)<\/\3>/gi;
@@ -3321,6 +3353,25 @@ export function sectionShellCss(
  *  line sat under the bar). No bar -> no rule -> 0. */
 export const STICKY_CLEARANCE_STYLE = `<style>:root{--csp-sticky-bar-h:0px}</style>`;
 
+/** Build 75 (WS3, ruling J.3): no carousel auto-rotation
+ *  at rest unless a VERIFIED source auto-advance
+ *  behaviour enables it. A captured `data-autoplay="true"`
+ *  attribute is a static config remnant (splide web
+ *  components ship it in markup regardless of the theme's
+ *  live config), not a verified behaviour — the Stepprs
+ *  clone rotated at rest while its recorded rest state
+ *  was slide 0. Sections whose capture verified the
+ *  behaviour carry autoplayVerified and keep rotation. */
+export function applyCarouselRestGuard(
+  html: string,
+  verified: boolean,
+): string {
+  if (verified) return html;
+  return html
+    .replace(/data-autoplay\s*=\s*"true"/gi, 'data-autoplay="false"')
+    .replace(/data-autoplay\s*=\s*'true'/gi, "data-autoplay='false'");
+}
+
 export function preservedSectionHtml(
   p: PreservedSectionForm,
   opts?: {
@@ -3358,12 +3409,33 @@ export function preservedSectionHtml(
       (g.settings ?? []).filter((s) => s.icon).map((s) => s.id),
     );
     const items = (g.items ?? [])
-      .map((item) => {
+      .map((item, itemIdx) => {
         let h = g.itemHtml ?? "";
         for (const [k, v] of Object.entries(item.values ?? {})) {
           h = h
             .split(`[[csp-block:${k}]]`)
-            .join(iconKeys.has(k) ? ligatureIconSvg(v) : v);
+            .join(iconKeys.has(k) ? ligatureIconSvg(v) : normalizeMoneyPairValue(v));
+        }
+        // Build 75 (WS5, ruling J.5): per-item id
+        // uniquification — the repeater template carries
+        // the FIRST item's literal ids, so every expanded
+        // item repeated them (FeetyFirst: all six FAQ
+        // rows' answers carried row 1's aria-labelledby).
+        // Items after the first get an ordinal suffix on
+        // every id and every in-item reference to it, so
+        // each answer region labels from its OWN summary.
+        if (itemIdx > 0) {
+          const ids = new Set<string>();
+          for (const m of h.matchAll(/\bid="([^"]+)"/g)) ids.add(m[1]!);
+          for (const id of ids) {
+            const suf = `${id}-${itemIdx + 1}`;
+            h = h
+              .split(`id="${id}"`).join(`id="${suf}"`)
+              .split(`aria-labelledby="${id}"`).join(`aria-labelledby="${suf}"`)
+              .split(`aria-controls="${id}"`).join(`aria-controls="${suf}"`)
+              .split(`for="${id}"`).join(`for="${suf}"`)
+              .split(`href="#${id}"`).join(`href="#${suf}"`);
+          }
         }
         // Build 58 (A1): an item that does not carry a text
         // leaf's anchor gets "" substituted for its bound
@@ -3616,6 +3688,7 @@ export function preservedSectionHtml(
   // playback contract (ambient vs click-to-play) — the
   // same normalization the Liquid export applies.
   html = applyVideoPlaybackContract(html);
+  html = applyCarouselRestGuard(html, p.autoplayVerified === true);
   // Build 65 (WS1): boolean-state attributes with ="false"
   // values are REMOVED (presence alone activates them in
   // HTML — the last-item-wins rest-state corruption).
@@ -3699,7 +3772,14 @@ export function genericFlowEntries(
       return {
         domIndex: g.domIndex,
         order: g.order ?? i + 1,
-        html: `<div class="csp-generic-scope" id="generic-${esc(g.id || `block-${i + 1}`)}" data-generic-block="${esc(g.id)}"${g.sourceSectionId ? ` data-source-section-id="${esc(g.sourceSectionId)}"` : ""}>${html}</div>`,
+        // Build 75 (WS2 follow-through): every generic
+        // root carries an identity — its source section
+        // when it has one, else its own block id as the
+        // honest fallback identity for a synthesized
+        // construct (the renderSectionRoot doctrine). An
+        // unstamped root fails the package's assembly
+        // assertion and is invisible to measurement.
+        html: `<div class="csp-generic-scope" id="generic-${esc(g.id || `block-${i + 1}`)}" data-generic-block="${esc(g.id)}" data-source-section-id="${esc(g.sourceSectionId || g.id || `block-${i + 1}`)}">${html}</div>`,
       };
     },
   );
@@ -5046,13 +5126,29 @@ function buildPreviewParts(
   // card) sit between it and the buy box — strict adjacency never
   // fired on pages whose cluster carries those blocks.
   const faqOrderIdx = enabledIds.indexOf("faq");
+  // Build 75 (WS2): the buy-box nesting path must honour
+  // the same Tier B substitution as sectionHtml — a
+  // preserved section linked to the module replaces the
+  // modeled inner HTML at the nested slot too. Without
+  // it, a preserved FAQ (Mirel's collapsible_content)
+  // never mounted anywhere: the standalone part is
+  // skipped when nested, and the nested slot rendered
+  // only the modeled inner — the package build failed
+  // conservation (package_build_failed, job 142).
+  const nestedPreserved = (moduleId: string) =>
+    preservedSectionsFor(form).find(
+      (p) => p.moduleId === moduleId && p.zone !== "announcement_bar",
+    );
+  const faqLinked = nestedPreserved("faq");
   const faqNestedHtml =
     mainOrderIdx >= 0 &&
     faqOrderIdx > mainOrderIdx &&
     enabledIds
       .slice(mainOrderIdx + 1, faqOrderIdx)
       .every((id) => ["sticky_bar", "upsell"].includes(id))
-      ? faqInnerHtml(form)
+      ? faqLinked
+        ? preservedSectionHtml(faqLinked)
+        : faqInnerHtml(form)
       : null;
   // Testimonials placement, same rule as the live preview: when the
   // module sits in the buy-box cluster (only sticky_bar / upsell /
@@ -5065,8 +5161,11 @@ function buildPreviewParts(
     enabledIds
       .slice(mainOrderIdx + 1, testimonialsIdx)
       .every((id) => ["sticky_bar", "upsell", "faq"].includes(id));
+  const testimonialsLinked = nestedPreserved("testimonials");
   const testimonialsNestedHtml = testimonialsNested
-    ? testimonialsInnerHtml(form, accent)
+    ? testimonialsLinked
+      ? preservedSectionHtml(testimonialsLinked)
+      : testimonialsInnerHtml(form, accent)
     : null;
   // Cross-sell placement, same rule as the live preview: the card
   // nests in the buy column whenever it sits anywhere inside the
@@ -5080,8 +5179,11 @@ function buildPreviewParts(
     enabledIds
       .slice(galleryIdx + 1, upsellIdx)
       .every((id) => ["product_details", "sticky_bar"].includes(id));
+  const upsellLinked = nestedPreserved("upsell");
   const upsellNestedHtml = upsellNested
-    ? upsellInnerHtml(form, accent)
+    ? upsellLinked
+      ? preservedSectionHtml(upsellLinked)
+      : upsellInnerHtml(form, accent)
     : null;
   // Countdown placement is a MEASURED parameter (G6b, 2026-12-01):
   // when the detector placed the source timer inside the buy box
@@ -5199,7 +5301,20 @@ function buildPreviewParts(
     for (const e of keyed) {
       let at = parts.length;
       for (let i = 0; i < parts.length; i++) {
-        if (partIds[i] === "footer" || partKeys[i]! > e.domIndex!) {
+        // Build 75 (WS4, ruling J.3): an UNKEYED part
+        // (no domIndex — key MAX) is not an insertion
+        // barrier: it keeps its assembly position, but a
+        // keyed flow section passes it to reach its true
+        // domIndex slot. An app-injected marquee
+        // (unkeyed, assembled before the buy box) made
+        // every preserved section (domIndex 11+) insert
+        // BEFORE the buy box — the buy box rendered
+        // mid-page though its domIndex is 0.
+        if (
+          partIds[i] === "footer" ||
+          (partKeys[i] !== Number.MAX_SAFE_INTEGER &&
+            partKeys[i]! > e.domIndex!)
+        ) {
           at = i;
           break;
         }

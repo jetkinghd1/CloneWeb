@@ -85,7 +85,10 @@ describe("Build 57 WS1 — phase-invariant carousel matching", () => {
     expect(b.heading).toEqual({ x: 0.1, y: 0.25, w: 0.6 });
     // the clone's heading (document-order first) never anchors
     expect(b.headingHash).not.toBe("clone");
-    expect(b.key).toBe(b.headingHash);
+    // Build 75 (WS1): the box key is the section's
+    // canonical id when the section carries one — the
+    // heading hash is the fallback key only.
+    expect(b.key).toBe("car-sec");
   });
 
   test("law 3 counterfactual: the same window one stride later yields the identical local heading", () => {

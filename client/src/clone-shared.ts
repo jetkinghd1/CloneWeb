@@ -118,6 +118,11 @@ export interface PreservedSectionForm {
   /** Build 48 (B2/Q1): top-level source section key this
    *  preserved section belongs to (capture-sec form). */
   sourceSectionId?: string;
+  /** Build 75 (WS3): a VERIFIED source auto-advance
+   *  behaviour for this section's carousel — the only
+   *  condition under which the clone may rotate at rest
+   *  (ruling J.3). Absent = no rotation at rest. */
+  autoplayVerified?: boolean;
   /** WS3-V4 (Handoff 4A): "announcement_bar" for the ONE
    *  preserved top bar above <main>; absent = body flow. */
   zone?: string;
@@ -987,6 +992,9 @@ export interface CloneForm {
   // Capture Vault provenance (Build 43, WS2), carried from the draft.
   vaultCaptureId?: number;
   vaultCapturedAt?: string;
+  /** Build 75 (WS1): the vault capture's viewport, when
+   *  the draft was built from one. */
+  vaultCapturedViewport?: { innerWidth: number; innerHeight: number } | null;
   ctaHeadline: string;
   ctaSubtext: string;
   faqs: {
@@ -1627,10 +1635,20 @@ export function pageLabels(form: CloneForm): {
 } {
   const pick = (v: string | undefined, dflt: string) =>
     v && v.trim() ? v.trim() : dflt;
+  // Build 75 (WS5, owner ruling 2026-11-29): the buy
+  // button's label is a CONSTANT — a price suffix the
+  // source's dynamic button carried ("ADD TO CART —
+  // $39.95", FeetyFirst) is stripped here, the single
+  // label source for the buy button and the sticky bar
+  // on every surface.
+  const atc = pick(form.addToCartText, "Add to Cart").replace(
+    /\s*[—–\-|·•]?\s*(?:[$€£¥]\s?\d[\d.,]*(?:\s?(?:USD|AUD|EUR|GBP|CAD))?|\d[\d.,]*\s*(?:[$€£¥]|USD|AUD|EUR|GBP|CAD))\s*$/i,
+    "",
+  ).trim();
   return {
     color: pick(form.colorLabel, "COLOR"),
     size: pick(form.sizeLabel, "SHOE SIZE"),
-    addToCart: pick(form.addToCartText, "Add to Cart"),
+    addToCart: atc || "Add to Cart",
     buyNow: pick(form.buyNowText, "Buy Now"),
   };
 }
@@ -4137,6 +4155,8 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
       draft.cloneabilityTriggers ?? base.cloneabilityTriggers,
     vaultCaptureId: draft.vaultCaptureId ?? base.vaultCaptureId,
     vaultCapturedAt: draft.vaultCapturedAt ?? base.vaultCapturedAt,
+    vaultCapturedViewport:
+      draft.vaultCapturedViewport ?? base.vaultCapturedViewport ?? null,
     galleryThumbs: draft.galleryThumbs ?? base.galleryThumbs ?? false,
     ebookMediaSide: draft.ebookMediaSide ?? base.ebookMediaSide,
     ugcPlayPx: draft.ugcPlayPx ?? base.ugcPlayPx,
