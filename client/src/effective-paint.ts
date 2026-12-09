@@ -82,6 +82,16 @@ export function measureEffectivePaint(): EffectivePaintSection[] {
 
   const out: EffectivePaintSection[] = [];
   for (const root of roots) {
+    // Build 74 (WS3/WS5, ruling F3): a root stamped
+    // data-csp-overlay is a deliberate overlay whose REST
+    // state is hidden-by-design (the in-flow sticky ATC
+    // bar: visibility:hidden until the buy box scrolls
+    // off). Its paint is a BEHAVIOUR contract, verified by
+    // scroll tests, not a rest-state paint contract — the
+    // same exemption family as closed dialogs/details
+    // below. Counting it here made every store fail paint
+    // on the bar forever.
+    if (root.el.getAttribute("data-csp-overlay") === "true") continue;
     const leaves: EffectivePaintLeaf[] = [];
     const cand = root.el.querySelectorAll("*");
     for (let ci = 0; ci < cand.length; ci++) {

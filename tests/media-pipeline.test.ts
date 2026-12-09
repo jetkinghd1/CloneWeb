@@ -630,7 +630,11 @@ describe("sticky ATC bar + zoom (build 10)", () => {
     // Constant label (user ruling 2026-11-29 21:37): no size gate.
     expect(html).not.toContain("Select SHOE SIZE");
     expect(html).toContain("IntersectionObserver");
-    expect(html).toContain("translateY(110%)");
+    // Build 74 (WS3, ruling F3) supersedes the fixed-bar
+    // translateY hide: the bar is in-flow position:sticky,
+    // hidden by visibility until the buy box scrolls off.
+    expect(html).toContain("position:sticky;bottom:0");
+    expect(html).not.toContain("translateY(110%)");
   });
 
   test("without sizes the bar button is a plain Add to Cart", () => {

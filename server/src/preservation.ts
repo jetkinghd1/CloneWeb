@@ -129,6 +129,13 @@ export interface CarouselConfig {
    *  extraction (loop clones excluded). */
   slideCount?: number;
   perViewDesktop: number;
+  /** Build 74 (WS1, ruling F10b): columns ACTUALLY visible
+   *  at rest in the capture geometry (slides overlapping
+   *  the track's clip box by >= 50%) — the declared
+   *  data-slides-desktop can overstate it (Stepprs
+   *  testimonials declare 4, show 3). Derived in actions.ts
+   *  where the geometry map lives. */
+  visibleColsDesktop?: number;
   perViewMobile: number;
   perMoveDesktop: number;
   gapDesktopPx: number;

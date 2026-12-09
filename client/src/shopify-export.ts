@@ -89,9 +89,14 @@ import {
   preservedSectionsFor,
   sectionHtml,
   type ExportOptions,
+  renderSectionRoot,
+  stampInheritedModuleRoots,
   wireCapturedCtas,
   guardTableCellImages,
   ligatureIconSvg,
+  marqueeStripHtml,
+  marqueeRepeats,
+  assertAssembledDomConservation,
 } from "./export";
 import { slotIconHtml } from "./icons";
 import { applyVideoPlaybackContract } from "./video-playback";
@@ -872,7 +877,7 @@ function featuresSection(
   }
   const body = [
     headingHtml,
-    `<style>.cspfeat-grid{display:grid;grid-template-columns:1fr 1fr;gap:24px 12px}@container csp-page (min-width:768px){.cspfeat-grid{grid-template-columns:repeat(4,1fr)}}</style>`,
+    `<style>.cspfeat-grid{display:grid;grid-template-columns:1fr 1fr;gap:24px 12px}@container csp-page (min-width:768px){.cspfeat-grid{grid-template-columns:repeat({{ section.blocks.size | at_most: 4 }},1fr)}}</style>`,
     `<div style="container-type:inline-size;container-name:csp-page">`,
     `<div class="cspfeat-grid">`,
     `{% for block in section.blocks %}`,
@@ -1087,7 +1092,7 @@ function preservedSectionLiquid(
           `#${scope} splide-component{display:block}` +
           `#${scope} .splide__track{overflow:hidden}#${scope} .splide__slide{margin:0}` +
           `#${scope} .splide__list{display:flex;gap:${c.gapDesktopPx}px;transition:transform .5s ease;will-change:transform;margin:0;padding:0;list-style:none}` +
-          `#${scope} .splide__slide{${basis(c.perViewDesktop, c.gapDesktopPx)}}` +
+          `#${scope} .splide__slide{${basis(c.visibleColsDesktop ?? c.perViewDesktop, c.gapDesktopPx)}}` +
           `#${scope} .splide__pagination{list-style:none}`;
         const mobile =
           `@media (max-width: 749px){` +
@@ -1156,7 +1161,7 @@ function preservedSectionLiquid(
   // identical to the preview surface.
   const proseShell = isProseDominantSection(cleanHtml);
   if (proseShell) cleanHtml = stripProseInlineBoxes(cleanHtml);
-  const shellCssText = sectionShellCss(`csp-sec-${p.id}`, proseShell, { spanPx: p.spanPx, spanRho: p.spanRho, flattenSelectors: p.mobileFlatten, hasTable: /<table\b/i.test(cleanHtml) }).replace(/^<style>|<\/style>$/g, "");
+  const shellCssText = sectionShellCss(`csp-sec-${p.id}`, proseShell, { spanPx: p.spanPx, spanRho: p.spanRho, flattenSelectors: p.mobileFlatten, hasTable: /<table\b/i.test(cleanHtml) , split2Col: p.split2Col }).replace(/^<style>|<\/style>$/g, "");
   const liquid = `<div class="csp-preserved-scope${proseShell ? " csp-prose-shell" : ""}" id="csp-sec-${p.id}" data-preserved-section="${p.id}"${remAttr}>
 <style>${shellCssText}${cleanCss.trim() || shellCssText ? "\n" : ""}${cleanCss}${cleanCss.trim() ? "\n" : ""}${guard}${carouselCss ? `\n${carouselCss}` : ""}${multicolumnWrapperCss ? `\n${multicolumnWrapperCss}` : ""}${multicolumnInfoPadCss ? `\n${multicolumnInfoPadCss}` : ""}${multicolumnCardBgCss ? `\n${multicolumnCardBgCss}` : ""}${structuralCss ? `\n${structuralCss.replace(/^<style>|<\/style>$/g, "")}` : ""}${cardFrameCssText ? `\n${cardFrameCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}${iconBarCssText ? `\n${iconBarCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}${cardRailCssText ? `\n${cardRailCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}${mediaStoryCssText ? `\n${mediaStoryCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}${mediaFitCssText ? `\n${mediaFitCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}${stripBeltCssText ? `\n${stripBeltCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}${accordionBeltCssText ? `\n${accordionBeltCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}</style>
 ${cleanHtml}${carouselScript}${disclosureScript}${modalScript}${variantGalleryScript}
@@ -1420,6 +1425,25 @@ export function buildShopifyProject(
         liquid: CUSTOM_LIQUID_SECTION_LIQUID,
         settings: { custom_liquid: toAssetRefs(fragment) },
       });
+    } else if (mod.id === "trust_marquee") {
+      // Build 74 (WS1, ruling F7a): the modeled marquee never
+      // had a Liquid mount — buildShopifyProject emitted no
+      // section for it, so the package/emulator page lost the
+      // strip entirely (CloudSole parity_marquee 1 -> 0). It
+      // now mounts as a custom-liquid section at the module's
+      // own position, with any extra anchored strips after it.
+      const strips = marqueeRepeats(form);
+      const primary = marqueeStripHtml(form, form.marqueeItems ?? []);
+      const frags = [primary, ...strips.map((s) => s.html)].filter(Boolean);
+      if (frags.length > 0) {
+        push({
+          key: sectionKeyFor("trust_marquee"),
+          type: "clone-custom-liquid",
+          moduleId: mod.id,
+          liquid: CUSTOM_LIQUID_SECTION_LIQUID,
+          settings: { custom_liquid: toAssetRefs(frags.join("\n")) },
+        });
+      }
     } else if (mod.id === "generic_block") {
       // Tier B (Phase 2): preserved sections export as their own
       // sections/csp-<id>.liquid with generated {% schema %}.
@@ -1427,6 +1451,11 @@ export function buildShopifyProject(
       // their module's position instead — skipped here.
       for (const p of preservedSectionsFor(form)) {
         if (p.moduleId) continue;
+        // Build 74 (WS1, ruling F7a): the announcement bar is
+        // NOT a flow section — it mounts in the header group
+        // (below, ahead of the header section), exactly as
+        // the preview mounts it above everything.
+        if (p.zone === "announcement_bar") continue;
         const builtP = preservedSectionLiquid(p);
         const sec: BuiltSection = {
           key: `preserved_${p.id}`,
@@ -1461,7 +1490,7 @@ export function buildShopifyProject(
       // position (the module's archetype section is replaced,
       // exactly like the standalone substitution).
       const linkedPreserved = preservedSectionsFor(form).find(
-        (p) => p.moduleId === mod.id,
+        (p) => p.moduleId === mod.id && p.zone !== "announcement_bar",
       );
       if (linkedPreserved) {
         const builtP = preservedSectionLiquid(linkedPreserved);
@@ -1545,6 +1574,46 @@ export function buildShopifyProject(
     const marqueeIdx = order.indexOf("clone_trust_marquee");
     order.splice(marqueeIdx === 0 ? 1 : 0, 0, header.key);
   }
+  // Build 74 (WS1, ruling F7a): the preserved announcement
+  // bar mounts at the very top of the header group — the
+  // preview has always mounted it (announcementBarHtml);
+  // the package never did, so a bar-zone section silently
+  // vanished from the Liquid surface.
+  {
+    const bar = preservedSectionsFor(form).find(
+      (p) => p.zone === "announcement_bar",
+    );
+    if (bar) {
+      const builtBar = preservedSectionLiquid(bar);
+      const sec: BuiltSection = {
+        key: `preserved_${bar.id}`,
+        type: `csp-${bar.id}`,
+        moduleId: "announcement_bar",
+        liquid: builtBar.liquid,
+        settings: {},
+        blocks: builtBar.blocks,
+        blockOrder: builtBar.blockOrder,
+      };
+      built.unshift(sec);
+      order.unshift(sec.key);
+    }
+  }
+
+  // Build 74 (WS3, ruling F3): the sticky bar section moves
+  // to the very end of the template order (in-flow after
+  // the footer), mirroring the preview assembly.
+  {
+    const at = built.findIndex((s) => s.moduleId === "sticky_bar");
+    if (at >= 0 && at < built.length - 1) {
+      const [barSec] = built.splice(at, 1);
+      if (barSec) {
+        built.push(barSec);
+        const oi = order.indexOf(barSec.key);
+        if (oi >= 0) order.splice(oi, 1);
+        order.push(barSec.key);
+      }
+    }
+  }
 
   const sections: Record<string, unknown> = {};
   for (const s of built) {
@@ -1570,7 +1639,20 @@ export function buildShopifyProject(
     },
     ...built.map((s) => ({
       path: `sections/${s.type}.liquid`,
-      content: toAssetRefs(s.liquid),
+      // Build 74 (WS5, ruling F9): the Liquid surface emits
+      // through the same renderSectionRoot — every section
+      // file's root carries its source-section identity,
+      // the sticky bar stamped as an overlay construct.
+      content: toAssetRefs(
+        stampInheritedModuleRoots(
+          renderSectionRoot(
+            s.liquid,
+            form.sectionSourceIds?.[s.moduleId] ?? s.moduleId ?? s.key,
+            { overlay: s.moduleId === "sticky_bar" },
+          ),
+          form.sectionSourceIds?.[s.moduleId] ?? s.moduleId ?? s.key,
+        ),
+      ),
     })),
   ];
   return {
@@ -2459,6 +2541,20 @@ export async function buildLocalPreviewFiles(
         `Không sinh được index.html cho bản xem local: ${err instanceof Error ? err.message : String(err)}`,
       ],
     };
+  }
+  // Build 74 (WS1, ruling F7a): assembled-DOM conservation
+  // is a hard failure — an IR node that never mounts is a
+  // silent drop, whatever the rest of the page looks like.
+  {
+    const unmounted = assertAssembledDomConservation(html, form);
+    if (unmounted.length > 0) {
+      return {
+        ok: false,
+        errors: [
+          `Nút IR không được gắn vào DOM cuối: ${unmounted.join(", ")}`,
+        ],
+      };
+    }
   }
   const candidates = collectLocalPreviewCandidates(html);
   const fetched: { cand: LocalPreviewCandidate; data: Uint8Array }[] = [];

@@ -1007,6 +1007,13 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
           for (const sec of secs) {
             const id = sec.getAttribute("data-source-section-id") || "";
             if (!id) continue;
+            // Build 74 (WS5, ruling F9): app-slot exclusion
+            // by STRUCTURAL identity only — a root stamped
+            // data-csp-app-slot is an app-owned slot (its
+            // placeholder label is the clone's own chrome,
+            // never source copy), so its texts never enter
+            // the provenance comparison. No text patterns.
+            if (sec.hasAttribute && sec.hasAttribute("data-csp-app-slot")) continue;
             const texts: string[] = [];
             const leaves = sec.querySelectorAll("*");
             for (let li = 0; li < leaves.length && texts.length < 80; li++) {
@@ -1673,15 +1680,47 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
               const container = v.closest
                 ? v.closest("[data-click-video]") || v.parentElement
                 : v.parentElement;
-              if (trigger) {
-                try { trigger.click(); } catch (e) {}
-              } else {
+              // Build 74 (WS1, ruling F10a): activate like a
+              // user — scroll the trigger to the CENTRE of
+              // the viewport first (an off-screen carousel
+              // card's trigger cannot be hit), then click
+              // the elementFromPoint HIT TARGET at its
+              // centre, not the buried node: an overlay or
+              // poster layer may be what a real click lands
+              // on, and a programmatic .click() on the
+              // covered node proved nothing (Stepprs
+              // parity_videos failed 5 slots the eye saw
+              // working).
+              const activate = function () {
+                if (trigger) {
+                  try {
+                    trigger.scrollIntoView({
+                      block: "center",
+                      inline: "center",
+                    });
+                  } catch (e) {}
+                  return sleep(180).then(function () {
+                    let target: any = trigger;
+                    try {
+                      const r = trigger.getBoundingClientRect();
+                      const hit = doc.elementFromPoint(
+                        r.left + r.width / 2,
+                        r.top + r.height / 2,
+                      );
+                      if (hit) target = hit;
+                    } catch (e) {}
+                    try { target.click(); } catch (e) {}
+                  });
+                }
                 try {
                   const pr2 = v.play();
                   if (pr2 && pr2.catch) pr2.catch(function () {});
                 } catch (e) {}
-              }
-              return sleep(700).then(function () {
+                return sleep(0);
+              };
+              return activate().then(function () {
+                return sleep(700);
+              }).then(function () {
                 let nv = v;
                 if (!nv.isConnected && container && container.querySelector) {
                   nv = container.querySelector("video") || nv;
@@ -2489,6 +2528,20 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
         });
       })
       .then(function () {
+        // Build 74 (WS2, ruling F1): the sweep's finally —
+        // project the recorded t0 rest state back onto every
+        // control channel so the page the eye pass reads is
+        // the cold-load page, not sweep residue (the
+        // stamp-73 last-item cluster confound).
+        return step("rest_reset", function () {
+          try {
+            const fn = (w as any).__cspResetRestState;
+            if (typeof fn === "function") fn();
+          } catch (e) {}
+          return null;
+        });
+      })
+      .then(function () {
         // Build 65 (WS3): desktop page-wide Y-axis
         // painted-leaf projection — largest internal gap
         // of the merged leaf interval union (intra-section
@@ -2544,6 +2597,97 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
             total: roots.length,
             withSourceId: withId,
           };
+        } catch (e) {}
+        // Build 74 (WS1, ruling F5): adjacent section-root
+        // overlap — a strip painting over its neighbour
+        // (the Stepprs marquee over the eBook card) is a
+        // measurable flow defect, not a z-index opinion.
+        try {
+          const all = Array.prototype.slice.call(
+            doc.querySelectorAll(
+              "[data-source-section-id], [data-csp-module], [data-preserved-section]",
+            ),
+          ) as any[];
+          const outer = all.filter(
+            (el: any) =>
+              !all.some((o: any) => o !== el && o.contains(el)) &&
+              !el.closest("[data-csp-overlay], dialog"),
+          );
+          const boxes = outer
+            .map((el: any) => {
+              const r = el.getBoundingClientRect();
+              return {
+                id:
+                  el.getAttribute("data-source-section-id") ||
+                  el.getAttribute("data-csp-module") ||
+                  el.getAttribute("data-preserved-section") ||
+                  "?",
+                top: r.top + w.scrollY,
+                bottom: r.bottom + w.scrollY,
+                left: r.left,
+                right: r.right,
+              };
+            })
+            .filter((b: any) => b.bottom - b.top > 4 && b.right - b.left > 4)
+            .sort((a: any, b: any) => a.top - b.top);
+          let maxOv = 0;
+          let pair = "";
+          for (let i = 1; i < boxes.length; i++) {
+            const a = boxes[i - 1]!;
+            const b = boxes[i]!;
+            const hInt = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+            if (hInt <= 0) continue;
+            const ov = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+            if (ov > maxOv) {
+              maxOv = ov;
+              pair = a.id + "|" + b.id;
+            }
+          }
+          (telemetry as any).sectionOverlap = {
+            maxOverlapPx: Math.round(maxOv),
+            pair,
+          };
+        } catch (e) {}
+        // Build 74 (WS3, ruling F2/F3): per-section leaf
+        // spans (rho/mu) + intra-section voids, measured on
+        // the same [data-source-section-id] roots the
+        // source role-box pass measures.
+        try {
+          const roots = Array.prototype.slice.call(
+            doc.querySelectorAll("[data-source-section-id]"),
+          ) as any[];
+          const spans: any[] = [];
+          for (const root of roots) {
+            if (spans.length >= 60) break;
+            const rr = root.getBoundingClientRect();
+            if (rr.width < 40 || rr.height < 4) continue;
+            let l = Infinity;
+            let r = -Infinity;
+            let t = Infinity;
+            let b = -Infinity;
+            const walker = doc.createTreeWalker(root, 1);
+            let n: any;
+            let guard = 0;
+            while ((n = walker.nextNode()) && guard++ < 3000) {
+              if (n.children && n.children.length > 0) continue;
+              const cs = w.getComputedStyle(n);
+              if (cs.display === "none" || cs.visibility === "hidden") continue;
+              const lr = n.getBoundingClientRect();
+              if (lr.width < 4 || lr.height < 4) continue;
+              if (lr.left < l) l = lr.left;
+              if (lr.right > r) r = lr.right;
+              if (lr.top < t) t = lr.top;
+              if (lr.bottom > b) b = lr.bottom;
+            }
+            if (l === Infinity) continue;
+            spans.push({
+              key: root.getAttribute("data-source-section-id"),
+              rho: Math.round(((r - l) / w.innerWidth) * 1000) / 1000,
+              mu: Math.round((((l + r) / 2) / w.innerWidth) * 1000) / 1000,
+              voidPx: Math.max(0, Math.round(rr.height - (b - t))),
+            });
+          }
+          (telemetry as any).sectionSpans = spans;
         } catch (e) {}
         telemetry.consoleErrors = collected.errors.slice(0, 20);
         telemetry.failedRequests = collected.failed.slice(0, 20);

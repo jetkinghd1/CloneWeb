@@ -326,7 +326,7 @@
      "id": "sticky_bar",
      "order": 16,
      "wRatio": 1,
-     "h": 16,
+     "h": 79,
      "imgCount": 1,
      "aspects": [
       1
@@ -334,12 +334,9 @@
      "imgMax": [
       44
      ],
-     "textHash": "e5804bdb",
-     "textLen": 54,
-     "prices": [
-      "$17.60",
-      "$44.00"
-     ]
+     "textHash": "811c9dc5",
+     "textLen": 0,
+     "prices": []
     }
    ]
   },
@@ -665,7 +662,7 @@
      "id": "sticky_bar",
      "order": 16,
      "wRatio": 1,
-     "h": 16,
+     "h": 79,
      "imgCount": 1,
      "aspects": [
       1
@@ -673,12 +670,9 @@
      "imgMax": [
       44
      ],
-     "textHash": "e5804bdb",
-     "textLen": 54,
-     "prices": [
-      "$17.60",
-      "$44.00"
-     ]
+     "textHash": "811c9dc5",
+     "textLen": 0,
+     "prices": []
     }
    ]
   },
@@ -1004,7 +998,7 @@
      "id": "sticky_bar",
      "order": 16,
      "wRatio": 1,
-     "h": 16,
+     "h": 108,
      "imgCount": 1,
      "aspects": [
       1
@@ -1012,12 +1006,9 @@
      "imgMax": [
       44
      ],
-     "textHash": "e5804bdb",
-     "textLen": 54,
-     "prices": [
-      "$17.60",
-      "$44.00"
-     ]
+     "textHash": "811c9dc5",
+     "textLen": 0,
+     "prices": []
     }
    ]
   },
@@ -1343,7 +1334,7 @@
      "id": "sticky_bar",
      "order": 16,
      "wRatio": 1,
-     "h": 16,
+     "h": 79,
      "imgCount": 1,
      "aspects": [
       1
@@ -1351,12 +1342,9 @@
      "imgMax": [
       44
      ],
-     "textHash": "e5804bdb",
-     "textLen": 54,
-     "prices": [
-      "$17.60",
-      "$44.00"
-     ]
+     "textHash": "811c9dc5",
+     "textLen": 0,
+     "prices": []
     }
    ]
   },
@@ -1682,7 +1670,7 @@
      "id": "sticky_bar",
      "order": 16,
      "wRatio": 1,
-     "h": 16,
+     "h": 136,
      "imgCount": 1,
      "aspects": [
       1
@@ -1690,12 +1678,9 @@
      "imgMax": [
       44
      ],
-     "textHash": "e5804bdb",
-     "textLen": 54,
-     "prices": [
-      "$17.60",
-      "$44.00"
-     ]
+     "textHash": "811c9dc5",
+     "textLen": 0,
+     "prices": []
     }
    ]
   }

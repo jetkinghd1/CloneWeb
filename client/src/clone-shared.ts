@@ -190,6 +190,12 @@ export interface PreservedSectionForm {
    *  hardcoded cap. Absent = unmeasured. */
   spanPx?: number;
   spanRho?: number;
+  /** Build 74 (WS3, ruling F2): the rest of the
+   *  layoutFrame — span centre ratio, the [intro|widget]
+   *  split, and a narrower centred widget span. */
+  centerRatio?: number;
+  split2Col?: { selector: string; fr: [number, number] } | null;
+  widgetSpanPx?: number;
   /** Build 65 (WS3): class signatures of multi-column
    *  containers the mobile formation flattens to one
    *  column (icon/pill rows exempt at derivation). */
@@ -279,6 +285,9 @@ export interface PreservedSectionForm {
     /** Build 58 (A3): real slides in the source DOM. */
     slideCount?: number;
     perViewDesktop: number;
+    /** Build 74 (WS1): geometry-measured visible columns
+     *  at rest (see preservation.ts CarouselConfig). */
+    visibleColsDesktop?: number;
     perViewMobile: number;
     perMoveDesktop: number;
     gapDesktopPx: number;
@@ -948,6 +957,10 @@ export interface CloneForm {
     initialOptionIndices: (number | null)[];
     initialGallerySlideIndex: number | null;
     initialCarouselSlideIndex: number | null;
+    /** Build 74 (WS2): how many rest channels the source
+     *  model HAS (tier + gallery + option groups) — the
+     *  Phase-0 gate's expected population. */
+    channelsExpected?: number;
   } | null;
   // Bundle price propagation (Reset 2B item 6), Companion-
   // measured: "main" | "sticky" surfaces that follow tier clicks.
@@ -1201,6 +1214,12 @@ export interface CloneForm {
     gapPx?: number;
   } | null;
   footerColumns?: { heading: string; links: string[] }[];
+  /** Build 74 (WS4, ruling F8): the footer's legal line
+   *  (© line + legal link labels) — a footer whose only
+   *  content is legal signals is a REAL footer (0 columns
+   *  is valid); this slot carries it so the construct
+   *  exists in the draft and renders. */
+  footerLegalText?: string;
   layoutHints: LayoutHint[];
   // Per-module section settings (Blocky-style groups: Tiêu đề / Bố
   // cục / Kiểu section), keyed by module id. See ModuleStyle above.
@@ -3466,6 +3485,7 @@ export function blankForm(): CloneForm {
     buyBoxSlide: null,
     featureMediaAspect: null,
     footerColumns: [],
+    footerLegalText: "",
     layoutHints: defaultLayoutHints(),
     moduleStyles: defaultModuleStyles(),
     galleryFit: "cover",
@@ -4336,6 +4356,11 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
       })),
       base.footerColumns ?? [],
       emptyArr,
+    ),
+    footerLegalText: keep(
+      draft.footerLegalText ?? "",
+      base.footerLegalText ?? "",
+      emptyStr,
     ),
     featureMediaAspect: keep(
       draft.featureMediaAspect ?? null,

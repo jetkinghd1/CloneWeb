@@ -83,6 +83,11 @@ function goodTelemetry(): CloneProbeTelemetry {
     deadSpace: { desktopMaxGapPx: 60 },
     // Build 65 (WS5): healthy section-identity population.
     sectionRoots: { total: 3, withSourceId: 3 },
+    // Build 74 (WS1): healthy sections are disjoint.
+    sectionOverlap: { maxOverlapPx: 0, pair: "" },
+    // Build 74 (WS3): healthy layoutFrame spans matching
+    // goodManifest's paintSpan (rho .556 / mu .347 / void 20).
+    sectionSpans: [{ key: "s1", rho: 0.556, mu: 0.347, voidPx: 20 }],
     // Build 65 (WS1): healthy Phase-0 rest facts matching
     // EXPECTED.restState above.
     restState: {
@@ -239,6 +244,17 @@ function goodManifest(): SourceBehaviorManifest {
         moduleAR: 0.5,
         media: { fillH: 1, fillW: 1, frameAR: 1.5, contentAR: 1.5, naturalAR: 1.5, yOff: 0, frameX: 0, frameW: 1 },
         nav: { prevCx: 0.02, nextCx: 0.98, span: 0.96, cy: 0.4 },
+        // Build 74 (WS3): healthy layoutFrame — rho .556 /
+        // mu .347 / void 20px, matching goodTelemetry's
+        // sectionSpans below.
+        paintSpan: {
+          boxTop: 0,
+          boxBottom: 400,
+          leafTop: 10,
+          leafBottom: 390,
+          leafLeft: 100,
+          leafRight: 900,
+        },
       },
     ],
   };
@@ -268,8 +284,10 @@ describe("computeVerificationReport — clone-side checks", () => {
     // bundle_coherence); 18 since Build 64 (WS1c Phase-2
     // mobile checks ride the same report); 20 since
     // Build 65 (WS3 desktop + mobile Y-projection checks);
-    // 21 since Build 65 (WS5 section-identity population).
-    expect(r.checks).toHaveLength(21);
+    // 21 since Build 65 (WS5 section-identity population);
+    // 22 since Build 74 (WS1 section-overlap check);
+    // 23 since Build 74 (WS3 layoutFrame fidelity check).
+    expect(r.checks).toHaveLength(23);
     expect(r.checks.every((c) => c.state === "VERIFIED_PASS")).toBe(true);
   });
 

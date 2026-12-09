@@ -332,14 +332,21 @@ for (const width of [1280, 880, 390]) {
     await new Promise((r) => setTimeout(r, 800));
     const r1 = el.getBoundingClientRect();
     const vh = window.innerHeight;
-    window.scrollTo({ top: Math.max(0, document.documentElement.scrollHeight - 700), behavior: "instant" });
+    const visAtEnd = getComputedStyle(el).visibility;
+    window.scrollTo({ top: 0, behavior: "instant" });
     await new Promise((r) => setTimeout(r, 250));
-    const r2 = el.getBoundingClientRect();
-    return { present: true, vh, bottom1: Math.round(r1.bottom), top1: Math.round(r1.top), top2: Math.round(r2.top) };
+    const visAtTop = getComputedStyle(el).visibility;
+    return { present: true, vh, bottom1: Math.round(r1.bottom), top1: Math.round(r1.top), visAtEnd, visAtTop };
   });
   if (bar.present) {
-    check("fixed layer stickyBar: pins to viewport bottom", Math.abs(bar.bottom1 - bar.vh) <= 3, JSON.stringify(bar));
-    check("fixed layer stickyBar: stays put while page scrolls", Math.abs(bar.top2 - bar.top1) <= 2, JSON.stringify(bar));
+    // Build 74 (WS3, ruling F3) supersedes the fixed-bar
+    // contract these two checks encoded: the bar is IN-FLOW
+    // after the footer (position:sticky; bottom:0), hidden
+    // until the buy box scrolls off. The frozen contract is
+    // now: at max scroll the bar is VISIBLE and flush with
+    // the viewport bottom; at the top it rests hidden.
+    check("stickyBar (F3): visible + flush with viewport bottom at max scroll", Math.abs(bar.bottom1 - bar.vh) <= 3 && bar.visAtEnd === "visible", JSON.stringify(bar));
+    check("stickyBar (F3): hidden at rest at page top", bar.visAtTop === "hidden", JSON.stringify(bar));
   }
   await page.close();
 }

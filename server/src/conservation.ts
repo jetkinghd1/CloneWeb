@@ -78,10 +78,31 @@ interface TickLike {
 function footerLandmarkIn(html: string): boolean {
   if (/<footer\b/i.test(html)) return true;
   if (/role="contentinfo"/i.test(html)) return true;
-  return (
+  if (
     /<(?:section|div|footer)\b[^>]*(?:id|class)="[^"]*footer/i.test(html) &&
     /<\/main>/i.test(html)
-  );
+  )
+    return true;
+  // Build 74 (WS4, ruling F8): the terminal-legal shape —
+  // no footer tag at all, just a bottom block carrying
+  // legal signals (a © line plus >=2 legal link labels)
+  // after </main>. The witness is the legal cluster's
+  // position in the terminal zone, not a tag name.
+  const mainEnd = html.lastIndexOf("</main>");
+  const tail = mainEnd >= 0 ? html.slice(mainEnd) : html.slice(-20000);
+  const tailText = tail
+    .replace(/<script\b[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style\b[\s\S]*?<\/style>/gi, " ");
+  const legalLabels = new Set<string>();
+  for (const a of tailText.matchAll(/<a\b[^>]*>([\s\S]*?)<\/a>/gi)) {
+    const t = (a[1] ?? "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+    if (
+      /privacy|terms|refund|impressum|datenschutz|widerruf/i.test(t) &&
+      t.length <= 60
+    )
+      legalLabels.add(t.toLowerCase());
+  }
+  return /©\s*\d{4}/.test(tailText) && legalLabels.size >= 2;
 }
 
 /** Phase 0: derive the manifest from the RAW payload —
@@ -420,6 +441,10 @@ export function buildConservationManifest(
 function draftCarriesFooter(draft: FormDraft): boolean {
   if ((draft.footerColumns ?? []).length > 0) return true;
   if ((draft.footerNewsletter ?? "").trim()) return true;
+  // Build 74 (WS4, ruling F8): a legal-only footer (0
+  // columns) carries the construct through its legal line.
+  if (((draft as { footerLegalText?: string }).footerLegalText ?? "").trim())
+    return true;
   if ((draft.detectedSections ?? []).includes("footer")) return true;
   return (draft.preservedSections ?? []).some((s) =>
     /footer/i.test(

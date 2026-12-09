@@ -2399,6 +2399,62 @@
    "page": "all",
    "status": "CODE_COMMITTED",
    "title": "EXIT-round regression found by the full verify chain (verify:mobile FAILED FeetyFirst + CloudSole CONTAIN while the stamp-72 baseline passed): the WS3 mobile flatten belt set flattened children to width:100% as CONTENT-box, so a padded child (FeetyFirst multicolumn-card__info: 350 content + 50 padding = 400px) overflowed the 380px viewport. Root-caused by ancestor-chain measurement on the real built package (H3 rect [55,405] vs baseline PASS), fixed by adding box-sizing:border-box!important to the flatten kids rule in sectionShellCss (shared by preview + Liquid surfaces). verify:mobile re-run: ALL PASS (4/4 stores + sabotage suite); the box-sizing declaration is locked by an assertion in tests/build65-ws3.test.ts. Same EXIT round: 4 unit reds adjudicated as stale pins/fixtures against ruling-changed mechanisms (Build 47 45s-timeout pin -> TIMEOUT_STAGE_A adaptive string; Build 56 probe pin -> two-stage attach; Build 64 WS1c mobile check count 6 -> 7 for the WS3 dead-space check + healthy-fixture facts). Canvasbridge 35/37 is the pre-existing queued failure, unchanged, out of Build 65 scope."
+  },
+  {
+   "id": "B74-WS1-VISUAL-CLOSERS",
+   "build": 74,
+   "class": "A",
+   "page": "all",
+   "status": "CODE_COMMITTED",
+   "title": "Stepprs visual closers (Gemini ruling F5/F6/F7a/F10a/F10b): (1) card grids capped at item count (cappedRepeat on stats x2 + features on both surfaces; Liquid features uses section.blocks.size | at_most) so a 1-card section no longer shrinks to 1/3; (2) marquee strip root forced into normal flow (position:relative, isolation:isolate, margin-block:0) + NEW probe section-overlap measurement + flow_section_overlap check (FAIL > 8px adjacent overlap); (3) PackageShell mounts: buildShopifyProject emits a clone_trust_marquee custom-liquid section (the modeled marquee previously had NO Liquid mount - CloudSole parity_marquee 1->0) and mounts the preserved announcement bar at the head of the header group (generic_block + module-linked paths exclude the bar zone); (4) assertAssembledDomConservation(finalHtml) hard-fails buildLocalPreviewFiles when a preserved section or the marquee never mounts; (5) icons: slotIconHtml glyph: branch renders clean SVG vectors for common glyphs (check/close/star/heart/dot/arrow/play) - raw text check glyph banned; measured note: Stepprs buy-box benefits already render Material SVG checks on both surfaces, the raw-glyph surface was the glyph: fallback itself; (6) carousel visibleColsDesktop derived from capture geometry (>=50% overlap with the track clip box, loop clones excluded) and consumed by both splide belts over the declared perView; (7) UGC click-to-play now sets native controls; parity_videos probe activation scrolls the trigger to centre and clicks the elementFromPoint hit target. One-time Stepprs video inspection table (tests/build74-ws1.test.ts): 5 DISTINCT videos = 4 UGC click_to_play + 1 ambient intro (source declares data-autoplay/data-no-play-btn); raw element counts (13 clone / 21 source) are loop duplicates on both sides - the report-225 '5 click-to-play fail' conflated the ambient intro into the click-to-play expectation. Tests: build74-ws1 11/11 incl. live counterfactual (0 overlap, single stat cell spans section, no raw check in body text)."
+  },
+  {
+   "id": "B74-WS2-REST-CHANNELS",
+   "build": 74,
+   "class": "A",
+   "page": "all",
+   "status": "CODE_COMMITTED",
+   "title": "Complete t0 rest-state channels (Gemini ruling F1): deriveRestState resolves the variant by strict precedence - (1) captured ?variant=, (2) buy-box [name=id] control (hidden/radio/select), (3) captured DOM option state matched uniquely against the variant table, (4) first available - then maps the variant's option values onto EVERY buy-box control group (values carried per group), so option indices are structurally non-null when options exist. Gallery index derives from capture GEOMETRY: the slide with max horizontal overlap with its nearest overflow-clipping ancestor viewport (tie-break centre distance), featured-media only as fallback. restState gains channelsExpected (tier + gallery + option groups); parity_rest_state FAILs when the model expects >= 3 channels but <= 1 were recorded (stamp 73 passed every store on population 1). The probe's post-sweep chain calls __cspResetRestState() in a rest_reset step (the sweep finally) so eye passes read cold-load state; the boot's gallery projection clicks the dot carrying the target data-gallery-dot value instead of a flat index across the dual chrome sets. Counterfactual (tests/build74-ws2.test.ts): 4 colours x 6 sizes, silent DOM, ?variant= resolves Navy/M -> indices [2,1], tier 1, geometry gallery 5, channelsExpected 4; live page swept to the last tier/dot returns to tier 1 + dots [5,15] on reset."
+  },
+  {
+   "id": "B74-WS3-LAYOUTFRAME",
+   "build": 74,
+   "class": "A",
+   "page": "all",
+   "status": "CODE_COMMITTED",
+   "title": "SectionShell layoutFrame + rho/mu gate + in-flow sticky (Gemini ruling F2/F3): deriveSectionSpans now records the full layoutFrame per section (spanPx, rho, centerRatio mu_x, split2Col {selector, fr} for two-column containers, widgetSpanPx for a narrower centred widget under a wide heading), stamped on preserved sections through the zod schema. sectionShellCss applies the frame to ALL preserved sections (desktop span cap on the root child for non-prose shells too, split fr as grid-template-columns at >=768px); the mobile flatten belt also resets grid-auto-rows + stacked-cell height/min-height (the void-manufacturing machinery). rolebox paintSpan gains leafLeft/leafRight; the probe measures per-section sectionSpans {rho, mu, voidPx}; NEW layout_frame_fidelity check gates |drho| <= 0.08 AND |dmu| <= 0.06 per section (source-faithful narrow centred sections are now protected by construction), and desktop_dead_space_projection is rebased per-section: V_clone(s) <= max(96px, V_source(s) + 48px) - the page-wide ceiling that passed a 472px void under an 1866px limit is retired. Sticky bar: position sticky bottom 0 mounted IN FLOW after the footer on both assembly paths (preview parts + template order), visibility driven by the buy-box rect (hidden until buyBoxRect.bottom < 0); the 88px fixed pre-allocation is deleted (STICKY_CLEARANCE_STYLE is now a 0px var, no body padding) - Build 64/65 sticky test pins updated to the new rule. Counterfactual (tests/build74-ws3.test.ts): 1280px [38|62] split at 1600 -> fr [.38,.62], centre .5; faithful vs shifted/void-heavy clone gates; live bar hidden at top, visible at max scroll sitting below the footer with 0 overlap."
+  },
+  {
+   "id": "B74-WS4-ROUTING-FBW-MIREL",
+   "build": 74,
+   "class": "A",
+   "page": "all",
+   "status": "CODE_COMMITTED",
+   "title": "Sibling-cluster routing + footerCta + modeled FBW + Mirel witness handoff (Gemini ruling F7b/c, F8, F10b): (1) deriveSiblingClusterRoutes — a homologous sibling-cluster pre-check (>=3 sibling subtrees whose descendant tag multisets embed into the richest member's; glyph+heading -> icon_bar, media+heading -> card_rail) runs after the measured belts and BEFORE media_story, stamps the cluster's measured formation when the belts missed it, and media_story's loop additionally refuses any section holding a >=3 repeater group — the CloudSole/FeetyFirst 5->1 construct-routing collapse is closed at the router. (2) Universal footerCta: wireCapturedCtas now converts a button on its buy attributes alone (buy/cart/checkout/order classes or data hooks, any wording) and bare-#/empty-href anchors with any CTA wording; named in-page anchors keep their href. (3) ONE shared normalizePricePair in price-format.ts (cents comparison; compareAtCents <= priceCents -> null) now governs bundle compareAtRenders, the draft compareAtOrEmpty, and the preserved-item path via normalizeItemPricePairs (an equal compare-at element inside a repeater card is removed at expansion); FBW/cross-sell cards render through the modeled card_rail belt + expansion with exactly one h3 per card (4-card counterfactual: 4 distinct h3, card 3's equal compare-at stripped, 3 real ones kept). (4) Witness handoff: footerLandmarkIn gains the terminal-legal signature (no footer tag: a (c) line + >=2 legal labels after </main>), extractFooter reads the same shape (legal-only zone fallback, legalText slot — (c) line + legal labels, 0 columns valid), CloneForm/footerLegalText carries it through schema + round-trip, the footer renderer renders a legal-only footer, and draftCarriesFooter accepts the legal line. (5) Countdown witness generalised: parseObservedCountdownReading accepts bare MM:SS / HH:MM:SS and labelled groups in any locale (Hrs/Mins/Secs, Std/Min/Sek) and observedCountdownModel rebuilds the model from the parsed total seconds (the >=300s session-clock floor stands) — the MM:SS-only format gate that dropped Mirel's '01 Hrs : 07 Mins : 55 Secs' clock is retired. MIREL ACCEPTANCE CLOSED in this WS: draftFromVaultPayload on pinned Vault entry 5 builds with 0 DROPPED, footerLegalText populated, countdown tier > 0 (tests/build74-ws4.test.ts, 11/11)."
+  },
+  {
+   "id": "B74-WS5-ROOT-PROVENANCE-ORACLE",
+   "build": 74,
+   "class": "A",
+   "page": "all",
+   "status": "CODE_COMMITTED",
+   "title": "renderSectionRoot identity + pre-carve provenance + selected-tier price oracle (Gemini ruling F7d, F9): (1) renderSectionRoot is the single emission point for top-level roots on BOTH surfaces — buildPreviewParts stamps every part and buildShopifyProject stamps every section file's root with its sourceSectionId (sectionSourceIds mapping, module id as the honest fallback for synthesized constructs; an empty id throws), sticky/dialog constructs carry data-csp-overlay, and assertAssembledDomConservation now fails assembly on any unstamped modeled root (sabotage-proven in tests). (2) Provenance: sectionTextPools are built from the RAW pre-carve section subtrees of renderedHtml; the buy-box host chunk's pool unions the product title + variant option labels from the whole page (themes rendering title/options in sibling chunks no longer false-flag the buy box); app-slot exclusion is STRUCTURAL only — the app-slot root stamps data-csp-app-slot and the probe's sectionTexts collection skips those roots, no text patterns anywhere. (3) Price oracle: the main-surface expectation is the t0-SELECTED tier's payable leaf (editor expectedMainPrice = selectedTierTotal ?? selectedTierPrice ?? product price — Stepprs main $35.70, not $42), and decimal parity in priceStringMatchesFormat binds only whole prices: a fractional price always renders exactly 2 decimals against any source format (CloudSole $42.99 vs the $45 sample), while a whole price may strip trailing zero cents only when stripTrailingZeroCents is derived from whole-dollar source samples. quoteMismatch counterfactual: the stale $42 expectation reproduces the stamp-73 false FAIL, the aligned $35.70 expectation passes. Tests: tests/build74-ws5.test.ts 6/6 + verification.test.ts green."
+  },
+  {
+   "id": "B74-EXIT-ADJUDICATIONS",
+   "build": 74,
+   "class": "A",
+   "page": "all",
+   "status": "CODE_COMMITTED",
+   "title": "EXIT unit-gate adjudications: glyph vectors narrowed to check/cross (D1 content glyphs preserved); UGC player keeps its own toggle+timeline, native controls removed (2026-11-26 lock); nested buy-box splits inherit host source identity in the WS5 stamping; draft carries trust_marquee module whenever marquee items exist (CloudSole stamp-73 marquee-missing root); stale pins updated to Build 74 mechanisms (sticky in-flow, template order sticky-last)"
+  },
+  {
+   "id": "B74-EXIT-PAINT-FREEZE",
+   "build": 74,
+   "class": "A",
+   "page": "all",
+   "status": "CODE_COMMITTED",
+   "title": "EXIT gate adjudications for the F3 sticky bar: measureEffectivePaint skips data-csp-overlay roots (hidden-at-rest is the bar's designed state; paint is behaviour-verified, same exemption family as closed dialogs); sticky wrapper bottom padding 0 so the bar sits flush at max scroll; freeze fixed-layer checks re-based to the F3 contract (visible+flush at max scroll, hidden at top) and the sticky_bar golden fingerprint re-based to the in-flow rest state (h 79/79/108/79/136, rest text empty by design)"
   }
  ],
  "headlineScoreRule": "The 0-100 headline score is RETIRED as a quality claim. Pages report SHIP_STATUS (BLOCKED | IN_PROGRESS | CLONE_READY), locked sections X/N, P0 hard blockers, and open ledger defects (docs/qa/scoreboard.md).",

@@ -162,6 +162,34 @@ export function priceFormatFromRenderedString(s: string): PriceFormat | null {
   };
 }
 
+/** Build 74 (WS4, ruling F7c): THE shared price-pair
+ *  normaliser — every price path (bundle tiers, the draft's
+ *  compare-at, preserved repeater items, cross-sell cards)
+ *  resolves a (price, compareAt) pair through this one
+ *  function. A compare-at that is not strictly greater than
+ *  the price is not a discount: it normalises to null and
+ *  must never render (the CloudSole FBW $62.00 = $62.00
+ *  case). Cents are the comparison unit so string-different
+ *  equals ("62" vs "62.00", "34,90" vs "34.90") compare
+ *  equal. */
+export function normalizePricePair(
+  price: string,
+  compareAt: string,
+): { priceCents: number | null; compareAtCents: number | null } {
+  const p = parseStoredPrice(price ?? "");
+  const c = parseStoredPrice(compareAt ?? "");
+  const priceCents = p === null ? null : Math.round(p * 100);
+  let compareAtCents = c === null ? null : Math.round(c * 100);
+  if (
+    priceCents !== null &&
+    compareAtCents !== null &&
+    compareAtCents <= priceCents
+  ) {
+    compareAtCents = null;
+  }
+  return { priceCents, compareAtCents };
+}
+
 export function formatPriceDisplay(
   value: string,
   currency: string,

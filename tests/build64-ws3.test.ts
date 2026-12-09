@@ -159,8 +159,12 @@ describe("Build 64 WS3 — sticky clearance + card formation law", () => {
     );
     const mods = modulesFromDetected(draft.detectedSections ?? []);
     const withBar = buildPreviewHtml(form, mods);
-    expect(withBar).toContain("--csp-sticky-bar-h:88px");
-    expect(withBar).toContain("body{padding-bottom:calc(var(--csp-sticky-bar-h)");
+    // Build 74 (WS3, ruling F3) supersedes the 88px
+    // pre-allocation: the bar is in-flow (position sticky),
+    // so no body padding is reserved for it.
+    expect(withBar).toContain("--csp-sticky-bar-h:0px");
+    expect(withBar).not.toContain("body{padding-bottom:calc(var(--csp-sticky-bar-h)");
+    expect(withBar).toContain("position:sticky;bottom:0");
     const noBar = buildPreviewHtml({ ...form, stickyBar: false }, mods);
     expect(noBar).not.toContain("--csp-sticky-bar-h");
   }, 30000);
