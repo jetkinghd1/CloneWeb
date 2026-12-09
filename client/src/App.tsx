@@ -46,6 +46,8 @@ import {
   windowCompanionChannel,
   type AutoVerificationJobRef,
 } from "./bridge-transport";
+import { transferCapturedManifestToVault } from "./capture-ingest";
+import { fetchBridgeManifest } from "./verification";
 import { ImagePicker } from "./image-picker";
 import { buildLocalPreviewFiles } from "./shopify-export";
 import {
@@ -1634,6 +1636,24 @@ export function App() {
         return;
       }
       await settle("building_draft");
+      // sync_capture posts the manifest to the BRIDGE store
+      // only; buildDraftFromVault reads the Vault. Move the
+      // manifest across first — the step the benchmark Sync
+      // performs per URL (Mirel cold-paste failed here,
+      // 2026-12-09: captured, but no Vault row existed).
+      const ingested = await transferCapturedManifestToVault(job.url, {
+        fetchManifest: async (u) =>
+          (await fetchBridgeManifest(u).catch(() => null)) as Record<
+            string,
+            unknown
+          > | null,
+        saveVaultCapture: (args) =>
+          api.saveVaultCapture(args as never),
+      });
+      if (!ingested.ok) {
+        await settle("failed", { reason: ingested.reason });
+        return;
+      }
       try {
         const built = await api.buildDraftFromVault({ url: job.url });
         await settle("ready", { analysisId: built.id });
