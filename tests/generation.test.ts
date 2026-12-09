@@ -606,21 +606,28 @@ describe("fidelity: UGC is a video carousel (poster cards, click-to-play)", () =
   const ugcAt = idx(preview, "data-ugc-slider");
   const reviewsAt = idx(preview, "data-reviews-carousel");
   const ugcRegion = preview.slice(ugcAt, reviewsAt);
-  test("poster cards carry the video URLs and play buttons; no <video> yet", () => {
+  test("poster cards carry the resting videos and play buttons (Contract B rest state)", () => {
     expect(ugcAt).toBeGreaterThan(-1);
     // Attribute assignments only (the section's script also names
     // the attributes in selectors, without "=").
     expect(ugcRegion.match(/data-ugc-frame=/g)?.length).toBe(4);
     expect(ugcRegion.match(/data-ugc-play=/g)?.length).toBe(4);
-    expect(ugcRegion.match(/data-video="https:[^"]*\/videos\//g)?.length).toBe(4);
+    // Build 74 (Gemini UGC-controls ruling): the video
+    // URL rides the resting <video src> itself — the
+    // frame no longer carries data-video for a
+    // click-created element.
+    expect(ugcRegion.match(/<video[^>]*src="https:[^"]*\/videos\//g)?.length).toBe(4);
     expect(ugcRegion).toContain(
       "https://stepprs.com/cdn/shop/files/preview_images/",
     );
-    // Nothing plays until clicked: the static markup (before the
-    // section's script) has no <video> and no autoplay.
+    // Nothing plays until clicked: the static markup
+    // (before the section's script) rests paused — the
+    // <video> is present with its poster, no autoplay,
+    // and no native controls attribute (custom chrome).
     const markup = ugcRegion.split("<script")[0] ?? "";
-    expect(markup).not.toContain("<video");
+    expect(markup).toContain("<video");
     expect(markup).not.toContain("autoplay");
+    expect(markup).not.toContain(" controls");
     // Portrait ≈5:6 frames, per the latest direct measurement of
     // the source card (435×520px at ~514px; supersedes an earlier
     // ~2:3 estimate taken at ~411px).
@@ -637,7 +644,9 @@ describe("fidelity: UGC is a video carousel (poster cards, click-to-play)", () =
       expect(doc.match(/data-ugc-play=/g)?.length ?? 0).toBeGreaterThanOrEqual(4);
       // The template JSON escapes quotes (\"), so the pattern
       // tolerates an optional backslash before the quote.
-      expect(doc.match(/data-video=\\?"https:[^\\"]*\/videos\//g)?.length ?? 0).toBeGreaterThanOrEqual(4);
+      // Build 74: the video URL rides the resting
+      // <video src> (no more frame data-video).
+      expect(doc.match(/<video[^>]*src=\\?"https:[^\\"]*\/videos\//g)?.length ?? 0).toBeGreaterThanOrEqual(4);
     }
   });
 });

@@ -45,9 +45,11 @@ import {
   topLevelSectionSequence,
 } from "../../client/src/geometry-adapter";
 import {
+  deriveChromeSpec,
   playbackModeFromContract,
   resolveVideoPlaybackMode,
   videoHtmlContractsFromHtml,
+  type VideoChromeSpec,
   type VideoPlaybackMode,
   type VideoProbeFact,
 } from "../../client/src/video-playback";
@@ -302,6 +304,21 @@ const draftVideoPlayer = z.object({
   // no probe video facts (verification then reports the
   // mode UNVERIFIED_MISSING_FIELD, never a guess).
   playbackMode: z.enum(["ambient_autoplay", "click_to_play"]).optional(),
+  // Build 74 (Gemini UGC-controls ruling): Source-
+  // Measured Video Chrome — see deriveChromeSpec.
+  chromeSpec: z
+    .object({
+      chromeKind: z.enum(["none", "native", "custom"]),
+      playToggle: z
+        .enum(["center_overlay", "corner_button", "surface_tap"])
+        .optional(),
+      timeline: z
+        .enum(["none", "progress_bar", "progress_with_duration"])
+        .optional(),
+      muteControl: z.boolean().optional(),
+      initialAudio: z.enum(["muted", "unmuted"]).optional(),
+    })
+    .optional(),
 });
 
 export type DraftVideoPlayer = z.infer<typeof draftVideoPlayer>;
@@ -15863,10 +15880,35 @@ export function stampVideoPlaybackModes(draft: FormDraft, payload: VaultPayload,
     const k = fileKeyOf(p.src);
     if (mode && k && !modeByKey.has(k)) modeByKey.set(k, mode);
   });
+  // Build 74 (Gemini UGC-controls ruling): the chrome
+  // spec rides the same fact/contract pairing as the
+  // mode — measured from the captured wrapper, never
+  // invented. Players carry it as IR; preserved sections
+  // carry it as data-csp-chrome beside data-csp-playback.
+  const chromeFor = (
+    src: string,
+    ordinal: number,
+  ): VideoChromeSpec | undefined => {
+    if (!src) return undefined;
+    const mode = modeFor(src, ordinal);
+    if (!mode) return undefined;
+    const keyed = factByKey.get(fileKeyOf(src));
+    const fact = keyed ?? facts[ordinal];
+    return deriveChromeSpec(mode, fact, contracts[ordinal]);
+  };
+  const chromeByKey = new Map<string, VideoChromeSpec>();
+  enumerated.forEach((p, i) => {
+    if (!p.src) return;
+    const chrome = chromeFor(p.src, i);
+    const k = fileKeyOf(p.src);
+    if (chrome && k && !chromeByKey.has(k)) chromeByKey.set(k, chrome);
+  });
   (draft.videoPlayers ?? []).forEach((p, i) => {
     if (!p.src) return;
     const mode = modeFor(p.src, i);
     if (mode) p.playbackMode = mode;
+    const chrome = chromeFor(p.src, i);
+    if (chrome) p.chromeSpec = chrome;
   });
   if (modeByKey.size === 0) return;
   for (const section of draft.preservedSections ?? []) {
@@ -15903,7 +15945,13 @@ export function stampVideoPlaybackModes(draft: FormDraft, payload: VaultPayload,
         const resolved = raw ? (resolveUrl(raw.trim(), pageUrl) ?? raw.trim()) : "";
         const mode = resolved ? modeByKey.get(fileKeyOf(resolved)) : undefined;
         if (!mode) return whole;
-        return `<video data-csp-playback="${mode}"${attrs}>${body}</video>`;
+        const chrome = resolved
+          ? chromeByKey.get(fileKeyOf(resolved))
+          : undefined;
+        const chromeAttr = chrome
+          ? ` data-csp-chrome="${chrome.chromeKind}"`
+          : "";
+        return `<video data-csp-playback="${mode}"${chromeAttr}${attrs}>${body}</video>`;
       },
     );
     // Build 63 (WS-A): keep the section's media slots in

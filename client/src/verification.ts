@@ -67,8 +67,10 @@ import {
   deriveSemanticScanFromGeometry,
 } from "./geometry-adapter";
 import {
+  deriveChromeSpec,
   resolveVideoPlaybackMode,
   videoHtmlContractsFromHtml,
+  type VideoChromeSpec,
   type VideoPlaybackMode,
 } from "./video-playback";
 
@@ -628,6 +630,11 @@ export interface SourceBehaviorManifest {
    *  facts, so extractor and verifier can never disagree
    *  about a mode again (report 196's inversion). */
   videoModes?: VideoPlaybackMode[];
+  /** Build 74 (Gemini UGC-controls ruling): per-video
+   *  Source-Measured Video Chrome kinds, parallel to
+   *  videoModes — parity asserts the clone's controls
+   *  state equals (kind === "native"). */
+  videoChromeKinds?: VideoChromeSpec["chromeKind"][];
   countdown: {
     present: boolean;
     textAt0: string | null;
@@ -889,6 +896,9 @@ export function deriveManifestFields(
     const contracts = videoHtmlContractsFromHtml(html);
     out.videoModes = (out.videos ?? []).map((f, i) =>
       resolveVideoPlaybackMode(f, contracts[i]),
+    );
+    out.videoChromeKinds = (out.videos ?? []).map((f, i) =>
+      deriveChromeSpec(out.videoModes![i], f, contracts[i]).chromeKind,
     );
   }
   // Build 47 (M4b): the sensor's countdown observation is
@@ -3151,12 +3161,26 @@ function computeParityChecks(
               v.triggerVisible === true
             ),
         ).length;
-        const modeOk = cloneAmbient === srcAmbient && clickBad === 0;
+        // Build 74 (Gemini UGC-controls ruling): the
+        // chrome verdict — the clone's controls state
+        // must equal (source chromeKind === "native");
+        // a custom-chrome video must ALSO show its
+        // custom trigger at rest. Aligned by the
+        // telemetry entry's DOM index.
+        const chromeBad = judged.filter((v) => {
+          if (v.observedAmbient === true) return false;
+          const kind = manifest.videoChromeKinds?.[v.index];
+          if (!kind || typeof v.controls !== "boolean") return false;
+          if (v.controls !== (kind === "native")) return true;
+          if (kind === "custom" && v.triggerVisible !== true) return true;
+          return false;
+        }).length;
+        const modeOk = cloneAmbient === srcAmbient && clickBad === 0 && chromeBad === 0;
         out.push({
           id: "parity_videos",
           label: "Parity · video",
           state: modeOk ? "VERIFIED_PASS" : "VERIFIED_FAIL",
-          evidence: `Số video có phạm vi khớp (${srcScopedV.total}) · chế độ nguồn: ${srcAmbient} ambient / ${manifest.videos.length - srcAmbient} bấm-để-phát · clone quan sát được: ${cloneAmbient} ambient${clickBad ? ` · ${clickBad} video bấm-để-phát không đạt (không nghỉ ở 0 / không có nút bấm thấy được / bấm không chạy)` : ""}`,
+          evidence: `Số video có phạm vi khớp (${srcScopedV.total}) · chế độ nguồn: ${srcAmbient} ambient / ${manifest.videos.length - srcAmbient} bấm-để-phát · clone quan sát được: ${cloneAmbient} ambient${clickBad ? ` · ${clickBad} video bấm-để-phát không đạt (không nghỉ ở 0 / không có nút bấm thấy được / bấm không chạy)` : ""}${chromeBad ? ` · ${chromeBad} video sai chrome (controls ≠ chrome nguồn / thiếu nút bấm custom)` : ""}`,
         });
       } else {
         const srcPlaying = manifest.videos.some((v) => v.playing);

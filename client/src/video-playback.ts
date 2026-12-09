@@ -56,6 +56,66 @@ export interface VideoHtmlContract {
   muted: boolean;
   controls: boolean;
   hasPlayOverlay: boolean;
+  /** Build 74 (UGC controls ruling): wrapper-chrome
+   *  evidence from the DOM segment around the video — a
+   *  progress/seek element, a mute/volume button, an
+   *  mm:ss duration node. Feeds deriveChromeSpec. */
+  hasProgressBar?: boolean;
+  hasMuteButton?: boolean;
+  hasDurationText?: boolean;
+}
+
+/** Build 74 (Gemini UGC-controls ruling, 2026-12-09) —
+ *  Source-Measured Video Chrome. A clone <video> may set
+ *  controls=true IFF the source <video> itself exhibits
+ *  native controls. Every video slot carries this spec,
+ *  measured from the captured wrapper (renderedHtml +
+ *  elementGeometryMap + BehaviorProbe facts). */
+export interface VideoChromeSpec {
+  chromeKind: "none" | "native" | "custom";
+  playToggle?: "center_overlay" | "corner_button" | "surface_tap";
+  timeline?: "none" | "progress_bar" | "progress_with_duration";
+  muteControl?: boolean;
+  initialAudio?: "muted" | "unmuted";
+}
+
+/** Derive the chrome spec from the measured evidence.
+ *  ambient → none (mandatory). click_to_play → native
+ *  only when the source exhibits native controls AND no
+ *  custom overlay; otherwise custom with only the
+ *  measured sub-slots mounted. */
+export function deriveChromeSpec(
+  mode: VideoPlaybackMode | undefined,
+  fact: VideoProbeFact | null | undefined,
+  contract: VideoHtmlContract | null | undefined,
+): VideoChromeSpec {
+  if (mode !== "click_to_play") return { chromeKind: "none" };
+  const nativeControls =
+    contract?.controls === true || fact?.controlsVisible === true;
+  const customOverlay =
+    contract?.hasPlayOverlay === true ||
+    fact?.hasProgressBar === true ||
+    contract?.hasProgressBar === true;
+  if (nativeControls && !customOverlay) return { chromeKind: "native" };
+  const hasBar =
+    fact?.hasProgressBar === true || contract?.hasProgressBar === true;
+  return {
+    chromeKind: "custom",
+    playToggle: contract?.hasPlayOverlay ? "center_overlay" : "surface_tap",
+    timeline: hasBar
+      ? contract?.hasDurationText
+        ? "progress_with_duration"
+        : "progress_bar"
+      : "none",
+    muteControl:
+      fact?.hasVolumeControl === true || contract?.hasMuteButton === true,
+    initialAudio:
+      fact?.effectiveMuted === true ||
+      fact?.muted === true ||
+      contract?.muted === true
+        ? "muted"
+        : "unmuted",
+  };
 }
 
 /** The ambient HTML contract: autoplay + muted + no
@@ -108,11 +168,32 @@ export function videoHtmlContractsFromHtml(
           return false;
         return true;
       });
+    // Build 74 (UGC controls ruling): wrapper-chrome
+    // evidence from the DOM segment this video owns —
+    // from its tag to the next <video> (bounded). A
+    // progress/seek element, an mm:ss duration node, or
+    // a mute/volume button in that segment is measured
+    // chrome, not decoration to invent or drop.
+    let segEnd = html.indexOf("<video", re.lastIndex);
+    if (segEnd < 0 || segEnd > re.lastIndex + 6000) segEnd = re.lastIndex + 6000;
+    const seg = html.slice(re.lastIndex, segEnd);
+    const hasProgressBar =
+      /<input\b[^>]*type=["']range["']/i.test(seg) ||
+      /(?:class|role|data-[a-z-]*)=["'][^"']*(progress|seek|scrub|timeline)[^"']*["']/i.test(seg);
+    const hasDurationText = /\b\d{1,2}:\d{2}\b/.test(
+      seg.replace(/<[^>]+>/g, " "),
+    );
+    const hasMuteButton = [...seg.matchAll(/<button\b[^>]*>/gi)].some((b) =>
+      /(aria-label|class|data-[a-z-]*)=["'][^"']*(mute|volume|sound|speaker)/i.test(b[0]),
+    );
     out.push({
       autoplay: /\bautoplay(\s|=|>)/i.test(attrs) || wrapperAutoplay,
       muted: /\bmuted(\s|=|>)/i.test(attrs),
       controls: /\bcontrols(\s|=|>)/i.test(attrs),
       hasPlayOverlay: !wrapperNoPlayBtn && (deferredOpen || overlayBtn),
+      hasProgressBar,
+      hasMuteButton,
+      hasDurationText,
     });
     prevEnd = re.lastIndex;
     if (out.length >= 12) break;
@@ -213,6 +294,11 @@ export function applyVideoPlaybackContract(html: string): string {
         ["playsinline", null],
         ["preload", "auto"],
       );
+    } else if (attrs.find(([k]) => k === "data-csp-chrome")?.[1] === "custom") {
+      // Build 74 (UGC controls ruling): a custom-chrome
+      // click-to-play video NEVER gains native controls —
+      // its measured toggle/timeline is the chrome.
+      kept.push(["preload", "metadata"]);
     } else {
       kept.push(["controls", null], ["preload", "metadata"]);
     }

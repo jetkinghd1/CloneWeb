@@ -238,7 +238,10 @@ describe("(3) UGC chrome — pure CSS, centred on the frame's edge lines", () =>
     expect(exportSrc).toContain("0 0 0 2px rgba(255,255,255,.85)");
     expect(exportSrc).toContain("clip-path:polygon(0 0,100% 50%,0 100%)");
     // Progress segment ~5px at the card's bottom edge.
-    expect(exportSrc).toContain("height:5px;width:20%");
+    // Build 74 (Gemini UGC-controls ruling): the segment
+    // rests at fill 0% and grows with playback — the old
+    // pre-rendered 20% rest width is gone.
+    expect(exportSrc).toContain("height:5px;width:0");
     expect(exportSrc).not.toContain("height:8px");
   });
 });

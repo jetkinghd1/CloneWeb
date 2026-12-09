@@ -179,39 +179,65 @@ describe("Build 74 WS1 — PackageShell mounts + conservation", () => {
 });
 
 describe("Build 74 WS1 — counterfactual page (live)", () => {
-  test("980px card under an angled marquee: 0 overlap, icons are SVG, UGC click-to-play wired (own toggle + timeline, no native bar)", async () => {
+  test("980px card under an angled marquee: 0 overlap, icons are SVG, UGC chrome protocol (Contract B)", async () => {
+    // Real media: a generated 20s clip + poster, served
+    // by the test server (the chrome protocol needs a
+    // real duration to bind the timeline against).
+    const { execSync } = await import("node:child_process");
+    const fs = await import("node:fs");
+    const os = await import("node:os");
+    const path = await import("node:path");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ugc74-"));
+    const mp4 = path.join(dir, "v.mp4");
+    const jpg = path.join(dir, "p.jpg");
+    execSync(
+      `ffmpeg -y -v error -f lavfi -i testsrc2=duration=20:size=320x568:rate=30 -c:v libx264 -pix_fmt yuv420p -movflags +faststart "${mp4}"`,
+    );
+    execSync(`ffmpeg -y -v error -ss 2 -i "${mp4}" -frames:v 1 "${jpg}"`);
+    let htmlBody = "";
+    const server = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const u = new URL(req.url);
+        if (u.pathname === "/v.mp4")
+          return new Response(Bun.file(mp4), { headers: { "content-type": "video/mp4" } });
+        if (u.pathname === "/p.jpg")
+          return new Response(Bun.file(jpg), { headers: { "content-type": "image/jpeg" } });
+        return new Response(htmlBody, { headers: { "content-type": "text/html" } });
+      },
+    });
+    const base = `http://127.0.0.1:${server.port}`;
     const form = blankForm();
     form.accentColor = "#e8641c";
     form.stats = [{ value: "94%", label: "Felt relief fast" }] as never;
     form.marqueeItems = ["Free shipping", "90-day guarantee"];
     form.ugcImages = [
-      { url: "https://example.com/p1.jpg", video: "https://example.com/v1.mp4", alt: "u1" },
-      { url: "https://example.com/p2.jpg", video: "https://example.com/v2.mp4", alt: "u2" },
+      { url: `${base}/p.jpg`, video: `${base}/v.mp4`, alt: "u1" },
+    ] as never;
+    form.videoPlayers = [
+      {
+        src: `${base}/v.mp4`,
+        poster: `${base}/p.jpg`,
+        playbackMode: "click_to_play",
+        chromeSpec: {
+          chromeKind: "custom",
+          playToggle: "center_overlay",
+          timeline: "progress_with_duration",
+          muteControl: false,
+          initialAudio: "muted",
+        },
+      },
     ] as never;
     const modules = [
       { id: "trust_marquee", enabled: true },
       { id: "stats", enabled: true },
       { id: "ugc", enabled: true },
     ] as ModuleState[];
-    const html = buildPreviewHtml(form, modules, {});
-    // WS1 EXIT adjudication: the UGC player's controls are
-    // its OWN centre toggle + growing timeline (the source's
-    // observed player) — never the native control bar (the
-    // 2026-11-26 user-fix lock in shopify-fidelity.test.ts).
-    // Click-to-play wiring = play button + toggle + timeline.
-    expect(html).toContain("data-ugc-play");
-    expect(html).toContain("data-ugc-toggle");
-    const ugcScript = html.slice(html.indexOf("[data-ugc-play]") - 200, html.indexOf("[data-ugc-play]") + 2600);
-    expect(ugcScript).not.toContain("controls=true");
-    const server = Bun.serve({
-      port: 0,
-      fetch: () =>
-        new Response(html, { headers: { "content-type": "text/html" } }),
-    });
+    htmlBody = buildPreviewHtml(form, modules, {});
     const browser = await chromium.launch();
     try {
       const page = await browser.newPage({ viewport: { width: 1200, height: 900 } });
-      await page.goto(`http://127.0.0.1:${server.port}/`, { waitUntil: "load" });
+      await page.goto(`${base}/`, { waitUntil: "load" });
       await page.waitForTimeout(600);
       const m = await page.evaluate(() => {
         const strip = document.querySelector("[data-marquee-strip]")!;
@@ -223,18 +249,125 @@ describe("Build 74 WS1 — counterfactual page (live)", () => {
           overlap: Math.min(sr.bottom, tr.bottom) - Math.max(sr.top, tr.top),
           cellW: Math.round(cell.getBoundingClientRect().width),
           statsW: Math.round(tr.width),
-          rawCheck: document.body.innerText.includes("✓"),
+          rawCheck: document.body.innerText.includes("\u2713"),
         };
       });
       expect(m.overlap).toBeLessThanOrEqual(0);
-      // The single stat cell spans the section (grid capped at 1).
       expect(m.cellW).toBeGreaterThan(m.statsW * 0.8);
       expect(m.rawCheck).toBe(false);
+      // ---- Contract B chrome protocol ----
+      await page.locator("[data-ugc-video]").scrollIntoViewIfNeeded();
+      const rest = await page.evaluate(() => {
+        const v = document.querySelector("[data-ugc-video]") as HTMLVideoElement;
+        const tg = document.querySelector("[data-ugc-toggle]") as HTMLElement;
+        const tl = document.querySelector("[data-ugc-timeline]") as HTMLElement;
+        return {
+          paused: v.paused,
+          t: v.currentTime,
+          controls: v.controls,
+          hasAttr: v.hasAttribute("controls"),
+          toggleVisible: tg.offsetParent !== null || tg.getClientRects().length > 0,
+          playing: tg.getAttribute("data-playing"),
+          fill: tl.style.width,
+        };
+      });
+      expect(rest.paused).toBe(true);
+      expect(rest.t).toBe(0);
+      expect(rest.controls).toBe(false);
+      expect(rest.hasAttr).toBe(false);
+      expect(rest.toggleVisible).toBe(true);
+      expect(rest.playing).toBe("false");
+      expect(rest.fill === "0px" || rest.fill === "0%" || rest.fill === "").toBe(true);
+      // Click 1 — the centre toggle starts playback.
+      await page.click("[data-ugc-toggle]");
+      await page.waitForFunction(() => {
+        const v = document.querySelector("[data-ugc-video]") as HTMLVideoElement;
+        return v && !v.paused;
+      });
+      const playing = await page.evaluate(() => {
+        const v = document.querySelector("[data-ugc-video]") as HTMLVideoElement;
+        const tg = document.querySelector("[data-ugc-toggle]") as HTMLElement;
+        return {
+          muted: v.muted,
+          controls: v.controls,
+          hasAttr: v.hasAttribute("controls"),
+          playing: tg.getAttribute("data-playing"),
+        };
+      });
+      expect(playing.muted).toBe(true); // initialAudio === "muted"
+      expect(playing.controls).toBe(false);
+      expect(playing.hasAttr).toBe(false);
+      expect(playing.playing).toBe("true");
+      // Timeline binding: seek to 5s of 20s -> fill 25%.
+      await page.evaluate(() => {
+        const v = document.querySelector("[data-ugc-video]") as HTMLVideoElement;
+        v.currentTime = 5;
+      });
+      await page.waitForFunction(() => {
+        const tl = document.querySelector("[data-ugc-timeline]") as HTMLElement;
+        const w = parseFloat(tl?.style.width || "0");
+        return w >= 24 && w <= 26;
+      });
+      const timeText = await page.evaluate(
+        () => document.querySelector("[data-ugc-time]")?.textContent ?? "",
+      );
+      expect(timeText).toContain("0:05");
+      expect(timeText).toContain("0:20");
+      // Click 2 — the surface click pauses; fill holds.
+      await page.click("[data-ugc-video]");
+      await page.waitForFunction(() => {
+        const v = document.querySelector("[data-ugc-video]") as HTMLVideoElement;
+        const tg = document.querySelector("[data-ugc-toggle]") as HTMLElement;
+        return v && v.paused && tg?.getAttribute("data-playing") === "false";
+      });
+      const pausedAgain = await page.evaluate(() => {
+        const v = document.querySelector("[data-ugc-video]") as HTMLVideoElement;
+        const tg = document.querySelector("[data-ugc-toggle]") as HTMLElement;
+        const tl = document.querySelector("[data-ugc-timeline]") as HTMLElement;
+        return {
+          playing: tg.getAttribute("data-playing"),
+          fill: parseFloat(tl.style.width || "0"),
+          controls: v.controls,
+          hasAttr: v.hasAttribute("controls"),
+        };
+      });
+      expect(pausedAgain.playing).toBe("false");
+      expect(pausedAgain.fill).toBeGreaterThanOrEqual(24);
+      expect(pausedAgain.fill).toBeLessThanOrEqual(26);
+      expect(pausedAgain.controls).toBe(false);
+      expect(pausedAgain.hasAttr).toBe(false);
     } finally {
       await browser.close();
       server.stop();
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   }, 90000);
+
+  test("counterfactual: chromeKind native emits controls and ZERO custom chrome", () => {
+    const form = blankForm();
+    form.ugcImages = [
+      { url: "https://example.com/p.jpg", video: "https://example.com/v.mp4", alt: "u" },
+    ] as never;
+    form.videoPlayers = [
+      {
+        src: "https://example.com/v.mp4",
+        poster: "https://example.com/p.jpg",
+        playbackMode: "click_to_play",
+        chromeSpec: { chromeKind: "native" },
+      },
+    ] as never;
+    const modules = [{ id: "ugc", enabled: true }] as ModuleState[];
+    const html = buildPreviewHtml(form, modules, {});
+    // DOM elements only: the shared slider script (which
+    // references the toggle selector for custom items)
+    // is not emitted chrome.
+    const ugcAt = html.indexOf("data-ugc-slider");
+    const region = html.slice(ugcAt, html.indexOf("<script", ugcAt));
+    expect(region).toContain("<video");
+    expect(region).toContain(" controls");
+    expect(region).not.toContain("data-ugc-toggle");
+    expect(region).not.toContain("data-ugc-timeline");
+  });
 });
 
 describe("Build 74 WS1 — Stepprs per-video inspection table (one-time)", () => {

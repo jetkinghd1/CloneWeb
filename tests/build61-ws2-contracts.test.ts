@@ -107,11 +107,16 @@ describe("Build 61 · WS2/Q4 — video conflict rule", () => {
     const html = `<video class="video__ b-lazy b-loaded" autoplay="true" loop="true" muted="" playsinline="" controlslist="nodownload" src="https://cdn.example/v.mp4?"></video>`;
     const cs = videoHtmlContractsFromHtml(html);
     expect(cs.length).toBe(1);
+    // Build 74: the contract also carries the measured
+    // wrapper-chrome evidence (all absent on this tag).
     expect(cs[0]).toEqual({
       autoplay: true,
       muted: true,
       controls: false,
       hasPlayOverlay: false,
+      hasProgressBar: false,
+      hasMuteButton: false,
+      hasDurationText: false,
     });
   });
   test("contracts extractor: a deferred-media wrapper is a play overlay", () => {
