@@ -91,6 +91,8 @@ import {
   type ExportOptions,
   renderSectionRoot,
   stampInheritedModuleRoots,
+  applyCarouselRestGuard,
+  normalizeMoneyPairValue,
   wireCapturedCtas,
   guardTableCellImages,
   ligatureIconSvg,
@@ -987,7 +989,7 @@ function preservedSectionLiquid(
     const iconSettings = new Map(
       (g.settings ?? []).filter((s) => s.icon).map((s) => [s.id, s]),
     );
-    const itemLiquid = g.itemHtml.replace(
+    let itemLiquid = g.itemHtml.replace(
       /\[\[csp-block:([\w-]+)\]\]/g,
       (_m, id: string) => {
         if (iconSettings.has(id)) {
@@ -997,12 +999,41 @@ function preservedSectionLiquid(
         return `{{ block.settings.${id} }}`;
       },
     );
+    // Build 75 (WS5, ruling J.5): the repeater template
+    // carries the first item's literal ids; in the Liquid
+    // for-loop every block would repeat them (all FAQ
+    // answers labelled by row 1's summary). Ids that are
+    // referenced inside the template get a per-block
+    // suffix — block.id is unique per block instance.
+    {
+      const referenced = new Set<string>();
+      for (const m of itemLiquid.matchAll(
+        /(?:aria-labelledby|aria-controls|for)="([^"]+)"/g,
+      )) {
+        referenced.add(m[1]!);
+      }
+      for (const id of referenced) {
+        if (!itemLiquid.includes(`id="${id}"`)) continue;
+        const suf = `${id}-{{ block.id }}`;
+        itemLiquid = itemLiquid
+          .split(`id="${id}"`).join(`id="${suf}"`)
+          .split(`aria-labelledby="${id}"`).join(`aria-labelledby="${suf}"`)
+          .split(`aria-controls="${id}"`).join(`aria-controls="${suf}"`)
+          .split(`for="${id}"`).join(`for="${suf}"`);
+      }
+    }
     html = html
       .split(`<div data-csp-blocks="${g.id}"></div>`)
       .join(`{% for block in section.blocks %}${itemLiquid}{% endfor %}`);
     (g.items ?? []).forEach((item, i) => {
       const key = `${g.id}_${i + 1}`;
-      blocks[key] = { type: "item", settings: { ...item.values } };
+      // Build 75 (WS4): money-pair setting values are
+      // normalized exactly like the preview surface.
+      const settings: Record<string, string> = {};
+      for (const [k, v] of Object.entries(item.values ?? {})) {
+        settings[k] = normalizeMoneyPairValue(v);
+      }
+      blocks[key] = { type: "item", settings };
       blockOrder.push(key);
     });
   }
@@ -1154,6 +1185,9 @@ function preservedSectionLiquid(
   // playback contract — identical normalization to the
   // preview surface (preservedSectionHtml).
   cleanHtml = applyVideoPlaybackContract(cleanHtml);
+  // Build 75 (WS3): carousel rest guard, identical to the
+  // preview surface.
+  cleanHtml = applyCarouselRestGuard(cleanHtml, p.autoplayVerified === true);
   // Build 65 (WS1): boolean-state normalization, identical
   // to the preview surface.
   cleanHtml = normalizeBooleanStateAttrs(cleanHtml);
@@ -1551,9 +1585,14 @@ export function buildShopifyProject(
     const insertFlow = (sec: BuiltSection, key: number | null) => {
       let at = built.length;
       for (let i = 0; i < built.length; i++) {
+        // Build 75 (WS4, ruling J.3): unkeyed sections
+        // (key MAX) are not insertion barriers — see the
+        // preview surface's interleaver.
         if (
           built[i]!.moduleId === "footer" ||
-          (key !== null && builtKeys[i]! > key)
+          (key !== null &&
+            builtKeys[i] !== Number.MAX_SAFE_INTEGER &&
+            builtKeys[i]! > key)
         ) {
           at = i;
           break;
@@ -2552,6 +2591,30 @@ export async function buildLocalPreviewFiles(
         ok: false,
         errors: [
           `Nút IR không được gắn vào DOM cuối: ${unmounted.join(", ")}`,
+        ],
+      };
+    }
+    // Build 75 (WS2, ruling J.1): section-identity
+    // assertion — EVERY construct root in the assembled
+    // DOM (the probe's own root selector) must carry a
+    // non-empty data-source-section-id; an unstamped root
+    // is invisible to per-section measurement and fails
+    // the build, naming the root (the announcement-bar
+    // class: 23/24 and 15/16 populations on stamp 74).
+    const rootTags =
+      html.match(
+        /<[a-z0-9-]+[^>]*(?:data-csp-module|data-preserved-section|data-generic-block)[^>]*>/gi,
+      ) ?? [];
+    const unstamped = rootTags.filter(
+      (t) => !/data-source-section-id="[^"]+"/.test(t),
+    );
+    if (unstamped.length > 0) {
+      return {
+        ok: false,
+        errors: [
+          `Section root thiếu data-source-section-id: ${unstamped
+            .map((t) => t.slice(0, 120))
+            .join(" · ")}`,
         ],
       };
     }

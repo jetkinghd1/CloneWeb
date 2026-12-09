@@ -169,6 +169,10 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
     // the mobile pass re-posts this object with phase2
     // "done" and the mobile facts attached.
     phase2: "pending",
+    // Build 75 (WS1): the Phase-2 completion barrier's
+    // verdict — "COMPLETED" or "INCOMPLETE:<reason>"; a
+    // report is acceptable only when it reads COMPLETED.
+    phase2Status: "pending",
     mobile: null,
     // Build 65 (WS1): Phase-0 rest-state facts — filled by
     // the FIRST measurement step, before any interaction.
@@ -503,6 +507,37 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
   // globals only, no attribute-API writes.
   function measureMobilePhase(): any {
     if ((telemetry as any).phase2 === "done") return Promise.resolve();
+    // Build 75 (WS1, ruling A): completion barrier — the
+    // phase ALWAYS terminates with a status and a
+    // re-post, even if a step hangs or the chain rejects
+    // (the stamp-74 class: Phase 2 "did not finish" on
+    // 3 of 4 reports, leaving every mobile check
+    // UNVERIFIED with no terminal state).
+    let p2Finalized = false;
+    const finalizePhase2 = (status: string): any => {
+      if (p2Finalized) return Promise.resolve();
+      p2Finalized = true;
+      try {
+        clearTimeout(p2Watchdog);
+      } catch (e) {}
+      (telemetry as any).phase2Status = status;
+      telemetry.phase2 = "done";
+      try {
+        const cfg = (w as any).__CSP_VERIFY_CONFIG__ || {};
+        return (w as any)
+          .fetch(cfg.bridgeBase + "/telemetry", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ runId: cfg.runId, telemetry: telemetry }),
+          })
+          .catch(function () {});
+      } catch (e) {
+        return Promise.resolve();
+      }
+    };
+    const p2Watchdog = setTimeout(function () {
+      finalizePhase2("INCOMPLETE:deadline_60s");
+    }, 60000);
     // Build 65 (WS1): Phase 1's interaction sweeps may have
     // moved controls off their rest state — reset before the
     // mobile phase measures anything (the boot re-applies
@@ -834,15 +869,13 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
         }
       } catch (e) {}
       telemetry.mobile = facts;
-      telemetry.phase2 = "done";
-      const cfg = w.__CSP_VERIFY_CONFIG__ || {};
-      return w
-        .fetch(cfg.bridgeBase + "/telemetry", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ runId: cfg.runId, telemetry: telemetry }),
-        })
-        .catch(function () {});
+      return finalizePhase2("COMPLETED");
+    }).catch(function (err: any) {
+      try {
+        finalizePhase2(
+          "INCOMPLETE:" + String((err && err.message) || err).slice(0, 120),
+        );
+      } catch (e) {}
     });
   }
 
@@ -1019,6 +1052,11 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
             for (let li = 0; li < leaves.length && texts.length < 80; li++) {
               const el = leaves[li];
               if (el.children && el.children.length > 0) continue;
+              // Build 75 (WS4, ruling J.1): the app-slot
+              // exclusion must fire for NESTED slots too —
+              // a leaf inside any [data-csp-app-slot]
+              // subtree is app chrome, never source copy.
+              if (el.closest && el.closest("[data-csp-app-slot]")) continue;
               const tag = (el.tagName || "").toLowerCase();
               if (tag === "script" || tag === "style" || tag === "svg" || tag === "path") continue;
               const txt = String(el.textContent || "").replace(/\s+/g, " ").trim();
@@ -1665,7 +1703,15 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
                 let host = v.parentElement;
                 for (let up = 0; up < 3 && host && !trigger; up++) {
                   trigger = host.querySelector
-                    ? host.querySelector("[data-video-play], button, .csp-play")
+                    ? host.querySelector(
+                        // Build 75 (WS6): the custom-chrome
+                        // contract's own toggles first
+                        // (the UGC toggle carries
+                        // data-ugc-play / data-ugc-toggle),
+                        // then any button, then the
+                        // recreated CSS play badge.
+                        "[data-video-play], [data-ugc-play], [data-ugc-toggle], button, .csp-play",
+                      )
                     : null;
                   host = host.parentElement;
                 }
@@ -1712,11 +1758,38 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
                     try { target.click(); } catch (e) {}
                   });
                 }
+                // Build 75 (WS6): no trigger node found —
+                // the custom chrome's toggle may be a
+                // non-button overlay (a preserved section's
+                // own play layer). Activate like a user:
+                // scroll the VIDEO to centre and click the
+                // hit target at the video's centre, so the
+                // overlay receives the click its handler is
+                // bound to. A bare v.play() would bypass
+                // the chrome wiring and prove nothing.
                 try {
-                  const pr2 = v.play();
-                  if (pr2 && pr2.catch) pr2.catch(function () {});
+                  v.scrollIntoView({
+                    block: "center",
+                    inline: "center",
+                  });
                 } catch (e) {}
-                return sleep(0);
+                return sleep(180).then(function () {
+                  try {
+                    const r = v.getBoundingClientRect();
+                    const hit = doc.elementFromPoint(
+                      r.left + r.width / 2,
+                      r.top + r.height / 2,
+                    );
+                    if (hit && hit !== v) {
+                      hit.click();
+                      return;
+                    }
+                  } catch (e) {}
+                  try {
+                    const pr2 = v.play();
+                    if (pr2 && pr2.catch) pr2.catch(function () {});
+                  } catch (e) {}
+                });
               };
               return activate().then(function () {
                 return sleep(700);
@@ -2195,6 +2268,21 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
               );
               for (var psi = 0; psi < stamped.length; psi++) {
                 var sel = stamped[psi] as any;
+                // Build 75 (WS5, ruling J.5): overlay roots
+                // are exempt from the rest-paint population
+                // — a deliberate overlay (the sticky bar,
+                // hidden until the buy box scrolls off) is
+                // a behaviour contract, not a paint failure.
+                // effective-paint.ts has carried this
+                // exemption since Build 74; this probe-side
+                // paint step never got it (FeetyFirst
+                // sticky_bar failed section_paint on every
+                // run while the geometry side exempted it).
+                if (
+                  sel.closest &&
+                  sel.closest("[data-csp-overlay='true']")
+                )
+                  continue;
                 var sid =
                   sel.getAttribute("data-preserved-section") ||
                   sel.getAttribute("data-source-section-id") ||
@@ -2849,8 +2937,12 @@ export function emulatorHostPage(capturedW: number, capturedH: number): string {
   #bar{position:sticky;top:0;z-index:10;display:flex;gap:8px;align-items:center;padding:8px 12px;background:#27272a;border-bottom:1px solid #3f3f46}
   #bar button{background:#3f3f46;color:#e4e4e7;border:1px solid #52525b;border-radius:6px;padding:4px 10px;cursor:pointer}
   #bar button[aria-pressed="true"]{background:#7c3aed;border-color:#7c3aed;color:#fff}
-  #stage{display:flex;justify-content:center;padding:16px}
-  #csp-verify-frame{border:1px solid #52525b;background:#fff;box-shadow:0 8px 40px rgba(0,0,0,.5)}
+  #stage{display:flex;justify-content:center;padding:16px;overflow-x:auto}
+  /* Build 75 (WS1): flex:none — as a flex item the frame
+     SHRANK to a narrow host window (the stamp-74 drift:
+     clone viewport 1418 vs capture 1467); the stage now
+     scrolls horizontally instead of squeezing the frame. */
+  #csp-verify-frame{flex:none;border:1px solid #52525b;background:#fff;box-shadow:0 8px 40px rgba(0,0,0,.5)}
   #readout{opacity:.85}
 </style></head>
 <body>
@@ -2878,12 +2970,12 @@ export function emulatorHostPage(capturedW: number, capturedH: number): string {
       var iw=0,ih=0;
       try{iw=frame.contentWindow.innerWidth;ih=frame.contentWindow.innerHeight;}catch(e){}
       readout.textContent="frame inner: "+iw+"×"+ih+" · target "+target.w+"×"+target.h+(Math.abs(iw-target.w)<=1&&Math.abs(ih-target.h)<=1?" ✓":" …");
-      if((Math.abs(iw-target.w)>1||Math.abs(ih-target.h)>1)&&tries<6){
+      if((Math.abs(iw-target.w)>1||Math.abs(ih-target.h)>1)&&tries<40){
         var dw=target.w-iw, dh=target.h-ih;
         var w=(parseInt(frame.style.width,10)||target.w)+dw;
         var h=(parseInt(frame.style.height,10)||target.h)+dh;
         frame.style.width=w+"px"; frame.style.height=h+"px";
-        setTimeout(step,60);
+        setTimeout(step,120);
       }
     }
     frame.style.width=target.w+"px"; frame.style.height=target.h+"px";
@@ -2892,6 +2984,11 @@ export function emulatorHostPage(capturedW: number, capturedH: number): string {
   btnC.addEventListener("click",function(){target=CAPTURED;mark();fit();});
   btnM.addEventListener("click",function(){target=MOBILE;mark();fit();});
   frame.addEventListener("load",function(){fit();});
+  // Build 75 (WS1): late layout (image loads toggling the
+  // frame's scrollbar, host window resizes) re-runs the
+  // fit loop so the lock holds for the whole run, not
+  // just at load.
+  window.addEventListener("resize",function(){fit();});
   mark(); fit();
   // Build 64 (WS1c): Phase 2 driver — when the frame's
   // Phase-1 telemetry lands on the bridge (same origin),
@@ -2917,7 +3014,8 @@ export function emulatorHostPage(capturedW: number, capturedH: number): string {
         var fn=null;
         try{ fn=frame.contentWindow.__cspRunMobilePhase; }catch(e){}
         if(typeof fn==="function"){ try{ fn(); }catch(e){} return; }
-        if(tries<25) setTimeout(callProbe,700);
+        if(tries<80) setTimeout(callProbe,700);
+        else readout.textContent="Phase 2: probe entry not found — INCOMPLETE";
       },1300);
     }).catch(function(){ setTimeout(phase2,800); });
   }

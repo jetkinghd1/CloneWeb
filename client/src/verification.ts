@@ -166,6 +166,10 @@ export interface CloneProbeTelemetry {
    *  mobile Phase 2 has not run yet; "done" = the mobile
    *  facts below are final. Absent on pre-Build-64 probes. */
   phase2?: "pending" | "done" | null;
+  /** Build 75 (WS1): Phase-2 completion barrier verdict
+   *  — "COMPLETED" | "INCOMPLETE:<reason>" | "pending".
+   *  Absent on pre-Build-75 probes. */
+  phase2Status?: string | null;
   mobile?: ProbeMobileFacts | null;
   /** Build 65 (WS3): desktop page-wide Y-projection
    *  dead-space fact (largest internal gap of the merged
@@ -697,6 +701,16 @@ export interface SourceBehaviorManifest {
    *  capture found on the source page.
    */
   marqueeStrips?: string[];
+  /** Build 75 (WS4, ruling J.3): DOM evidence of a ticker
+   *  construct in the captured HTML (a ticker section or
+   *  ticker-classed element) even when the strip scan
+   *  recorded zero strips — the scan is selector-bound
+   *  and app-injected tickers evade it while the analyzer
+   *  still recovers the marquee from the DOM. Derived in
+   *  deriveManifestFields; the parity verdict treats
+   *  source-0-with-DOM-evidence as a blind source probe,
+   *  never as a clone failure. */
+  marqueeDomEvidence?: boolean;
   /** Geometric split-media probes (Wave 1, 2026-12-01,
    *  Companion 1.7.0): offsetWidth measurements of two-column
    *  rows per top-level section, taken on the real page. The
@@ -792,8 +806,16 @@ export function evaluateContentProvenance(
       .replace(/[^a-z0-9à-ỹ]+/gi, " ")
       .replace(/\s+/g, " ")
       .trim();
-  const isDynamic = (n: string) => {
+  const isDynamic = (n: string, rawText = "") => {
     if (/^\d{1,2}:\d{2}(:\d{2})?$/.test(n)) return true;
+    // Build 75 (WS4, ruling J.1): a text carrying a
+    // currency amount is price-family — tier captions
+    // like "Save $23 + FREE eBook" are computed from the
+    // section's own price data and the source paints a
+    // different tier's amount at capture time. Amounts
+    // are owned by the price-parity gate, not by
+    // provenance; provenance guards fabricated COPY.
+    if (/[$€£¥]\s?\d/.test(rawText)) return true;
     const digits = (n.match(/\d/g) ?? []).length;
     return n.length > 0 && digits / n.length >= 0.5;
   };
@@ -820,12 +842,12 @@ export function evaluateContentProvenance(
     const cloneCounts = new Map<string, number>();
     for (const raw of sec.texts) {
       const n = norm(raw);
-      if (n.length < 12 || isDynamic(n)) continue;
+      if (n.length < 12 || isDynamic(n, raw)) continue;
       cloneCounts.set(n, (cloneCounts.get(n) ?? 0) + 1);
     }
     for (const raw of sec.texts) {
       const n = norm(raw);
-      if (n.length < 12 || isDynamic(n)) continue;
+      if (n.length < 12 || isDynamic(n, raw)) continue;
       checked++;
       const traced = (() => {
         if (pool.includes(n)) {
@@ -907,48 +929,6 @@ export function deriveManifestFields(
   if (!out.countdown?.present && raw.countdown?.present) {
     out.countdown = raw.countdown;
   }
-  const map = Array.isArray(raw.elementGeometryMap)
-    ? raw.elementGeometryMap
-    : [];
-  if (map.length === 0) return out;
-  // Build 53 (Carbon iii): the semantic scan is RE-DERIVED
-  // unconditionally whenever a geometry map exists — the
-  // stored scan is a capture-era artifact and the clone
-  // side is always scanned by current code, so preferring
-  // the stored scan makes the comparison unlike-for-like
-  // (the B49-2 principle, extended from the gallery to the
-  // whole scan). The stored scan remains the fallback when
-  // derivation yields nothing.
-  try {
-    const derivedSemantics = deriveSemanticScanFromGeometry(map);
-    if (derivedSemantics && (derivedSemantics.regions?.length ?? 0) > 0) {
-      out.semantics = derivedSemantics;
-    } else if (!out.semantics && derivedSemantics) {
-      out.semantics = derivedSemantics;
-    }
-  } catch {
-    // Derivation is best-effort; the stored scan stands.
-  }
-  // Build 53 (Carbon iii): accordion REGIONS are derived
-  // from the capture's renderedHtml by the single shared
-  // producer (parity-probes) — the stored observation
-  // recorded itemCount but no regions on any benchmark,
-  // which starved the zoning + count checks of a source
-  // distribution entirely.
-  try {
-    if (out.renderedHtml) {
-      const accRegions = deriveAccordionRegionsFromHtml(out.renderedHtml);
-      if (accRegions.length > 0) {
-        out.accordions = {
-          itemCount: out.accordions?.itemCount ?? 0,
-          initiallyOpenCount: out.accordions?.initiallyOpenCount ?? 0,
-          regions: accRegions,
-        };
-      }
-    }
-  } catch {
-    // As above: the stored field stands.
-  }
   // Build 65 (WS2): per-section source text pools for the
   // content-provenance gate. Sections are the renderedHtml
   // chunks between shopify-section roots; the pool is the
@@ -1014,6 +994,28 @@ export function deriveManifestFields(
             const t = normText(om[1] ?? "");
             if (t) extras.push(t);
           }
+          // Build 75 (WS4, ruling J.1): the pool also
+          // unions the PRODUCT DATA bound to the buy-box
+          // section — title + description. The analyzer
+          // promotes the description's first sentence to
+          // the buy-box headline ("Every Step Shouldn't
+          // Hurt." lives only in the product data on
+          // Stepprs, never in the section's DOM chunk);
+          // without the union the gate flags the store's
+          // own headline as foreign text.
+          try {
+            const pjRaw = (raw as { shopifyProductJson?: unknown }).shopifyProductJson ??
+              (raw as { sameOriginProductJs?: unknown }).sameOriginProductJs;
+            const pj = typeof pjRaw === "string" ? JSON.parse(pjRaw) : pjRaw;
+            if (pj && typeof pj === "object") {
+              const title = (pj as { title?: unknown }).title;
+              if (typeof title === "string") extras.push(normText(title));
+              const desc = (pj as { description?: unknown }).description;
+              if (typeof desc === "string") extras.push(normText(desc));
+            }
+          } catch {
+            // Product data unreadable — the DOM pool stands.
+          }
           const hostId = marks[hostIdx]!.id;
           const extra = extras.filter(Boolean).join(" ");
           if (extra) {
@@ -1028,6 +1030,66 @@ export function deriveManifestFields(
     }
   } catch {
     // As above: no pools, the gate reports UNVERIFIED.
+  }
+  // Build 75 (WS4, ruling J.3): ticker DOM evidence when
+  // the strip scan recorded nothing.
+  if (out.marqueeDomEvidence === undefined) {
+    try {
+      const html =
+        (typeof raw.renderedHtml === "string" ? raw.renderedHtml : "") ||
+        (typeof (manifest as { renderedHtml?: unknown }).renderedHtml === "string"
+          ? ((manifest as { renderedHtml?: string }).renderedHtml as string)
+          : "");
+      if (html) {
+        out.marqueeDomEvidence =
+          /id="shopify-section-[^"]*(?:ticker|marquee)/i.test(html) ||
+          /class="[^"]*(?:horizontal-ticker|ticker|marquee)[^"]*"/i.test(html);
+      }
+    } catch {
+      // No DOM evidence derivable — the field stays absent.
+    }
+  }
+  const map = Array.isArray(raw.elementGeometryMap)
+    ? raw.elementGeometryMap
+    : [];
+  if (map.length === 0) return out;
+  // Build 53 (Carbon iii): the semantic scan is RE-DERIVED
+  // unconditionally whenever a geometry map exists — the
+  // stored scan is a capture-era artifact and the clone
+  // side is always scanned by current code, so preferring
+  // the stored scan makes the comparison unlike-for-like
+  // (the B49-2 principle, extended from the gallery to the
+  // whole scan). The stored scan remains the fallback when
+  // derivation yields nothing.
+  try {
+    const derivedSemantics = deriveSemanticScanFromGeometry(map);
+    if (derivedSemantics && (derivedSemantics.regions?.length ?? 0) > 0) {
+      out.semantics = derivedSemantics;
+    } else if (!out.semantics && derivedSemantics) {
+      out.semantics = derivedSemantics;
+    }
+  } catch {
+    // Derivation is best-effort; the stored scan stands.
+  }
+  // Build 53 (Carbon iii): accordion REGIONS are derived
+  // from the capture's renderedHtml by the single shared
+  // producer (parity-probes) — the stored observation
+  // recorded itemCount but no regions on any benchmark,
+  // which starved the zoning + count checks of a source
+  // distribution entirely.
+  try {
+    if (out.renderedHtml) {
+      const accRegions = deriveAccordionRegionsFromHtml(out.renderedHtml);
+      if (accRegions.length > 0) {
+        out.accordions = {
+          itemCount: out.accordions?.itemCount ?? 0,
+          initiallyOpenCount: out.accordions?.initiallyOpenCount ?? 0,
+          regions: accRegions,
+        };
+      }
+    }
+  } catch {
+    // As above: the stored field stands.
   }
   // Build 65 (WS2): source FAQ pairs from renderedHtml
   // (details-scoped: the question is the summary, the
@@ -1196,6 +1258,11 @@ export type UnverifiedReason =
   // the check is skipped, never a PASS (the report-117 class:
   // two blind detectors agreeing on nothing).
   | "vacuous_both_absent"
+  // Build 75 (WS4): the source probe channel was blind
+  // (recorded zero) while independent source evidence
+  // (the captured DOM) shows the construct exists — the
+  // comparison cannot be made, never a clone FAIL.
+  | "UNVERIFIED_SOURCE_PROBE"
   // Handoff 3A: the two countdown sources disagree (static
   // extraction found a countdown model with provenance, the
   // Companion recorded none) — the capture is suspect, the
@@ -2556,6 +2623,22 @@ export function computeVerificationReport(input: {
   // centred sections, now explicitly protected).
   {
     const cloneSpans = t.sectionSpans ?? null;
+    let spanPairs: {
+      key: string;
+      cs: NonNullable<typeof cloneSpans>[number];
+      ss: { rho: number; mu: number; voidPx: number };
+    }[] = [];
+    // Build 75 (WS1, ruling A): canonical pairing key —
+    // the sourceSectionId with the theme's
+    // "shopify-section-" prefix stripped on BOTH sides
+    // (source geometry carries the id whole; clone
+    // stamps carry the draft's prefix-free form).
+    // Sections whose ids still cannot align (legacy
+    // hash/idx-keyed source boxes) pair by DOM order
+    // among the unpaired — both lists are in document
+    // order.
+    const canonKey = (k: string): string =>
+      String(k || "").replace(/^shopify-section-/, "");
     const srcSpans = new Map<
       string,
       { rho: number; mu: number; voidPx: number }
@@ -2565,7 +2648,9 @@ export function computeVerificationReport(input: {
       if (!ps || ps.leafLeft == null || ps.leafRight == null) continue;
       const vw = b.viewportWidth || 0;
       if (!(vw > 0)) continue;
-      const key = (b as { sourceSectionId?: string }).sourceSectionId ?? b.key;
+      const key = canonKey(
+        (b as { sourceSectionId?: string }).sourceSectionId ?? b.key,
+      );
       srcSpans.set(key, {
         rho: Math.round(((ps.leafRight - ps.leafLeft) / vw) * 1000) / 1000,
         mu: Math.round((((ps.leafLeft + ps.leafRight) / 2) / vw) * 1000) / 1000,
@@ -2587,16 +2672,42 @@ export function computeVerificationReport(input: {
       const bad: string[] = [];
       let matched = 0;
       let faithful = 0;
-      for (const cs of cloneSpans) {
-        const ss = srcSpans.get(cs.key);
-        if (!ss) continue;
+      let orderPairs = 0;
+      const usedSrc = new Set<string>();
+      const pairedClone = new Set<number>();
+      const pairList: {
+        key: string;
+        cs: (typeof cloneSpans)[number];
+        ss: { rho: number; mu: number; voidPx: number };
+      }[] = [];
+      cloneSpans.forEach((cs, i) => {
+        const k = canonKey(cs.key);
+        const ss = srcSpans.get(k);
+        if (ss && !usedSrc.has(k)) {
+          usedSrc.add(k);
+          pairedClone.add(i);
+          pairList.push({ key: k, cs, ss });
+        }
+      });
+      const freeSrc = [...srcSpans.entries()].filter(
+        ([k]) => !usedSrc.has(k),
+      );
+      cloneSpans.forEach((cs, i) => {
+        if (pairedClone.has(i)) return;
+        const next = freeSrc.shift();
+        if (!next) return;
+        orderPairs++;
+        pairList.push({ key: next[0], cs, ss: next[1] });
+      });
+      spanPairs = pairList;
+      for (const p of pairList) {
         matched++;
-        const dRho = Math.abs(cs.rho - ss.rho);
-        const dMu = Math.abs(cs.mu - ss.mu);
+        const dRho = Math.abs(p.cs.rho - p.ss.rho);
+        const dMu = Math.abs(p.cs.mu - p.ss.mu);
         if (dRho <= 0.08 && dMu <= 0.06) faithful++;
         else {
           bad.push(
-            `${cs.key}: Δρ ${dRho.toFixed(3)} · Δμ ${dMu.toFixed(3)} (clone ρ ${cs.rho}/μ ${cs.mu} vs nguồn ρ ${ss.rho}/μ ${ss.mu})`,
+            `${p.key}: Δρ ${dRho.toFixed(3)} · Δμ ${dMu.toFixed(3)} (clone ρ ${p.cs.rho}/μ ${p.cs.mu} vs nguồn ρ ${p.ss.rho}/μ ${p.ss.mu})`,
           );
         }
       }
@@ -2616,7 +2727,7 @@ export function computeVerificationReport(input: {
           matched === 0
             ? "Không section nào ghép được cặp span nguồn/clone"
             : bad.length === 0
-              ? `${faithful}/${matched} section khớp khung (|Δρ| ≤ 0.08, |Δμ| ≤ 0.06)`
+              ? `${faithful}/${matched} section khớp khung (|Δρ| ≤ 0.08, |Δμ| ≤ 0.06)${orderPairs > 0 ? ` · ${orderPairs} cặp ghép theo thứ tự DOM (id không thẳng hàng)` : ""}`
               : `Section lệch khung: ${bad.slice(0, 3).join(" · ")}`,
         ...(bad.length > 0 ? { needsCodeFix: true } : {}),
         population: {
@@ -2632,9 +2743,10 @@ export function computeVerificationReport(input: {
     // V_source(s) + 48px). The page-wide inter-section
     // ceiling is retired (it passed 472px voids under an
     // 1866px ceiling on stamp 73).
-    const cloneVoids = new Map(
-      (cloneSpans ?? []).map((s) => [s.key, s.voidPx]),
-    );
+    // Build 75 (WS1): voids pair through the same
+    // canonical pairing as the spans above (source key
+    // space), never the clone's raw stamp keys.
+    const cloneVoids = new Map(spanPairs.map((p) => [p.key, p.cs.voidPx]));
     if (!cloneSpans || cloneSpans.length === 0 || srcSpans.size === 0) {
       push({
         id: "desktop_dead_space_projection",
@@ -2746,6 +2858,30 @@ export function computeVerificationReport(input: {
         label: "Flow · các section không chồng lấp",
         state: "VERIFIED_PASS",
         evidence: `Chồng lấp lớn nhất giữa các section: ${ov.maxOverlapPx}px`,
+      });
+    }
+  }
+  // Build 75 (WS1, ruling A): Phase-2 completion barrier
+  // — the report is acceptable only when the mobile
+  // phase reached a terminal COMPLETED state; an
+  // INCOMPLETE phase (hang, deadline, chain error) fails
+  // this check outright instead of leaving every mobile
+  // check UNVERIFIED with no terminal state.
+  if (typeof t.phase2Status === "string" && t.phase2Status !== "pending") {
+    if (t.phase2Status === "COMPLETED") {
+      push({
+        id: "phase2_completion",
+        label: "Phase 2 · pha mobile hoàn tất (completion barrier)",
+        state: "VERIFIED_PASS",
+        evidence: "Phase 2 (mobile 380×768) chạy tới trạng thái cuối COMPLETED",
+      });
+    } else {
+      push({
+        id: "phase2_completion",
+        label: "Phase 2 · pha mobile hoàn tất (completion barrier)",
+        state: "VERIFIED_FAIL",
+        evidence: `Phase 2 không hoàn tất: ${t.phase2Status} — báo cáo không được chấp nhận cho tới khi pha mobile chạy xong`,
+        needsCodeFix: true,
       });
     }
   }
@@ -3147,9 +3283,21 @@ function computeParityChecks(
         const cloneAmbient = judged.filter(
           (v) => v.observedAmbient === true,
         ).length;
+        // Build 75 (WS6): click scope is decided by the
+        // SOURCE mode at the entry's index — an ambient
+        // source video the probe happened to judge as
+        // click-to-play (the Stepprs intro: the fifth
+        // "click-to-play failure" on stamp 74) is not a
+        // click-scope failure; it rides the ambient count.
+        const srcModeAt = (idx: number) =>
+          manifest.videoModes?.[idx] ??
+          (manifest.videos[idx]?.playing || manifest.videos[idx]?.playingAtRest
+            ? "ambient_autoplay"
+            : "click_to_play");
         const clickBad = judged.filter(
           (v) =>
             v.observedAmbient !== true &&
+            srcModeAt(v.index) !== "ambient_autoplay" &&
             v.clickStarted !== true &&
             // Rest + visible trigger only excuses a video
             // the activation step never judged (partial
@@ -3169,6 +3317,10 @@ function computeParityChecks(
         // telemetry entry's DOM index.
         const chromeBad = judged.filter((v) => {
           if (v.observedAmbient === true) return false;
+          // Build 75 (WS6): ambient source videos are out
+          // of chrome scope too (their chromeKind is
+          // "none" by contract).
+          if (srcModeAt(v.index) === "ambient_autoplay") return false;
           const kind = manifest.videoChromeKinds?.[v.index];
           if (!kind || typeof v.controls !== "boolean") return false;
           if (v.controls !== (kind === "native")) return true;
@@ -3695,6 +3847,26 @@ function computeParityChecks(
         state: "UNVERIFIED",
         reason: "vacuous_both_absent",
         evidence: "Nguồn 0 dải · clone 0 dải — bỏ qua, không tính đạt",
+      });
+    } else if (
+      srcStrips &&
+      cloneStrips &&
+      srcStrips.length === 0 &&
+      cloneStrips.length > 0 &&
+      manifest.marqueeDomEvidence === true
+    ) {
+      // Build 75 (WS4, ruling J.3): the source strip scan
+      // recorded zero but the captured DOM carries a
+      // ticker construct (CloudSole: the analyzer
+      // recovered the marquee from the DOM while the
+      // Companion strip scan stayed blind). A blind
+      // source probe is UNVERIFIED — never a clone FAIL.
+      out.push({
+        id: "parity_marquee",
+        label: "Parity · dải chữ chạy",
+        state: "UNVERIFIED",
+        reason: "UNVERIFIED_SOURCE_PROBE",
+        evidence: `Nguồn 0 dải (quét mù) nhưng DOM nguồn có ticker · clone ${cloneStrips.length} dải — không kết luận`,
       });
     } else if (srcStrips && cloneStrips) {
       const norm = (s: string) =>

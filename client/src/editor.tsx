@@ -3114,7 +3114,14 @@ export function EditorView({
         setExportMsg(
           `Kiểm chứng: không đóng gói được bản clone — ${built.errors[0] ?? "lỗi không rõ"}`,
         );
-        onSettled?.({ measured: false, reason: "package_build_failed" });
+        // Build 75 (WS2, ruling I): the settled reason
+        // carries the build's own first error — a bare
+        // "package_build_failed" (Mirel job 142) left the
+        // failure undiagnosable from the job record.
+        onSettled?.({
+          measured: false,
+          reason: `package_build_failed: ${(built.errors[0] ?? "lỗi không rõ").slice(0, 200)}`,
+        });
         return;
       }
       // Build 62 (WS-A): the formal Stage-3 route measures
@@ -3175,7 +3182,10 @@ export function EditorView({
       // job; a record that never completes judges mobile as
       // UNVERIFIED, never as passed.
       if (telemetry && telemetry.phase2 === "pending") {
-        for (let i = 0; i < 40 && telemetry.phase2 === "pending"; i += 1) {
+        // Build 75 (WS1): the probe's completion barrier
+        // guarantees a terminal post within its 60s
+        // deadline — wait long enough to receive it.
+        for (let i = 0; i < 80 && telemetry.phase2 === "pending"; i += 1) {
           await new Promise((r) => setTimeout(r, 1000));
           const later = await fetchBridgeTelemetry(runId);
           if (later) telemetry = later;

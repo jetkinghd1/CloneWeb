@@ -53,15 +53,16 @@ describe("Build 53 · Step 1 — instrument calibration", () => {
     const boxes = derive(MAP);
     expect(boxes.length).toBe(1);
     const b = boxes[0];
-    // The key is the heading hash: measureRoleBoxes reads
-    // the section id from the element's id PROPERTY, which
-    // the geometry adapter does not synthesize (only
-    // getAttribute) — the same behavior production captures
-    // show (report keys are heading hashes). Recorded here
-    // as a known instrument property, not a defect: pairing
-    // is by heading hash on both sides alike.
-    expect(b.key).toBe(b.headingHash);
-    expect(b.key).toMatch(/^[0-9a-f]{8}$/);
+    // Build 75 (WS1) supersedes the old instrument
+    // property: the geometry adapter now exposes the
+    // section's canonical id as the element id property,
+    // so the box key IS the source section id when the
+    // section carries one (the heading-hash key starved
+    // layout-frame pairing at 0 on every benchmark). The
+    // heading hash remains the fallback for sections
+    // with no canonical identity.
+    expect(b.key).toBe("calibration-sec");
+    expect(b.headingHash).toMatch(/^[0-9a-f]{8}$/);
     expect(b.moduleAR).toBeCloseTo(0.5, 9);
     expect(b.media?.fillW).toBeCloseTo(1, 9);
     expect(b.media?.fillH).toBeCloseTo(1, 9);

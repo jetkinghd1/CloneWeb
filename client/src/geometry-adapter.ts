@@ -24,6 +24,12 @@ import { measureRoleBoxes, type RoleBoxSection } from "./rolebox";
 
 interface AdapterEl {
   tagName: string;
+  /** Build 75 (WS1): rolebox reads the section id from
+   *  the element's `id` PROPERTY (as on a real DOM node);
+   *  the adapter previously exposed it only through
+   *  getAttribute("id"), so every source box fell back to
+   *  a heading-hash key and canonical pairing starved. */
+  id: string;
   className: string;
   children: AdapterEl[];
   parentElement: AdapterEl | null;
@@ -132,6 +138,9 @@ export function buildGeometryAdapter(
   const makeEl = (entry: GeometryEntry | null): AdapterEl => {
     const el: AdapterEl = {
       tagName: entry ? entry.tag : "BODY",
+      get id() {
+        return entry?.secSelf ? `shopify-section-${entry.sec ?? ""}` : "";
+      },
       className: entry?.cls ?? "",
       children: [],
       parentElement: null,
@@ -318,7 +327,12 @@ export function deriveRoleBoxesFromGeometry(
   const isWrapper = (e: GeometryEntry): boolean =>
     !!e.secSelf && /\bshopify-section\b/.test(e.cls || "");
   for (const b of boxes) {
-    const own = secSelfBySec.get(b.key);
+    // Build 75 (WS1): box keys carry the section id with
+    // the "shopify-section-" prefix stripped (rolebox
+    // convention) while the geometry map keys it whole —
+    // try both forms before giving up on the box.
+    const own =
+      secSelfBySec.get(b.key) ?? secSelfBySec.get(`shopify-section-${b.key}`);
     if (!own) continue;
     let top: GeometryEntry | undefined = isWrapper(own) ? own : undefined;
     let cur: GeometryEntry | undefined = own;
