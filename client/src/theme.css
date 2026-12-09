@@ -38,6 +38,9 @@
   --dim: #a1a1aa;
   --border: rgba(255, 255, 255, 0.08);
   --accent: #e4571d;
+  /* Text/icons on --accent backgrounds: near-black warm tone,
+     ~5.4:1 on #e4571d (white only reaches ~3.7:1 on this orange). */
+  --on-accent: #160b06;
   --accent-strong: #f97316;
   /* Blocky-round design tokens (2026-11-30): the app's primary
      gradient runs strong → base orange; primary buttons take
