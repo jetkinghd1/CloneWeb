@@ -290,6 +290,25 @@ export function iconSvgString(
   return `<svg data-icon="${def.id}" width="${w}" height="${w}" viewBox="0 0 24 24" fill="${fill}" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" style="color:${opts.color};display:inline-block;vertical-align:middle;flex:none" aria-hidden="true">${def.body}</svg>`;
 }
 
+/** Build 74 (WS1, ruling F6): clean vector bodies for the
+ *  unicode glyphs sources print as bullet/icon characters.
+ *  fill=true renders solid (star/heart/dot); otherwise a
+ *  stroked line vector (check/close/arrow). */
+const GLYPH_VECTORS: Record<string, { body: string; fill: boolean }> = {
+  // Build 74 (WS1) scope, narrowed at EXIT adjudication:
+  // ONLY the check/cross icon family vectorises — those are
+  // the glyphs the ruling banned as raw text (a text ✓ in
+  // an icon slot reads as a font accident, not artwork).
+  // Every other glyph (arrows, stars, hearts, bullets) is
+  // CONTENT: the D1 lock preserves it as the glyph itself,
+  // never substituted (tests/extraction-fidelity D1).
+  "✓": { body: `<path d="M4.5 12.5l5 5L19.5 7"/>`, fill: false },
+  "✔": { body: `<path d="M4.5 12.5l5 5L19.5 7"/>`, fill: false },
+  "✕": { body: `<path d="M6 6l12 12M18 6L6 18"/>`, fill: false },
+  "✗": { body: `<path d="M6 6l12 12M18 6L6 18"/>`, fill: false },
+  "✖": { body: `<path d="M6 6l12 12M18 6L6 18"/>`, fill: false },
+};
+
 // The markup for a whole icon slot: the image icon wins when set,
 // otherwise the chosen glyph (or the module's fallback glyph when the
 // slot is unset). Used verbatim by the exporters so the Shopify page
@@ -304,11 +323,20 @@ export function slotIconHtml(
     return `<img data-icon-image src="${img.replace(/"/g, "&quot;")}" alt="" width="${w}" height="${w}" style="width:${w}px;height:${w}px;object-fit:contain;display:inline-block;vertical-align:middle;flex:none">`;
   }
   // A preserved source glyph ("glyph:<char>" — set by extraction
-  // when the source's bullet glyph has no icon mapping) renders as
-  // the original character itself: zero silent icon substitution.
+  // when the source's bullet glyph has no icon mapping).
+  // Build 74 (WS1, ruling F6): the common glyphs render as
+  // clean inline SVG VECTORS in the captured colour — a raw
+  // text "✓" fallback is banned (it reads as a font glyph,
+  // not the source's artwork, and renders inconsistently).
+  // Only a glyph with no vector mapping keeps the character.
   if (slot.icon.startsWith("glyph:")) {
-    const ch = slot.icon.slice("glyph:".length).replace(/</g, "&lt;");
-    return `<span data-icon-glyph style="font-size:${w}px;line-height:1;color:${opts.color};display:inline-block;vertical-align:middle;flex:none" aria-hidden="true">${ch}</span>`;
+    const ch = slot.icon.slice("glyph:".length);
+    const vec = GLYPH_VECTORS[ch];
+    if (vec) {
+      return `<svg data-icon-glyph-svg width="${w}" height="${w}" viewBox="0 0 24 24" fill="${vec.fill ? "currentColor" : "none"}" stroke="currentColor" stroke-width="${vec.fill ? 0 : 2.2}" stroke-linecap="round" stroke-linejoin="round" style="color:${opts.color};display:inline-block;vertical-align:middle;flex:none" aria-hidden="true">${vec.body}</svg>`;
+    }
+    const safe = ch.replace(/</g, "&lt;");
+    return `<span data-icon-glyph style="font-size:${w}px;line-height:1;color:${opts.color};display:inline-block;vertical-align:middle;flex:none" aria-hidden="true">${safe}</span>`;
   }
   const id = iconDef(slot.icon) ? slot.icon : opts.fallback;
   return iconSvgString(id, { width: w, color: opts.color, filled: opts.filled });

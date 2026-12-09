@@ -22,7 +22,7 @@ import {
   type BundleTextStyle,
   type BundleTypography,
 } from "./schema";
-import { parseStoredPrice } from "../../price-format";
+import { normalizePricePair, parseStoredPrice } from "../../price-format";
 
 /** Build 65 (WS2): a compare-at price renders ONLY when it
  *  is numerically GREATER than the price — equal or lower
@@ -33,11 +33,17 @@ export function compareAtRenders(
   price: string,
   compareAtPrice: string,
 ): boolean {
-  if (!compareAtPrice || compareAtPrice === price) return false;
-  const p = parseStoredPrice(price);
-  const c = parseStoredPrice(compareAtPrice);
-  if (p != null && c != null) return c > p;
-  return true;
+  if (!compareAtPrice) return false;
+  // Build 74 (WS4): the shared normaliser decides — a
+  // compare-at that does not exceed the price in CENTS
+  // never renders, on this or any other price path.
+  const { priceCents, compareAtCents } = normalizePricePair(
+    price,
+    compareAtPrice,
+  );
+  if (priceCents !== null && compareAtCents !== null) return true;
+  if (priceCents !== null) return false;
+  return parseStoredPrice(compareAtPrice) !== null;
 }
 
 /** One typography element as CSS declarations (font size, weight,

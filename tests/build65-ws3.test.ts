@@ -110,7 +110,10 @@ describe("Build 65 WS3 — shell formation", () => {
   });
 
   test("sticky clearance pre-allocates 88px", () => {
-    expect(STICKY_CLEARANCE_STYLE).toContain("--csp-sticky-bar-h:88px");
+    // Superseded by Build 74 (WS3, ruling F3): the bar is
+    // in-flow now — no fixed pre-allocation remains.
+    expect(STICKY_CLEARANCE_STYLE).toContain("--csp-sticky-bar-h:0px");
+    expect(STICKY_CLEARANCE_STYLE).not.toContain("padding-bottom");
   });
 
   test("source gap helper reads paint spans", () => {

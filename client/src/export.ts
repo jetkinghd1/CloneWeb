@@ -49,7 +49,7 @@ type ModuleState,
 } from "./clone-shared";
 import { applyVideoPlaybackContract } from "./video-playback";
 import { iconDef, slotIconHtml } from "./icons";
-import { formatPriceDisplay } from "./price-format";
+import { formatPriceDisplay, normalizePricePair } from "./price-format";
 import { BUILD_ID } from "./build-info";
 import { bundleStandaloneHtml } from "./modules/bundle/exporter";
 import { bundleDataFromForm, selectedTierIndex } from "./modules/bundle/schema";
@@ -106,6 +106,15 @@ export interface ExportOptions {
   // in-app shadow surfaces (editor canvas + previews) as opposed
   // to a true export document, where the frames toggle governs.
   shadowSurface?: boolean;
+}
+
+/** Build 74 (WS1, ruling F5): a card grid's desktop track
+ *  count is capped at the ITEM count — a 1-card section in
+ *  a repeat(3,1fr) grid shrinks the card to a third of the
+ *  section (the Stepprs eBook-family defect). */
+export function cappedRepeat(maxCols: number, count: number): string {
+  const n = Math.max(1, Math.min(maxCols, Math.max(1, count)));
+  return `repeat(${n},1fr)`;
 }
 
 export function esc(text: string): string {
@@ -1240,7 +1249,7 @@ export function statsRingsHtml(form: CloneForm, accent: string): string {
         return `<div data-stat-plain-cell style="display:flex;gap:18px;align-items:center"><strong data-stat-plain style="flex:none;font-size:28px;line-height:1.1;color:#1c1c1e">${esc(s.value.trim())}</strong><div style="flex:1;min-width:0">${labelHtml}</div></div>`;
       })
       .join("");
-    return `<div data-stats-${variant}><style>[data-stats-${variant}] .cspstats-grid{display:grid;grid-template-columns:1fr;gap:18px}@container csp-page (min-width:768px){[data-stats-${variant}] .cspstats-grid{grid-template-columns:repeat(3,1fr)}}</style><div class="cspstats-grid">${cells}</div><p style="margin:14px 0 0;font-size:13px;color:#5b6672">* Results according to clinical/consumer studies.</p>${form.statsCta?.trim() ? `${SMOOTH_SCROLL_STYLE}<div style="text-align:center;margin-top:18px"><a href="#${BUY_BOX_ANCHOR_ID}" style="display:inline-block;background:${accent};color:#fff;padding:13px 34px;border-radius:999px;font-weight:800;text-decoration:none">${esc(form.statsCta.trim())}</a></div>` : ""}</div>`;
+    return `<div data-stats-${variant}><style>[data-stats-${variant}] .cspstats-grid{display:grid;grid-template-columns:1fr;gap:18px}@container csp-page (min-width:768px){[data-stats-${variant}] .cspstats-grid{grid-template-columns:${cappedRepeat(3, stats.length)}}}</style><div class="cspstats-grid">${cells}</div><p style="margin:14px 0 0;font-size:13px;color:#5b6672">* Results according to clinical/consumer studies.</p>${form.statsCta?.trim() ? `${SMOOTH_SCROLL_STYLE}<div style="text-align:center;margin-top:18px"><a href="#${BUY_BOX_ANCHOR_ID}" style="display:inline-block;background:${accent};color:#fff;padding:13px 34px;border-radius:999px;font-weight:800;text-decoration:none">${esc(form.statsCta.trim())}</a></div>` : ""}</div>`;
   }
   const ring = (pct: number) => {
     const c = 2 * Math.PI * 34;
@@ -1262,7 +1271,7 @@ export function statsRingsHtml(form: CloneForm, accent: string): string {
   // stacked them in rows). The grid follows the page container:
   // one column below 768, three columns at/above it. Cell
   // content (ring + label) is unchanged from the measured rows.
-  return `<div data-stats-rings><style>[data-stats-rings] .cspstats-grid{display:grid;grid-template-columns:1fr;gap:18px}@container csp-page (min-width:768px){[data-stats-rings] .cspstats-grid{grid-template-columns:repeat(3,1fr)}}</style><div class="cspstats-grid">${cells}</div><p style="margin:14px 0 0;font-size:13px;color:#5b6672">* Results according to clinical/consumer studies.</p>${form.statsCta?.trim() ? `${SMOOTH_SCROLL_STYLE}<div style="text-align:center;margin-top:18px"><a href="#${BUY_BOX_ANCHOR_ID}" style="display:inline-block;background:${accent};color:#fff;padding:13px 34px;border-radius:999px;font-weight:800;text-decoration:none">${esc(form.statsCta.trim())}</a></div>` : ""}</div>`;
+  return `<div data-stats-rings><style>[data-stats-rings] .cspstats-grid{display:grid;grid-template-columns:1fr;gap:18px}@container csp-page (min-width:768px){[data-stats-rings] .cspstats-grid{grid-template-columns:${cappedRepeat(3, stats.length)}}}</style><div class="cspstats-grid">${cells}</div><p style="margin:14px 0 0;font-size:13px;color:#5b6672">* Results according to clinical/consumer studies.</p>${form.statsCta?.trim() ? `${SMOOTH_SCROLL_STYLE}<div style="text-align:center;margin-top:18px"><a href="#${BUY_BOX_ANCHOR_ID}" style="display:inline-block;background:${accent};color:#fff;padding:13px 34px;border-radius:999px;font-weight:800;text-decoration:none">${esc(form.statsCta.trim())}</a></div>` : ""}</div>`;
 }
 
 // The comparison table as the sample's CARD: rounded corners, the
@@ -2067,7 +2076,7 @@ const CAROUSEL_CSS = (
     `#${scopeId} splide-component{display:block}` +
     `#${scopeId} .splide__track{overflow:hidden}#${scopeId} .splide__slide{margin:0}` +
     `#${scopeId} .splide__list{display:flex;gap:${c.gapDesktopPx}px;transition:transform .5s ease;will-change:transform;margin:0;padding:0;list-style:none}` +
-    `#${scopeId} .splide__slide{${basis(c.perViewDesktop, c.gapDesktopPx)}}` +
+    `#${scopeId} .splide__slide{${basis(c.visibleColsDesktop ?? c.perViewDesktop, c.gapDesktopPx)}}` +
     `#${scopeId} .splide__pagination{list-style:none}`;
   const mobile =
     `@media (max-width: 749px){` +
@@ -2426,6 +2435,114 @@ export function announcementBarHtml(form: CloneForm): string {
   return html;
 }
 
+/** Build 74 (WS1, ruling F7a): assembled-DOM conservation —
+ *  every IR node the assembly intends to mount must be
+ *  present as a stamped root in the final HTML. Returns the
+ *  ids of unmounted nodes (empty = conserved). Covers the
+ *  preserved-section population (announcement bar included)
+ *  and the modeled marquee strip: the two families that
+ *  silently vanished from a surface (CloudSole's marquee
+ *  existed in the preview's module list but no Liquid
+ *  section was ever emitted for it). */
+export function assertAssembledDomConservation(
+  finalHtml: string,
+  form: CloneForm,
+): string[] {
+  const missing: string[] = [];
+  for (const p of preservedSectionsFor(form)) {
+    if (!finalHtml.includes(`data-preserved-section="${p.id}"`)) {
+      missing.push(`preserved:${p.id}`);
+    }
+  }
+  const hasMarquee =
+    (form.marqueeItems ?? []).some((s) => s.trim()) ||
+    (form.marqueeStrips ?? []).some((s) =>
+      (s.items ?? []).some((i) => String(i).trim()),
+    );
+  if (hasMarquee && !finalHtml.includes("data-marquee-strip")) {
+    missing.push("module:trust_marquee");
+  }
+  // Build 74 (WS5, ruling F9): the identity assert — every
+  // modeled module root in the assembled page carries its
+  // source-section identity. Preserved roots are exempt
+  // here: they carry their own identity surface
+  // (data-preserved-section, checked above). A modeled root
+  // without data-source-section-id is an unstamped root and
+  // fails assembly.
+  for (const m of finalHtml.matchAll(
+    /<[a-z][a-z0-9]*\b[^>]*\bdata-csp-module="([^"]+)"[^>]*>/gi,
+  )) {
+    const tag = m[0];
+    if (/data-preserved-section=/.test(tag)) continue;
+    if (!/data-source-section-id="[^"]+"/.test(tag)) {
+      missing.push(`unstamped:${m[1]}`);
+    }
+  }
+  return missing;
+}
+
+/** Build 74 (WS5, ruling F9): renderSectionRoot — the ONE
+ *  emission point that stamps a top-level construct's root
+ *  with its source identity. Every top-level part passes
+ *  through here at assembly: the root gains
+ *  data-source-section-id (a non-empty id is REQUIRED — an
+ *  unidentified root is a build error, never a silent
+ *  omission), and overlay constructs (the sticky bar,
+ *  dialogs) gain data-csp-overlay so geometry and overlap
+ *  checks can tell an overlay from in-flow content.
+ *  Sub-splits inside the root inherit the root's identity
+ *  by containment. A part with no structural tag is wrapped
+ *  so it still carries exactly one stamped root. */
+export function renderSectionRoot(
+  html: string,
+  sourceSectionId: string,
+  opts?: { overlay?: boolean },
+): string {
+  const id = (sourceSectionId ?? "").trim();
+  if (!id) {
+    throw new Error(
+      "renderSectionRoot: sourceSectionId trống — mọi root section phải mang identity nguồn",
+    );
+  }
+  const overlayAttr = opts?.overlay ? ` data-csp-overlay="true"` : "";
+  const m = /<(div|section|article|header|footer|main|aside|nav)\b[^>]*>/i.exec(
+    html,
+  );
+  if (!m) {
+    return `<div data-source-section-id="${esc(id)}"${overlayAttr}>${html}</div>`;
+  }
+  let tag = m[0];
+  if (!/data-source-section-id=/.test(tag)) {
+    tag = tag.replace(/>$/, ` data-source-section-id="${esc(id)}">`);
+  }
+  if (opts?.overlay && !/data-csp-overlay=/.test(tag)) {
+    tag = tag.replace(/>$/, `${overlayAttr}>`);
+  }
+  return html.slice(0, m.index) + tag + html.slice(m.index + m[0].length);
+}
+
+/** Build 74 (WS5): sub-split inheritance — a module root
+ *  NESTED inside a stamped part (the countdown / upsell /
+ *  FAQ / testimonials splits inside the buy-box cluster)
+ *  inherits its HOST part's source identity when it carries
+ *  none of its own. Preserved roots keep their own identity
+ *  surface and are never touched. */
+export function stampInheritedModuleRoots(
+  html: string,
+  inheritedId: string,
+): string {
+  const id = (inheritedId ?? "").trim();
+  if (!id) return html;
+  return html.replace(
+    /<[a-z][a-z0-9]*\b[^>]*\bdata-csp-module="[^"]+"[^>]*>/gi,
+    (tag) => {
+      if (/data-preserved-section=/.test(tag)) return tag;
+      if (/data-source-section-id="[^"]+"/.test(tag)) return tag;
+      return tag.replace(/>$/, ` data-source-section-id="${esc(id)}">`);
+    },
+  );
+}
+
 /** Build 48 (B6): fail-closed template-token neutralization
  *  for CAPTURED surfaces. A preserved section's substituted
  *  output must never carry the §12 token set — a setting
@@ -2483,7 +2600,19 @@ export function wireCapturedCtas(html: string): string {
         .replace(/<[^>]+>/g, " ")
         .replace(/\s+/g, " ")
         .trim();
-      if (label.length < 3 || label.length > 48 || !CSP_CTA_LABEL.test(label))
+      // Build 74 (WS4, ruling F10b): the universal footerCta
+      // rule — a button whose own attributes name it a buy
+      // trigger (buy / cart / checkout / order classes or
+      // data hooks) converts on its attributes alone; the
+      // label list no longer gates it, so a trailing CTA in
+      // any wording survives as a live buy-box anchor
+      // instead of being stripped as an unwired button.
+      const buyAttr = /buy|add-to-cart|atc|checkout|order-now/i.test(attrs);
+      if (
+        label.length < 3 ||
+        label.length > 64 ||
+        (!CSP_CTA_LABEL.test(label) && !buyAttr)
+      )
         return m;
       const kept = attrs.replace(/\s*type\s*=\s*["'][^"']*["']/i, "");
       return `<a href="#${BUY_BOX_ANCHOR_ID}"${kept}>${inner}</a>`;
@@ -2501,6 +2630,10 @@ export function wireCapturedCtas(html: string): string {
         return m;
       const hrefM = /\bhref\s*=\s*["']([^"']*)["']/i.exec(attrs);
       const href = hrefM ? hrefM[1]!.trim() : "";
+      // Build 74 (WS4): a bare "#" (or empty) href is an
+      // in-page trigger by construction — it converts with
+      // any CTA wording; a NAMED in-page anchor (#faq) is a
+      // real destination and keeps its href.
       if (href.startsWith("#") && href.length > 1) return m;
       if (/^(mailto:|tel:)/i.test(href)) return m;
       if (hrefM) {
@@ -2509,6 +2642,48 @@ export function wireCapturedCtas(html: string): string {
       return `<a href="#${BUY_BOX_ANCHOR_ID}"${attrs}>${inner}</a>`;
     },
   );
+  return out;
+}
+
+const CSP_MONEY_TOKEN =
+  /(?:[$€£¥]|AUD|USD|EUR|GBP)\s*\d[\d.,]*|\d[\d.,]*\s*(?:[$€£¥]|AUD|USD|EUR|GBP|₫)/;
+
+/** Build 74 (WS4, ruling F7c): price-pair normalisation on
+ *  the preserved-item path — the last price path that did
+ *  not flow through normalizePricePair. Inside ONE
+ *  repeater item (an FBW / cross-sell card), a compare-at
+ *  element (<s>, <del>, or a compare-classed element) whose
+ *  value does not exceed the item's own price is removed:
+ *  an equal compare-at is not a discount and must not
+ *  render as one (the CloudSole FBW $62.00 = $62.00 card).
+ *  The modeled FBW path goes through the card_rail belt +
+ *  this normaliser; the legacy donor-DOM expansion keeps
+ *  no price semantics of its own. */
+export function normalizeItemPricePairs(itemHtml: string): string {
+  const compareRe =
+    /<(s|del)\b[^>]*>([\s\S]*?)<\/\1>|<([a-z0-9]+)\b[^>]*class="[^"]*compare[^"]*"[^>]*>([\s\S]*?)<\/\3>/gi;
+  const compares: { full: string; value: string }[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = compareRe.exec(itemHtml)) !== null) {
+    const inner = (m[2] ?? m[4] ?? "").replace(/<[^>]+>/g, " ");
+    const token = CSP_MONEY_TOKEN.exec(inner)?.[0];
+    if (token) compares.push({ full: m[0], value: token });
+  }
+  if (compares.length === 0) return itemHtml;
+  let rest = itemHtml;
+  for (const c of compares) rest = rest.split(c.full).join(" ");
+  const priceToken = CSP_MONEY_TOKEN.exec(rest.replace(/<[^>]+>/g, " "))?.[0];
+  if (!priceToken) return itemHtml;
+  let out = itemHtml;
+  for (const c of compares) {
+    const { priceCents, compareAtCents } = normalizePricePair(
+      priceToken,
+      c.value,
+    );
+    if (priceCents !== null && compareAtCents === null) {
+      out = out.split(c.full).join("");
+    }
+  }
   return out;
 }
 
@@ -3033,6 +3208,9 @@ export function sectionShellCss(
     flattenSelectors?: string[] | null;
     /** Section carries a <table> (comparison formation). */
     hasTable?: boolean;
+    /** Build 74 (WS3, ruling F2): the [intro|widget]
+     *  two-column split measured on the source. */
+    split2Col?: { selector: string; fr: [number, number] } | null;
   },
 ): string {
   let css =
@@ -3054,9 +3232,36 @@ export function sectionShellCss(
     const kids = flat.map((s) => `#${scopeId} ${s}>*`).join(",");
     css +=
       `@media (max-width:767px){` +
-      `${sels}{grid-template-columns:1fr!important;flex-direction:column!important}` +
-      `${kids}{width:100%!important;max-width:100%!important;flex:1 1 auto!important;box-sizing:border-box!important}` +
+      // Build 74 (WS3, ruling F3): stacked cells also reset
+      // their equal-height machinery — grid-auto-rows and
+      // leftover min-height/height are what manufacture
+      // the mobile intra-section voids.
+      `${sels}{grid-template-columns:1fr!important;flex-direction:column!important;grid-auto-rows:auto!important}` +
+      `${kids}{width:100%!important;max-width:100%!important;flex:1 1 auto!important;box-sizing:border-box!important;height:auto!important;min-height:0!important}` +
       `}`;
+  }
+  // Build 74 (WS3, ruling F2): the layoutFrame applies to
+  // EVERY preserved section, not only prose shells — the
+  // measured span caps the root child on desktop, and a
+  // measured [intro|widget] split keeps its captured fr
+  // (grid-template-columns is inert on non-grid containers,
+  // so this is safe where the source container is flex).
+  {
+    const span = opts?.spanPx ?? 0;
+    const rho = opts?.spanRho ?? 0;
+    if (span > 0 && rho < 0.93 && !prose) {
+      css +=
+        `@media (min-width:768px){` +
+        `#${scopeId}>div:first-of-type,#${scopeId}>section:first-of-type{width:100%;max-width:${Math.round(span + 32)}px;margin-inline:auto}` +
+        `}`;
+    }
+    const split = opts?.split2Col;
+    if (split && split.selector) {
+      css +=
+        `@media (min-width:768px){` +
+        `#${scopeId} ${split.selector}{grid-template-columns:${split.fr[0]}fr ${split.fr[1]}fr}` +
+        `}`;
+    }
   }
   // Build 65 (WS3): comparison formation — the label
   // column keeps a readable floor on both viewports.
@@ -3091,7 +3296,7 @@ export function sectionShellCss(
  *  bar plus the safe area plus 16px, so the footer can
  *  scroll fully clear of it (the stamp-69 Stepprs footer
  *  line sat under the bar). No bar -> no rule -> 0. */
-export const STICKY_CLEARANCE_STYLE = `<style>:root{--csp-sticky-bar-h:88px}body{padding-bottom:calc(var(--csp-sticky-bar-h) + env(safe-area-inset-bottom, 0px) + 16px)}</style>`;
+export const STICKY_CLEARANCE_STYLE = `<style>:root{--csp-sticky-bar-h:0px}</style>`;
 
 export function preservedSectionHtml(
   p: PreservedSectionForm,
@@ -3122,7 +3327,7 @@ export function preservedSectionHtml(
       rating || count
         ? ` — ${rating ? `${rating}/5` : ""}${rating && count ? " · " : ""}${count ? `${count} reviews` : ""}`
         : "";
-    return `<div class="csp-preserved-scope" id="csp-sec-${esc(p.id)}" data-preserved-section="${esc(p.id)}" data-csp-module="${esc(moduleAttr)}"${srcSecAttr}><div style="border:1.5px dashed #b6bec7;border-radius:12px;padding:22px 16px;text-align:center;color:#5b6672;font-size:14px;background:#fafbfc">KHUNG APP — ${esc(p.appWidget)}${esc(summary)}: vùng này do app ${esc(p.appWidget)} tự hiển thị trên trang thật (đánh giá / review), bản clone giữ đúng vị trí của nó.</div></div>`;
+    return `<div class="csp-preserved-scope" id="csp-sec-${esc(p.id)}" data-preserved-section="${esc(p.id)}" data-csp-module="${esc(moduleAttr)}" data-csp-app-slot="true"${srcSecAttr}><div style="border:1.5px dashed #b6bec7;border-radius:12px;padding:22px 16px;text-align:center;color:#5b6672;font-size:14px;background:#fafbfc">KHUNG APP — ${esc(p.appWidget)}${esc(summary)}: vùng này do app ${esc(p.appWidget)} tự hiển thị trên trang thật (đánh giá / review), bản clone giữ đúng vị trí của nó.</div></div>`;
   }
   let html = substitutePreservedSettings(p.html, p.settings);
   for (const g of p.blocks ?? []) {
@@ -3159,6 +3364,11 @@ export function preservedSectionHtml(
           if (!firstSet || fileOf(firstSet) === fileOf(srcM[1]!)) return tag;
           return tag.replace(setM[0], `srcset="${srcM[1]}"`);
         });
+        // Build 74 (WS4): the shared price-pair normaliser
+        // runs on every expanded item (FBW / cross-sell
+        // cards included) — an equal compare-at never
+        // survives substitution.
+        h = normalizeItemPricePairs(h);
         return h;
       })
       .join("");
@@ -3396,7 +3606,7 @@ export function preservedSectionHtml(
     opts?.restState && /\/cart\/add|product-form/i.test(html)
       ? ` data-csp-rest="${esc(JSON.stringify(opts.restState))}"`
       : "";
-  return `<div class="csp-preserved-scope${proseShell ? " csp-prose-shell" : ""}" id="${scopeId}" data-preserved-section="${esc(p.id)}" data-csp-module="${esc(moduleAttr)}"${srcSecAttr}${remAttr}${restAttr}>${sectionShellCss(scopeId, proseShell, { spanPx: p.spanPx, spanRho: p.spanRho, flattenSelectors: p.mobileFlatten, hasTable: /<table\b/i.test(html) })}${css.trim() ? `<style>${css}</style>` : ""}${surfaceBelt}${buttonBelt}${multicolumnBelt}${multicolumnWrapperBelt}${multicolumnInfoPadBelt}${multicolumnCardBgBelt}${structuralBelts}${cardFrameCss(scopeId, p, html)}${iconBarBeltCss(scopeId, p)}${cardRailBeltCss(scopeId, p)}${mediaStoryBeltCss(scopeId, p)}${mediaFitBeltCss(scopeId, p.mediaFitBelt)}${stripBeltCss(scopeId, p, html)}${accordionBeltCss(scopeId, p, html, css)}${dawnMediaBelt}<style>${preservedOverflowGuardCss(scopeId)}</style>${isLibrarySlider && !carouselCfg ? `<style>${PRESERVED_SLIDER_CSS(scopeId)}</style>` : ""}${carouselCfg ? `<style>${CAROUSEL_CSS(scopeId, carouselCfg, slideSelfFormed(html))}</style>` : ""}${isGenericSlider ? `<style>${PRESERVED_GENERIC_SLIDER_CSS(scopeId)}</style>` : ""}${html}${carouselCfg ? CAROUSEL_SCRIPT : isLibrarySlider ? PRESERVED_SLIDER_SCRIPT : ""}${isGenericSlider ? PRESERVED_GENERIC_SLIDER_SCRIPT : ""}${hasPlayableMedia ? PRESERVED_MEDIA_SCRIPT : ""}${sectionHasDisclosureGroup(html) ? PRESERVED_DISCLOSURE_SCRIPT : ""}${sectionHasModal(html) ? PRESERVED_MODAL_SCRIPT : ""}${sectionHasVariantGallery(html) ? VARIANT_GALLERY_SCRIPT : ""}${needsFontFallback ? PRESERVED_FONT_FALLBACK_SCRIPT : ""}${isBar ? ANNOUNCEMENT_HYDRATION_SCRIPT : ""}</div>`;
+  return `<div class="csp-preserved-scope${proseShell ? " csp-prose-shell" : ""}" id="${scopeId}" data-preserved-section="${esc(p.id)}" data-csp-module="${esc(moduleAttr)}"${srcSecAttr}${remAttr}${restAttr}>${sectionShellCss(scopeId, proseShell, { spanPx: p.spanPx, spanRho: p.spanRho, flattenSelectors: p.mobileFlatten, hasTable: /<table\b/i.test(html) , split2Col: p.split2Col })}${css.trim() ? `<style>${css}</style>` : ""}${surfaceBelt}${buttonBelt}${multicolumnBelt}${multicolumnWrapperBelt}${multicolumnInfoPadBelt}${multicolumnCardBgBelt}${structuralBelts}${cardFrameCss(scopeId, p, html)}${iconBarBeltCss(scopeId, p)}${cardRailBeltCss(scopeId, p)}${mediaStoryBeltCss(scopeId, p)}${mediaFitBeltCss(scopeId, p.mediaFitBelt)}${stripBeltCss(scopeId, p, html)}${accordionBeltCss(scopeId, p, html, css)}${dawnMediaBelt}<style>${preservedOverflowGuardCss(scopeId)}</style>${isLibrarySlider && !carouselCfg ? `<style>${PRESERVED_SLIDER_CSS(scopeId)}</style>` : ""}${carouselCfg ? `<style>${CAROUSEL_CSS(scopeId, carouselCfg, slideSelfFormed(html))}</style>` : ""}${isGenericSlider ? `<style>${PRESERVED_GENERIC_SLIDER_CSS(scopeId)}</style>` : ""}${html}${carouselCfg ? CAROUSEL_SCRIPT : isLibrarySlider ? PRESERVED_SLIDER_SCRIPT : ""}${isGenericSlider ? PRESERVED_GENERIC_SLIDER_SCRIPT : ""}${hasPlayableMedia ? PRESERVED_MEDIA_SCRIPT : ""}${sectionHasDisclosureGroup(html) ? PRESERVED_DISCLOSURE_SCRIPT : ""}${sectionHasModal(html) ? PRESERVED_MODAL_SCRIPT : ""}${sectionHasVariantGallery(html) ? VARIANT_GALLERY_SCRIPT : ""}${needsFontFallback ? PRESERVED_FONT_FALLBACK_SCRIPT : ""}${isBar ? ANNOUNCEMENT_HYDRATION_SCRIPT : ""}</div>`;
 }
 
 /** Build 48 (B1): the captured flow as ENTRIES — generic
@@ -3606,7 +3816,7 @@ export function marqueeStripHtml(
   // and re-times the animation from the measured half-track
   // so the ~135px/s speed survives the fill.
   const fillScript = `<script>(function(){var s=document.currentScript;var strip=s&&s.parentElement;if(!strip)return;var track=strip.querySelector("[data-marquee-track]");if(!track||track.children.length<2)return;var g=track.children[0];var gw=g.offsetWidth;if(!gw)return;var need=strip.clientWidth*2;var guard=0;while(track.scrollWidth<need&&guard<12){track.appendChild(g.cloneNode(true));track.appendChild(g.cloneNode(true));guard++;}var half=track.scrollWidth/2;if(half>0)track.style.animationDuration=Math.max(4,Math.round(half/135))+"s";})();</script>`;
-  return `<div data-marquee-strip data-csp-module="trust_marquee" style="background:${mqStyle.bg.trim() ? esc(mqStyle.bg.trim()) : "#111"};color:#fff;overflow:hidden;padding:${mqStyle.padTop}px 0 ${mqStyle.padBottom}px;font:700 ${fontPx}px/1.15 system-ui,sans-serif;white-space:nowrap;text-align:${mqStyle.align}"><div data-marquee-track style="display:inline-flex;width:max-content;animation:csp-marquee ${seconds}s linear infinite">${group}${group}</div><style>@keyframes csp-marquee{to{transform:translateX(-50%)}}</style>${fillScript}</div>`;
+  return `<div data-marquee-strip data-csp-module="trust_marquee" style="position:relative;isolation:isolate;margin-block:0;background:${mqStyle.bg.trim() ? esc(mqStyle.bg.trim()) : "#111"};color:#fff;overflow:hidden;padding:${mqStyle.padTop}px 0 ${mqStyle.padBottom}px;font:700 ${fontPx}px/1.15 system-ui,sans-serif;white-space:nowrap;text-align:${mqStyle.align}"><div data-marquee-track style="display:inline-flex;width:max-content;animation:csp-marquee ${seconds}s linear infinite">${group}${group}</div><style>@keyframes csp-marquee{to{transform:translateX(-50%)}}</style>${fillScript}</div>`;
 }
 
 // The anchored repeat strips a page's marquee module splices in
@@ -3925,15 +4135,27 @@ export function sectionHtml(
       return STICKY_CLEARANCE_STYLE + sectionWrap(
         form,
         "sticky_bar",
-        `<div data-sticky-bar data-sticky-atc style="position:fixed;left:0;right:0;bottom:0;z-index:80;background:rgba(255,255,255,.98);border-top:1px solid #d5dbe1;box-shadow:0 -6px 24px rgba(0,0,0,.14);padding:10px 16px;transform:translateY(110%);transition:transform .3s ease">${SMOOTH_SCROLL_STYLE}<div style="max-width:1100px;margin:0 auto;display:flex;align-items:center;gap:12px">${thumb ? `<img src="${esc(thumb.url)}" alt="" loading="lazy" style="width:44px;height:44px;border-radius:8px;object-fit:cover;flex:none">` : ""}<div style="flex:1;min-width:0"><div style="font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(form.productName)}</div><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span data-sticky-price style="color:${accent};font-weight:800">${esc(money(form, stickyTier?.price || form.price))}</span>${compare ? `<span data-sticky-compare style="color:#8a94a0;text-decoration:line-through;font-size:13px">${esc(money(form, compare))}</span>` : ""}${badge ? `<span style="background:${accent};color:#fff;font-size:11px;font-weight:800;padding:2px 8px;border-radius:999px">${esc(badge)}</span>` : ""}</div></div><a data-sticky-atc-button href="${esc(href)}" style="background:${accent};color:#fff;padding:11px 20px;border-radius:999px;font-weight:700;text-decoration:none;flex:none">${esc(btnLabel)}</a></div></div><script>(function(){var bar=document.querySelector('[data-sticky-atc]');if(!bar)return;var setH=function(){var h=bar.getBoundingClientRect().height;if(h>0)document.documentElement.style.setProperty('--csp-sticky-bar-h',Math.ceil(h)+'px');};setH();if('ResizeObserver' in window){new ResizeObserver(setH).observe(bar);}var main=document.querySelector('[data-atc-button]');function show(v){bar.style.transform=v?'translateY(0)':'translateY(110%)';}if(main&&'IntersectionObserver' in window){var io=new IntersectionObserver(function(es){es.forEach(function(e){show(!e.isIntersecting&&window.scrollY>120);});},{threshold:0});io.observe(main);}else{window.addEventListener('scroll',function(){show(window.scrollY>600);},{passive:true});}{var sp=bar.querySelector('[data-sticky-price]');var sc=bar.querySelector('[data-sticky-compare]');var lastRev=-1;var applyS=function(d){if(!d||typeof d.revision!=='number'||d.revision<lastRev)return;lastRev=d.revision;if(sp&&d.priceText)sp.textContent=d.priceText;if(sc)sc.textContent=d.compareText||'';};if(window.__cspPurchase)window.__cspPurchase.subscribe(applyS);document.addEventListener('csp:bundle-tier-change',function(e){applyS(e&&e.detail);});}})();</script>`,
-        { container: false },
+        `<div data-sticky-bar data-sticky-atc style="position:sticky;bottom:0;z-index:80;background:rgba(255,255,255,.98);border-top:1px solid #d5dbe1;box-shadow:0 -6px 24px rgba(0,0,0,.14);padding:10px 16px;visibility:hidden;opacity:0;transition:opacity .3s ease">${SMOOTH_SCROLL_STYLE}<div style="max-width:1100px;margin:0 auto;display:flex;align-items:center;gap:12px">${thumb ? `<img src="${esc(thumb.url)}" alt="" loading="lazy" style="width:44px;height:44px;border-radius:8px;object-fit:cover;flex:none">` : ""}<div style="flex:1;min-width:0"><div style="font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(form.productName)}</div><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span data-sticky-price style="color:${accent};font-weight:800">${esc(money(form, stickyTier?.price || form.price))}</span>${compare ? `<span data-sticky-compare style="color:#8a94a0;text-decoration:line-through;font-size:13px">${esc(money(form, compare))}</span>` : ""}${badge ? `<span style="background:${accent};color:#fff;font-size:11px;font-weight:800;padding:2px 8px;border-radius:999px">${esc(badge)}</span>` : ""}</div></div><a data-sticky-atc-button href="${esc(href)}" style="background:${accent};color:#fff;padding:11px 20px;border-radius:999px;font-weight:700;text-decoration:none;flex:none">${esc(btnLabel)}</a></div></div><script>(function(){var bar=document.querySelector('[data-sticky-atc]');if(!bar)return;var main=document.querySelector('[data-atc-button]');function show(v){bar.style.visibility=v?'visible':'hidden';bar.style.opacity=v?'1':'0';}function onScroll(){if(!main){show(window.scrollY>600);return;}var r=main.getBoundingClientRect();show(r.bottom<0);}if(main&&'IntersectionObserver' in window){new IntersectionObserver(function(es){for(var i=0;i<es.length;i++){show(!es[i].isIntersecting&&es[i].boundingClientRect.bottom<0);}}).observe(main);}window.addEventListener('scroll',onScroll,{passive:true});onScroll();{var sp=bar.querySelector('[data-sticky-price]');var sc=bar.querySelector('[data-sticky-compare]');var lastRev=-1;var applyS=function(d){if(!d||typeof d.revision!=='number'||d.revision<lastRev)return;lastRev=d.revision;if(sp&&d.priceText)sp.textContent=d.priceText;if(sc)sc.textContent=d.compareText||'';};if(window.__cspPurchase)window.__cspPurchase.subscribe(applyS);document.addEventListener('csp:bundle-tier-change',function(e){applyS(e&&e.detail);});}})();</script>`,
+        // Build 74 (WS3, ruling F3): the in-flow sticky
+        // bar must sit FLUSH at the document end — the
+        // wrapper's bottom padding would leave it floating
+        // above the viewport bottom at max scroll. The bar
+        // carries its own 10px padding; wrapper bottom = 0.
+        { container: false, padVars: { topPx: 8, bottomPx: 0 } },
       );
     }
     case "footer": {
       const cols = (form.footerColumns ?? []).filter(
         (c) => c.heading.trim() && c.links.length > 0,
       );
-      if (!form.footerNewsletter?.trim() && cols.length === 0) return null;
+      // Build 74 (WS4): a legal-only footer (0 columns, no
+      // newsletter) is a real footer and renders its line.
+      if (
+        !form.footerNewsletter?.trim() &&
+        cols.length === 0 &&
+        !(form.footerLegalText ?? "").trim()
+      )
+        return null;
       // Build 56 (R4 restored): the source's own subheading
       // copy under the newsletter heading (it was never
       // carried before — the clone's block was a heading +
@@ -3973,7 +4195,7 @@ export function sectionHtml(
             )
             .join("")}</div>`
         : "";
-      const copyHtml = `<p style="color:#8b96a3;font-size:13px;margin:16px 0 0">© ${esc(form.brand || "Brand")}</p>`;
+      const copyHtml = `<p style="color:#8b96a3;font-size:13px;margin:16px 0 0">© ${esc(form.brand || "Brand")}</p>${(form.footerLegalText ?? "").trim() ? `<p style="color:#8b96a3;font-size:12px;margin:6px 0 0">${esc((form.footerLegalText ?? "").trim())}</p>` : ""}`;
       if (split) {
         const pads = form.footerNewsPads;
         return (
@@ -4133,7 +4355,7 @@ export function sectionHtml(
       return sectionWrap(
         form,
         "features",
-        `<style>.cspfeat-grid{display:grid;grid-template-columns:1fr 1fr;gap:24px 12px}@container csp-page (min-width:768px){.cspfeat-grid{grid-template-columns:repeat(4,1fr)}}</style><div class="cspfeat-grid">${feats
+        `<style>.cspfeat-grid{display:grid;grid-template-columns:1fr 1fr;gap:24px 12px}@container csp-page (min-width:768px){.cspfeat-grid{grid-template-columns:${cappedRepeat(4, feats.length)}}}</style><div class="cspfeat-grid">${feats
           .map(
             (f) =>
               `<div data-feature-tile style="text-align:center;padding:0 4px">${f.image ? `<img src="${esc(f.image)}" alt="${esc(f.title)}" loading="lazy" style="width:100%;aspect-ratio:${form.featureMediaAspect && form.featureMediaAspect > 0 ? `${Math.round(form.featureMediaAspect * 1000)}/1000` : "4/3"};object-fit:cover;border-radius:12px">` : `<div>${slotIconHtml({ icon: f.icon, iconImage: "", iconWidth: Math.max(30, f.iconWidth) }, { color: accent, filled: true, fallback: "sparkle" })}</div>`}<h3 style="margin:10px 0 6px;font-size:17px">${esc(f.title)}</h3><p style="margin:0;color:#444;font-size:15px">${esc(f.text)}</p></div>`,
@@ -5033,6 +5255,37 @@ function buildPreviewParts(
   // no longer sits inside the buy box.
   const headerAt =
     parts.length > 0 ? (partIds.indexOf("trust_marquee") === 0 ? 1 : 0) : 0;
+  // Build 74 (WS3, ruling F3): the sticky bar mounts IN FLOW
+  // after the footer — its part moves to the very end of
+  // the page regardless of module order, so at max scroll
+  // it settles below the footer and can never cover it.
+  {
+    const at = partIds.indexOf("sticky_bar");
+    if (at >= 0 && at < parts.length - 1) {
+      const [barPart] = parts.splice(at, 1);
+      const [barId] = partIds.splice(at, 1);
+      if (barPart !== undefined && barId !== undefined) {
+        parts.push(barPart);
+        partIds.push(barId);
+      }
+    }
+  }
+  // Build 74 (WS5, ruling F9): every top-level part is
+  // emitted through renderSectionRoot — the part's root
+  // carries its source-section identity (the analysis'
+  // sectionSourceIds mapping, the module id as the honest
+  // fallback identity for synthesized constructs), and the
+  // sticky bar is stamped as an overlay construct.
+  for (let i = 0; i < parts.length; i++) {
+    const pid = partIds[i] ?? "";
+    const sid = form.sectionSourceIds?.[pid] ?? pid;
+    parts[i] = stampInheritedModuleRoots(
+      renderSectionRoot(parts[i]!, sid, {
+        overlay: pid === "sticky_bar",
+      }),
+      sid,
+    );
+  }
   return { parts, partIds, headerAt };
 }
 
@@ -5287,7 +5540,7 @@ export function cspRestStateBootScript(
   rest: NonNullable<CloneForm["restState"]>,
 ): string {
   const json = JSON.stringify(rest).replace(/</g, "\\u003c");
-  return `<script>(function(){var REST=${json};function scope(){var s=document.querySelector("[data-csp-rest]");if(s)return s;var f=document.querySelector('form[action*="/cart/add"]');if(f)return f.closest("[data-preserved-section],[data-csp-module],section,div")||f;return document.body;}function apply(){var root=scope();if(!root)return;try{if(typeof REST.initialTierIndex==="number"&&window.__cspPurchase&&window.__cspPurchase.selectTier){window.__cspPurchase.selectTier(REST.initialTierIndex);}else if(typeof REST.initialTierIndex==="number"){var tiers=root.querySelectorAll("[data-bundle-tier]");tiers.forEach(function(t,i){var on=i===REST.initialTierIndex;t.classList.toggle("is-selected",on);t.setAttribute("aria-pressed",on?"true":"false");});var br=root.querySelector(".csp-bundle-scope")||root;br.setAttribute("data-csp-selected-tier",String(REST.initialTierIndex));}}catch(e){}var ctrls=[];var seen={};root.querySelectorAll('input[type="radio"]').forEach(function(r){var n=r.getAttribute("name")||"";if(seen[n])return;seen[n]=1;ctrls.push({at:r,apply:function(idx){var g=root.querySelectorAll('input[type="radio"][name="'+CSS.escape(n)+'"]');if(idx!=null&&g[idx]){g[idx].checked=true;g[idx].dispatchEvent(new Event("change",{bubbles:true}));}}});});root.querySelectorAll("select").forEach(function(sl){if(sl.hasAttribute("data-bundle-variant-select"))return;ctrls.push({at:sl,apply:function(idx){if(idx!=null&&sl.options[idx]){sl.selectedIndex=idx;sl.dispatchEvent(new Event("change",{bubbles:true}));}}});});ctrls.sort(function(a,b){var pos=a.at.compareDocumentPosition(b.at);return pos&4?1:pos&2?-1:0;});var rec=REST.initialOptionIndices||[];ctrls.forEach(function(c,i){if(i<rec.length)c.apply(rec[i]);});try{var selTier=typeof REST.initialTierIndex==="number"?root.querySelectorAll("[data-bundle-tier]")[REST.initialTierIndex]:null;var scope2=selTier||root;scope2.querySelectorAll("select[data-bundle-variant-select]").forEach(function(sl){var marked=-1;for(var oi=0;oi<sl.options.length;oi++){if(sl.options[oi].hasAttribute("selected"))marked=oi;}if(marked>=0)sl.selectedIndex=marked;});}catch(e){}try{if(typeof REST.initialGallerySlideIndex==="number"&&REST.initialGallerySlideIndex>0){var dots=document.querySelectorAll("[data-gallery-dot],[data-csp-gallery-dot]");if(dots[REST.initialGallerySlideIndex])dots[REST.initialGallerySlideIndex].click();}}catch(e){}try{window.dispatchEvent(new Event("resize"));}catch(e){}}window.__cspResetRestState=apply;var done=false;function run(){if(done)return;done=true;apply();}if(document.fonts&&document.fonts.ready){document.fonts.ready.then(function(){setTimeout(run,60);});}if("ResizeObserver"in window){var ro=new ResizeObserver(function(){setTimeout(run,80);ro.disconnect();});ro.observe(document.body);}setTimeout(run,900);})();</script><style>.splide__arrow{color:#111!important;background:rgba(255,255,255,.92)!important}.splide__arrow svg{fill:#111!important}</style>`;
+  return `<script>(function(){var REST=${json};function scope(){var s=document.querySelector("[data-csp-rest]");if(s)return s;var f=document.querySelector('form[action*="/cart/add"]');if(f)return f.closest("[data-preserved-section],[data-csp-module],section,div")||f;return document.body;}function apply(){var root=scope();if(!root)return;try{if(typeof REST.initialTierIndex==="number"&&window.__cspPurchase&&window.__cspPurchase.selectTier){window.__cspPurchase.selectTier(REST.initialTierIndex);}else if(typeof REST.initialTierIndex==="number"){var tiers=root.querySelectorAll("[data-bundle-tier]");tiers.forEach(function(t,i){var on=i===REST.initialTierIndex;t.classList.toggle("is-selected",on);t.setAttribute("aria-pressed",on?"true":"false");});var br=root.querySelector(".csp-bundle-scope")||root;br.setAttribute("data-csp-selected-tier",String(REST.initialTierIndex));}}catch(e){}var ctrls=[];var seen={};root.querySelectorAll('input[type="radio"]').forEach(function(r){var n=r.getAttribute("name")||"";if(seen[n])return;seen[n]=1;ctrls.push({at:r,apply:function(idx){var g=root.querySelectorAll('input[type="radio"][name="'+CSS.escape(n)+'"]');if(idx!=null&&g[idx]){g[idx].checked=true;g[idx].dispatchEvent(new Event("change",{bubbles:true}));}}});});root.querySelectorAll("select").forEach(function(sl){if(sl.hasAttribute("data-bundle-variant-select"))return;ctrls.push({at:sl,apply:function(idx){if(idx!=null&&sl.options[idx]){sl.selectedIndex=idx;sl.dispatchEvent(new Event("change",{bubbles:true}));}}});});ctrls.sort(function(a,b){var pos=a.at.compareDocumentPosition(b.at);return pos&4?1:pos&2?-1:0;});var rec=REST.initialOptionIndices||[];ctrls.forEach(function(c,i){if(i<rec.length)c.apply(rec[i]);});try{var selTier=typeof REST.initialTierIndex==="number"?root.querySelectorAll("[data-bundle-tier]")[REST.initialTierIndex]:null;var scope2=selTier||root;scope2.querySelectorAll("select[data-bundle-variant-select]").forEach(function(sl){var marked=-1;for(var oi=0;oi<sl.options.length;oi++){if(sl.options[oi].hasAttribute("selected"))marked=oi;}if(marked>=0)sl.selectedIndex=marked;});}catch(e){}try{if(typeof REST.initialGallerySlideIndex==="number"&&REST.initialGallerySlideIndex>0){var dots=document.querySelectorAll("[data-gallery-dot],[data-csp-gallery-dot]");var target=null;dots.forEach(function(d){var v=d.getAttribute("data-gallery-dot")||d.getAttribute("data-csp-gallery-dot");if(v!==null&&Number(v)===REST.initialGallerySlideIndex)target=d;});if(target)target.click();else if(dots[REST.initialGallerySlideIndex])dots[REST.initialGallerySlideIndex].click();}}catch(e){}try{window.dispatchEvent(new Event("resize"));}catch(e){}}window.__cspResetRestState=apply;var done=false;function run(){if(done)return;done=true;apply();}if(document.fonts&&document.fonts.ready){document.fonts.ready.then(function(){setTimeout(run,60);});}if("ResizeObserver"in window){var ro=new ResizeObserver(function(){setTimeout(run,80);ro.disconnect();});ro.observe(document.body);}setTimeout(run,900);})();</script><style>.splide__arrow{color:#111!important;background:rgba(255,255,255,.92)!important}.splide__arrow svg{fill:#111!important}</style>`;
 }
 
 export function buildPreviewBodyHtml(

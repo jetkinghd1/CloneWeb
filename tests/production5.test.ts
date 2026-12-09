@@ -77,10 +77,19 @@ describe("1 · Shopify OS 2.0 project structure", () => {
     const enabledIds = baseModules
       .filter((m) => m.enabled)
       .map((m) => `clone_${m.id}`);
-    // Every enabled module with content appears, in module order.
-    expect(order).toEqual(
-      enabledIds.filter((id) => order.includes(id)),
-    );
+    // Every enabled module with content appears, in module order —
+    // with ONE ruling exception (Build 74 WS3, F3): the sticky bar
+    // mounts IN FLOW after the footer, so clone_sticky_bar moves
+    // to the very end of the order regardless of module position.
+    const expectedOrder = enabledIds.filter((id) => order.includes(id));
+    {
+      const at = expectedOrder.indexOf("clone_sticky_bar");
+      if (at >= 0 && order[order.length - 1] === "clone_sticky_bar") {
+        expectedOrder.splice(at, 1);
+        expectedOrder.push("clone_sticky_bar");
+      }
+    }
+    expect(order).toEqual(expectedOrder);
     expect(order.length).toBeGreaterThanOrEqual(10);
   });
 

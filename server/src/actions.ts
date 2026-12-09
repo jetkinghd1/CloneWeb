@@ -28,6 +28,7 @@ import {
 } from "../../client/src/modules/bundle/detect";
 import type { BundleModel } from "../../client/src/modules/bundle/schema";
 import type { PriceFormat } from "../../client/src/price-format";
+import { normalizePricePair } from "../../client/src/price-format";
 import {
   classifyFrameMode,
   type RoleBoxSection,
@@ -897,6 +898,7 @@ export const formDraftSchema = z.object({
       initialOptionIndices: z.array(z.number().nullable()),
       initialGallerySlideIndex: z.number().nullable(),
       initialCarouselSlideIndex: z.number().nullable(),
+      channelsExpected: z.number().optional(),
     })
     .nullable()
     .default(null),
@@ -1030,6 +1032,15 @@ export const formDraftSchema = z.object({
         // flatten targets (see deriveSectionSpans).
         spanPx: z.number().optional(),
         spanRho: z.number().optional(),
+        centerRatio: z.number().optional(),
+        split2Col: z
+          .object({
+            selector: z.string(),
+            fr: z.tuple([z.number(), z.number()]),
+          })
+          .nullable()
+          .optional(),
+        widgetSpanPx: z.number().optional(),
         mobileFlatten: z.array(z.string()).nullable().optional(),
         // Build 63 (WS-A): the media_story media slot —
         // the section's videos carried first-class through
@@ -1125,6 +1136,7 @@ export const formDraftSchema = z.object({
           .object({
             slideCount: z.number().optional(),
             perViewDesktop: z.number(),
+            visibleColsDesktop: z.number().optional(),
             perViewMobile: z.number(),
             perMoveDesktop: z.number(),
             gapDesktopPx: z.number(),
@@ -1479,8 +1491,11 @@ export const formDraftSchema = z.object({
         links: z.array(z.string()),
       }),
     )
-    
+
     .default([]),
+  // Build 74 (WS4): the legal-only footer's line (0-column
+  // footers are valid — see extractFooter).
+  footerLegalText: z.string().default(""),
   detectedSections: z.array(z.enum(MODULE_IDS)),
   // Build 48 (B1): the assembly's DOM-order key map (module id
   // -> source region domIndex), persisted with the draft so
@@ -2619,16 +2634,75 @@ export function deriveMediaFitBelts(
  *  a flex row of >= 2 wide painted children) whose items
  *  are NOT all <= 48px tall (icon-led rows and pill rows
  *  are exempt — they are meant to stay in a row). */
+/** Build 74 (WS1, ruling F10b): the carousel columns
+ *  ACTUALLY visible at rest, measured on the capture
+ *  geometry with the role-box counter's own rule — a slide
+ *  counts when >= 50% of its width sits inside the track's
+ *  clip box. The declared data-slides-desktop overstates
+ *  it when slide width + gap push the last column mostly
+ *  out of the window (Stepprs testimonials: declared 4,
+ *  visible 3 — the clone formed 4 and the geometry gate
+ *  counted a phantom 4th item). Returns null when the
+ *  geometry cannot answer. */
+export function deriveCarouselVisibleCols(
+  map: GeometryEntry[],
+  sourceSectionId: string,
+): number | null {
+  const norm = (s: string) =>
+    s.replace(/^shopify-section-/, "").replace(/^MainProduct-/, "main-");
+  const want = norm(sourceSectionId);
+  const inSec = map.filter((e) => e.sec && norm(e.sec) === want && e.rect);
+  const track =
+    inSec.find((e) => (e.cls ?? "").includes("splide__track")) ??
+    inSec.find((e) => (e.cls ?? "").includes("splide__list"));
+  if (!track?.rect) return null;
+  const [tx, , tw] = track.rect;
+  const slides = inSec.filter(
+    (e) =>
+      (e.cls ?? "").includes("splide__slide") &&
+      !(e.cls ?? "").includes("--clone"),
+  );
+  let count = 0;
+  for (const s of slides) {
+    const [sx, , sw] = s.rect!;
+    if (sw < 2) continue;
+    const inside = Math.max(
+      0,
+      Math.min(sx + sw, tx + tw) - Math.max(sx, tx),
+    );
+    if (inside >= sw * 0.5) count++;
+  }
+  return count >= 1 ? count : null;
+}
+
 export function deriveSectionSpans(
   map: GeometryEntry[],
   viewportW: number,
 ): Map<
   string,
-  { spanPx: number; rho: number; flattenSelectors: string[] }
+  {
+    spanPx: number;
+    rho: number;
+    flattenSelectors: string[];
+    /** Build 74 (WS3, ruling F2): the layoutFrame — span
+     *  centre ratio (mu_x), the [intro|widget] split of a
+     *  two-column container, and a genuinely narrower
+     *  centred widget span under a wide heading. */
+    centerRatio: number;
+    split2Col?: { selector: string; fr: [number, number] } | null;
+    widgetSpanPx?: number;
+  }
 > {
   const out = new Map<
     string,
-    { spanPx: number; rho: number; flattenSelectors: string[] }
+    {
+      spanPx: number;
+      rho: number;
+      flattenSelectors: string[];
+      centerRatio: number;
+      split2Col?: { selector: string; fr: [number, number] } | null;
+      widgetSpanPx?: number;
+    }
   >();
   if (!Array.isArray(map) || !(viewportW > 0)) return out;
   const bySec = new Map<string, GeometryEntry[]>();
@@ -2665,6 +2739,7 @@ export function deriveSectionSpans(
       else byParent.set(e.parentNid, [e]);
     }
     const flattenSelectors: string[] = [];
+    let split2Col: { selector: string; fr: [number, number] } | null = null;
     for (const e of leaves) {
       const kids = byParent.get(e.nid) ?? [];
       if (kids.length < 2) continue;
@@ -2690,12 +2765,64 @@ export function deriveSectionSpans(
       if (tokens.length === 0) continue;
       const sel = "." + tokens.map(cssEsc).join(".");
       if (!flattenSelectors.includes(sel)) flattenSelectors.push(sel);
+      // Build 74 (WS3): a TWO-column container whose kids
+      // sit side by side is the section's [intro|widget]
+      // split — record its selector + fr for the shell.
+      if (!split2Col && kids.length === 2) {
+        const [a, b] = [...kids].sort((x, y) => x.rect[0] - y.rect[0]);
+        if (
+          a &&
+          b &&
+          a.rect[0] + a.rect[2] <= b.rect[0] + 24 &&
+          a.rect[2] >= spanPx * 0.2 &&
+          b.rect[2] >= spanPx * 0.2
+        ) {
+          const sum = a.rect[2] + b.rect[2];
+          split2Col = {
+            selector: sel,
+            fr: [
+              Math.round((a.rect[2] / sum) * 1000) / 1000,
+              Math.round((b.rect[2] / sum) * 1000) / 1000,
+            ],
+          };
+        }
+      }
       if (flattenSelectors.length >= 6) break;
+    }
+    // Widget span: leaves below the heading band (top 18%
+    // of the section) whose union is much narrower than
+    // the section span — a centred widget under a wide
+    // heading (the expert-image formation).
+    let widgetSpanPx: number | undefined;
+    {
+      let minY = Infinity;
+      let maxY = -Infinity;
+      for (const e of leaves) {
+        minY = Math.min(minY, e.rect[1]);
+        maxY = Math.max(maxY, e.rect[1] + e.rect[3]);
+      }
+      const band = minY + (maxY - minY) * 0.18;
+      const body = leaves.filter((e) => e.rect[1] >= band);
+      if (body.length >= 2) {
+        let bMin = Infinity;
+        let bMax = -Infinity;
+        for (const e of body) {
+          bMin = Math.min(bMin, e.rect[0]);
+          bMax = Math.max(bMax, e.rect[0] + e.rect[2]);
+        }
+        const bodySpan = Math.round(bMax - bMin);
+        if (bodySpan > 0 && bodySpan < spanPx * 0.7) {
+          widgetSpanPx = bodySpan;
+        }
+      }
     }
     out.set(key, {
       spanPx,
       rho: Math.round((spanPx / viewportW) * 1000) / 1000,
       flattenSelectors,
+      centerRatio: Math.round((((minX + maxX) / 2) / viewportW) * 1000) / 1000,
+      split2Col,
+      ...(widgetSpanPx ? { widgetSpanPx } : {}),
     });
   }
   return out;
@@ -3707,9 +3834,15 @@ function buyBoxSlice(html: string): string {
  *  returns the compare-at string only when it is
  *  numerically greater than the price, else "". */
 export function compareAtOrEmpty(price: string, compareAt: string): string {
-  const p = Number((price ?? "").replace(/[^0-9.]/g, ""));
-  const c = Number((compareAt ?? "").replace(/[^0-9.]/g, ""));
-  if (Number.isFinite(p) && Number.isFinite(c) && c <= p) return "";
+  // Build 74 (WS4): the shared normaliser decides on every
+  // price path — cents comparison, so "62" vs "62.00" and
+  // comma-decimal pairs compare correctly.
+  const { priceCents, compareAtCents } = normalizePricePair(
+    price ?? "",
+    compareAt ?? "",
+  );
+  if (priceCents !== null && compareAtCents === null && (compareAt ?? "").trim())
+    return "";
   return compareAt ?? "";
 }
 
@@ -3732,64 +3865,229 @@ export function deriveRestState(
   initialOptionIndices: (number | null)[];
   initialGallerySlideIndex: number | null;
   initialCarouselSlideIndex: number | null;
+  channelsExpected: number;
 } {
   const tierAt = (draft.bundleTiers ?? []).findIndex((t) => t.selected);
-  let variantId: number | null = null;
-  let gallery: number | null = null;
+  type Variant = {
+    id?: number;
+    available?: boolean;
+    options?: string[];
+    featured_media?: { id?: number };
+  };
+  let variants: Variant[] = [];
+  let mediaCount = 0;
+  let featuredGallery: number | null = null;
+  let fallbackVariant: Variant | null = null;
   try {
     const j = JSON.parse(payload.shopifyProductJson || "{}") as {
-      selected_or_first_available_variant?: {
-        id?: number;
-        featured_media?: { id?: number };
-      };
+      selected_or_first_available_variant?: Variant;
+      variants?: Variant[];
+      options?: { name?: string; values?: string[] }[];
       media?: { id?: number }[];
     };
-    const sel = j.selected_or_first_available_variant;
-    if (typeof sel?.id === "number") variantId = sel.id;
-    const fm = sel?.featured_media?.id;
+    variants = Array.isArray(j.variants) ? j.variants : [];
+    mediaCount = Array.isArray(j.media) ? j.media.length : 0;
+    fallbackVariant =
+      j.selected_or_first_available_variant ??
+      variants.find((v) => v.available) ??
+      variants[0] ??
+      null;
+    const fm = fallbackVariant?.featured_media?.id;
     if (typeof fm === "number" && Array.isArray(j.media)) {
       const at = j.media.findIndex((m) => m?.id === fm);
-      if (at >= 0) gallery = at;
+      if (at >= 0) featuredGallery = at;
     }
   } catch {
     /* product JSON absent/unparseable — channels stay null */
   }
-  // Option controls in the buy-box slice, in DOM order:
-  // radio groups (one entry per name) and <select> elements.
+  // Option control groups in the buy-box slice, in DOM order:
+  // radio groups (one entry per name) and <select> elements,
+  // each with its value list (the mapping surface for the
+  // variant precedence chain below).
   const slice = buyBoxSlice(payload.renderedHtml ?? "");
-  const optionIndices: (number | null)[] = [];
+  type Group = {
+    at: number;
+    values: string[];
+    selected: number | null;
+  };
+  const groups: Group[] = [];
+  let idControlValue: string | null = null;
   if (slice) {
-    type Ctrl = { at: number; index: number | null };
-    const ctrls: Ctrl[] = [];
-    const radioGroups = new Map<string, { at: number; tags: string[] }>();
+    const attr = (tag: string, name: string): string =>
+      new RegExp(`${name}\\s*=\\s*"([^"]*)"`, "i").exec(tag)?.[1] ??
+      new RegExp(`${name}\\s*=\\s*'([^']*)'`, "i").exec(tag)?.[1] ??
+      "";
+    const radioGroups = new Map<
+      string,
+      { at: number; tags: string[] }
+    >();
     for (const m of slice.matchAll(/<input\b[^>]*>/gi)) {
       const tag = m[0];
-      if (!/type\s*=\s*"radio"/i.test(tag) && !/type\s*=\s*'radio'/i.test(tag)) continue;
-      const name = /name\s*=\s*"([^"]+)"/i.exec(tag)?.[1] ?? "";
+      const name = attr(tag, "name");
+      if (name === "id") {
+        if (/\bchecked\b/i.test(tag) || /type\s*=\s*"hidden"/i.test(tag)) {
+          idControlValue = attr(tag, "value") || idControlValue;
+        }
+        continue;
+      }
+      if (!/type\s*=\s*["']radio["']/i.test(tag)) continue;
       const g = radioGroups.get(name) ?? { at: m.index ?? 0, tags: [] };
       g.tags.push(tag);
       radioGroups.set(name, g);
     }
     for (const g of radioGroups.values()) {
+      const values = g.tags.map((t) => attr(t, "value"));
       const at = g.tags.findIndex(
         (t) => /\bchecked\b/i.test(t) || /aria-checked\s*=\s*"true"/i.test(t),
       );
-      ctrls.push({ at: g.at, index: at >= 0 ? at : null });
+      groups.push({ at: g.at, values, selected: at >= 0 ? at : null });
     }
     for (const m of slice.matchAll(/<select\b[^>]*>([\s\S]*?)<\/select>/gi)) {
-      const opts = [...(m[1] ?? "").matchAll(/<option\b[^>]*>/gi)].map((o) => o[0]);
-      const at = opts.findIndex((t) => /\bselected\b/i.test(t));
-      ctrls.push({ at: m.index ?? 0, index: at >= 0 ? at : 0 });
+      const openTag = m[0].slice(0, m[0].indexOf(">") + 1);
+      const inner = m[1] ?? "";
+      const optTags = [...inner.matchAll(/<option\b[^>]*>/gi)].map((o) => o[0]);
+      const optTexts = [...inner.matchAll(/<option\b[^>]*>([\s\S]*?)<\/option>/gi)].map(
+        (o) => htmlToText(o[1] ?? "").trim(),
+      );
+      const values = optTags.map((t, i) => attr(t, "value") || optTexts[i] || "");
+      const at = optTags.findIndex((t) => /\bselected\b/i.test(t));
+      if (attr(openTag, "name") === "id") {
+        idControlValue = values[at >= 0 ? at : 0] ?? idControlValue;
+        continue;
+      }
+      groups.push({
+        at: m.index ?? 0,
+        values,
+        selected: at >= 0 ? at : 0,
+      });
     }
-    ctrls.sort((a, b) => a.at - b.at);
-    for (const c of ctrls) optionIndices.push(c.index);
+    groups.sort((a, b) => a.at - b.at);
   }
+  // Build 74 (WS2, ruling F1): variant by strict precedence —
+  // (1) captured ?variant= -> (2) buy-box [name="id"] control
+  // -> (3) captured DOM option state matched against the
+  // variant table -> (4) first available variant.
+  let variant: Variant | null = null;
+  const byId = (raw: string | null): Variant | null => {
+    if (!raw) return null;
+    const id = Number(raw);
+    if (!Number.isFinite(id)) return null;
+    return variants.find((v) => v.id === id) ?? null;
+  };
+  try {
+    variant = byId(new URL(payload.url).searchParams.get("variant"));
+  } catch {
+    /* unparseable capture URL */
+  }
+  if (!variant) variant = byId(idControlValue);
+  if (!variant && variants.length > 0) {
+    const chosen = groups
+      .map((g) =>
+        g.selected != null ? (g.values[g.selected] ?? "") : "",
+      )
+      .filter(Boolean);
+    if (chosen.length > 0) {
+      const matches = variants.filter((v) =>
+        chosen.every((c) => (v.options ?? []).includes(c)),
+      );
+      if (matches.length === 1) variant = matches[0] ?? null;
+    }
+  }
+  if (!variant) variant = fallbackVariant;
+  const variantId = typeof variant?.id === "number" ? variant.id : null;
+  // Map the resolved variant onto EVERY control group: a
+  // group whose value list carries the variant's value for
+  // the matched product option records that index — null
+  // becomes structurally impossible when options exist.
+  const optionIndices: (number | null)[] = groups.map((g) => {
+    if (variant?.options) {
+      let best: number | null = null;
+      for (const optVal of variant.options) {
+        const at = g.values.indexOf(optVal);
+        if (at >= 0) {
+          best = at;
+          break;
+        }
+      }
+      if (best != null) return best;
+    }
+    if (g.selected != null) return g.selected;
+    return g.values.length > 0 ? 0 : null;
+  });
+  // Gallery by GEOMETRY (ruling F1): the slide whose box
+  // overlaps the gallery viewport box the most at capture
+  // (tie-break: centre distance). The viewport is the
+  // nearest overflow-clipping ancestor of the first slide.
+  let gallery: number | null = null;
+  try {
+    const map = (payload.elementGeometryMap ?? []) as unknown as GeometryEntry[];
+    const byNid = new Map(map.map((e) => [e.nid, e]));
+    const slides = map.filter(
+      (e) =>
+        e.src &&
+        (e.tag === "IMG" || e.tag === "VIDEO") &&
+        e.rect &&
+        e.rect[2] > 40,
+    );
+    // The buy-box gallery's slides share the main product
+    // section; keep the largest same-section cluster.
+    const clusters = new Map<string, GeometryEntry[]>();
+    for (const s of slides) {
+      const key = s.sec ?? "";
+      clusters.set(key, [...(clusters.get(key) ?? []), s]);
+    }
+    let cluster: GeometryEntry[] = [];
+    for (const c of clusters.values()) {
+      if (c.length > cluster.length) cluster = c;
+    }
+    if (cluster.length > 1) {
+      let viewport: GeometryEntry | undefined;
+      let cur: GeometryEntry | undefined = cluster[0];
+      for (let up = 0; up < 6 && cur; up++) {
+        cur = byNid.get(cur.parentNid);
+        if (!cur) break;
+        const ov = `${cur.styles?.overflow ?? ""} ${cur.styles?.overflowX ?? ""}`;
+        if (/hidden|clip|auto|scroll/.test(ov)) {
+          viewport = cur;
+          break;
+        }
+      }
+      const vp = viewport?.rect ??
+        cluster[0]!.rect;
+      let bestI = -1;
+      let bestOv = -1;
+      let bestDist = Infinity;
+      cluster.forEach((s, i) => {
+        const [sx, sy, sw, sh] = s.rect!;
+        const ov = Math.max(
+          0,
+          Math.min(sx + sw, vp[0] + vp[2]) - Math.max(sx, vp[0]),
+        );
+        const dist = Math.abs(sx + sw / 2 - (vp[0] + vp[2] / 2)) +
+          Math.abs(sy + sh / 2 - (vp[1] + vp[3] / 2));
+        if (ov > bestOv || (ov === bestOv && dist < bestDist)) {
+          bestOv = ov;
+          bestDist = dist;
+          bestI = i;
+        }
+      });
+      if (bestI >= 0) gallery = bestI;
+    }
+  } catch {
+    /* geometry absent — featured-media fallback below */
+  }
+  if (gallery == null) gallery = featuredGallery;
+  const channelsExpected =
+    (tierAt >= 0 || (draft.bundleTiers ?? []).length > 0 ? 1 : 0) +
+    (mediaCount > 1 ? 1 : 0) +
+    groups.length;
   return {
     initialTierIndex: tierAt >= 0 ? tierAt : null,
     initialVariantId: variantId,
     initialOptionIndices: optionIndices,
     initialGallerySlideIndex: gallery,
     initialCarouselSlideIndex: null,
+    channelsExpected,
   };
 }
 
@@ -7093,8 +7391,9 @@ export function extractFooter(html: string): {
   newsletterSub: string;
   splitSections: boolean;
   columns: { heading: string; links: string[] }[];
+  legalText: string;
 } {
-  const empty = { newsletter: "", newsletterSub: "", splitSections: false, columns: [] };
+  const empty = { newsletter: "", newsletterSub: "", splitSections: false, columns: [], legalText: "" };
   if (!html) return empty;
   let newsletter = "";
   let newsletterSub = "";
@@ -7134,6 +7433,20 @@ export function extractFooter(html: string): {
     );
     if (alt) footIdx = alt.index;
   }
+  if (footIdx < 0) {
+    // Build 74 (WS4, ruling F8): the terminal-legal shape —
+    // a bottom block with NO footer naming at all, found by
+    // its legal cluster (© line / legal anchors) after
+    // </main>. The conservation witness (footerLandmarkIn)
+    // fires on the same signature; the extractor starts its
+    // zone a little before the cluster so the legal line
+    // and its links land inside it.
+    const mainEnd = html.lastIndexOf("</main>");
+    const tailStart = mainEnd >= 0 ? mainEnd : Math.max(0, html.length - 20000);
+    const tail = html.slice(tailStart);
+    const legalAt = tail.search(/©|privacy|terms of service|impressum/i);
+    if (legalAt >= 0) footIdx = tailStart + Math.max(0, legalAt - 4000);
+  }
   // Build 56 (R4 restored): the newsletter lives in its OWN
   // section when its heading sits before the <footer>
   // element (a footer-group newsletter section, Shrine-
@@ -7142,8 +7455,42 @@ export function extractFooter(html: string): {
   // inside the <footer> (Dawn-style) stays merged.
   const splitSections =
     newsletterIdx >= 0 && footIdx >= 0 && newsletterIdx < footIdx;
-  if (footIdx < 0) return { newsletter, newsletterSub, splitSections, columns: [] };
+  if (footIdx < 0) return { newsletter, newsletterSub, splitSections, columns: [], legalText: "" };
   const foot = html.slice(footIdx, footIdx + 80000);
+  // Build 74 (WS4, ruling F8): the legal line — a footer
+  // whose ONLY content is legal signals (a © line + legal
+  // links, ZERO link columns, no newsletter heading) is a
+  // real footer, not an extraction failure (the Mirel
+  // shape: a Dawn footer with an email field and a legal
+  // row). The witness is structural: the © line and/or
+  // >=2 legal-signal anchor labels inside the footer zone.
+  const legalText = ((): string => {
+    const zone = foot
+      .replace(/<script\b[\s\S]*?<\/script>/gi, " ")
+      .replace(/<style\b[\s\S]*?<\/style>/gi, " ");
+    const parts: string[] = [];
+    const copy = /©\s*\d{4}[^<]{0,80}/.exec(
+      zone.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "),
+    );
+    if (copy) parts.push(copy[0].trim().replace(/\s+/g, " "));
+    const legalLabels: string[] = [];
+    for (const a of zone.matchAll(/<a\b[^>]*>([\s\S]*?)<\/a>/gi)) {
+      const t = htmlToText(a[1] ?? "").replace(/\s+/g, " ").trim();
+      if (
+        t &&
+        t.length <= 60 &&
+        /privacy|terms|refund|returns?|shipping|contact|impressum|datenschutz|widerruf|legal|policy|policies/i.test(t) &&
+        !legalLabels.includes(t)
+      ) {
+        legalLabels.push(t);
+      }
+      if (legalLabels.length >= 8) break;
+    }
+    if (legalLabels.length >= 2) parts.push(legalLabels.join(" · "));
+    else if (legalLabels.length === 1 && parts.length > 0)
+      parts.push(legalLabels[0]!);
+    return parts.join(" — ").slice(0, 300);
+  })();
   const headings = [...foot.matchAll(/<h[23][^>]*>([\s\S]*?)<\/h[23]>/gi)];
   const columns: { heading: string; links: string[] }[] = [];
   headings.forEach((h, i) => {
@@ -7180,7 +7527,7 @@ export function extractFooter(html: string): {
   const kept = newsletter
     ? columns.filter((c) => normHead(c.heading) !== normHead(newsletter))
     : columns;
-  return { newsletter, newsletterSub, splitSections, columns: kept.slice(0, 5) };
+  return { newsletter, newsletterSub, splitSections, columns: kept.slice(0, 5), legalText };
 }
 
 /** Build 63 (WS-C): does the source page carry a painted
@@ -8131,6 +8478,7 @@ function basicDraft(facts: ShopifyFacts): FormDraft {
     buyBoxSlide: null,
     featureMediaAspect: null,
     footerColumns: [],
+    footerLegalText: "",
     beforeImage: "",
     afterImage: "",
     expertImage: "",
@@ -10630,6 +10978,9 @@ export function applyCoverageToDraft(
   // map carries sec/rect beyond the declared subset type).
   if (opts?.geometry && opts.geometry.length > 0) {
     const fullMap = opts.geometry as unknown as GeometryEntry[];
+    // Build 74 (WS4): sections routed by the sibling-cluster
+    // pre-check (filled in below, read by media_story).
+    const siblingClusterRouted = new Set<string>();
     try {
       const belts = deriveMulticolumnBeltsBySection(fullMap);
       for (const p of preservedSections) {
@@ -10676,6 +11027,44 @@ export function applyCoverageToDraft(
         if (hasCardGroup) p.cardRailBelt = belt;
       }
     } catch { /* belt is additive */ }
+    // Build 74 (WS4, ruling F10b): the sibling-cluster
+    // PRE-CHECK runs here — after the measured icon/card
+    // belts, BEFORE media_story below. A section whose
+    // geometry carries a homologous >=3 sibling cluster AND
+    // whose draft holds the matching repeater group routes
+    // to card_rail / icon_bar; when the measured belts
+    // missed it, the cluster's own measured formation is
+    // stamped as the belt. Either way the section is
+    // recorded as routed, and media_story never sees it.
+    try {
+      const routes = deriveSiblingClusterRoutes(fullMap);
+      for (const p of preservedSections) {
+        if (!p.sourceSectionId) continue;
+        const route = routes.get(p.sourceSectionId);
+        if (!route) continue;
+        const hasGroup = (p.blocks ?? []).some(
+          (g) => (g.items ?? []).length >= 3,
+        );
+        if (!hasGroup) continue;
+        siblingClusterRouted.add(p.sourceSectionId);
+        if (route.kind === "icon_bar" && !p.iconBarBelt) {
+          p.iconBarBelt = {
+            cols: route.cols,
+            cardW: route.cardW,
+            gapPx: route.gapPx,
+            glyphPx: route.glyphPx,
+          };
+        }
+        if (route.kind === "card_rail" && !p.carousel && !p.cardRailBelt) {
+          p.cardRailBelt = {
+            cols: route.cols,
+            cardW: route.cardW,
+            gapPx: route.gapPx,
+            trackCls: route.trackCls,
+          };
+        }
+      }
+    } catch { /* pre-check is additive */ }
     // Build 63 (WS-A): the media_story construct — measured
     // formation for sections holding ONE media box + ONE
     // text block (not carousels, not card rails: those
@@ -10700,6 +11089,14 @@ export function applyCoverageToDraft(
       }
       for (const p of preservedSections) {
         if (p.carousel || p.cardRailBelt) continue;
+        // Build 74 (WS4): the sibling-cluster pre-check's
+        // final guard — a section routed as a repeater
+        // cluster, or holding a >=3 repeater group at all,
+        // is never a one-media media_story.
+        if (p.sourceSectionId && siblingClusterRouted.has(p.sourceSectionId))
+          continue;
+        if ((p.blocks ?? []).some((g) => (g.items ?? []).length >= 3))
+          continue;
         if (!/<(?:img|video)\b/i.test(p.html)) continue;
         let belt = p.sourceSectionId
           ? byId.get(p.sourceSectionId)
@@ -13176,6 +13573,7 @@ export function buildDeterministicDraft(
   draft.footerNewsletterSub = footer.newsletterSub;
   draft.footerSplitSections = footer.splitSections;
   draft.footerColumns = footer.columns.slice(0, 5);
+  draft.footerLegalText = footer.legalText;
   draft.expertSubheading = extractExpertSubheading(html, draft.expertQuote);
   const expertMedia = extractSectionMedia(html, url, /expert|recommend/i);
   const ebookMedia = extractSectionMedia(html, url, /e-?book/i);
@@ -15532,31 +15930,105 @@ export function stampVideoPlaybackModes(draft: FormDraft, payload: VaultPayload,
  *  the build loudly rather than fabricating a deadline).
  *  The Build 63 WS-F floor applies: totals under 300s are
  *  session clocks, never promo countdowns. */
+/** Build 74 (WS4, ruling F8): parse an observed countdown
+ *  reading into unit groups — the generalised witness
+ *  signature. Accepts bare colon forms (MM:SS, HH:MM:SS)
+ *  and LABELLED groups in any locale the Companion can
+ *  print ("01 Hrs : 07 Mins : 55 Secs", "01 Std 12 Min 30
+ *  Sek"): 2–4 groups of digits + a unit label. Returns the
+ *  groups in h/m/s order with their OBSERVED labels and
+ *  the total remaining seconds (the wall-clock the model
+ *  is rebuilt from). */
+export function parseObservedCountdownReading(
+  text: string,
+): {
+  units: { unit: "hours" | "minutes" | "seconds"; label: string; value: number }[];
+  totalSeconds: number;
+} | null {
+  const t = (text ?? "").trim();
+  if (!t) return null;
+  const colon = /^(\d{1,3}):(\d{2})(?::(\d{2}))?$/.exec(t);
+  if (colon) {
+    const a = Number(colon[1]);
+    const b = Number(colon[2]);
+    if (colon[3] !== undefined) {
+      const c = Number(colon[3]);
+      return {
+        units: [
+          { unit: "hours", label: "Hours", value: a },
+          { unit: "minutes", label: "Minutes", value: b },
+          { unit: "seconds", label: "Seconds", value: c },
+        ],
+        totalSeconds: a * 3600 + b * 60 + c,
+      };
+    }
+    return {
+      units: [
+        { unit: "minutes", label: "Minutes", value: a },
+        { unit: "seconds", label: "Seconds", value: b },
+      ],
+      totalSeconds: a * 60 + b,
+    };
+  }
+  const groupRe =
+    /(\d{1,3})\s*(hours?|hrs?|std|stunden|h|minutes?|mins?|m|seconds?|secs?|sekunden|sek|s)\b/gi;
+  const found = new Map<
+    "hours" | "minutes" | "seconds",
+    { label: string; value: number }
+  >();
+  for (const g of t.matchAll(groupRe)) {
+    const raw = (g[2] ?? "").toLowerCase();
+    const unit: "hours" | "minutes" | "seconds" | null =
+      /^(h|hr|hrs|hour|hours|std|stunden)$/.test(raw)
+        ? "hours"
+        : /^(m|min|mins|minute|minutes)$/.test(raw)
+          ? "minutes"
+          : /^(s|sec|secs|second|seconds|sek|sekunden)$/.test(raw)
+            ? "seconds"
+            : null;
+    if (!unit || found.has(unit)) continue;
+    found.set(unit, {
+      label: (g[2] ?? "").replace(/^\w/, (c) => c.toUpperCase()),
+      value: Number(g[1]),
+    });
+  }
+  if (found.size < 2) return null;
+  const order = ["hours", "minutes", "seconds"] as const;
+  const units = order
+    .filter((u) => found.has(u))
+    .map((u) => ({ unit: u, label: found.get(u)!.label, value: found.get(u)!.value }));
+  const totalSeconds =
+    (found.get("hours")?.value ?? 0) * 3600 +
+    (found.get("minutes")?.value ?? 0) * 60 +
+    (found.get("seconds")?.value ?? 0);
+  if (totalSeconds <= 0) return null;
+  return { units, totalSeconds };
+}
+
 export function observedCountdownModel(
   cd: VaultPayload["countdown"],
 ): CountdownModel | null {
-  if (!cd?.present || cd.format !== "MM:SS") return null;
-  const m = /^(\d{1,3}):(\d{2})$/.exec((cd.textAt0 ?? "").trim());
-  if (!m) return null;
-  const mins = Number(m[1]);
-  const secs = Number(m[2]);
-  const total = mins * 60 + secs;
-  if (total < 300) return null;
+  if (!cd?.present) return null;
+  // Build 74 (WS4): the witness is the OBSERVED READING,
+  // not one declared format — labelled and colon readings
+  // alike rebuild the model from their parsed remaining
+  // seconds (the Mirel "01 Hrs : 07 Mins : 55 Secs" clock
+  // the MM:SS-only rule dropped). The >=300s floor stands:
+  // a shorter observed loop is a session clock, not a
+  // promo (the WS-F rule).
+  const parsed =
+    parseObservedCountdownReading(cd.textAt0 ?? "") ??
+    parseObservedCountdownReading(cd.textAt1200 ?? "");
+  if (!parsed || parsed.totalSeconds < 300) return null;
+  const total = parsed.totalSeconds;
   return {
     placement: "buy_box",
     layout: "inline_colon",
-    units: [
-      {
-        unit: "minutes",
-        label: "Minutes",
-        initial_static_value: String(mins).padStart(2, "0"),
-      },
-      {
-        unit: "seconds",
-        label: "Seconds",
-        initial_static_value: String(secs).padStart(2, "0"),
-      },
-    ],
+    units: parsed.units.map((u) => ({
+      unit: u.unit,
+      label: u.label,
+      initial_static_value: String(u.value).padStart(2, "0"),
+    })),
     separator: ":",
     end_behavior: {
       mode: "evergreen_duration",
@@ -15651,6 +16123,22 @@ export function draftFromVaultPayload(
       .map((s) => s.trim())
       .filter(Boolean)
       .slice(0, 8);
+  }
+  // Build 74 (EXIT adjudication): marquee content without
+  // the module is unrenderable — the assembled-DOM
+  // conservation gate (WS1) hard-fails the package when IR
+  // marquee items exist but no trust_marquee module mounts
+  // them (the CloudSole stamp-73 "marquee missing" defect:
+  // items extracted, module never detected). The module is
+  // part of the draft whenever the content is.
+  if (
+    (draft.marqueeItems ?? []).length > 0 &&
+    !draft.detectedSections.includes("trust_marquee")
+  ) {
+    draft.detectedSections = [
+      "trust_marquee",
+      ...draft.detectedSections,
+    ];
   }
   // Build 63 (WS-D): the stats_band visual variant from the
   // capture's gauge geometry (pinned Stepprs/Steppillow
@@ -15845,11 +16333,23 @@ export function draftFromVaultPayload(
     for (const p of draft.preservedSections ?? []) {
       if (!p.sourceSectionId) continue;
       const s = spans.get(p.sourceSectionId);
-      if (!s) continue;
-      p.spanPx = s.spanPx;
-      p.spanRho = s.rho;
-      if (s.flattenSelectors.length > 0) {
-        p.mobileFlatten = s.flattenSelectors;
+      if (s) {
+        p.spanPx = s.spanPx;
+        p.spanRho = s.rho;
+        p.centerRatio = s.centerRatio;
+        if (s.split2Col) p.split2Col = s.split2Col;
+        if (s.widgetSpanPx) p.widgetSpanPx = s.widgetSpanPx;
+        if (s.flattenSelectors.length > 0) {
+          p.mobileFlatten = s.flattenSelectors;
+        }
+      }
+      // Build 74 (WS1): visibleCols for measured carousels.
+      if (p.carousel) {
+        const vc = deriveCarouselVisibleCols(
+          payloadIn.elementGeometryMap as unknown as GeometryEntry[],
+          p.sourceSectionId,
+        );
+        if (vc != null) p.carousel.visibleColsDesktop = vc;
       }
     }
   } catch { /* span data is additive */ }
@@ -16916,6 +17416,170 @@ export function deriveCardRailBeltsBySection(
             !anyProse &&
             medH <= 220,
         };
+      }
+    }
+    if (best) out.set(key, best);
+  }
+  return out;
+}
+
+export interface SiblingClusterRoute {
+  kind: "card_rail" | "icon_bar";
+  cols: number;
+  cardW: number;
+  gapPx: number;
+  trackCls: string;
+  glyphPx: number;
+  count: number;
+}
+
+/** Build 74 (WS4, ruling F10b): the homologous
+ *  sibling-cluster PRE-CHECK. A cluster of >=3 sibling
+ *  subtrees sharing one topology (each member's descendant
+ *  tag multiset embeds into the richest member's) is a
+ *  REPEATER construct — card_rail when its members carry
+ *  media + a heading, icon_bar when they carry a glyph + a
+ *  heading — and it routes BEFORE media_story, whose
+ *  one-media + one-text signature otherwise swallows
+ *  multi-item sections whole (the CloudSole/FeetyFirst
+ *  5->1 repeatingItems collapse). Pure geometry + topology:
+ *  no class-name or store identity anywhere. */
+export function deriveSiblingClusterRoutes(
+  map: GeometryEntry[],
+): Map<string, SiblingClusterRoute> {
+  const bySec = new Map<string, GeometryEntry[]>();
+  if (Array.isArray(map)) {
+    for (const e of map) {
+      if (!e.sec) continue;
+      const key = e.sec.replace(/^shopify-section-/, "");
+      const arr = bySec.get(key);
+      if (arr) arr.push(e);
+      else bySec.set(key, [e]);
+    }
+  }
+  const out = new Map<string, SiblingClusterRoute>();
+  const median = (xs: number[]): number => {
+    const s = [...xs].sort((a, b) => a - b);
+    return s[Math.floor(s.length / 2)] ?? 0;
+  };
+  for (const [key, entries] of bySec) {
+    const byParent = new Map<number, GeometryEntry[]>();
+    const byNid = new Map<number, GeometryEntry>();
+    for (const e of entries) {
+      byNid.set(e.nid, e);
+      if (typeof e.parentNid === "number") {
+        const arr = byParent.get(e.parentNid);
+        if (arr) arr.push(e);
+        else byParent.set(e.parentNid, [e]);
+      }
+    }
+    const descendants = (rootNid: number): GeometryEntry[] => {
+      const acc: GeometryEntry[] = [];
+      const queue = [rootNid];
+      while (queue.length > 0) {
+        const nid = queue.shift()!;
+        for (const child of byParent.get(nid) ?? []) {
+          acc.push(child);
+          queue.push(child.nid);
+        }
+      }
+      return acc;
+    };
+    const tagCounts = (rootNid: number): Map<string, number> => {
+      const counts = new Map<string, number>();
+      for (const d of descendants(rootNid)) {
+        const t = (d.tag ?? "").toUpperCase();
+        counts.set(t, (counts.get(t) ?? 0) + 1);
+      }
+      return counts;
+    };
+    let best: SiblingClusterRoute | null = null;
+    for (const [parentNid, siblings] of byParent) {
+      const parent = byNid.get(parentNid);
+      if (!parent?.rect) continue;
+      const groups = new Map<string, GeometryEntry[]>();
+      for (const c of siblings) {
+        if (!c.rect || c.rect[2] < 80 || c.rect[3] < 40) continue;
+        const sig = `${(c.tag ?? "").toUpperCase()}.${(c.cls ?? "").split(/\s+/)[0] ?? ""}`;
+        const arr = groups.get(sig);
+        if (arr) arr.push(c);
+        else groups.set(sig, [c]);
+      }
+      for (const items of groups.values()) {
+        if (items.length < 3) continue;
+        const counts = items.map((it) => tagCounts(it.nid));
+        const sizes = counts.map((c) =>
+          [...c.values()].reduce((a, b) => a + b, 0),
+        );
+        const templateIdx = sizes.indexOf(Math.max(...sizes));
+        const template = counts[templateIdx]!;
+        const members = items.filter((_, i) => {
+          for (const [tag, n] of counts[i]!) {
+            if ((template.get(tag) ?? 0) < n) return false;
+          }
+          return true;
+        });
+        if (members.length < 3) continue;
+        let mediaHeading = 0;
+        let glyphHeading = 0;
+        const glyphSizes: number[] = [];
+        for (const m of members) {
+          const sub = descendants(m.nid);
+          const hasHeading = sub.some(
+            (e) =>
+              /^h[234]$/.test((e.tag ?? "").toLowerCase()) &&
+              (e.text ?? "").trim().length > 0,
+          );
+          const hasMedia = sub.some(
+            (e) => e.hm || /^(img|video|picture)$/i.test(e.tag ?? ""),
+          );
+          const glyph = sub.find((e) => {
+            if (!e.rect) return false;
+            const [, , w, h] = e.rect;
+            return (
+              w >= 12 && w <= 64 && h >= 12 && h <= 64 &&
+              Math.abs(w - h) <= Math.max(6, w * 0.2)
+            );
+          });
+          if (hasHeading && hasMedia) mediaHeading++;
+          if (hasHeading && glyph) {
+            glyphHeading++;
+            glyphSizes.push(glyph!.rect[2]);
+          }
+        }
+        const kind: SiblingClusterRoute["kind"] | null =
+          glyphHeading >= 3 && glyphHeading >= members.length * 0.75
+            ? "icon_bar"
+            : mediaHeading >= 3 && mediaHeading >= members.length * 0.75
+              ? "card_rail"
+              : null;
+        if (!kind) continue;
+        const minY = Math.min(...members.map((e) => e.rect[1]));
+        const firstRow = members
+          .filter((e) => Math.abs(e.rect[1] - minY) <= 6)
+          .sort((a, b) => a.rect[0] - b.rect[0]);
+        const gaps: number[] = [];
+        for (let i = 1; i < firstRow.length; i++) {
+          const prev = firstRow[i - 1]!.rect;
+          const cur = firstRow[i]!.rect;
+          gaps.push(Math.max(0, cur[0] - (prev[0] + prev[2])));
+        }
+        const trackCls = beltCls((parent.cls ?? "").trim())
+          .split(/\s+/)
+          .filter(Boolean)
+          .slice(0, 3)
+          .join(" ");
+        if (kind === "card_rail" && !trackCls) continue;
+        const route: SiblingClusterRoute = {
+          kind,
+          cols: Math.max(1, firstRow.length),
+          cardW: Math.round(median(members.map((e) => e.rect[2]))),
+          gapPx: gaps.length > 0 ? Math.round(median(gaps)) : 0,
+          trackCls,
+          glyphPx: glyphSizes.length > 0 ? Math.round(median(glyphSizes)) : 0,
+          count: members.length,
+        };
+        if (!best || route.count > best.count) best = route;
       }
     }
     if (best) out.set(key, best);
@@ -18538,6 +19202,7 @@ export const Actions = {
   draft.footerNewsletterSub = footer.newsletterSub;
   draft.footerSplitSections = footer.splitSections;
         draft.footerColumns = footer.columns;
+        draft.footerLegalText = footer.legalText;
         if (footer.newsletter || footer.columns.length > 0) {
           foundRegions.add("footer");
         }

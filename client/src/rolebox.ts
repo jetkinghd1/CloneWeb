@@ -89,6 +89,10 @@ export interface RoleBoxSection {
     boxBottom: number;
     leafTop: number;
     leafBottom: number;
+    /** Build 74 (WS3): horizontal leaf union — the
+     *  layoutFrame rho/mu oracle (ruling F2). */
+    leafLeft?: number;
+    leafRight?: number;
   };
 }
 
@@ -335,6 +339,8 @@ export function measureRoleBoxes(doc: any): RoleBoxSection[] {
           : 0;
       let leafTop = Infinity;
       let leafBottom = -Infinity;
+      let leafLeft = Infinity;
+      let leafRight = -Infinity;
       // Children-recursion, not querySelectorAll("*"):
       // the geometry adapter's selector engine has no
       // universal selector (it returned 0 there, silently
@@ -352,6 +358,8 @@ export function measureRoleBoxes(doc: any): RoleBoxSection[] {
           if (lr.width < 4 || lr.height < 4) continue;
           if (lr.top < leafTop) leafTop = lr.top;
           if (lr.bottom > leafBottom) leafBottom = lr.bottom;
+          if (lr.left < leafLeft) leafLeft = lr.left;
+          if (lr.right > leafRight) leafRight = lr.right;
         }
       };
       walkLeaves(sec);
@@ -361,6 +369,8 @@ export function measureRoleBoxes(doc: any): RoleBoxSection[] {
           boxBottom: Math.round(sr.bottom + sy),
           leafTop: Math.round(leafTop + sy),
           leafBottom: Math.round(leafBottom + sy),
+          leafLeft: Math.round(leafLeft),
+          leafRight: Math.round(leafRight),
         };
       }
     } catch (e) {}

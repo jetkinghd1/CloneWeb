@@ -3036,7 +3036,15 @@ export function EditorView({
       // (B49-10 value — tier total when total-priced, else
       // the product price).
       expectedMainPrice:
-        selectedTierTotal(form)?.price ?? (form.price || null),
+        // Build 74 (WS5, ruling F7d): the main surface's
+        // expectation is the t0-SELECTED tier's payable leaf
+        // — the tier total when the bundle is total-priced,
+        // the tier's per-unit price when it is unit-priced
+        // (Stepprs: $35.70/pair, NOT the $42 product price —
+        // the stamp-73 bundle_coherence false FAIL).
+        selectedTierTotal(form)?.price ??
+        selectedTierPrice(form)?.price ??
+        (form.price || null),
       expectedSelectedTierCompareAt:
         selectedTierTotal(form)?.compareAtPrice ??
         selectedTierPrice(form)?.compareAtPrice ??

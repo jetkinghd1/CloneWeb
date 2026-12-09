@@ -173,6 +173,21 @@ export interface CloneProbeTelemetry {
    *  how many modeled/preserved construct roots the clone
    *  rendered, and how many carry data-source-section-id. */
   sectionRoots?: { total: number; withSourceId: number } | null;
+  /** Build 74 (WS1, ruling F5): worst vertical overlap
+   *  between adjacent section roots (the marquee-over-card
+   *  family) — 0 when sections are disjoint in flow. */
+  sectionOverlap?: { maxOverlapPx: number; pair: string } | null;
+  /** Build 74 (WS3, ruling F2/F3): per-section painted-leaf
+   *  span ratios on the clone — rho (span / viewport) and
+   *  mu (centre / viewport) for the layoutFrame gate, plus
+   *  the intra-section void (box height minus leaf union
+   *  height) for the per-section dead-space baseline. */
+  sectionSpans?: {
+    key: string;
+    rho: number;
+    mu: number;
+    voidPx: number;
+  }[] | null;
   /** Build 65 (WS1): Phase-0 rest-state facts — measured
    *  after load + fonts.ready + 2 rAF, BEFORE any
    *  interactive probe touches the page. Absent on
@@ -954,6 +969,51 @@ export function deriveManifestFields(
           .slice(0, 8000);
         if (text) pools[marks[i]!.id] = text;
       }
+      // Build 74 (WS5, ruling F9): pools are built from the
+      // RAW pre-carve section subtrees (above — the chunks
+      // are sliced from renderedHtml before any routing or
+      // carving touches the capture). The buy-box host
+      // section's pool additionally UNIONs the product title
+      // and the variant option labels from the whole page:
+      // themes that render the title/options in a sibling
+      // chunk would otherwise false-flag the buy box's own
+      // painted title/options as foreign text.
+      if (marks.length > 0) {
+        let hostIdx = -1;
+        for (let i = 0; i < marks.length; i++) {
+          const start = marks[i]!.at;
+          const end = i + 1 < marks.length ? marks[i + 1]!.at : html.length;
+          if (html.slice(start, end).includes("/cart/add")) {
+            hostIdx = i;
+            break;
+          }
+        }
+        if (hostIdx >= 0) {
+          const normText = (rawHtml: string): string =>
+            rawHtml
+              .replace(/<[^>]+>/g, " ")
+              .replace(/&[a-z#0-9]+;/gi, " ")
+              .toLowerCase()
+              .replace(/[^a-z0-9à-ỹ]+/gi, " ")
+              .replace(/\s+/g, " ")
+              .trim();
+          const extras: string[] = [];
+          const h1 = /<h1\b[^>]*>([\s\S]*?)<\/h1>/i.exec(html);
+          if (h1) extras.push(normText(h1[1] ?? ""));
+          for (const om of html.matchAll(/<option\b[^>]*>([\s\S]*?)<\/option>/gi)) {
+            const t = normText(om[1] ?? "");
+            if (t) extras.push(t);
+          }
+          const hostId = marks[hostIdx]!.id;
+          const extra = extras.filter(Boolean).join(" ");
+          if (extra) {
+            pools[hostId] = `${pools[hostId] ?? ""} ${extra}`
+              .replace(/\s+/g, " ")
+              .trim()
+              .slice(0, 8000);
+          }
+        }
+      }
       if (Object.keys(pools).length > 0) out.sectionTextPools = pools;
     }
   } catch {
@@ -1392,6 +1452,7 @@ export interface VerificationExpectation {
     initialOptionIndices: (number | null)[];
     initialGallerySlideIndex: number | null;
     initialCarouselSlideIndex: number | null;
+    channelsExpected?: number;
   } | null;
   /** Build 52 (A7): the MAIN surface's own resting
    *  expectation. The single-quote expectation conflated two
@@ -1517,6 +1578,7 @@ export function derivePriceFormat(rendered: string): PriceFormat | null {
 export function priceStringMatchesFormat(
   rendered: string,
   fmt: PriceFormat,
+  opts?: { stripTrailingZeroCents?: boolean },
 ): boolean {
   const s = (rendered ?? "").trim();
   if (!s || !s.includes(fmt.symbol)) return false;
@@ -1528,14 +1590,59 @@ export function priceStringMatchesFormat(
     .replace(new RegExp(`[${PRICE_SYMBOLS}]`, "g"), "")
     .replace(/\s/g, "");
   if (!/^-?\d[\d.,']*$/.test(numeric)) return false;
+  // Build 74 (WS5, ruling F7d): decimal parity binds ONLY
+  // whole prices. A fractional price (cents % 100 !== 0)
+  // always renders with exactly 2 decimals — legitimate
+  // against a whole-dollar source format (the CloudSole
+  // "$45" sample vs the clone's $42.99 payable leaf is not
+  // a format defect). The integer part must still regroup
+  // under the source's thousands rule.
+  {
+    const parsed = parseStoredPrice(s);
+    if (parsed !== null && Math.round(parsed * 100) % 100 !== 0) {
+      const m = /^(.*?)[.,](\d{2})$/.exec(numeric.replace(/^-/, ""));
+      if (!m) return false;
+      const ip = m[1]!;
+      const digits = ip.replace(/[.,']/g, "");
+      if (!/^\d+$/.test(digits)) return false;
+      if (fmt.thousandsSep) {
+        const regrouped = digits.replace(
+          /\B(?=(\d{3})+(?!\d))/g,
+          fmt.thousandsSep,
+        );
+        if (regrouped !== ip) return false;
+      } else if (/[.,']/.test(ip)) {
+        return false;
+      }
+      return true;
+    }
+  }
   let intPart = numeric.replace(/^-/, "");
   let fracPart: string | null = null;
   if (fmt.decimals > 0) {
     const idx = numeric.lastIndexOf(fmt.decimalSep);
-    if (idx < 0) return false;
-    fracPart = numeric.slice(idx + 1);
-    if (!/^\d+$/.test(fracPart) || fracPart.length !== fmt.decimals) return false;
-    intPart = numeric.slice(0, idx).replace(/^-/, "");
+    if (idx < 0) {
+      // Build 74 (WS5, ruling F7d): a whole price may render
+      // WITHOUT its trailing zero cents when the source's
+      // own buy box carries whole-dollar prices
+      // (stripTrailingZeroCents, derived by the caller from
+      // the source samples). Decimal parity is enforced
+      // only where the price is whole AND the source does
+      // not itself strip.
+      const parsed = parseStoredPrice(s);
+      if (
+        !opts?.stripTrailingZeroCents ||
+        parsed === null ||
+        Math.round(parsed * 100) % 100 !== 0
+      ) {
+        return false;
+      }
+      fracPart = null;
+    } else {
+      fracPart = numeric.slice(idx + 1);
+      if (!/^\d+$/.test(fracPart) || fracPart.length !== fmt.decimals) return false;
+      intPart = numeric.slice(0, idx).replace(/^-/, "");
+    }
   } else if (
     fmt.decimalSep &&
     intPart.includes(fmt.decimalSep) &&
@@ -2429,39 +2536,135 @@ export function computeVerificationReport(input: {
     push({ ...def("bundle_coherence"), state: "UNVERIFIED", reason: "probe_error" });
   }
 
-  // Build 65 (WS3): desktop Y-projection dead space — the
-  // clone's largest internal painted-leaf gap fails when
-  // it exceeds max(140px, 1.4x the source's largest
-  // inter-section gap) (Gemini ruling Q5).
+  // Build 74 (WS3, ruling F2): layoutFrame fidelity — the
+  // decisive formation measurement. Per section, the
+  // painted-leaf span ratio (rho) and centre ratio (mu_x)
+  // of the clone must sit within |Δrho| <= 0.08 and
+  // |Δmu| <= 0.06 of the source's. This replaces the
+  // family of width heuristics that kept passing visibly
+  // wrong formations (and failing source-faithful narrow
+  // centred sections, now explicitly protected).
   {
-    const srcGap = sourceMaxInterSectionGap(input.manifest);
-    const cloneGap = t.deadSpace?.desktopMaxGapPx ?? null;
-    if (cloneGap === null) {
+    const cloneSpans = t.sectionSpans ?? null;
+    const srcSpans = new Map<
+      string,
+      { rho: number; mu: number; voidPx: number }
+    >();
+    for (const b of input.manifest?.roleBoxes ?? []) {
+      const ps = b.paintSpan;
+      if (!ps || ps.leafLeft == null || ps.leafRight == null) continue;
+      const vw = b.viewportWidth || 0;
+      if (!(vw > 0)) continue;
+      const key = (b as { sourceSectionId?: string }).sourceSectionId ?? b.key;
+      srcSpans.set(key, {
+        rho: Math.round(((ps.leafRight - ps.leafLeft) / vw) * 1000) / 1000,
+        mu: Math.round((((ps.leafLeft + ps.leafRight) / 2) / vw) * 1000) / 1000,
+        voidPx: Math.max(
+          0,
+          ps.boxBottom - ps.boxTop - (ps.leafBottom - ps.leafTop),
+        ),
+      });
+    }
+    if (!cloneSpans || cloneSpans.length === 0 || srcSpans.size === 0) {
       push({
-        id: "desktop_dead_space_projection",
-        label: "Desktop · khoảng chết chiếu Y ≤ max(140px, 1.4× nguồn)",
+        id: "layout_frame_fidelity",
+        label: "LayoutFrame · độ trung thực ρ/μ từng section",
         state: "UNVERIFIED",
         reason: "probe_target_not_present",
-        evidence: "Đầu dò chưa ghi khoảng chết chiếu Y ở desktop",
+        evidence: "Chưa có span lá sơn ở một phía (nguồn hoặc bản clone)",
       });
     } else {
-      const limit = Math.max(140, Math.round(1.4 * srcGap));
-      if (cloneGap > limit) {
-        push({
-          id: "desktop_dead_space_projection",
-          label: "Desktop · khoảng chết chiếu Y ≤ max(140px, 1.4× nguồn)",
-          state: "VERIFIED_FAIL",
-          evidence: `Khoảng chết chiếu Y lớn nhất ${cloneGap}px ở desktop (trần ${limit}px${srcGap > 0 ? `, gap nguồn lớn nhất ${srcGap}px` : ""})`,
-          needsCodeFix: true,
-        });
-      } else {
-        push({
-          id: "desktop_dead_space_projection",
-          label: "Desktop · khoảng chết chiếu Y ≤ max(140px, 1.4× nguồn)",
-          state: "VERIFIED_PASS",
-          evidence: `Khoảng chết chiếu Y lớn nhất ${cloneGap}px ở desktop (trần ${limit}px)`,
-        });
+      const bad: string[] = [];
+      let matched = 0;
+      let faithful = 0;
+      for (const cs of cloneSpans) {
+        const ss = srcSpans.get(cs.key);
+        if (!ss) continue;
+        matched++;
+        const dRho = Math.abs(cs.rho - ss.rho);
+        const dMu = Math.abs(cs.mu - ss.mu);
+        if (dRho <= 0.08 && dMu <= 0.06) faithful++;
+        else {
+          bad.push(
+            `${cs.key}: Δρ ${dRho.toFixed(3)} · Δμ ${dMu.toFixed(3)} (clone ρ ${cs.rho}/μ ${cs.mu} vs nguồn ρ ${ss.rho}/μ ${ss.mu})`,
+          );
+        }
       }
+      push({
+        id: "layout_frame_fidelity",
+        label: "LayoutFrame · độ trung thực ρ/μ từng section",
+        state:
+          matched === 0
+            ? "UNVERIFIED"
+            : bad.length === 0
+              ? "VERIFIED_PASS"
+              : "VERIFIED_FAIL",
+        ...(matched === 0
+          ? { reason: "probe_target_not_present" as const }
+          : {}),
+        evidence:
+          matched === 0
+            ? "Không section nào ghép được cặp span nguồn/clone"
+            : bad.length === 0
+              ? `${faithful}/${matched} section khớp khung (|Δρ| ≤ 0.08, |Δμ| ≤ 0.06)`
+              : `Section lệch khung: ${bad.slice(0, 3).join(" · ")}`,
+        ...(bad.length > 0 ? { needsCodeFix: true } : {}),
+        population: {
+          expected: srcSpans.size,
+          measured: matched,
+          passed: faithful,
+        },
+      });
+    }
+    // Build 74 (WS3, ruling F3): desktop dead space is now
+    // judged PER SECTION against the source's own
+    // intra-section void: V_clone(s) <= max(96px,
+    // V_source(s) + 48px). The page-wide inter-section
+    // ceiling is retired (it passed 472px voids under an
+    // 1866px ceiling on stamp 73).
+    const cloneVoids = new Map(
+      (cloneSpans ?? []).map((s) => [s.key, s.voidPx]),
+    );
+    if (!cloneSpans || cloneSpans.length === 0 || srcSpans.size === 0) {
+      push({
+        id: "desktop_dead_space_projection",
+        label: "Desktop · khoảng chết trong section ≤ max(96px, nguồn + 48px)",
+        state: "UNVERIFIED",
+        reason: "probe_target_not_present",
+        evidence: "Chưa có đo khoảng chết theo section ở một phía",
+      });
+    } else {
+      const bad: string[] = [];
+      let matched = 0;
+      for (const [key, ss] of srcSpans) {
+        const cv = cloneVoids.get(key);
+        if (cv == null) continue;
+        matched++;
+        const limit = Math.max(96, ss.voidPx + 48);
+        if (cv > limit) {
+          bad.push(`${key}: ${cv}px > trần ${limit}px (nguồn ${ss.voidPx}px)`);
+        }
+      }
+      push({
+        id: "desktop_dead_space_projection",
+        label: "Desktop · khoảng chết trong section ≤ max(96px, nguồn + 48px)",
+        state:
+          matched === 0
+            ? "UNVERIFIED"
+            : bad.length === 0
+              ? "VERIFIED_PASS"
+              : "VERIFIED_FAIL",
+        ...(matched === 0
+          ? { reason: "probe_target_not_present" as const }
+          : {}),
+        evidence:
+          matched === 0
+            ? "Không section nào ghép được cặp khoảng chết nguồn/clone"
+            : bad.length === 0
+              ? `${matched} section trong trần khoảng chết của chính nguồn`
+              : `Khoảng chết vượt trần nguồn: ${bad.slice(0, 3).join(" · ")}`,
+        ...(bad.length > 0 ? { needsCodeFix: true } : {}),
+      });
     }
   }
   // Build 65 (WS5): section-identity population — every
@@ -2503,6 +2706,36 @@ export function computeVerificationReport(input: {
           measured: roots.withSourceId,
           passed: roots.withSourceId,
         },
+      });
+    }
+  }
+  // Build 74 (WS1, ruling F5): no-section-box-overlap —
+  // adjacent section roots must be disjoint in flow; a
+  // strip painting over its neighbour is a hard FAIL.
+  {
+    const ov = t.sectionOverlap ?? null;
+    if (!ov) {
+      push({
+        id: "flow_section_overlap",
+        label: "Flow · các section không chồng lấp",
+        state: "UNVERIFIED",
+        reason: "probe_target_not_present",
+        evidence: "Probe chưa đo chồng lấp giữa các section",
+      });
+    } else if (ov.maxOverlapPx > 8) {
+      push({
+        id: "flow_section_overlap",
+        label: "Flow · các section không chồng lấp",
+        state: "VERIFIED_FAIL",
+        evidence: `Hai section chồng nhau ${ov.maxOverlapPx}px (${ov.pair}) — một dải/section đang sơn đè lên section kề`,
+        needsCodeFix: true,
+      });
+    } else {
+      push({
+        id: "flow_section_overlap",
+        label: "Flow · các section không chồng lấp",
+        state: "VERIFIED_PASS",
+        evidence: `Chồng lấp lớn nhất giữa các section: ${ov.maxOverlapPx}px`,
       });
     }
   }
@@ -3285,18 +3518,30 @@ function computeParityChecks(
         (want.initialTierIndex != null ? 1 : 0) +
         (want.initialGallerySlideIndex != null ? 1 : 0) +
         wc.filter((v) => v != null).length;
+      // Build 74 (WS2, ruling F1): the population contract
+      // for rest channels — when the source model HAS >= 3
+      // channels (tier + gallery + options), recording <= 1
+      // is itself a FAIL: the gate must never again PASS on
+      // a single channel while the gallery/variant channels
+      // go unmeasured (stamp 73: population 1 per store).
+      const expectedChannels = want.channelsExpected ?? channels;
+      const underRecorded = expectedChannels >= 3 && channels <= 1;
       out.push({
         id: "parity_rest_state",
         label: "Parity · trạng thái nghỉ (Phase 0)",
-        state: diffs.length === 0 ? "VERIFIED_PASS" : "VERIFIED_FAIL",
-        evidence:
-          diffs.length === 0
+        state:
+          diffs.length === 0 && !underRecorded
+            ? "VERIFIED_PASS"
+            : "VERIFIED_FAIL",
+        evidence: underRecorded
+          ? `Kênh rest state ghi thiếu: ${channels}/${expectedChannels} kênh — gallery/variant chưa được ghi từ capture`
+          : diffs.length === 0
             ? `Mọi kênh đã ghi khớp t0 (tier ${want.initialTierIndex ?? "—"}, gallery ${want.initialGallerySlideIndex ?? "—"}, ${wc.length} control)`
             : `Lệch rest state: ${diffs.slice(0, 4).join(" · ")}`,
         population: {
-          expected: channels,
+          expected: expectedChannels,
           measured: channels,
-          passed: channels - diffs.length,
+          passed: Math.max(0, channels - diffs.length),
         },
       });
     }
@@ -3380,8 +3625,21 @@ function computeParityChecks(
       evidence: "Nguồn có giá render nhưng clone không thấy mẫu giá nào",
     });
   } else {
+    // Build 74 (WS5, ruling F7d): stripTrailingZeroCents is
+    // derived from the source's own samples — any
+    // whole-dollar non-promo price among them means the
+    // source's buy box deals in whole prices, and a clone
+    // rendering a whole price without trailing zero cents
+    // is faithful, not malformed.
+    const stripTrailingZeroCents = manifest.priceSamples.some((s) => {
+      const n = parseStoredPrice(s);
+      return n !== null && Math.round(n * 100) % 100 === 0;
+    });
     const bad = t.priceSamples.filter(
-      (s) => !priceStringMatchesFormat(s, manifest.priceFormat!),
+      (s) =>
+        !priceStringMatchesFormat(s, manifest.priceFormat!, {
+          stripTrailingZeroCents,
+        }),
     );
     out.push({
       id: "parity_prices",
