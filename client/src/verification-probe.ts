@@ -170,6 +170,13 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
     // "done" and the mobile facts attached.
     phase2: "pending",
     mobile: null,
+    // Build 65 (WS1): Phase-0 rest-state facts — filled by
+    // the FIRST measurement step, before any interaction.
+    restState: null,
+    // Build 65 (WS2): painted text nodes per section for
+    // the content-provenance gate.
+    sectionTexts: null,
+    faqPairs: null,
     marqueePresent: false,
     marqueeStrips: [],
     roleBoxes: [],
@@ -496,6 +503,16 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
   // globals only, no attribute-API writes.
   function measureMobilePhase(): any {
     if ((telemetry as any).phase2 === "done") return Promise.resolve();
+    // Build 65 (WS1): Phase 1's interaction sweeps may have
+    // moved controls off their rest state — reset before the
+    // mobile phase measures anything (the boot re-applies
+    // the recorded t0 projection).
+    try {
+      const w = window as any;
+      if (typeof w.__cspResetRestState === "function") w.__cspResetRestState();
+    } catch {
+      /* no boot on this page — nothing to reset */
+    }
     const win: any = doc.defaultView || w;
     const vh = win.innerHeight || 768;
     const maxY = Math.max(
@@ -680,17 +697,79 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
         }
       } catch (e) {}
       try {
+        // Build 65 (WS3): the width sample covers ALL text
+        // containers, not just <p> — the stamp-72 comparison
+        // first column (~65px) and squeezed bullet lists
+        // lived in td/li elements the <p>-only sample never
+        // saw. Two populations: prose containers (floor
+        // 316px) and table first cells (floor 140px, the
+        // comparison label-column formation).
         let minW: number | null = null;
-        doc.querySelectorAll("p").forEach(function (p: any) {
-          const txt = String(p.textContent || "")
-            .replace(/\s+/g, " ")
-            .trim();
-          if (txt.length < 80) return;
-          const r = p.getBoundingClientRect();
-          if (r.width < 40) return;
-          if (minW === null || r.width < minW) minW = Math.round(r.width);
-        });
+        doc
+          .querySelectorAll("p, li, h2, h3, h4, h5, h6, blockquote")
+          .forEach(function (p: any) {
+            const txt = String(p.textContent || "")
+              .replace(/\s+/g, " ")
+              .trim();
+            if (txt.length < 80) return;
+            const r = p.getBoundingClientRect();
+            if (r.width < 40) return;
+            if (minW === null || r.width < minW) minW = Math.round(r.width);
+          });
         facts.proseMinWidth = minW;
+        let colW: number | null = null;
+        doc.querySelectorAll("table").forEach(function (t: any) {
+          t.querySelectorAll("tr").forEach(function (tr: any) {
+            const cell = tr.querySelector("td, th");
+            if (!cell) return;
+            const txt = String(cell.textContent || "")
+              .replace(/\s+/g, " ")
+              .trim();
+            if (txt.length < 4) return;
+            const r = cell.getBoundingClientRect();
+            if (r.width < 20) return;
+            if (colW === null || r.width < colW) colW = Math.round(r.width);
+          });
+        });
+        facts.tableFirstColMinWidth = colW;
+      } catch (e) {}
+      try {
+        // Build 65 (WS3): page-wide Y-axis painted-leaf
+        // projection (mobile) — the merged interval union's
+        // largest INTERNAL gap catches intra-section voids
+        // the inter-band check cannot see (Steppillow's
+        // ~800-1100px benefits band rode inside one section).
+        const ivals: any[] = [];
+        const sy2 = win.scrollY || 0;
+        doc.querySelectorAll("*").forEach(function (el: any) {
+          if (ivals.length >= 4000) return;
+          if (el.children && el.children.length > 0) return;
+          const r = el.getBoundingClientRect();
+          if (r.height <= 0 || r.width <= 0) return;
+          let cs: any = null;
+          try {
+            cs = win.getComputedStyle(el);
+          } catch (e) {
+            return;
+          }
+          if (!cs || cs.visibility === "hidden" || cs.display === "none")
+            return;
+          ivals.push([r.top + sy2, r.bottom + sy2]);
+        });
+        ivals.sort(function (a: any, b: any) {
+          return a[0] - b[0];
+        });
+        let maxGap = 0;
+        let curEnd = ivals.length > 0 ? ivals[0][1] : 0;
+        for (let i = 1; i < ivals.length; i++) {
+          if (ivals[i][0] > curEnd) {
+            if (ivals[i][0] - curEnd > maxGap) maxGap = ivals[i][0] - curEnd;
+            curEnd = ivals[i][1];
+          } else if (ivals[i][1] > curEnd) {
+            curEnd = ivals[i][1];
+          }
+        }
+        facts.deadSpaceMaxGapPx = Math.round(maxGap);
       } catch (e) {}
       try {
         const btns: any[] = [];
@@ -720,9 +799,17 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
         }
       } catch (e) {}
       try {
+        // Build 65 (WS3): the footer finder covers the
+        // modeled footer module + section-id forms too —
+        // the tag-only finder missed every clone footer
+        // (footer_clearance UNVERIFIED on 4/4 pages).
         const foot =
           doc.querySelector("footer") ||
-          doc.querySelector('[role="contentinfo"]');
+          doc.querySelector('[role="contentinfo"]') ||
+          doc.querySelector('[data-csp-module="footer"]') ||
+          doc.querySelector(
+            '[data-source-section-id*="footer" i], [data-preserved-section*="footer" i]',
+          );
         let stickyH = 0;
         doc.querySelectorAll("*").forEach(function (el: any) {
           let cs: any = null;
@@ -819,6 +906,142 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
         return sleep(250);
       })
       .then(function () {
+        // Build 65 (WS1): Phase-0 rest state — measured
+        // FIRST, before any interactive step (clicks, sweeps)
+        // can move the page off its cold-load state.
+        step("restState", function () {
+          const tiers = Array.prototype.slice.call(
+            doc.querySelectorAll("[data-bundle-tier]"),
+          );
+          let tierIndex: number | null = null;
+          for (let i = 0; i < tiers.length; i++) {
+            if (tiers[i].classList.contains("is-selected")) {
+              tierIndex = i;
+              break;
+            }
+          }
+          if (tierIndex == null) {
+            const holder = doc.querySelector("[data-csp-selected-tier]");
+            const v = holder
+              ? parseInt(holder.getAttribute("data-csp-selected-tier") || "", 10)
+              : NaN;
+            if (Number.isFinite(v)) tierIndex = v;
+          }
+          const groups: string[] = [];
+          const radios = Array.prototype.slice.call(
+            doc.querySelectorAll('input[type="radio"]'),
+          );
+          for (const r of radios) {
+            const n = r.getAttribute("name") || "";
+            if (!groups.includes(n)) groups.push(n);
+          }
+          const radioChecked = groups.map(function (n) {
+            const g = radios.filter(function (r: any) {
+              return (r.getAttribute("name") || "") === n;
+            });
+            const at = g.findIndex(function (r: any) {
+              return r.checked;
+            });
+            return at >= 0 ? at : null;
+          });
+          const selectIndices = Array.prototype.slice
+            .call(doc.querySelectorAll("select"))
+            .map(function (s: any) {
+              return typeof s.selectedIndex === "number" ? s.selectedIndex : null;
+            });
+          // Interleaved controls in DOM order (radio groups
+          // at their first input, selects at their element)
+          // — the ordering the source-side derivation uses.
+          const ctrls: { el: any; index: number | null }[] = [];
+          groups.forEach(function (n) {
+            const g = radios.filter(function (r: any) {
+              return (r.getAttribute("name") || "") === n;
+            });
+            if (g.length === 0) return;
+            const at = g.findIndex(function (r: any) {
+              return r.checked;
+            });
+            ctrls.push({ el: g[0], index: at >= 0 ? at : null });
+          });
+          Array.prototype.slice
+            .call(doc.querySelectorAll("select"))
+            .forEach(function (s: any) {
+              ctrls.push({
+                el: s,
+                index: typeof s.selectedIndex === "number" ? s.selectedIndex : null,
+              });
+            });
+          ctrls.sort(function (a, b) {
+            const pos = a.el.compareDocumentPosition(b.el);
+            return pos & 4 ? 1 : pos & 2 ? -1 : 0;
+          });
+          const controls = ctrls.map(function (c) {
+            return c.index;
+          });
+          const dots = Array.prototype.slice.call(
+            doc.querySelectorAll("[data-gallery-dot]"),
+          );
+          let galleryIndex: number | null = null;
+          for (let i = 0; i < dots.length; i++) {
+            if (dots[i].classList.contains("on")) {
+              galleryIndex = i;
+              break;
+            }
+          }
+          telemetry.restState = {
+            tierIndex,
+            radioChecked,
+            selectIndices,
+            controls,
+            galleryIndex,
+          };
+        });
+        // Build 65 (WS2): painted content text per section
+        // (provenance gate input) — leaf elements with real
+        // text, visible at measurement time.
+        step("sectionTexts", function () {
+          const out: { id: string; texts: string[] }[] = [];
+          const secs = Array.prototype.slice.call(
+            doc.querySelectorAll("[data-source-section-id]"),
+          );
+          for (const sec of secs) {
+            const id = sec.getAttribute("data-source-section-id") || "";
+            if (!id) continue;
+            const texts: string[] = [];
+            const leaves = sec.querySelectorAll("*");
+            for (let li = 0; li < leaves.length && texts.length < 80; li++) {
+              const el = leaves[li];
+              if (el.children && el.children.length > 0) continue;
+              const tag = (el.tagName || "").toLowerCase();
+              if (tag === "script" || tag === "style" || tag === "svg" || tag === "path") continue;
+              const txt = String(el.textContent || "").replace(/\s+/g, " ").trim();
+              if (txt.length < 12) continue;
+              const r = el.getBoundingClientRect();
+              if (r.width === 0 || r.height === 0) continue;
+              const cs = doc.defaultView.getComputedStyle(el);
+              if (!cs || cs.display === "none" || cs.visibility === "hidden" || parseFloat(cs.opacity || "1") < 0.05) continue;
+              texts.push(txt.slice(0, 240));
+            }
+            out.push({ id, texts });
+          }
+          telemetry.sectionTexts = out;
+          // FAQ pairs as painted (question = summary text,
+          // answer = the details' remaining text).
+          const pairs: { q: string; a: string }[] = [];
+          const dets = Array.prototype.slice.call(doc.querySelectorAll("details"));
+          for (const d of dets) {
+            const sum = d.querySelector("summary");
+            if (!sum) continue;
+            const q = String(sum.textContent || "").replace(/\s+/g, " ").trim();
+            const full = String(d.textContent || "").replace(/\s+/g, " ").trim();
+            const a = full.startsWith(q) ? full.slice(q.length).trim() : full;
+            if (q.length >= 6 && a.length >= 15) {
+              pairs.push({ q: q.slice(0, 300), a: a.slice(0, 1200) });
+            }
+            if (pairs.length >= 12) break;
+          }
+          telemetry.faqPairs = pairs;
+        });
         // Each section measures inside its own step() guard: a
         // failure in one section records stepErrors and leaves the
         // other sections' measurements intact.
@@ -2266,6 +2489,62 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
         });
       })
       .then(function () {
+        // Build 65 (WS3): desktop page-wide Y-axis
+        // painted-leaf projection — largest internal gap
+        // of the merged leaf interval union (intra-section
+        // voids included; the inter-band check only sees
+        // section-root spacing).
+        try {
+          const ivals: any[] = [];
+          const syD = w.scrollY || 0;
+          doc.querySelectorAll("*").forEach(function (el: any) {
+            if (ivals.length >= 6000) return;
+            if (el.children && el.children.length > 0) return;
+            const r = el.getBoundingClientRect();
+            if (r.height <= 0 || r.width <= 0) return;
+            let cs: any = null;
+            try {
+              cs = w.getComputedStyle(el);
+            } catch (e) {
+              return;
+            }
+            if (!cs || cs.visibility === "hidden" || cs.display === "none")
+              return;
+            ivals.push([r.top + syD, r.bottom + syD]);
+          });
+          ivals.sort(function (a: any, b: any) {
+            return a[0] - b[0];
+          });
+          let maxGap = 0;
+          let curEnd = ivals.length > 0 ? ivals[0][1] : 0;
+          for (let i = 1; i < ivals.length; i++) {
+            if (ivals[i][0] > curEnd) {
+              if (ivals[i][0] - curEnd > maxGap) maxGap = ivals[i][0] - curEnd;
+              curEnd = ivals[i][1];
+            } else if (ivals[i][1] > curEnd) {
+              curEnd = ivals[i][1];
+            }
+          }
+          (telemetry as any).deadSpace = {
+            desktopMaxGapPx: Math.round(maxGap),
+          };
+        } catch (e) {}
+        // Build 65 (WS5): section-root identity population —
+        // every modeled/preserved construct root, and how
+        // many carry data-source-section-id.
+        try {
+          const roots = doc.querySelectorAll(
+            "[data-csp-module], [data-preserved-section], [data-generic-block]",
+          );
+          let withId = 0;
+          roots.forEach(function (el: any) {
+            if (el.getAttribute("data-source-section-id")) withId++;
+          });
+          (telemetry as any).sectionRoots = {
+            total: roots.length,
+            withSourceId: withId,
+          };
+        } catch (e) {}
         telemetry.consoleErrors = collected.errors.slice(0, 20);
         telemetry.failedRequests = collected.failed.slice(0, 20);
         return w.fetch(cfg.bridgeBase + "/telemetry", {

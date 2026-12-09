@@ -72,3 +72,105 @@ export async function transferCapturedManifestToVault(
   }
   return { ok: true };
 }
+
+/**
+ * Build 65 (WS4): the claim loop's sync watchdog. The
+ * pre-65 loop fired bridge:sync_capture with a flat 300s
+ * channel timeout and no liveness check: a wedged capture
+ * (CloudSole job 4 — claimed, never returned) held the job
+ * until its TTL expired in silence. Now the loop polls the
+ * capture heartbeat while the sync runs: 20s of silence
+ * (or a 135s ceiling per attempt) aborts the sync, ONE
+ * retry runs, and a second failure throws so the caller
+ * settles the job FAILED in its finally path.
+ */
+export interface SyncCaptureReply {
+  ok: boolean;
+  error?: unknown;
+  outcomes?: { url: string; status: string; reason: string }[];
+}
+
+export interface CaptureHeartbeat {
+  phase: string;
+  url: string;
+  at: number;
+}
+
+export interface SyncWatchdogDeps {
+  requestSync: () => Promise<SyncCaptureReply>;
+  fetchHeartbeat: () => Promise<CaptureHeartbeat | null>;
+  abort: () => Promise<unknown>;
+  now?: () => number;
+  sleepMs?: (ms: number) => Promise<void>;
+}
+
+export interface SyncWatchdogOpts {
+  silenceMs?: number;
+  ceilingMs?: number;
+  pollMs?: number;
+  maxAttempts?: number;
+}
+
+export async function runSyncCaptureWithWatchdog(
+  url: string,
+  deps: SyncWatchdogDeps,
+  opts?: SyncWatchdogOpts,
+): Promise<{ reply: SyncCaptureReply; attempts: number }> {
+  const silenceMs = opts?.silenceMs ?? 20_000;
+  const ceilingMs = opts?.ceilingMs ?? 135_000;
+  const pollMs = opts?.pollMs ?? 2_000;
+  const maxAttempts = opts?.maxAttempts ?? 2;
+  const now = deps.now ?? (() => Date.now());
+  const sleepMs =
+    deps.sleepMs ??
+    ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  let lastError = "";
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const startedAt = now();
+    let lastBeatAt = startedAt;
+    let settled = false;
+    let reply: SyncCaptureReply | null = null;
+    let syncError: unknown = null;
+    const p = deps
+      .requestSync()
+      .then((r) => {
+        reply = r;
+        settled = true;
+      })
+      .catch((e) => {
+        syncError = e;
+        settled = true;
+      });
+    let timedOut = "";
+    while (!settled) {
+      await sleepMs(pollMs);
+      if (settled) break;
+      const hb = await deps.fetchHeartbeat().catch(() => null);
+      if (hb && hb.url === url && hb.at > lastBeatAt) lastBeatAt = hb.at;
+      const t = now();
+      if (t - lastBeatAt > silenceMs) {
+        timedOut = `no capture heartbeat for ${Math.round((t - lastBeatAt) / 1000)}s`;
+        break;
+      }
+      if (t - startedAt > ceilingMs) {
+        timedOut = `capture exceeded the ${Math.round(ceilingMs / 1000)}s attempt ceiling`;
+        break;
+      }
+    }
+    if (!timedOut && settled) {
+      if (syncError) throw syncError;
+      return { reply: reply as unknown as SyncCaptureReply, attempts: attempt };
+    }
+    // Wedged attempt: abort (closes the sync window) and
+    // let the abandoned promise settle on its own.
+    await deps.abort().catch(() => null);
+    void p;
+    lastError = timedOut || "capture attempt failed";
+    if (attempt >= maxAttempts) {
+      throw new Error(
+        `capture_watchdog_timeout: ${lastError} (attempts=${attempt})`,
+      );
+    }
+  }
+  throw new Error(`capture_watchdog_timeout: ${lastError || "no attempt ran"}`);
+}

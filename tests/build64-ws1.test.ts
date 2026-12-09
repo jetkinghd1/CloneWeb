@@ -247,15 +247,19 @@ function goodMobile(): ProbeMobileFacts {
     gaps: [{ after: "a", px: 40 }],
     rails: [{ id: "r1", activeLeft: 16, activeRight: 364, textOverflow: false }],
     proseMinWidth: 348,
+    // Build 65 (WS3): healthy facts for the widened prose
+    // check + the Y-projection dead-space check.
+    tableFirstColMinWidth: 180,
+    deadSpaceMaxGapPx: 60,
     nav: { buttons: 2, hasPaintedSvg: true, nextDisabledAtStart: false },
     footer: { bottom: 768, viewportH: 768, stickyBarH: 64, occluded: false },
   };
 }
 
 describe("Build 64 WS1c — Phase-2 mobile checks", () => {
-  test("absent mobile facts -> all six checks UNVERIFIED, never PASS (anti-vacuity lock)", () => {
+  test("absent mobile facts -> all seven checks UNVERIFIED, never PASS (anti-vacuity lock)", () => {
     const checks = buildMobileChecks(telemetryWith(null, "pending"), null);
-    expect(checks).toHaveLength(6);
+    expect(checks).toHaveLength(7);
     expect(checks.every((c) => c.state === "UNVERIFIED")).toBe(true);
   });
 
@@ -340,9 +344,9 @@ describe("Build 64 WS1c — Phase-2 mobile checks", () => {
     );
   });
 
-  test("healthy mobile facts -> all six PASS", () => {
+  test("healthy mobile facts -> all seven PASS", () => {
     const checks = buildMobileChecks(telemetryWith(goodMobile(), "done"), null);
-    expect(checks).toHaveLength(6);
+    expect(checks).toHaveLength(7);
     expect(checks.every((c) => c.state === "VERIFIED_PASS")).toBe(true);
   });
 

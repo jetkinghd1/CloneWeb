@@ -380,7 +380,13 @@ function sectionWrap(form: CloneForm, id: string, inner: string, opts?: { contai
   // clone sub-regions by this identity.
   const srcSec = form.sectionSourceIds?.[id];
   const srcSecAttr = srcSec ? ` data-source-section-id="${esc(srcSec)}"` : "";
-  return `<div data-csp-module="${esc(id)}"${srcSecAttr} style="${bg}${padVars}text-align:${st.align}"><div style="max-width:${opts?.containerMaxPx && opts.containerMaxPx > 0 ? `${Math.round(opts.containerMaxPx)}px` : "1100px"};margin:0 auto;padding:${padTop} 16px ${padBottom};font-family:system-ui,sans-serif;color:#1c1c1e;font-size:16px;line-height:1.55">${inner}</div></div>`;
+  // Build 65 (WS1): the buy-box root carries the t0 rest-state
+  // contract (integer indices as JSON) for cspRestStateBoot.
+  const restAttr =
+    id === "product_details" && form.restState
+      ? ` data-csp-rest="${esc(JSON.stringify(form.restState))}"`
+      : "";
+  return `<div data-csp-module="${esc(id)}"${srcSecAttr}${restAttr} style="${bg}${padVars}text-align:${st.align}"><div style="max-width:${opts?.containerMaxPx && opts.containerMaxPx > 0 ? `${Math.round(opts.containerMaxPx)}px` : "1100px"};margin:0 auto;padding:${padTop} 16px ${padBottom};font-family:system-ui,sans-serif;color:#1c1c1e;font-size:16px;line-height:1.55">${inner}</div></div>`;
 }
 // Section heading at the module's configured desktop title size,
 // weight and line-height (defaults reproduce the measured sample
@@ -709,15 +715,15 @@ function galleryCarouselHtml(form: CloneForm, opts: ExportOptions): string {
   // first slide. Without sets the script is byte-identical to
   // the pre-sync gallery.
   const setsDecl = colorSets
-    ? `var allSlides=[].slice.call(slides);var visible=allSlides.filter(function(s){return s.style.display!=='none'});var curSet=${colorSets.defaultSet};var SETNAMES=${JSON.stringify(colorSets.names)};function applySet(){visible=allSlides.filter(function(s){var cs=s.getAttribute('data-cset');if(!cs)return true;return cs.split(',').indexOf(String(curSet))>=0;});allSlides.forEach(function(s){s.style.display=visible.indexOf(s)>=0?'':'none';});${showThumbs ? "thumbs.forEach(function(d,k){d.style.display=visible.indexOf(allSlides[k])>=0?'':'none';});" : ""}}function markDots(){var ds=w.querySelectorAll('[data-gallery-dot]');ds.forEach(function(d,k){d.classList.toggle('on',k===i)});}function renderDots(){w.querySelectorAll('.cspg-dots').forEach(function(wrap){wrap.innerHTML='';visible.forEach(function(_,k){var b=document.createElement('button');b.type='button';b.className='cspg-dot'+(k===i?' on':'');b.setAttribute('data-gallery-dot',k);b.setAttribute('aria-label','Go to slide '+(k+1));b.addEventListener('click',function(){go(k)});wrap.appendChild(b);});});}document.addEventListener('csp:color-change',function(e){var name=e&&e.detail&&e.detail.name;var si=SETNAMES.indexOf(name);if(si<0||si===curSet)return;curSet=si;i=0;applySet();renderDots();go(0);});`
+    ? `var allSlides=[].slice.call(slides);var visible=allSlides.filter(function(s){return s.style.display!=='none'});var curSet=${colorSets.defaultSet};var SETNAMES=${JSON.stringify(colorSets.names)};function applySet(){visible=allSlides.filter(function(s){var cs=s.getAttribute('data-cset');if(!cs)return true;return cs.split(',').indexOf(String(curSet))>=0;});allSlides.forEach(function(s){s.style.display=visible.indexOf(s)>=0?'':'none';});${showThumbs ? "thumbs.forEach(function(d,k){d.style.display=visible.indexOf(allSlides[k])>=0?'':'none';});" : ""}}function markDots(){var ds=w.querySelectorAll('[data-gallery-dot]');ds.forEach(function(d){d.classList.toggle('on',Number(d.getAttribute('data-gallery-dot'))===i)});}function renderDots(){w.querySelectorAll('.cspg-dots').forEach(function(wrap){wrap.innerHTML='';visible.forEach(function(_,k){var b=document.createElement('button');b.type='button';b.className='cspg-dot'+(k===i?' on':'');b.setAttribute('data-gallery-dot',k);b.setAttribute('aria-label','Go to slide '+(k+1));b.addEventListener('click',function(){go(k)});wrap.appendChild(b);});});}document.addEventListener('csp:color-change',function(e){var name=e&&e.detail&&e.detail.name;var si=SETNAMES.indexOf(name);if(si<0||si===curSet)return;curSet=si;i=0;applySet();renderDots();go(0);});`
     : "";
   const goLen = colorSets ? "visible.length" : "slides.length";
   const dotsToggle = colorSets
     ? "markDots();"
-    : "dots.forEach(function(d,k){d.classList.toggle('on',k===i)});";
+    : "dots.forEach(function(d){d.classList.toggle('on',Number(d.getAttribute('data-gallery-dot'))===i)});";
   const dotsBind = colorSets
     ? "renderDots();"
-    : "dots.forEach(function(d,k){d.addEventListener('click',function(){go(k)})});";
+    : "dots.forEach(function(d){d.addEventListener('click',function(){go(Number(d.getAttribute('data-gallery-dot'))||0)})});";
   // Zoom / lightbox (build 10): an opt-in Media setting, OFF by
   // default — the source is only cloned with it when the page
   // proved zoom exists or the seller enables it. A tap (not a
@@ -1094,7 +1100,15 @@ function faqRowHtml(form: CloneForm, f: CloneForm["faqs"][number], open: boolean
   // the others with no script.
   const nameAttr =
     form.faqGroupMode === "exclusive" ? ` name="csp-faq-group"` : "";
-  return `<details${stamp}${nameAttr}${open ? " open" : ""} style="border-bottom:1px solid #e3e3e3;padding:10px 0"><summary style="font-weight:700;cursor:pointer">${slotIconHtml(f, { color: "#1c1c1e", filled: true, fallback: "check" })} ${esc(f.q)}${marker}</summary><p style="color:#444;margin:8px 0 0">${esc(f.a)}</p></details>`;
+  // Build 65 (WS2): every answer region is labelled by its
+  // OWN question — the stamp-72 FeetyFirst failure had all
+  // five regions carrying Q1's name. The key is the row's
+  // own index (or a question hash when unindexed).
+  const qKey =
+    rowIndex !== undefined
+      ? String(rowIndex)
+      : String(Math.abs([...f.q].reduce((h, c) => (h * 31 + c.charCodeAt(0)) | 0, 7)));
+  return `<details${stamp}${nameAttr}${open ? " open" : ""} style="border-bottom:1px solid #e3e3e3;padding:10px 0"><summary id="csp-faq-q-${qKey}" style="font-weight:700;cursor:pointer">${slotIconHtml(f, { color: "#1c1c1e", filled: true, fallback: "check" })} ${esc(f.q)}${marker}</summary><p role="region" aria-labelledby="csp-faq-q-${qKey}" style="color:#444;margin:8px 0 0">${esc(f.a)}</p></details>`;
 }
 
 function faqInnerHtml(form: CloneForm): string | null {
@@ -1281,7 +1295,7 @@ export function comparisonCardHtml(form: CloneForm, accent: string): string {
   const brandCell = form.logoUrl.trim()
     ? `<img src="${esc(form.logoUrl)}" alt="${esc(form.brand || "Brand")}" style="height:26px;width:auto;max-width:150px;object-fit:contain;display:inline-block;vertical-align:middle">`
     : esc(form.brand || "Ours");
-  return `<div data-comparison-card style="border-radius:20px;overflow:hidden;border:1px solid #e6eaee;box-shadow:0 2px 10px rgba(16,24,40,.06)"><table style="width:100%;border-collapse:collapse;background:#fff"><thead><tr><th style="padding:12px 14px;text-align:left"></th><th style="padding:10px;text-align:center"><span style="display:inline-block;background:${accent};color:#fff;font-weight:800;padding:5px 16px;border-radius:8px">${brandCell}</span></th><th style="padding:12px;text-align:center;font-weight:800">${esc(rival)}</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  return `<div data-comparison-card style="border-radius:20px;overflow:hidden;border:1px solid #e6eaee;box-shadow:0 2px 10px rgba(16,24,40,.06)"><style>[data-comparison-card] td:first-child,[data-comparison-card] th:first-child{min-width:140px}</style><table style="width:100%;border-collapse:collapse;background:#fff"><thead><tr><th style="padding:12px 14px;text-align:left"></th><th style="padding:10px;text-align:center"><span style="display:inline-block;background:${accent};color:#fff;font-weight:800;padding:5px 16px;border-radius:8px">${brandCell}</span></th><th style="padding:12px;text-align:center;font-weight:800">${esc(rival)}</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
 // The sample's eBook card: a black "eBook" badge overlapping the
@@ -1437,7 +1451,14 @@ export function detailsBlockHtml(
       const saleHtml = syncMain
         ? `<span data-sync-price>${esc(money(form, initPrice))}</span>`
         : esc(money(form, initPrice));
-      const compareHtml = initCompare.trim()
+      // Build 65 (WS2): compare-at renders only when it is
+      // numerically greater than the payable price.
+      const compareNum = parseFloat(initCompare.replace(/[^0-9.]/g, ""));
+      const priceNum = parseFloat(initPrice.replace(/[^0-9.]/g, ""));
+      const compareHtml = (
+        initCompare.trim() &&
+        !(Number.isFinite(compareNum) && Number.isFinite(priceNum) && compareNum <= priceNum)
+      )
         ? syncMain
           ? `<s data-sync-compare style="color:#999;font-weight:400;font-size:17px">${esc(money(form, initCompare))}</s>`
           : `<s style="color:#999;font-weight:400;font-size:17px">${esc(money(form, initCompare))}</s>`
@@ -2917,6 +2938,29 @@ export function mediaFitBeltCss(
  *    FreeformProse shell: a 760px reading column with
  *    16px inline padding (its internal inline box widths
  *    are stripped by stripProseInlineBoxes). */
+/** Build 65 (WS1): boolean-state attribute normalization.
+ *  HTML boolean attributes are PRESENCE-based: a source
+ *  framework's `checked="false"` / `selected="false"` /
+ *  `open="false"` still CHECKS the radio, SELECTS the
+ *  option, OPENS the details — and when several items in a
+ *  group carry the attribute, the browser settles on the
+ *  LAST one (the stamp-72 "last item selected" family:
+ *  last tier, last swatch, largest size, last gallery dot,
+ *  all FAQs open). The renderer therefore OMITS the
+ *  attribute entirely on inactive items: a ="false" value
+ *  is removed; any other value is left untouched. Script
+ *  and style bodies are never rewritten. */
+const BOOLEAN_STATE_ATTRS =
+  /\s(?:checked|selected|open|disabled|hidden|required|readonly|multiple)\s*=\s*(?:"false"|'false')/gi;
+export function normalizeBooleanStateAttrs(html: string): string {
+  const parts = html.split(/(<script\b[\s\S]*?<\/script>|<style\b[\s\S]*?<\/style>)/gi);
+  return parts
+    .map((part, i) =>
+      i % 2 === 1 ? part : part.replace(BOOLEAN_STATE_ATTRS, ""),
+    )
+    .join("");
+}
+
 export function isProseDominantSection(html: string): boolean {
   if (/<(img|video|table|iframe|form)\b/i.test(html)) return false;
   const clean = html
@@ -2976,17 +3020,68 @@ export function stripProseInlineBoxes(html: string): string {
   });
 }
 
-export function sectionShellCss(scopeId: string, prose: boolean): string {
+export function sectionShellCss(
+  scopeId: string,
+  prose: boolean,
+  opts?: {
+    /** Build 65 (WS3): measured painted span (W_span,source)
+     *  + rho from the capture geometry. */
+    spanPx?: number;
+    spanRho?: number;
+    /** Build 65 (WS3): multi-column container class
+     *  signatures to flatten at phone width. */
+    flattenSelectors?: string[] | null;
+    /** Section carries a <table> (comparison formation). */
+    hasTable?: boolean;
+  },
+): string {
   let css =
     `#${scopeId}{margin-block:0}` +
     `#${scopeId}>*{margin-block:0}` +
     `@media (max-width:767px){` +
-    `#${scopeId}>div:first-of-type,#${scopeId}>section:first-of-type{padding-block:clamp(24px,5vw,40px)!important;min-height:0!important;height:auto!important}` +
+    `#${scopeId}>div:first-of-type,#${scopeId}>section:first-of-type{padding-block:clamp(24px,5vw,40px)!important;padding-inline:0!important;min-height:0!important;height:auto!important}` +
     `#${scopeId} [style*="min-height"]{min-height:0!important}` +
+    `#${scopeId} :where(p,li,td,th,h2,h3,h4,h5,h6,blockquote){max-width:100%!important;box-sizing:border-box}` +
     `}`;
-  if (prose) {
+  // Build 65 (WS3): mobile recursive flattening — the
+  // containers measured multi-column on the source (grid
+  // >= 2 cols or wide flex rows, icon/pill rows exempt at
+  // derivation) collapse to ONE column at phone width and
+  // their children take the full width.
+  const flat = (opts?.flattenSelectors ?? []).filter(Boolean);
+  if (flat.length > 0) {
+    const sels = flat.map((s) => `#${scopeId} ${s}`).join(",");
+    const kids = flat.map((s) => `#${scopeId} ${s}>*`).join(",");
     css +=
-      `#${scopeId}.csp-prose-shell>div:first-of-type,#${scopeId}.csp-prose-shell>section:first-of-type{width:100%;max-width:760px;margin-inline:auto;padding-inline:16px;box-sizing:border-box}`;
+      `@media (max-width:767px){` +
+      `${sels}{grid-template-columns:1fr!important;flex-direction:column!important}` +
+      `${kids}{width:100%!important;max-width:100%!important;flex:1 1 auto!important;box-sizing:border-box!important}` +
+      `}`;
+  }
+  // Build 65 (WS3): comparison formation — the label
+  // column keeps a readable floor on both viewports.
+  if (opts?.hasTable) {
+    css +=
+      `#${scopeId} table td:first-child,#${scopeId} table th:first-child{min-width:140px}`;
+  }
+  if (prose) {
+    // Build 65 (WS3): the desktop column width comes from
+    // the MEASURED span (W_span,source + 32), never from
+    // Build 64's hardcoded 760px cap (Gemini ruling: the
+    // cap crushed 1160-1240px sections to ~660-760px).
+    // rho >= 0.93 means the source section is effectively
+    // full-bleed: no cap at all. Unmeasured: no cap either
+    // — an unmeasured width is never invented.
+    const span = opts?.spanPx ?? 0;
+    const rho = opts?.spanRho ?? 0;
+    const maxW =
+      span > 0
+        ? rho < 0.93
+          ? `max-width:${Math.round(span + 32)}px;`
+          : `max-width:none;`
+        : `max-width:760px;`;
+    css +=
+      `#${scopeId}.csp-prose-shell>div:first-of-type,#${scopeId}.csp-prose-shell>section:first-of-type{width:100%;${maxW}margin-inline:auto;padding-inline:16px;box-sizing:border-box}`;
   }
   return `<style>${css}</style>`;
 }
@@ -2996,11 +3091,14 @@ export function sectionShellCss(scopeId: string, prose: boolean): string {
  *  bar plus the safe area plus 16px, so the footer can
  *  scroll fully clear of it (the stamp-69 Stepprs footer
  *  line sat under the bar). No bar -> no rule -> 0. */
-export const STICKY_CLEARANCE_STYLE = `<style>:root{--csp-sticky-bar-h:80px}body{padding-bottom:calc(var(--csp-sticky-bar-h) + env(safe-area-inset-bottom, 0px) + 16px)}</style>`;
+export const STICKY_CLEARANCE_STYLE = `<style>:root{--csp-sticky-bar-h:88px}body{padding-bottom:calc(var(--csp-sticky-bar-h) + env(safe-area-inset-bottom, 0px) + 16px)}</style>`;
 
 export function preservedSectionHtml(
   p: PreservedSectionForm,
-  opts?: { comparisonRows?: CloneForm["comparisonRows"] },
+  opts?: {
+    comparisonRows?: CloneForm["comparisonRows"];
+    restState?: CloneForm["restState"];
+  },
 ): string {
   // Build 50 (B50-B5): an app-widget shell renders as its
   // SLOT (the app-owned-parts rule: slot + config + a
@@ -3285,10 +3383,20 @@ export function preservedSectionHtml(
   // playback contract (ambient vs click-to-play) — the
   // same normalization the Liquid export applies.
   html = applyVideoPlaybackContract(html);
+  // Build 65 (WS1): boolean-state attributes with ="false"
+  // values are REMOVED (presence alone activates them in
+  // HTML — the last-item-wins rest-state corruption).
+  html = normalizeBooleanStateAttrs(html);
   // Build 64 (WS3): the SectionShell + FreeformProse shell.
   const proseShell = isProseDominantSection(html);
   if (proseShell) html = stripProseInlineBoxes(html);
-  return `<div class="csp-preserved-scope${proseShell ? " csp-prose-shell" : ""}" id="${scopeId}" data-preserved-section="${esc(p.id)}" data-csp-module="${esc(moduleAttr)}"${srcSecAttr}${remAttr}>${sectionShellCss(scopeId, proseShell)}${css.trim() ? `<style>${css}</style>` : ""}${surfaceBelt}${buttonBelt}${multicolumnBelt}${multicolumnWrapperBelt}${multicolumnInfoPadBelt}${multicolumnCardBgBelt}${structuralBelts}${cardFrameCss(scopeId, p, html)}${iconBarBeltCss(scopeId, p)}${cardRailBeltCss(scopeId, p)}${mediaStoryBeltCss(scopeId, p)}${mediaFitBeltCss(scopeId, p.mediaFitBelt)}${stripBeltCss(scopeId, p, html)}${accordionBeltCss(scopeId, p, html, css)}${dawnMediaBelt}<style>${preservedOverflowGuardCss(scopeId)}</style>${isLibrarySlider && !carouselCfg ? `<style>${PRESERVED_SLIDER_CSS(scopeId)}</style>` : ""}${carouselCfg ? `<style>${CAROUSEL_CSS(scopeId, carouselCfg, slideSelfFormed(html))}</style>` : ""}${isGenericSlider ? `<style>${PRESERVED_GENERIC_SLIDER_CSS(scopeId)}</style>` : ""}${html}${carouselCfg ? CAROUSEL_SCRIPT : isLibrarySlider ? PRESERVED_SLIDER_SCRIPT : ""}${isGenericSlider ? PRESERVED_GENERIC_SLIDER_SCRIPT : ""}${hasPlayableMedia ? PRESERVED_MEDIA_SCRIPT : ""}${sectionHasDisclosureGroup(html) ? PRESERVED_DISCLOSURE_SCRIPT : ""}${sectionHasModal(html) ? PRESERVED_MODAL_SCRIPT : ""}${sectionHasVariantGallery(html) ? VARIANT_GALLERY_SCRIPT : ""}${needsFontFallback ? PRESERVED_FONT_FALLBACK_SCRIPT : ""}${isBar ? ANNOUNCEMENT_HYDRATION_SCRIPT : ""}</div>`;
+  // Build 65 (WS1): a preserved section holding the product
+  // form IS the buy-box root — it carries the rest contract.
+  const restAttr =
+    opts?.restState && /\/cart\/add|product-form/i.test(html)
+      ? ` data-csp-rest="${esc(JSON.stringify(opts.restState))}"`
+      : "";
+  return `<div class="csp-preserved-scope${proseShell ? " csp-prose-shell" : ""}" id="${scopeId}" data-preserved-section="${esc(p.id)}" data-csp-module="${esc(moduleAttr)}"${srcSecAttr}${remAttr}${restAttr}>${sectionShellCss(scopeId, proseShell, { spanPx: p.spanPx, spanRho: p.spanRho, flattenSelectors: p.mobileFlatten, hasTable: /<table\b/i.test(html) })}${css.trim() ? `<style>${css}</style>` : ""}${surfaceBelt}${buttonBelt}${multicolumnBelt}${multicolumnWrapperBelt}${multicolumnInfoPadBelt}${multicolumnCardBgBelt}${structuralBelts}${cardFrameCss(scopeId, p, html)}${iconBarBeltCss(scopeId, p)}${cardRailBeltCss(scopeId, p)}${mediaStoryBeltCss(scopeId, p)}${mediaFitBeltCss(scopeId, p.mediaFitBelt)}${stripBeltCss(scopeId, p, html)}${accordionBeltCss(scopeId, p, html, css)}${dawnMediaBelt}<style>${preservedOverflowGuardCss(scopeId)}</style>${isLibrarySlider && !carouselCfg ? `<style>${PRESERVED_SLIDER_CSS(scopeId)}</style>` : ""}${carouselCfg ? `<style>${CAROUSEL_CSS(scopeId, carouselCfg, slideSelfFormed(html))}</style>` : ""}${isGenericSlider ? `<style>${PRESERVED_GENERIC_SLIDER_CSS(scopeId)}</style>` : ""}${html}${carouselCfg ? CAROUSEL_SCRIPT : isLibrarySlider ? PRESERVED_SLIDER_SCRIPT : ""}${isGenericSlider ? PRESERVED_GENERIC_SLIDER_SCRIPT : ""}${hasPlayableMedia ? PRESERVED_MEDIA_SCRIPT : ""}${sectionHasDisclosureGroup(html) ? PRESERVED_DISCLOSURE_SCRIPT : ""}${sectionHasModal(html) ? PRESERVED_MODAL_SCRIPT : ""}${sectionHasVariantGallery(html) ? VARIANT_GALLERY_SCRIPT : ""}${needsFontFallback ? PRESERVED_FONT_FALLBACK_SCRIPT : ""}${isBar ? ANNOUNCEMENT_HYDRATION_SCRIPT : ""}</div>`;
 }
 
 /** Build 48 (B1): the captured flow as ENTRIES — generic
@@ -3389,7 +3497,7 @@ export function genericFlowEntries(
       entries.push({
         domIndex: p.domIndex,
         order: p.order ?? entries.length + 1,
-        html: preservedSectionHtml(p),
+        html: preservedSectionHtml(p, { restState: form.restState }),
       });
     }
   }
@@ -3817,7 +3925,7 @@ export function sectionHtml(
       return STICKY_CLEARANCE_STYLE + sectionWrap(
         form,
         "sticky_bar",
-        `<div data-sticky-bar data-sticky-atc style="position:fixed;left:0;right:0;bottom:0;z-index:80;background:rgba(255,255,255,.98);border-top:1px solid #d5dbe1;box-shadow:0 -6px 24px rgba(0,0,0,.14);padding:10px 16px;transform:translateY(110%);transition:transform .3s ease">${SMOOTH_SCROLL_STYLE}<div style="max-width:1100px;margin:0 auto;display:flex;align-items:center;gap:12px">${thumb ? `<img src="${esc(thumb.url)}" alt="" loading="lazy" style="width:44px;height:44px;border-radius:8px;object-fit:cover;flex:none">` : ""}<div style="flex:1;min-width:0"><div style="font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(form.productName)}</div><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span data-sticky-price style="color:${accent};font-weight:800">${esc(money(form, stickyTier?.price || form.price))}</span>${compare ? `<span data-sticky-compare style="color:#8a94a0;text-decoration:line-through;font-size:13px">${esc(money(form, compare))}</span>` : ""}${badge ? `<span style="background:${accent};color:#fff;font-size:11px;font-weight:800;padding:2px 8px;border-radius:999px">${esc(badge)}</span>` : ""}</div></div><a data-sticky-atc-button href="${esc(href)}" style="background:${accent};color:#fff;padding:11px 20px;border-radius:999px;font-weight:700;text-decoration:none;flex:none">${esc(btnLabel)}</a></div></div><script>(function(){var bar=document.querySelector('[data-sticky-atc]');if(!bar)return;var main=document.querySelector('[data-atc-button]');function show(v){bar.style.transform=v?'translateY(0)':'translateY(110%)';}if(main&&'IntersectionObserver' in window){var io=new IntersectionObserver(function(es){es.forEach(function(e){show(!e.isIntersecting&&window.scrollY>120);});},{threshold:0});io.observe(main);}else{window.addEventListener('scroll',function(){show(window.scrollY>600);},{passive:true});}{var sp=bar.querySelector('[data-sticky-price]');var sc=bar.querySelector('[data-sticky-compare]');var lastRev=-1;var applyS=function(d){if(!d||typeof d.revision!=='number'||d.revision<lastRev)return;lastRev=d.revision;if(sp&&d.priceText)sp.textContent=d.priceText;if(sc)sc.textContent=d.compareText||'';};if(window.__cspPurchase)window.__cspPurchase.subscribe(applyS);document.addEventListener('csp:bundle-tier-change',function(e){applyS(e&&e.detail);});}})();</script>`,
+        `<div data-sticky-bar data-sticky-atc style="position:fixed;left:0;right:0;bottom:0;z-index:80;background:rgba(255,255,255,.98);border-top:1px solid #d5dbe1;box-shadow:0 -6px 24px rgba(0,0,0,.14);padding:10px 16px;transform:translateY(110%);transition:transform .3s ease">${SMOOTH_SCROLL_STYLE}<div style="max-width:1100px;margin:0 auto;display:flex;align-items:center;gap:12px">${thumb ? `<img src="${esc(thumb.url)}" alt="" loading="lazy" style="width:44px;height:44px;border-radius:8px;object-fit:cover;flex:none">` : ""}<div style="flex:1;min-width:0"><div style="font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(form.productName)}</div><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span data-sticky-price style="color:${accent};font-weight:800">${esc(money(form, stickyTier?.price || form.price))}</span>${compare ? `<span data-sticky-compare style="color:#8a94a0;text-decoration:line-through;font-size:13px">${esc(money(form, compare))}</span>` : ""}${badge ? `<span style="background:${accent};color:#fff;font-size:11px;font-weight:800;padding:2px 8px;border-radius:999px">${esc(badge)}</span>` : ""}</div></div><a data-sticky-atc-button href="${esc(href)}" style="background:${accent};color:#fff;padding:11px 20px;border-radius:999px;font-weight:700;text-decoration:none;flex:none">${esc(btnLabel)}</a></div></div><script>(function(){var bar=document.querySelector('[data-sticky-atc]');if(!bar)return;var setH=function(){var h=bar.getBoundingClientRect().height;if(h>0)document.documentElement.style.setProperty('--csp-sticky-bar-h',Math.ceil(h)+'px');};setH();if('ResizeObserver' in window){new ResizeObserver(setH).observe(bar);}var main=document.querySelector('[data-atc-button]');function show(v){bar.style.transform=v?'translateY(0)':'translateY(110%)';}if(main&&'IntersectionObserver' in window){var io=new IntersectionObserver(function(es){es.forEach(function(e){show(!e.isIntersecting&&window.scrollY>120);});},{threshold:0});io.observe(main);}else{window.addEventListener('scroll',function(){show(window.scrollY>600);},{passive:true});}{var sp=bar.querySelector('[data-sticky-price]');var sc=bar.querySelector('[data-sticky-compare]');var lastRev=-1;var applyS=function(d){if(!d||typeof d.revision!=='number'||d.revision<lastRev)return;lastRev=d.revision;if(sp&&d.priceText)sp.textContent=d.priceText;if(sc)sc.textContent=d.compareText||'';};if(window.__cspPurchase)window.__cspPurchase.subscribe(applyS);document.addEventListener('csp:bundle-tier-change',function(e){applyS(e&&e.detail);});}})();</script>`,
         { container: false },
       );
     }
@@ -3854,7 +3962,12 @@ export function sectionHtml(
                 `<div style="flex:1;min-width:140px">${split ? `<h2 style="font-size:16px;font-weight:800;margin:0 0 8px">${esc(c.heading)}</h2>` : `<p style="font-weight:800;margin:0 0 8px">${esc(c.heading)}</p>`}<ul style="list-style:none;margin:0;padding:0">${c.links
                   .map(
                     (l) =>
-                      `<li style="margin:4px 0"><a href="#" style="color:#5b6672;text-decoration:none">${esc(l)}</a></li>`,
+                      // Build 65 (WS2): footer links carry no
+                      // URL in the IR — an unroutable link
+                      // renders as a <span>, never a dead
+                      // href="#" anchor (the stamp-72 Track
+                      // My Order P0).
+                      `<li style="margin:4px 0"><span style="color:#5b6672">${esc(l)}</span></li>`,
                   )
                   .join("")}</ul></div>`,
             )
@@ -5154,6 +5267,29 @@ function hoistFixedLayers(html: string): string {
 // the wrapper to the body's end, where no container can become
 // their containing block.
 export const CSP_PAGE_OPEN = `<div class="csp-page" style="container-type:inline-size;container-name:csp-page;overflow-x:clip">`;
+/** Build 65 (WS1): cspRestStateBoot — the SINGLE owner of
+ *  cold-load rest-state projection. Construct scripts render
+ *  their own defaults; source-framework markup can carry
+ *  presence-based boolean attributes that settle on the
+ *  LAST item of every group (the stamp-72 family). After
+ *  layout settles (fonts + ResizeObserver), the boot applies
+ *  the capture's recorded t0 indices ONCE across every
+ *  channel: bundle tier (via the purchase controller when
+ *  present, else class projection), radio groups, selects
+ *  (including tier-card embedded selects), the gallery dot,
+ *  and carousel nav state (a post-layout resize re-measure).
+ *  It also hard-sets carousel chevron contrast (#111 on
+ *  #fff). window.__cspResetRestState re-applies the same
+ *  projection — the Stage-3 verifier calls it after its
+ *  interaction sweeps so later phases measure rest, not
+ *  sweep residue. Unrecorded (null) channels are untouched. */
+export function cspRestStateBootScript(
+  rest: NonNullable<CloneForm["restState"]>,
+): string {
+  const json = JSON.stringify(rest).replace(/</g, "\\u003c");
+  return `<script>(function(){var REST=${json};function scope(){var s=document.querySelector("[data-csp-rest]");if(s)return s;var f=document.querySelector('form[action*="/cart/add"]');if(f)return f.closest("[data-preserved-section],[data-csp-module],section,div")||f;return document.body;}function apply(){var root=scope();if(!root)return;try{if(typeof REST.initialTierIndex==="number"&&window.__cspPurchase&&window.__cspPurchase.selectTier){window.__cspPurchase.selectTier(REST.initialTierIndex);}else if(typeof REST.initialTierIndex==="number"){var tiers=root.querySelectorAll("[data-bundle-tier]");tiers.forEach(function(t,i){var on=i===REST.initialTierIndex;t.classList.toggle("is-selected",on);t.setAttribute("aria-pressed",on?"true":"false");});var br=root.querySelector(".csp-bundle-scope")||root;br.setAttribute("data-csp-selected-tier",String(REST.initialTierIndex));}}catch(e){}var ctrls=[];var seen={};root.querySelectorAll('input[type="radio"]').forEach(function(r){var n=r.getAttribute("name")||"";if(seen[n])return;seen[n]=1;ctrls.push({at:r,apply:function(idx){var g=root.querySelectorAll('input[type="radio"][name="'+CSS.escape(n)+'"]');if(idx!=null&&g[idx]){g[idx].checked=true;g[idx].dispatchEvent(new Event("change",{bubbles:true}));}}});});root.querySelectorAll("select").forEach(function(sl){if(sl.hasAttribute("data-bundle-variant-select"))return;ctrls.push({at:sl,apply:function(idx){if(idx!=null&&sl.options[idx]){sl.selectedIndex=idx;sl.dispatchEvent(new Event("change",{bubbles:true}));}}});});ctrls.sort(function(a,b){var pos=a.at.compareDocumentPosition(b.at);return pos&4?1:pos&2?-1:0;});var rec=REST.initialOptionIndices||[];ctrls.forEach(function(c,i){if(i<rec.length)c.apply(rec[i]);});try{var selTier=typeof REST.initialTierIndex==="number"?root.querySelectorAll("[data-bundle-tier]")[REST.initialTierIndex]:null;var scope2=selTier||root;scope2.querySelectorAll("select[data-bundle-variant-select]").forEach(function(sl){var marked=-1;for(var oi=0;oi<sl.options.length;oi++){if(sl.options[oi].hasAttribute("selected"))marked=oi;}if(marked>=0)sl.selectedIndex=marked;});}catch(e){}try{if(typeof REST.initialGallerySlideIndex==="number"&&REST.initialGallerySlideIndex>0){var dots=document.querySelectorAll("[data-gallery-dot],[data-csp-gallery-dot]");if(dots[REST.initialGallerySlideIndex])dots[REST.initialGallerySlideIndex].click();}}catch(e){}try{window.dispatchEvent(new Event("resize"));}catch(e){}}window.__cspResetRestState=apply;var done=false;function run(){if(done)return;done=true;apply();}if(document.fonts&&document.fonts.ready){document.fonts.ready.then(function(){setTimeout(run,60);});}if("ResizeObserver"in window){var ro=new ResizeObserver(function(){setTimeout(run,80);ro.disconnect();});ro.observe(document.body);}setTimeout(run,900);})();</script><style>.splide__arrow{color:#111!important;background:rgba(255,255,255,.92)!important}.splide__arrow svg{fill:#111!important}</style>`;
+}
+
 export function buildPreviewBodyHtml(
   form: CloneForm,
   modules: ModuleState[],
@@ -5164,12 +5300,15 @@ export function buildPreviewBodyHtml(
   // WS3-V4 (Handoff 4A): the preserved announcement bar sits
   // above everything — it IS the page's top strip in the source.
   const bar = announcementBarHtml(form);
-  return hoistFixedLayers(
+  const body = hoistFixedLayers(
     applyMediaLoadingPolicy(
       sweepCspTokens(`${CSP_PAGE_OPEN}${bar}${parts.join("\n")}</div>`),
       form,
     ),
   );
+  // Build 65 (WS1): the rest-state boot rides at the very
+  // end of the body, after every construct script.
+  return form.restState ? body + cspRestStateBootScript(form.restState) : body;
 }
 
 // The in-app host's input (ShadowPreviewHost — light-DOM

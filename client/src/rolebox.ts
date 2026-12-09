@@ -1308,14 +1308,47 @@ export function evaluateRoleBoxGeometry(
       entries: geomMap.filter((e) => e.sec === secEntry.sec),
     };
   };
+  // Build 65 (WS5): failed predicates per key, computed
+  // BEFORE exemption — the narrowed EXEMPT_DYNAMIC_SLOT
+  // contract needs them (below).
+  const failedByKey = new Map<string, RoleDiffEntry[]>();
+  for (const d of diffs) {
+    if (d.status !== "fail" && d.status !== "missing_clone") continue;
+    const arr = failedByKey.get(d.key);
+    if (arr) arr.push(d);
+    else failedByKey.set(d.key, [d]);
+  }
   const exemptReasonOf = (d: RoleDiffEntry): RoleBoxExemptReason | null => {
     const s = srcByKey.get(d.key);
     if (!s) return null;
-    if (s.appSlot) return "EXEMPT_DYNAMIC_SLOT";
-    if (/related-products/.test(s.key + " " + (s.sectionId ?? "")))
-      return "EXEMPT_DYNAMIC_SLOT";
-    if (sourceSectionAppSlotEvidence(linkedSection(s).entries))
-      return "EXEMPT_DYNAMIC_SLOT";
+    // Build 65 (WS5): EXEMPT_DYNAMIC_SLOT narrowed to its
+    // ruling contract — ALL three conditions:
+    // (1) a recognised third-party app SIGNATURE on the
+    // source (the measurement's appSlot flag or geometry
+    // app-mount evidence) — a section NAME pattern alone
+    // never exempts (the /related-products/ key path is
+    // removed);
+    // (2) the clone ships a placeholder AT that slot — a
+    // paired clone box exists (an absent clone is a
+    // missing section, not an exemption: report 221's
+    // EXEMPT-with-no-counterpart);
+    // (3) the module carries no failed CONTENT predicate
+    // (heading) and at most 2 failed predicates in total —
+    // a section failing 5 predicates is a broken clone
+    // wearing an exemption label, and the exemption itself
+    // fails.
+    const hasSignature =
+      s.appSlot === true ||
+      sourceSectionAppSlotEvidence(linkedSection(s).entries);
+    if (hasSignature) {
+      const pairedClone =
+        cloneByHash.get(s.headingHash) ??
+        cloneBoxes.find((b) => b.key === d.key);
+      const fails = failedByKey.get(d.key) ?? [];
+      const contentFail = fails.some((f) => f.role === "heading");
+      if (pairedClone && !contentFail && fails.length <= 2)
+        return "EXEMPT_DYNAMIC_SLOT";
+    }
     if (d.role === "repeatingItems") {
       const c = cloneByHash.get(s.headingHash);
       if (

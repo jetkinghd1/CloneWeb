@@ -56,6 +56,9 @@
     // command has no bridge HTTP route behind it.
     "bridge:stage3_run": true,
     "bridge:sync_capture": true,
+    // Build 65 (WS4): claim-loop watchdog commands.
+    "bridge:capture_status": true,
+    "bridge:abort_capture": true,
     // Build 44: presence handshake — the SW answers with the
     // extension manifest version (see sw.js). NOTE: the
     // CSP_RELAY_READY "version" field is this RELAY script's
