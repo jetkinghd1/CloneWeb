@@ -708,7 +708,19 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
       return sub;
     });
     return chain.then(function () {
-      facts.viewport = { w: win.innerWidth || 0, h: vh };
+      // Build 77 (WS-4): the host window's inner width rides
+      // along — the runner's admission gate reports it in the
+      // VIEWPORT_LOCK_MISMATCH payload (the frame's parent is
+      // same-origin on the bridge; a full-bleed run has no
+      // parent frame, so host = own width).
+      var hostW = 0;
+      try {
+        hostW =
+          win.parent && win.parent !== win
+            ? win.parent.innerWidth || 0
+            : win.innerWidth || 0;
+      } catch (e) {}
+      facts.viewport = { w: win.innerWidth || 0, h: vh, hostW: hostW };
       try {
         // Build 76 (WS-A): the slide census — the
         // non-vacuity denominator for the rail checks.
@@ -2877,6 +2889,25 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
         } catch (e) {}
         telemetry.consoleErrors = collected.errors.slice(0, 20);
         telemetry.failedRequests = collected.failed.slice(0, 20);
+        // Build 77 (WS-4): stamp the frame's OWN inner width
+        // at post time (after the host's fit loop converged)
+        // — the runner's admission gate judges the run's
+        // measurement basis from this fact, never from the
+        // geometry it is about to distrust.
+        try {
+          var hostW1 = 0;
+          try {
+            hostW1 =
+              w.parent && w.parent !== w
+                ? w.parent.innerWidth || 0
+                : w.innerWidth || 0;
+          } catch (e) {}
+          telemetry.viewport = {
+            w: w.innerWidth || 0,
+            h: w.innerHeight || 0,
+            hostW: hostW1,
+          };
+        } catch (e) {}
         return w.fetch(cfg.bridgeBase + "/telemetry", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -3073,10 +3104,18 @@ export function emulatorHostPage(capturedW: number, capturedH: number): string {
         var w=(parseInt(frame.style.width,10)||target.w)+dw;
         var h=(parseInt(frame.style.height,10)||target.h)+dh;
         frame.style.width=w+"px"; frame.style.height=h+"px";
+        // Build 77 (WS-4): pin min/max to the compensated
+        // box so host layout can never move the frame
+        // between fit steps — the structural lock; the
+        // runner's admission gate is the hard guarantee.
+        frame.style.minWidth=w+"px"; frame.style.maxWidth=w+"px";
+        frame.style.minHeight=h+"px"; frame.style.maxHeight=h+"px";
         setTimeout(step,120);
       }
     }
     frame.style.width=target.w+"px"; frame.style.height=target.h+"px";
+    frame.style.minWidth=target.w+"px"; frame.style.maxWidth=target.w+"px";
+    frame.style.minHeight=target.h+"px"; frame.style.maxHeight=target.h+"px";
     setTimeout(step,60);
   }
   btnC.addEventListener("click",function(){target=CAPTURED;mark();fit();});
