@@ -2593,7 +2593,15 @@ export function buildPreservedSection(args: {
     .trim();
   const isCarrierLessShell =
     blocks.length === 0 &&
-    !/<(?:img|video)\b/i.test(finalHtml) &&
+    // Build 76 (WS-C): an inline <svg> is a paintable
+    // carrier too. Mirel's seven wave-divider sections
+    // hold nothing but an SVG wave — no img/video, no
+    // text — so they classified as carrier-less app
+    // shells and rendered as seven KHUNG APP boxes.
+    // A vector graphic paints exactly like a raster
+    // one; the shell family is for mounts with NO
+    // self-painting content at all.
+    !/<(?:img|video|svg)\b/i.test(finalHtml) &&
     shellText.length < 4;
   const shellWidget = isCarrierLessShell
     ? (appWidgetOf(`${finalHtml}\n${css}`) ?? "App widget")

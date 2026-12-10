@@ -377,6 +377,32 @@ export function inventoryRegions(html: string, baseUrl: string): RegionInventory
     }
   }
 
+  // Build 76 (WS-G): announcement-named sections in the
+  // header GROUP (siblings of the <header> element inside
+  // the section-group wrapper, before <main>) register as
+  // header regions. The inventory previously saw only the
+  // <header> ELEMENT and <main> children, so a Dawn
+  // announcement_bar section standing in the group was
+  // invisible to coverage — while the conservation
+  // manifest (which reads raw markup) counted it, and the
+  // raw-Vault path hard-failed CloudSole on the
+  // divergence. The two inventories now agree on the
+  // announcement construct.
+  for (const t of scanTags(html, 0, mainRange.start)) {
+    if (t.closing || seenOffsets.has(t.start)) continue;
+    if (!/shopify-section/i.test(t.raw)) continue;
+    if (!/announcement/i.test(t.raw)) continue;
+    if (
+      headerRange &&
+      t.start >= headerRange.start &&
+      t.start < headerRange.end
+    )
+      continue;
+    const range = elementRange(html, t.start);
+    const frag = html.slice(range.start, range.end);
+    if (isSignificant(frag)) addRegion(range, "header", "significant");
+  }
+
   // Mandatory anchor: the buy-box container, ALWAYS registered —
   // even when empty or < 20 chars (the FeetyFirst failure mode).
   if (buyBoxRange) addRegion(buyBoxRange, "buy_box", "anchor");

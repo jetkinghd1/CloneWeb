@@ -93,13 +93,32 @@ async function main() {
     // (selection stamps, eBook geometry) — the seed must be a
     // draft that actually carries them, with real mirrored
     // media behind its blob tokens.
+    let parsed = null;
     let secs = [];
     try {
-      secs = JSON.parse(cand.form_json)?.detectedSections ?? [];
+      parsed = JSON.parse(cand.form_json);
+      secs = parsed?.detectedSections ?? [];
     } catch {
       continue;
     }
     if (!secs.includes("ebook") || !secs.includes("ugc")) continue;
+    // Build 76 (WS-H · W-CB): the seed must also be a draft
+    // the editor can actually PUSH. Since Build 75 (WS2)
+    // the canvas package asserts every preserved-section
+    // root carries data-source-section-id; legacy drafts
+    // (e.g. id 229, createdBuildId 69) whose announcement
+    // bar predates the stamp fail that assertion, the push
+    // errors, the iframe never mounts, and the gate timed
+    // out at startup (0/1) — a stale-seed defect, not a
+    // canvas defect (the stale-draft ban already bars such
+    // drafts from QA). Candidates whose preserved sections
+    // lack the identity stamp are skipped here; when none
+    // qualifies, the vault fallback below builds a fresh
+    // compliant draft.
+    const unstamped = (parsed?.preservedSections ?? []).some(
+      (s) => !(typeof s?.sourceSectionId === "string" && s.sourceSectionId.length > 0),
+    );
+    if (unstamped) continue;
     const tokens = [...String(cand.form_json).matchAll(/\.\/blobs\/([A-Za-z0-9_-]+)/g)].map((m) => m[1]);
     if (tokens.length < 10) continue;
     let resolvable = 0;

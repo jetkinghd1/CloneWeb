@@ -122,7 +122,10 @@ export function measureEffectivePaint(): EffectivePaintSection[] {
       const isMedia =
         cel.tagName === "IMG" ||
         cel.tagName === "VIDEO" ||
-        cel.tagName === "PICTURE";
+        cel.tagName === "PICTURE" ||
+        // Build 76 (WS-C): inline SVG paints (wave
+        // dividers); its DOM tagName is lowercase "svg".
+        cel.tagName === "svg";
       const text = String(cel.textContent || "")
         .replace(/\s+/g, " ")
         .trim();

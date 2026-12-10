@@ -2786,11 +2786,77 @@ export function deriveSectionSpans(
       else if (gridCols && gridCols !== "none") {
         cols = gridCols.trim().split(/\s+/).length;
       }
+      // Build 76 (WS-B): the candidacy test is the
+      // FORMATION, not an absolute kid-width floor. The
+      // old floor (>= 2 kids >= 120px) missed rows whose
+      // second column is narrow (a stat bar, an icon
+      // rail): the prose column kept its desktop share
+      // at phone width and squeezed to 203-260px on all
+      // four benchmark stores. A row is multi-column
+      // when no single kid owns more than 85% of its
+      // width; single-owner rows (avatar + text, icon +
+      // label) stay rows.
+      const widestShare =
+        e.rect && e.rect[2] > 0
+          ? Math.max(...kids.map((k) => k.rect[2])) / e.rect[2]
+          : 1;
       const flexRow =
         (e.styles?.flexDirection === "row" ||
           e.styles?.flexDirection === "row-reverse") &&
-        kids.filter((k) => k.rect[2] >= 120).length >= 2;
+        kids.length >= 2 &&
+        widestShare <= 0.85;
       if (!(cols >= 2 || flexRow)) continue;
+      // Build 76 (WS-A): a horizontal RAIL is never a
+      // flatten/split candidate. A rail's children
+      // overflow the container by design (a viewport
+      // window over a longer row); flattening it into a
+      // column destroyed every Splide section at mobile
+      // on stamp 75 (slides stacked, translated off-
+      // screen, ~3,000px blank). Detection is geometric
+      // (the kids' union overflows the container's own
+      // box) plus the library rail class names as a
+      // structural backstop — never a store identity.
+      const railClass =
+        /(?:^|\s)(?:splide__list|splide__track|swiper-wrapper|slick-track|slick-list|flickity-viewport|glide__track|glide__slides)(?:\s|$)/.test(
+          e.cls ?? "",
+        ) ||
+        // Dawn slider-component: the list carries the
+        // `slider` token and its items are slides — a
+        // rail at tablet-down even though the desktop
+        // formation is a fitting grid (FeetyFirst
+        // Difference stacked 2,471px at 380px on
+        // stamp 75 because the list was flattened).
+        /(?:^|\s)slider(?:\s|$)/.test(e.cls ?? "") ||
+        kids.some((k) =>
+          /(?:^|\s)(?:slider__slide|splide__slide|slick-slide|swiper-slide)(?:\s|$)/.test(
+            k.cls ?? "",
+          ),
+        );
+      if (railClass) continue;
+      // Build 76 (WS-A): a LAYERED formation is not a
+      // column row either — when any child is positioned
+      // (absolute/fixed), the container is a media layer
+      // + overlay content formation (the Dawn banner
+      // family); flattening its children into the flow
+      // stretched Mirel's banners to 3x their frame on
+      // stamp 75 (frameAR 1.00 -> 0.33).
+      if (
+        kids.some(
+          (k) =>
+            k.styles?.position === "absolute" ||
+            k.styles?.position === "fixed",
+        )
+      )
+        continue;
+      if (e.rect) {
+        let kMin = Infinity;
+        let kMax = -Infinity;
+        for (const k of kids) {
+          kMin = Math.min(kMin, k.rect[0]);
+          kMax = Math.max(kMax, k.rect[0] + k.rect[2]);
+        }
+        if (kMax - kMin > e.rect[2] * 1.05) continue;
+      }
       // Exemption: icon-led / pill rows — every painted
       // child is short (<= 48px).
       if (kids.every((k) => k.rect[3] <= 48)) continue;
@@ -10753,7 +10819,13 @@ export function applyCoverageToDraft(
       placement: a.placement,
       label: a.selector.slice(0, 120),
       html:
-        `<section class="csp-related-shell" data-csp-module="related_products">` +
+        // Build 76 (WS-E): the shell root also carries
+        // data-csp-app-slot — Shopify recommendations are
+        // runtime-owned, and the probe's provenance
+        // exclusion (Build 74 F9) keys on that stamp; the
+        // unstamped shell leaked its own placeholder label
+        // into the provenance comparison as foreign copy.
+        `<section class="csp-related-shell" data-csp-module="related_products" data-csp-app-slot="true">` +
         (heading
           ? `<h2>${heading.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</h2>`
           : "") +
@@ -10861,21 +10933,22 @@ export function applyCoverageToDraft(
           sourceRootVars,
         });
         if (data.css.trim().length > 0 || /\sstyle\s*=/i.test(el)) {
+          // Build 75 (WS2): the bar carries a source
+          // identity like every other preserved section
+          // (it was the one unstamped root on Stepprs +
+          // CloudSole) — the region's own section when
+          // the inventory found one, else the first
+          // header-group section the document opens
+          // before <main> (the bar is header chrome and
+          // precedes it).
+          const barSourceSectionId =
+            barRegion?.sourceSectionId ??
+            /id="shopify-section-([^"]+)"/.exec(
+              html.slice(0, mainStart > 0 ? mainStart : html.length),
+            )?.[1];
           preservedSections.push({
             id: "sec-announcement-bar",
-            // Build 75 (WS2): the bar carries a source
-            // identity like every other preserved section
-            // (it was the one unstamped root on Stepprs +
-            // CloudSole) — the region's own section when
-            // the inventory found one, else the first
-            // header-group section the document opens
-            // before <main> (the bar is header chrome and
-            // precedes it).
-            sourceSectionId:
-              barRegion?.sourceSectionId ??
-              /id="shopify-section-([^"]+)"/.exec(
-                html.slice(0, mainStart > 0 ? mainStart : html.length),
-              )?.[1],
+            sourceSectionId: barSourceSectionId,
             regionId: barRegion?.id ?? "announcement-bar-timer-scan",
             label: (barRegion?.selector ?? "announcement bar (timer scan)").slice(0, 120),
             order: 0,
@@ -11074,6 +11147,34 @@ export function applyCoverageToDraft(
   for (const g of genericBlocks) {
     const sec = secByRegion.get(g.id.replace(/^generic-/, ""));
     if (sec) g.sourceSectionId = sec;
+  }
+  // Build 76 (WS-G): one source section keeps ONE
+  // preserved carrier. The announcement bar can arrive
+  // twice — the Tier-2 region pass preserves its region
+  // as a plain section, and the WS3-V4 bar pass preserves
+  // it again as sec-announcement-bar (zone + order 0).
+  // The identity stamp only lands here, after both
+  // passes, so the dedupe lives here too: when a zoned
+  // announcement-bar carrier exists for a source
+  // section, the plain duplicate is removed.
+  {
+    const zonedSecs = new Set(
+      preservedSections
+        .filter((p) => p.zone === "announcement_bar" && p.sourceSectionId)
+        .map((p) => p.sourceSectionId!),
+    );
+    if (zonedSecs.size > 0) {
+      for (let i = preservedSections.length - 1; i >= 0; i--) {
+        const p = preservedSections[i]!;
+        if (
+          p.zone !== "announcement_bar" &&
+          p.sourceSectionId &&
+          zonedSecs.has(p.sourceSectionId)
+        ) {
+          preservedSections.splice(i, 1);
+        }
+      }
+    }
   }
   // Build 56 (G-COMPONENT-CSS): attach each preserved
   // section's measured multicolumn formation (the runtime
@@ -13778,7 +13879,15 @@ export function buildDeterministicDraft(
   }
   if (draft.stickyBar) found.add("sticky_bar");
   if (ugc) found.add("ugc");
-  if (footer.newsletter || footer.columns.length > 0) found.add("footer");
+  // Build 76 (WS-C): a terminal-legal footer (the
+  // Build 74 F8 shape — a legal line + legal links,
+  // zero columns, no newsletter) is a real footer:
+  // extractFooter supports it and the conservation
+  // witness fires on it, but this detection gate never
+  // counted legalText, so Mirel's clone shipped with
+  // NO footer at all on stamp 75.
+  if (footer.newsletter || footer.columns.length > 0 || footer.legalText)
+    found.add("footer");
   let detected = assembleDetectedSections(inv0.sections, found, {
     hasFaq: faqQuestions.length >= 2,
   });
@@ -16467,19 +16576,80 @@ export function draftFromVaultPayload(
       payloadIn.elementGeometryMap as unknown as GeometryEntry[],
       payloadIn.capturedViewport?.innerWidth ?? 0,
     );
+    const applySpan = (
+      p: NonNullable<typeof draft.preservedSections>[number],
+      s: ReturnType<typeof deriveSectionSpans> extends Map<string, infer V> ? V : never,
+    ) => {
+      p.spanPx = s.spanPx;
+      p.spanRho = s.rho;
+      p.centerRatio = s.centerRatio;
+      if (s.split2Col) p.split2Col = s.split2Col;
+      if (s.widgetSpanPx) p.widgetSpanPx = s.widgetSpanPx;
+      if (s.flattenSelectors.length > 0) {
+        p.mobileFlatten = s.flattenSelectors;
+      }
+    };
+    const usedSpanKeys = new Set<string>();
     for (const p of draft.preservedSections ?? []) {
       if (!p.sourceSectionId) continue;
       const s = spans.get(p.sourceSectionId);
       if (s) {
-        p.spanPx = s.spanPx;
-        p.spanRho = s.rho;
-        p.centerRatio = s.centerRatio;
-        if (s.split2Col) p.split2Col = s.split2Col;
-        if (s.widgetSpanPx) p.widgetSpanPx = s.widgetSpanPx;
-        if (s.flattenSelectors.length > 0) {
-          p.mobileFlatten = s.flattenSelectors;
+        usedSpanKeys.add(p.sourceSectionId);
+        applySpan(p, s);
+      }
+    }
+    // Build 76 (WS-B): sections the geometry walk keys
+    // anonymously (section-group children — the
+    // Companion numbers them "sec-N" because their root
+    // is a group child, not a shopify-section element)
+    // never matched the sourceSectionId join, so they
+    // carried NO span/flatten data at all (the Stepprs
+    // results rows kept their desktop formation at
+    // phone width — prose 260px). Fallback join is by
+    // CONTENT: an anonymous group's flatten selectors
+    // are class signatures, and the group belongs to
+    // the unmatched preserved section whose HTML
+    // actually contains those classes (best score wins,
+    // each group used once). An order zip was tried
+    // first and misassigned — the geometry map's group
+    // order is not the sections' document order.
+    const leftoverSpans = [...spans.entries()].filter(
+      ([k]) =>
+        !usedSpanKeys.has(k) &&
+        // anonymous companion keys only ("sec-N") —
+        // id-keyed leftovers belong to sections that
+        // were modeled, not preserved.
+        !k.includes("__"),
+    );
+    const leftoverSections = (draft.preservedSections ?? []).filter(
+      (p) => p.sourceSectionId && !spans.has(p.sourceSectionId),
+    );
+    if (leftoverSpans.length > 0 && leftoverSections.length > 0) {
+      const scored: { p: (typeof leftoverSections)[number]; k: string; score: number }[] = [];
+      for (const p of leftoverSections) {
+        const html = p.html ?? "";
+        for (const [k, s] of leftoverSpans) {
+          let score = 0;
+          for (const sel of s.flattenSelectors) {
+            const token = sel.replace(/^\./, "").split(".")[0] ?? "";
+            if (token && html.includes(token)) score++;
+          }
+          if (score > 0) scored.push({ p, k, score });
         }
       }
+      scored.sort((a, b) => b.score - a.score);
+      const taken = new Set<string>();
+      const done = new Set<object>();
+      for (const { p, k } of scored) {
+        if (taken.has(k) || done.has(p)) continue;
+        taken.add(k);
+        done.add(p);
+        const s = spans.get(k);
+        if (s) applySpan(p, s);
+      }
+    }
+    for (const p of draft.preservedSections ?? []) {
+      if (!p.sourceSectionId) continue;
       // Build 74 (WS1): visibleCols for measured carousels.
       if (p.carousel) {
         const vc = deriveCarouselVisibleCols(
@@ -19350,7 +19520,7 @@ export const Actions = {
   draft.footerSplitSections = footer.splitSections;
         draft.footerColumns = footer.columns;
         draft.footerLegalText = footer.legalText;
-        if (footer.newsletter || footer.columns.length > 0) {
+        if (footer.newsletter || footer.columns.length > 0 || footer.legalText) {
           foundRegions.add("footer");
         }
       }

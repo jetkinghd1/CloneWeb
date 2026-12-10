@@ -2511,6 +2511,70 @@
    "page": "all",
    "status": "CODE_COMMITTED",
    "title": "parity_videos custom-chrome protocol: the probe's trigger search names the chrome contract's own toggles ([data-ugc-play]/[data-ugc-toggle]) before generic buttons, and when no trigger node exists it activates like a user — scroll to centre + click the hit target at the video's centre (a bare v.play() bypassed the chrome wiring and proved nothing); the verdict's click/chrome scope is decided by the SOURCE mode at the entry's index (manifest.videoModes) — an ambient source video judged as click-to-play rides the ambient count only (the Stepprs intro was the phantom fifth click-to-play failure); sabotage polarity proven (click that does not start playback FAILs)"
+  },
+  {
+   "id": "B76-WSA-CAROUSEL-PRIMITIVE",
+   "build": 76,
+   "class": "A",
+   "page": "all",
+   "status": "CODE_COMMITTED",
+   "title": "PIVOT — the mobile flatten derivation (Build 74) destroyed every rail: deriveSectionSpans now exempts (a) horizontal rails (kids' union overflows the container box, library rail classes, Dawn slider token/slide kids), (b) layered formations (any positioned kid — the Dawn banner family, whose flattening stretched Mirel banners in-flow). The precalc carousel construct guarantees the splide list's flex formation itself on both surfaces (was: theme CSS or nothing). Slick sections join the library-slider family: flex track formation + snap controller on both surfaces (Liquid previously shipped none), dot aria-labels re-derived from the real slide count. A Dawn slider-formation belt recreates component-slider.css's rail at the breakpoint the section's own classes name. The Dawn media belt's ratio gate now scans rule-by-rule (BEM __media classes + @media-nested rules) — it double-formed Mirel's banner ratio to exactly 2x. Non-vacuity: the probe censuses slides + translating rails (Splide track/Slick list windows), and slides>0 with 0 rails measured FAILs mobile_active_card_containment. WS-F adjudicated here: Stepprs' 5 UGC click-to-play failures were judged in the mobile phase inside the flattened rail — triggers unreachable; after the fix all 5 rest paused at 0 with visible triggers and start on click (local Playwright, desktop + 380px)."
+  },
+  {
+   "id": "B76-WSB-MASS-PROSE-SPANS",
+   "build": 76,
+   "class": "A",
+   "page": "all",
+   "status": "CODE_COMMITTED",
+   "title": "One mechanism family behind the four stores' layoutFrame failures: (1) painted-leaf spans now CLIP to overflow-clipping ancestors on BOTH measurement sides (rolebox paintSpan on geometry + the probe's sectionSpans) — a rail section's span is its window, not its translated track; the source Stepprs __main span went from rho 4.383/mu 2.313 (track extent) to rho 0.668/mu 0.502 (formed frame), and every Stepprs source span now reads mu 0.500. (2) Mobile flatten candidacy is the formation share (widest kid <= 85% of the row) instead of the >=120px kid floor that missed prose+stat-bar rows (Stepprs results text 260px at 380px). (3) Span data reaches section-group children: geometry keys them anonymously (sec-N), so the stamping loop joins unmatched preserved sections to anonymous span groups by CONTENT (flatten-selector class signatures present in the section HTML) — an order zip was tried and misassigned (removed); the Stepprs results section now carries .results__row flatten and stacks at phone width. Residual, source-faithful: Stepprs' narrowest mobile prose is now a testimonial card's text at 310px inside a 1-per-view rail with the source's own 24px side padding — the formation matches the source; the absolute 316px floor is the gate's, not the clone's."
+  },
+  {
+   "id": "B76-WSC-MIREL-STRUCTURAL",
+   "build": 76,
+   "class": "A",
+   "page": "Mirel",
+   "status": "CODE_COMMITTED",
+   "title": "Mirel structural completeness — four mechanisms: (1) footer detection gate counted only newsletter/columns, so the terminal-legal footer shape (Build 74 F8) produced NO footer module; both assembly paths now count footer.legalText. (2) Marquee strip identity is its item set: extractMarqueeStrips dedupes clusters with identical item sets (one icon-heavy ticker split by the 4000-char offset heuristic counted 2 strips; the clone renders 1). (3) Inline <svg> is a paintable carrier: the carrier-less shell test in buildPreservedSection (and the probe/effective-paint carrier tests) counted only img/video, so Mirel's seven SVG wave-divider sections became seven KHUNG APP boxes; an SVG-only divider now preserves, a truly empty mount still shells. (4) parity_gallery false-FAIL: the verify-time re-derivation replaced slideCount/countVia but never `present`, so Mirel's stored present=false survived an 8-slide geometry derivation; present now re-derives with the count. Plus: parity_accordion asserts answer bodies — counts matching with a missing/short clone answer (or an empty clone pair list) FAILs. Tests: tests/build76-wsc.test.ts 11/11 (real Mirel draft + counterfactuals). UNVERIFIED until stamp-76 served acceptance re-measures the Mirel page. EXIT adjudications: (1) the same SVG-carrier rule de-shells Steppillow's wave divider (canonical misclassified it as a Judge.me app slot) — it now preserves as a real divider; the package gate's flow-clearance check then flagged its <g> geometry (+97px) escaping the 60px section, but SVG children paint only inside the svg box and the wrapper clips (overflow hidden): verify-package.mjs's flow measurement is now PAINT-bound (svg-owner box + overflow-clipping ancestors, the WS-B clip principle) and the gate completes ALL PASS on all four stores — the first full package-gate completion since the CloudSole divergence began crashing it. (2) Bloom's legal-only footer now detects the footer module — the freeze gate's pinned outline for bloom updated to include footer (standard-outlines.json), freeze PASS."
+  },
+  {
+   "id": "B76-WSD-FOOTER-LEGAL-RENDER",
+   "build": 76,
+   "class": "A",
+   "page": "FeetyFirst, Steppillow",
+   "status": "CODE_COMMITTED",
+   "title": "Footer legal duplication lived in the RENDERER, not the extractor: Build 75 deduped footerLegalText itself, but sectionHtml's footer case always emitted a generated '© brand' line AND the extracted legal line (which carries its own ©), printing two legal lines. The generated line is now only the fallback for drafts with no extracted legal text; when the extracted line exists it renders alone. Rendered-output assertion: tests/build76-wsd.test.ts counts © lines in the rendered footer section — exactly 1 on real FeetyFirst + Steppillow drafts and on counterfactual forms (extracted present / absent). 4/4 pass; footer regressions (build56-r4, build75-ws5) green; typecheck clean. UNVERIFIED until stamp-76 served acceptance."
+  },
+  {
+   "id": "B76-WSE-PROVENANCE-CREDIT",
+   "build": 76,
+   "class": "B",
+   "page": "all",
+   "status": "CODE_COMMITTED",
+   "title": "Provenance crediting — three mechanisms: (1) PAGE-LEVEL CREDIT in evaluateContentProvenance: modeled modules aggregate copy across source sections (announcement bar carries the ticker's sale text; the buy box carries a tagline another section owns), so a clone text that exists verbatim in ANY source pool, no more times page-wide than the source has it page-wide, is credited; fabrication (in no pool) and page-wide over-repetition still FAIL (counterfactual tests). (2) NEAREST-ROOT ATTRIBUTION in the probe's sectionTexts step: section roots nest in the clone DOM (Mirel's FAQ inside the __main root) and the flat walk credited one leaf to every ancestor root, doubling its page count against a single source occurrence; a leaf now belongs to its nearest [data-source-section-id] root. (3) The related-products shell (server-generated, Shopify runtime-owned) now carries data-csp-app-slot so the F9 structural exclusion covers its placeholder label. Local matched-capture repros (preview surface): Stepprs 95 checked / 0 failed (stamp 75: 89/98), Mirel 31 / 0 (FAQ questions credited), Steppillow 66 / 1, FeetyFirst control 70 / 0 — no regression. Note: Stepprs 'CYBER WEEK SALE' credits under matched captures (its own pool); the stamp-75 flag was capture divergence (manifest capture 2026-12-08 reads HOLIDAY SALE, the draft's newer capture reads CYBER WEEK — the source changed its own bar copy between captures). Tests: tests/build76-wse.test.ts 5/5; verification + probe regressions green; typecheck clean. UNVERIFIED until stamp-76 served acceptance."
+  },
+  {
+   "id": "B76-WSE-OBS-DIFFERENCE-DEFAULT-TITLE",
+   "build": 76,
+   "class": "B",
+   "page": "Steppillow",
+   "status": "OPEN",
+   "title": "OBSERVED, NOT FIXED (out of WS-E scope — gate working as designed): the difference module's default title fabricates copy — moduleTitleFor/h2s fall back to `The ${brand} Difference` ('The WeRDream Difference' on Steppillow), a string present in NO source pool; provenance correctly flags it. Zero-Default Assembly (AGENTS.md §9) says extraction failure yields an empty heading, never sample copy. The default-title family (faq/use_cases/expert/ebook defaults share the pattern) needs its own scoped round: captured heading or none. Found during the Build 76 WS-E Steppillow repro (66 checked / 1 failed — this one)."
+  },
+  {
+   "id": "B76-WSG-ANNOUNCEMENT-INVENTORY",
+   "build": 76,
+   "class": "A",
+   "page": "CloudSole",
+   "status": "CODE_COMMITTED",
+   "title": "Raw-Vault landmark_announcement DROPPED was an INVENTORY divergence: the conservation manifest reads raw markup (any 'announcement' counts the unit) while the coverage inventory registered only the <header> ELEMENT and <main> children — CloudSole's Dawn announcement_bar section stands in the header GROUP (sibling of the header element), invisible to coverage, so the vault draft carried nothing and buildDraftFromVault hard-failed. Fix: announcement-named shopify-sections in the pre-main zone now register as header regions in inventoryRegions (counterfactual: a non-announcement group section does not), so the bar flows through the existing claim/preservation routes; plus a post-stamp dedupe — the region pass and the WS3-V4 bar pass could both preserve the bar, so when a zoned announcement_bar carrier exists for a source section the plain duplicate is removed (identity stamps land after both passes, so the dedupe lives there). Real CloudSole capture: draft builds, ledger zero DROPPED, exactly ONE announcement carrier (zone announcement_bar, settings carry '30-Day Money Back Guarantee'), unaccounted 0. All five benchmark drafts rebuild with no DROPPED and no duplicate source-section carriers. Tests: tests/build76-wsg.test.ts 3/3; coverage + conservation regressions green; typecheck clean. This also unblocks the package/mobile gates the divergence froze on canonical. UNVERIFIED until stamp-76 served acceptance incl. a fresh CloudSole package. Side effect adjudicated at EXIT: the registration also adds FeetyFirst's header-group announcement region, shifting its positional region ids by one — tests/build50-verification-plane.test.ts pins updated (posture region-30 -> 31, Judge.me region-39 -> 40) with a naming comment; the sections themselves are unchanged."
+  },
+  {
+   "id": "B76-WSH-VERIFY-HYGIENE",
+   "build": 76,
+   "class": "B",
+   "page": "harness",
+   "status": "CODE_COMMITTED",
+   "title": "Verify hygiene, two drift classes. W-UNIT: the 3 build64-ws1 failures were DB drift, not code — the tests read the companion-observed CloudSole marquee strips from the LIVE source_manifests row, which a later re-Sync had overwritten with a 2026-12-03 capture carrying marqueeStrips: [] (the original strips survive only as this test file's own Build-64-era assertions, incl. an item containing 'PAIRS SOLD'). Fix: the strips are now PINNED TEST DATA in tests/build64-ws1.test.ts (PINNED_STRIPS with a provenance comment); the production merge still reads the live manifest. build64-ws1 13/13 standalone (was 10/13 on canonical AND worktree, identical set — not a Build 76 regression). W-CB: canvasbridge timed out at startup (0/1) because its seed scan picked stored draft 229 (createdBuildId 69) whose sec-announcement-bar predates the Build 75 WS2 identity stamp — the editor's push assertion (every preserved root carries data-source-section-id) failed, the iframe never mounted, the gate died on its first wait. Fix: the gate's seed criteria now skip candidates with any unstamped preserved section (the stale-draft ban already bars them from QA); the vault fallback builds a fresh compliant draft when none qualifies. Gate result after fix: verify:canvasbridge 37/37 PASS (Dec-8 baseline was 35/37). UNVERIFIED: full-suite determinism is re-proven at Build 76 EXIT."
   }
  ],
  "headlineScoreRule": "The 0-100 headline score is RETIRED as a quality claim. Pages report SHIP_STATUS (BLOCKED | IN_PROGRESS | CLONE_READY), locked sections X/N, P0 hard blockers, and open ledger defects (docs/qa/scoreboard.md).",
