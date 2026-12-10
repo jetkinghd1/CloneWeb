@@ -30,9 +30,8 @@ modulesFromDetected,
 normalizeHex,
 normalizeUrlForCompare,
 parseCaptureFailure,
-pollForRecoveredAnalysis,
+followAnalysisJobStatus,
 type CaptureFailure,
-recoveryTimeoutMessage,
 shouldApplyRunResult,
 removeAt,
 stepStatusLabel,
@@ -1525,49 +1524,37 @@ export function App() {
     recoveryRunRef.current += 1;
   }
 
-  // Poll the analysis history for the row the still-running server
-  // analysis saves for this URL (pollForRecoveredAnalysis in
-  // clone-shared carries the loop; only a row newer than the
-  // baseline captured at click time counts). When the ~4-minute
-  // window passes with no row, the error finally shown states how
-  // long the user waited — and the recovered row, when it lands,
-  // is applied exactly like a normal success, per-step statuses
-  // included.
-  function startAnalyzeRecovery(url: string, runId?: string | null) {
+  // Build 80 (ruling step 2): when the analyze response is
+  // lost at the transport, the tab follows the ONE server
+  // status point — the analysis job record — until the
+  // server declares READY (draftId) or FAILED (error). No
+  // history guessing, no tab-invented timeout verdict: a
+  // run still in flight at the follow cap is reported with
+  // its server stage, and the dashboard row is the landing
+  // the user can open.
+  function startAnalyzeRecovery(_url: string, runId?: string | null) {
     stopAnalyzeRecovery();
     const run = recoveryRunRef.current;
-    const startedAt = Date.now();
     setAnalyzeRecovering(true);
     void (async () => {
-      const { found, jobFailed } = await pollForRecoveredAnalysis({
-        url,
-        baseline: analyzeBaselineRef.current,
-        list: async () => (await api.listAnalyses({ limit: 10 })).analyses,
+      const result = await followAnalysisJobStatus({
         isCancelled: () => recoveryRunRef.current !== run,
-        ...(runId
-          ? {
-              job: async () =>
-                (await api.getAnalysisJob({ runId })).job,
-            }
-          : {}),
+        fetchStatus: async () =>
+          runId ? (await api.getAnalysisJob({ runId })).job : null,
       });
       if (recoveryRunRef.current !== run) return;
       setAnalyzeRecovering(false);
-      if (jobFailed) {
-        // The server recorded this run as failed, with the stage
-        // it died in: show exactly that, and never resurrect the
-        // previous run's draft (lastAnalysis was cleared at
-        // submit, so nothing stale can render under this error).
+      if (result.outcome === "failed") {
         setAnalyzeError(
-          jobFailed.errorMessage
-            ? `Phân tích thất bại ở khâu ${jobFailed.stage}: ${jobFailed.errorMessage}`
-            : `Phân tích thất bại ở khâu ${jobFailed.stage}. Máy chủ không ghi rõ nguyên nhân lỗi — hãy bấm Phân tích lại.`,
+          result.errorMessage
+            ? `Phân tích thất bại ở khâu ${result.stage}: ${result.errorMessage}`
+            : `Phân tích thất bại ở khâu ${result.stage}. Máy chủ không ghi rõ nguyên nhân lỗi — hãy bấm Phân tích lại.`,
         );
         return;
       }
-      if (found) {
+      if (result.outcome === "completed" && result.analysisId != null) {
         try {
-          const full = await api.getAnalysis({ id: found.id });
+          const full = await api.getAnalysis({ id: result.analysisId });
           applyFreshAnalysis(full);
         } catch {
           setAnalyzeError(
@@ -1576,7 +1563,11 @@ export function App() {
         }
         return;
       }
-      setAnalyzeError(recoveryTimeoutMessage(Date.now() - startedAt));
+      if (result.outcome === "still_running") {
+        setAnalyzeError(
+          `Máy chủ vẫn đang xử lý link này (khâu ${result.stage || "đang chạy"}) — bản clone sẽ tự hiện trong mục “Các trang đã clone” bên dưới khi xong; bạn không cần bấm Phân tích lại.`,
+        );
+      }
     })();
   }
 
@@ -1885,6 +1876,7 @@ export function App() {
     jobId: number;
     claimedAtMs: number;
     started: boolean;
+    attemptId?: string | null;
   } | null>(null);
   // Build 51 (Step 5): the serialized-work gate. A claim is
   // only attempted after acquireWork("verification") grants
@@ -1916,6 +1908,7 @@ export function App() {
         jobId: job.id,
         claimedAtMs: Date.now(),
         started: false,
+        attemptId: job.attemptId ?? null,
       };
       // One job at a time per page session: a run takes ~1 min;
       // the next claim waits 3 min so the editor is never yanked
@@ -2011,7 +2004,11 @@ export function App() {
             const claimedAtMs = Date.parse(orphan.claimedAt);
             const age = Date.now() - claimedAtMs;
             if (Number.isFinite(claimedAtMs) && age < 7 * 60_000) {
-              handleJob({ id: orphan.id, analysisId: orphan.analysisId });
+              handleJob({
+                id: orphan.id,
+                analysisId: orphan.analysisId,
+                attemptId: orphan.attemptId ?? null,
+              });
               const w = autoJobWatchRef.current;
               if (w && w.jobId === orphan.id) w.claimedAtMs = claimedAtMs;
               return;
@@ -2021,6 +2018,7 @@ export function App() {
                 jobId: orphan.id,
                 claimedAtMs,
                 started: false,
+                attemptId: orphan.attemptId ?? null,
               };
             }
           }
@@ -2138,7 +2136,7 @@ export function App() {
           setAutoVerifyJob((cur) => (cur?.id === watch.jobId ? null : cur));
           return;
         }
-        if (decision === "fail_editor_not_open" || decision === "fail_settle_timeout") {
+        if (decision === "fail_editor_not_open") {
           // Build 79: the watch and gate are released only
           // when the settle actually lands. Swallowing a
           // failed settle and clearing anyway turned job 160
@@ -2148,23 +2146,20 @@ export function App() {
           // state meanwhile exits through the done path.
           let settled = false;
           try {
-            if (decision === "fail_editor_not_open") {
-              // Build 51 (Step 5): the editor never opened —
-              // the controlling tab vanished or never took the
-              // job. That is an interrupted attempt, not a
-              // product failure: the job returns to the queue
-              // (retryable by any tab) with the reason
-              // recorded, instead of a terminal fail.
-              await api.requeueVerificationJob({
-                jobId: watch.jobId,
-                reason: "editor_not_open",
-              });
-            } else {
-              await api.failVerificationJob({
-                jobId: watch.jobId,
-                reason: "settle_timeout",
-              });
-            }
+            // Build 51 (Step 5): the editor never opened —
+            // the controlling tab vanished or never took the
+            // job. That is an interrupted attempt, not a
+            // product failure: the job returns to the queue
+            // (retryable by any tab) with the reason
+            // recorded, instead of a terminal fail. Build 80:
+            // the report is attempt-fenced; a wedged STARTED
+            // run is the server lease sweep's job, never a
+            // tab-fabricated deadline.
+            await api.requeueVerificationJob({
+              jobId: watch.jobId,
+              reason: "editor_not_open",
+              ...(watch.attemptId ? { attemptId: watch.attemptId } : {}),
+            });
             settled = true;
           } catch {
             settled = false;

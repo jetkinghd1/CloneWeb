@@ -444,4 +444,7 @@ export async function uploadFilesViaCompanion(opts: {
 export interface AutoVerificationJobRef {
   id: number;
   analysisId: number;
+  /** Build 80: the claim attempt — heartbeat + settle
+   *  writes present it; the server fences stale attempts. */
+  attemptId?: string | null;
 }

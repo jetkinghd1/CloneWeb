@@ -17,6 +17,14 @@ import {
 import { and, asc, desc, eq } from "drizzle-orm";
 import { privileged } from "@space/privileged";
 import * as schema from "./schema";
+import {
+  JOB_LEASE_MS,
+  LEASE_EXPIRED_WEDGED,
+  LEASE_STALE,
+  attemptFence,
+  jobTransitionAllowed,
+  leaseSweepDecision,
+} from "./job-state";
 import { BUILD_ID as SERVER_BUILD_ID } from "../../client/src/build-info";
 import {
   draftProvenanceBlockers,
@@ -15407,6 +15415,12 @@ export const verificationJobView = z.object({
   createdAt: z.string(),
   claimedAt: z.string().nullable(),
   expiresAt: z.string(),
+  // Build 80 (ruling step 1): attempt/lease/version ride
+  // every status read so any tab sees the server truth.
+  attemptId: z.string().nullable().default(null),
+  leaseExpiresAt: z.string().nullable().default(null),
+  version: z.number().default(0),
+  attempts: z.number().default(0),
 });
 
 type VerificationJobRow = typeof schema.verificationJobs.$inferSelect;
@@ -15424,6 +15438,12 @@ export function verificationJobToView(
     createdAt: row.createdAt.toISOString(),
     claimedAt: row.claimedAt ? row.claimedAt.toISOString() : null,
     expiresAt: row.expiresAt.toISOString(),
+    attemptId: row.attemptId ?? null,
+    leaseExpiresAt: row.leaseExpiresAt
+      ? row.leaseExpiresAt.toISOString()
+      : null,
+    version: row.version ?? 0,
+    attempts: row.attempts ?? 0,
   };
 }
 
@@ -15441,6 +15461,79 @@ export async function sweepVerificationJobs(db: any, now: Date): Promise<void> {
     .select()
     .from(schema.verificationJobs)) as VerificationJobRow[];
   for (const row of rows) {
+    // Build 80 (ruling step 3): lease expiry is the wedged-
+    // run reclaim — a claimed job whose heartbeat stopped
+    // requeues within the lease window (≤30s) instead of
+    // dying silently at the 10-minute claim TTL (job 160).
+    // Report recovery runs first: a finished run whose
+    // settle never arrived still links its report.
+    const leaseDecision = leaseSweepDecision(
+      {
+        state: row.state,
+        leaseExpiresAt: row.leaseExpiresAt ?? null,
+        attempts: row.attempts ?? 0,
+      },
+      now,
+    );
+    if (leaseDecision !== "keep" && row.claimedAt) {
+      const reports = (await db
+        .select({
+          id: schema.verificationReports.id,
+          createdAt: schema.verificationReports.createdAt,
+        })
+        .from(schema.verificationReports)
+        .where(
+          eq(schema.verificationReports.analysisId, row.analysisId),
+        )) as { id: number; createdAt: Date }[];
+      const own = reports
+        .filter((r) => r.createdAt.getTime() >= row.claimedAt!.getTime())
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
+      if (own) {
+        await db
+          .update(schema.verificationJobs)
+          .set({
+            state: "reported",
+            reportId: own.id,
+            failReason: "recovered_after_expiry",
+            attemptId: null,
+            leaseExpiresAt: null,
+            version: (row.version ?? 0) + 1,
+            updatedAt: now,
+          })
+          .where(eq(schema.verificationJobs.id, row.id));
+        continue;
+      }
+      if (leaseDecision === "requeue") {
+        await db
+          .update(schema.verificationJobs)
+          .set({
+            state: "queued",
+            claimedAt: null,
+            attemptId: null,
+            leaseExpiresAt: null,
+            failReason: "lease_expired",
+            expiresAt: new Date(
+              now.getTime() + VERIFICATION_JOB_QUEUE_TTL_MS,
+            ),
+            version: (row.version ?? 0) + 1,
+            updatedAt: now,
+          })
+          .where(eq(schema.verificationJobs.id, row.id));
+      } else {
+        await db
+          .update(schema.verificationJobs)
+          .set({
+            state: "failed",
+            failReason: LEASE_EXPIRED_WEDGED,
+            attemptId: null,
+            leaseExpiresAt: null,
+            version: (row.version ?? 0) + 1,
+            updatedAt: now,
+          })
+          .where(eq(schema.verificationJobs.id, row.id));
+      }
+      continue;
+    }
     if (
       (row.state === "queued" || row.state === "claimed") &&
       effectiveVerificationJobState(row, now) === "expired"
@@ -15489,7 +15582,12 @@ export async function claimOldestQueuedVerificationJob(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   db: any,
   now: Date,
-): Promise<{ id: number; analysisId: number } | null> {
+): Promise<{
+  id: number;
+  analysisId: number;
+  attemptId: string;
+  leaseExpiresAt: string;
+} | null> {
   await sweepVerificationJobs(db, now);
   const rows = (await db
     .select()
@@ -15497,9 +15595,22 @@ export async function claimOldestQueuedVerificationJob(
     .orderBy(asc(schema.verificationJobs.id))) as VerificationJobRow[];
   const pick = pickClaimableJob(rows, now);
   if (!pick) return null;
+  // Build 80 (ruling steps 1+3): a claim is a 30s lease
+  // under a unique attemptId, renewed by heartbeat. The
+  // attempt fence rejects writes from superseded attempts.
+  const attemptId = crypto.randomUUID();
+  const leaseExpiresAt = new Date(now.getTime() + JOB_LEASE_MS);
   const claimed = await db
     .update(schema.verificationJobs)
-    .set({ state: "claimed", claimedAt: now, updatedAt: now })
+    .set({
+      state: "claimed",
+      claimedAt: now,
+      attemptId,
+      leaseExpiresAt,
+      attempts: (pick.attempts ?? 0) + 1,
+      version: (pick.version ?? 0) + 1,
+      updatedAt: now,
+    })
     .where(
       and(
         eq(schema.verificationJobs.id, pick.id),
@@ -15508,7 +15619,12 @@ export async function claimOldestQueuedVerificationJob(
     )
     .returning({ id: schema.verificationJobs.id });
   if (!claimed[0]) return null;
-  return { id: pick.id, analysisId: pick.analysisId };
+  return {
+    id: pick.id,
+    analysisId: pick.analysisId,
+    attemptId,
+    leaseExpiresAt: leaseExpiresAt.toISOString(),
+  };
 }
 
 // --- Auto-ingestion capture jobs (Build 64 WS4, ruling Q-D) --
@@ -15700,7 +15816,7 @@ export async function claimOldestCaptureJob(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   db: any,
   now: Date,
-): Promise<{ id: number; url: string } | null> {
+): Promise<{ id: number; url: string; attemptId: string } | null> {
   await sweepCaptureJobs(db, now);
   const rows = (await db
     .select()
@@ -15708,9 +15824,21 @@ export async function claimOldestCaptureJob(
     .orderBy(asc(schema.captureJobs.id))) as CaptureJobRow[];
   const pick = pickClaimableCaptureJob(rows, now);
   if (!pick) return null;
+  // Build 80 (ruling step 1): attempt-stamped claim. The
+  // capture lease rides the existing claim TTL (a capture
+  // sync legitimately runs past 30s; state transitions
+  // renew it), and setCaptureJobState fences the attempt.
+  const attemptId = crypto.randomUUID();
   const claimed = await db
     .update(schema.captureJobs)
-    .set({ state: "claimed", claimedAt: now, updatedAt: now })
+    .set({
+      state: "claimed",
+      claimedAt: now,
+      attemptId,
+      leaseExpiresAt: new Date(now.getTime() + CAPTURE_JOB_CLAIM_TTL_MS),
+      version: (pick.version ?? 0) + 1,
+      updatedAt: now,
+    })
     .where(
       and(
         eq(schema.captureJobs.id, pick.id),
@@ -15719,7 +15847,7 @@ export async function claimOldestCaptureJob(
     )
     .returning({ id: schema.captureJobs.id });
   if (!claimed[0]) return null;
-  return { id: pick.id, url: pick.url };
+  return { id: pick.id, url: pick.url, attemptId };
 }
 
 /** Build 79: settle the analyze-run records waiting on the
@@ -22503,7 +22631,12 @@ export const Actions = {
     }),
     response: z.object({
       job: z
-        .object({ id: z.number(), analysisId: z.number() })
+        .object({
+          id: z.number(),
+          analysisId: z.number(),
+          attemptId: z.string().nullable().default(null),
+          leaseExpiresAt: z.string().nullable().default(null),
+        })
         .nullable(),
       error: z.string().nullable(),
     }),
@@ -22529,7 +22662,12 @@ export const Actions = {
     request: z.object({}),
     response: z.object({
       job: z
-        .object({ id: z.number(), analysisId: z.number() })
+        .object({
+          id: z.number(),
+          analysisId: z.number(),
+          attemptId: z.string().nullable().default(null),
+          leaseExpiresAt: z.string().nullable().default(null),
+        })
         .nullable(),
       error: z.string().nullable(),
     }),
@@ -22543,6 +22681,60 @@ export const Actions = {
       if (!pairing[0]) return { job: null, error: "not_paired" };
       const job = await claimOldestQueuedVerificationJob(db, new Date());
       return { job, error: null };
+    },
+  }),
+
+  heartbeatVerificationJob: defineAction({
+    description:
+      "Build 80 (ruling step 3): renews a claimed verification job's 30s lease. The running tab heartbeats every 8s; a stopped heartbeat lets the server sweep reclaim the job within the lease window. A heartbeat from a superseded attempt is rejected LEASE_STALE.",
+    request: z.object({
+      jobId: z.number().int().positive(),
+      attemptId: z.string().min(1).max(100),
+    }),
+    response: z.object({
+      ok: z.boolean(),
+      error: z.string().nullable(),
+      leaseExpiresAt: z.string().nullable(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const now = new Date();
+      const rows = await db
+        .select()
+        .from(schema.verificationJobs)
+        .where(eq(schema.verificationJobs.id, args.jobId))
+        .limit(1);
+      const job = rows[0];
+      if (!job || job.state !== "claimed") {
+        return { ok: false, error: LEASE_STALE, leaseExpiresAt: null };
+      }
+      if (attemptFence(job.attemptId ?? null, args.attemptId)) {
+        return { ok: false, error: LEASE_STALE, leaseExpiresAt: null };
+      }
+      const leaseExpiresAt = new Date(now.getTime() + JOB_LEASE_MS);
+      const updated = await db
+        .update(schema.verificationJobs)
+        .set({
+          leaseExpiresAt,
+          version: (job.version ?? 0) + 1,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(schema.verificationJobs.id, args.jobId),
+            eq(schema.verificationJobs.state, "claimed"),
+            eq(schema.verificationJobs.attemptId, args.attemptId),
+          ),
+        )
+        .returning({ id: schema.verificationJobs.id });
+      if (!updated[0]) {
+        return { ok: false, error: LEASE_STALE, leaseExpiresAt: null };
+      }
+      return {
+        ok: true,
+        error: null,
+        leaseExpiresAt: leaseExpiresAt.toISOString(),
+      };
     },
   }),
 
@@ -22593,7 +22785,11 @@ export const Actions = {
     request: z.object({}),
     response: z.object({
       job: z
-        .object({ id: z.number(), url: z.string() })
+        .object({
+          id: z.number(),
+          url: z.string(),
+          attemptId: z.string().nullable().default(null),
+        })
         .nullable(),
       error: z.string().nullable(),
     }),
@@ -22624,10 +22820,12 @@ export const Actions = {
       ]),
       reason: z.string().max(500).optional(),
       analysisId: z.number().int().positive().optional(),
+      attemptId: z.string().min(1).max(100).optional(),
     }),
     response: z.object({
       ok: z.boolean(),
       state: z.string(),
+      error: z.string().nullable().default(null),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
@@ -22639,19 +22837,35 @@ export const Actions = {
         .where(eq(schema.captureJobs.id, args.jobId))
         .limit(1);
       const job = rows[0];
-      if (!job) return { ok: false, state: "missing" };
-      if (!captureJobTransitionAllowed(job.state, args.to)) {
-        return { ok: false, state: job.state };
+      if (!job) return { ok: false, state: "missing", error: null };
+      // Build 80: attempt fence + the shared transition
+      // table (job-state.ts) as the enforcement point.
+      if (attemptFence(job.attemptId ?? null, args.attemptId)) {
+        return { ok: false, state: job.state, error: LEASE_STALE };
+      }
+      if (
+        !captureJobTransitionAllowed(job.state, args.to) ||
+        !jobTransitionAllowed("capture", job.state, args.to)
+      ) {
+        return { ok: false, state: job.state, error: null };
       }
       if (args.to === "ready" && !args.analysisId) {
-        return { ok: false, state: job.state };
+        return { ok: false, state: job.state, error: null };
       }
       const set: {
         state: CaptureJobState;
         updatedAt: Date;
         failReason?: string;
         analysisId?: number;
-      } = { state: args.to, updatedAt: now };
+        version: number;
+        leaseExpiresAt: Date;
+      } = {
+        state: args.to,
+        updatedAt: now,
+        version: (job.version ?? 0) + 1,
+        // Each transition renews the capture lease.
+        leaseExpiresAt: new Date(now.getTime() + CAPTURE_JOB_CLAIM_TTL_MS),
+      };
       if (args.to === "failed" || args.to === "needs_companion_capture") {
         set.failReason = (args.reason ?? "").slice(0, 500);
       }
@@ -22682,7 +22896,7 @@ export const Actions = {
           errorMessage: (args.reason ?? "capture_failed").slice(0, 500),
         });
       }
-      return { ok: !!updated[0], state: args.to };
+      return { ok: !!updated[0], state: args.to, error: null };
     },
   }),
 
@@ -22723,8 +22937,12 @@ export const Actions = {
     request: z.object({
       jobId: z.number().int().positive(),
       reportId: z.number().int().positive(),
+      attemptId: z.string().min(1).max(100).optional(),
     }),
-    response: z.object({ ok: z.boolean() }),
+    response: z.object({
+      ok: z.boolean(),
+      error: z.string().nullable().default(null),
+    }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const now = new Date();
@@ -22736,7 +22954,11 @@ export const Actions = {
         .limit(1);
       const job = jobs[0];
       if (!job || (job.state !== "claimed" && job.state !== "expired")) {
-        return { ok: false };
+        return { ok: false, error: null };
+      }
+      // Build 80: a superseded attempt cannot settle the job.
+      if (attemptFence(job.attemptId ?? null, args.attemptId)) {
+        return { ok: false, error: LEASE_STALE };
       }
       const reports = await db
         .select({
@@ -22748,7 +22970,7 @@ export const Actions = {
         .where(eq(schema.verificationReports.id, args.reportId))
         .limit(1);
       if (!reports[0] || reports[0].analysisId !== job.analysisId) {
-        return { ok: false };
+        return { ok: false, error: null };
       }
       // Build 50 (A2): a job must never stay expired while its
       // completed report exists unsaved-at-settle-time — an
@@ -22759,7 +22981,7 @@ export const Actions = {
         job.state === "expired" &&
         (!job.claimedAt || reports[0].createdAt.getTime() < job.claimedAt.getTime())
       ) {
-        return { ok: false };
+        return { ok: false, error: null };
       }
       const updated = await db
         .update(schema.verificationJobs)
@@ -22767,6 +22989,9 @@ export const Actions = {
           state: "reported",
           reportId: args.reportId,
           failReason: job.state === "expired" ? "recovered_after_expiry" : job.failReason,
+          attemptId: null,
+          leaseExpiresAt: null,
+          version: (job.version ?? 0) + 1,
           updatedAt: now,
         })
         .where(
@@ -22776,7 +23001,7 @@ export const Actions = {
           ),
         )
         .returning({ id: schema.verificationJobs.id });
-      return { ok: !!updated[0] };
+      return { ok: !!updated[0], error: null };
     },
   }),
 
@@ -22786,45 +23011,33 @@ export const Actions = {
     request: z.object({
       jobId: z.number().int().positive(),
       reason: z.string().trim().min(1).max(120),
+      attemptId: z.string().min(1).max(100).optional(),
     }),
-    response: z.object({ ok: z.boolean() }),
+    response: z.object({
+      ok: z.boolean(),
+      error: z.string().nullable().default(null),
+    }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const now = new Date();
       await sweepVerificationJobs(db, now);
-      const updated = await db
-        .update(schema.verificationJobs)
-        .set({ state: "failed", failReason: args.reason, updatedAt: now })
-        .where(
-          and(
-            eq(schema.verificationJobs.id, args.jobId),
-            eq(schema.verificationJobs.state, "claimed"),
-          ),
-        )
-        .returning({ id: schema.verificationJobs.id });
-      return { ok: !!updated[0] };
-    },
-  }),
-
-  requeueVerificationJob: defineAction({
-    description:
-      "Build 51 (A1): returns a CLAIMED job to the queue instead of failing it — used when the run could not start because the editor was busy with another run (editor_busy occurred twice as a terminal failure on 2026-12-04, jobs 48 + 61). The job keeps its identity, gets a fresh queue window, and is claimable again only after the requeue backoff.",
-    request: z.object({
-      jobId: z.number().int().positive(),
-      reason: z.string().trim().min(1).max(120),
-    }),
-    response: z.object({ ok: z.boolean() }),
-    async handler(ctx, args) {
-      const db = ctx.db<typeof schema>();
-      const now = new Date();
-      await sweepVerificationJobs(db, now);
+      const rows = await db
+        .select()
+        .from(schema.verificationJobs)
+        .where(eq(schema.verificationJobs.id, args.jobId))
+        .limit(1);
+      const job = rows[0];
+      if (job && attemptFence(job.attemptId ?? null, args.attemptId)) {
+        return { ok: false, error: LEASE_STALE };
+      }
       const updated = await db
         .update(schema.verificationJobs)
         .set({
-          state: "queued",
-          claimedAt: null,
+          state: "failed",
           failReason: args.reason,
-          expiresAt: new Date(now.getTime() + VERIFICATION_JOB_QUEUE_TTL_MS),
+          attemptId: null,
+          leaseExpiresAt: null,
+          version: (job?.version ?? 0) + 1,
           updatedAt: now,
         })
         .where(
@@ -22834,7 +23047,55 @@ export const Actions = {
           ),
         )
         .returning({ id: schema.verificationJobs.id });
-      return { ok: !!updated[0] };
+      return { ok: !!updated[0], error: null };
+    },
+  }),
+
+  requeueVerificationJob: defineAction({
+    description:
+      "Build 51 (A1): returns a CLAIMED job to the queue instead of failing it — used when the run could not start because the editor was busy with another run (editor_busy occurred twice as a terminal failure on 2026-12-04, jobs 48 + 61). The job keeps its identity, gets a fresh queue window, and is claimable again only after the requeue backoff.",
+    request: z.object({
+      jobId: z.number().int().positive(),
+      reason: z.string().trim().min(1).max(120),
+      attemptId: z.string().min(1).max(100).optional(),
+    }),
+    response: z.object({
+      ok: z.boolean(),
+      error: z.string().nullable().default(null),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const now = new Date();
+      await sweepVerificationJobs(db, now);
+      const rows = await db
+        .select()
+        .from(schema.verificationJobs)
+        .where(eq(schema.verificationJobs.id, args.jobId))
+        .limit(1);
+      const job = rows[0];
+      if (job && attemptFence(job.attemptId ?? null, args.attemptId)) {
+        return { ok: false, error: LEASE_STALE };
+      }
+      const updated = await db
+        .update(schema.verificationJobs)
+        .set({
+          state: "queued",
+          claimedAt: null,
+          attemptId: null,
+          leaseExpiresAt: null,
+          failReason: args.reason,
+          expiresAt: new Date(now.getTime() + VERIFICATION_JOB_QUEUE_TTL_MS),
+          version: (job?.version ?? 0) + 1,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(schema.verificationJobs.id, args.jobId),
+            eq(schema.verificationJobs.state, "claimed"),
+          ),
+        )
+        .returning({ id: schema.verificationJobs.id });
+      return { ok: !!updated[0], error: null };
     },
   }),
 

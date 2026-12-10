@@ -144,6 +144,11 @@ export const analysisJobs = sqliteTable(
     stage: text("stage").notNull(),
     errorMessage: text("error_message").notNull().default(""),
     analysisId: integer("analysis_id"),
+    // Build 80 (ruling step 1): attempt/lease/version — the
+    // server-authoritative state plane (see job-state.ts).
+    attemptId: text("attempt_id"),
+    leaseExpiresAt: integer("lease_expires_at", { mode: "timestamp_ms" }),
+    version: integer("version").notNull().default(0),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .notNull()
       .$defaultFn(() => new Date()),
@@ -169,6 +174,13 @@ export const verificationJobs = sqliteTable("verification_jobs", {
   }).notNull(),
   reportId: integer("report_id"),
   failReason: text("fail_reason").notNull().default(""),
+  // Build 80 (ruling steps 1+3): claim = 30s lease under a
+  // unique attemptId, renewed by heartbeat; attempts counts
+  // claims for the requeue budget (see job-state.ts).
+  attemptId: text("attempt_id"),
+  leaseExpiresAt: integer("lease_expires_at", { mode: "timestamp_ms" }),
+  version: integer("version").notNull().default(0),
+  attempts: integer("attempts").notNull().default(0),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
@@ -207,6 +219,10 @@ export const captureJobs = sqliteTable("capture_jobs", {
   }).notNull(),
   analysisId: integer("analysis_id"),
   failReason: text("fail_reason").notNull().default(""),
+  // Build 80 (ruling step 1): attempt/lease/version.
+  attemptId: text("attempt_id"),
+  leaseExpiresAt: integer("lease_expires_at", { mode: "timestamp_ms" }),
+  version: integer("version").notNull().default(0),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),

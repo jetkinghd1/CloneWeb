@@ -14,10 +14,9 @@ import { analysisJobs } from "../server/src/schema";
 import {
   FRESH_LANDING_WINDOW_MS,
   isFreshAnalysisLanding,
-  pollForRecoveredAnalysis,
+  followAnalysisJobStatus,
   shouldApplyRunResult,
   VERIFICATION_JOB_NOT_STARTED_FAIL_MS,
-  VERIFICATION_JOB_SETTLE_FAIL_MS,
   verificationJobSupervision,
   type AnalysisJobLite,
 } from "../client/src/clone-shared";
@@ -88,102 +87,61 @@ describe("T1 — server: the job record exists before the pipeline runs", () => 
   });
 });
 
-describe("T2 — client: a completed job resolves the recovery poll", () => {
-  test("job completed + analysisId → found with that id, no history needed", async () => {
+describe("T2 — client: the status follower resolves on the server record (Build 80)", () => {
+  test("job completed + analysisId → completed with that id, one poll", async () => {
     const job: AnalysisJobLite = {
       status: "completed",
       stage: "done",
       errorMessage: "",
       analysisId: 42,
     };
-    const { found, polls, jobFailed } = await pollForRecoveredAnalysis({
-      url: URL,
-      baseline: { maxId: 10, startedAt: Date.now() },
+    const res = await followAnalysisJobStatus({
       sleep: async () => {},
-      list: async () => [],
-      job: async () => job,
+      fetchStatus: async () => job,
     });
-    expect(found?.id).toBe(42);
-    expect(found?.url).toBe(URL);
-    expect(polls).toBe(1);
-    expect(jobFailed).toBeNull();
+    expect(res.outcome).toBe("completed");
+    expect(res.analysisId).toBe(42);
+    expect(res.polls).toBe(1);
   });
 
-  test("job still RUNNING → the save-early history row is NOT accepted (pre-mirror draft trap, 2026-11-28)", async () => {
-    // The user's production run: analyzeUrl saved its early row
-    // (pre-mirror: source links, gate score 0) minutes before the
-    // final mirrored save; the recovery poll grabbed that row
-    // while the job was still running and the form was never
-    // refreshed. The poll must wait for the job to turn terminal.
-    const startedAt = Date.now();
+  test("job still RUNNING → no landing until the record turns terminal (pre-mirror draft trap, 2026-11-28)", async () => {
     let jobCalls = 0;
-    const { found, polls } = await pollForRecoveredAnalysis({
-      url: URL,
-      baseline: { maxId: 10, startedAt },
+    const res = await followAnalysisJobStatus({
       sleep: async () => {},
-      list: async () => [
-        {
-          id: 11,
-          url: URL,
-          createdAt: new Date(startedAt + 30_000).toISOString(),
-        },
-      ],
-      job: async () => {
+      fetchStatus: async () => {
         jobCalls += 1;
         return jobCalls < 3
-          ? {
-              status: "running",
-              stage: "mirror",
-              errorMessage: "",
-              analysisId: null,
-            }
-          : {
-              status: "completed",
-              stage: "done",
-              errorMessage: "",
-              analysisId: 11,
-            };
+          ? { status: "running", stage: "mirror", errorMessage: "", analysisId: null }
+          : { status: "completed", stage: "done", errorMessage: "", analysisId: 11 };
       },
     });
-    expect(found?.id).toBe(11);
-    // Resolved on the tick the job completed — not on tick 1,
-    // when only the early row existed.
-    expect(polls).toBe(3);
+    expect(res.outcome).toBe("completed");
+    expect(res.analysisId).toBe(11);
+    expect(res.polls).toBe(3);
   });
 
-  test("job record absent (null) → the legacy history shortcut still applies", async () => {
-    const startedAt = Date.now();
-    const { found, polls } = await pollForRecoveredAnalysis({
-      url: URL,
-      baseline: { maxId: 10, startedAt },
+  test("job record absent (null) → keeps following; still_running at the cap, never a guess", async () => {
+    const res = await followAnalysisJobStatus({
       sleep: async () => {},
-      list: async () => [
-        {
-          id: 12,
-          url: URL,
-          createdAt: new Date(startedAt + 30_000).toISOString(),
-        },
-      ],
-      job: async () => null,
+      maxPolls: 3,
+      fetchStatus: async () => null,
     });
-    expect(found?.id).toBe(12);
-    expect(polls).toBe(1);
+    expect(res.outcome).toBe("still_running");
+    expect(res.polls).toBe(3);
   });
 
   test("job completed_with_warnings also resolves with its analysisId", async () => {
-    const { found } = await pollForRecoveredAnalysis({
-      url: URL,
-      baseline: null,
+    const res = await followAnalysisJobStatus({
       sleep: async () => {},
-      list: async () => [],
-      job: async () => ({
+      fetchStatus: async () => ({
         status: "completed_with_warnings",
         stage: "done",
         errorMessage: "",
         analysisId: 7,
       }),
     });
-    expect(found?.id).toBe(7);
+    expect(res.outcome).toBe("completed");
+    expect(res.analysisId).toBe(7);
   });
 
   test("startAnalyze resets the previous draft at submit", () => {
@@ -197,48 +155,29 @@ describe("T2 — client: a completed job resolves the recovery poll", () => {
   });
 });
 
-describe("T3 — client: a failed job stops the poll early with its stage", () => {
-  test("job failed → jobFailed carries stage + errorMessage after one poll", async () => {
-    let listCalls = 0;
-    const { found, polls, jobFailed } = await pollForRecoveredAnalysis({
-      url: URL,
-      baseline: { maxId: 0, startedAt: Date.now() },
+describe("T3 — client: a failed job stops the follower early with its stage", () => {
+  test("job failed → failed carries stage + errorMessage after one poll", async () => {
+    const res = await followAnalysisJobStatus({
       maxPolls: 48,
       sleep: async () => {},
-      list: async () => {
-        listCalls += 1;
-        return [];
-      },
-      job: async () => ({
+      fetchStatus: async () => ({
         status: "failed",
         stage: "extract",
         errorMessage: "inference exploded",
         analysisId: null,
       }),
     });
-    expect(found).toBeNull();
-    expect(polls).toBe(1);
-    expect(listCalls).toBe(0);
-    expect(jobFailed).toEqual({
-      stage: "extract",
-      errorMessage: "inference exploded",
-    });
+    expect(res.outcome).toBe("failed");
+    expect(res.polls).toBe(1);
+    expect(res.stage).toBe("extract");
+    expect(res.errorMessage).toBe("inference exploded");
   });
 
-  test("a throwing job fetcher skips the tick; recovery still resolves when the job completes", async () => {
-    // Updated 2026-11-28: the original version of this test let a
-    // RUNNING job fall through to the history row — that fall-
-    // through is the pre-mirror trap (the only new row that can
-    // exist while this run is still running is its save-early
-    // row). Throw-resilience is what this test pins: the throw
-    // costs one tick, then the completed job resolves the wait.
-    const startedAt = Date.now();
+  test("a throwing status fetcher skips the tick; the follower still resolves", async () => {
     let jobCalls = 0;
-    const { found, jobFailed } = await pollForRecoveredAnalysis({
-      url: URL,
-      baseline: { maxId: 0, startedAt },
+    const res = await followAnalysisJobStatus({
       sleep: async () => {},
-      job: async () => {
+      fetchStatus: async () => {
         jobCalls += 1;
         if (jobCalls < 2) throw new Error("job read failed");
         return {
@@ -248,26 +187,18 @@ describe("T3 — client: a failed job stops the poll early with its stage", () =
           analysisId: 5,
         };
       },
-      list: async () => [
-        {
-          id: 5,
-          url: URL,
-          createdAt: new Date(startedAt + 30_000).toISOString(),
-        },
-      ],
     });
-    expect(found?.id).toBe(5);
-    expect(jobFailed).toBeNull();
+    expect(res.outcome).toBe("completed");
+    expect(res.analysisId).toBe(5);
   });
 
-  test("App surfaces jobFailed as the red error, naming the failing stage", () => {
-    expect(appSrc).toContain("jobFailed");
-    expect(appSrc).toContain("Phân tích thất bại ở khâu ${jobFailed.stage}");
+  test("App surfaces the server failure as the red error, naming the failing stage", () => {
+    expect(appSrc).toContain("followAnalysisJobStatus({");
+    expect(appSrc).toContain("Phân tích thất bại ở khâu ${result.stage}");
     expect(appSrc).toContain("(await api.getAnalysisJob({ runId })).job");
     expect(appSrc).toContain("startAnalyzeRecovery(v.url, v.runId)");
   });
 });
-
 describe("T4 — shouldApplyRunResult: only the active run applies", () => {
   test("matching ids apply; mismatched or missing ids never do", () => {
     expect(shouldApplyRunResult("a", "a")).toBe(true);
@@ -360,7 +291,7 @@ describe("T6 — dashboard card click opens the editor; the seed never does (202
 
 describe("T7 — a claimed verification job can never expire silently (Mục 8, đợt 1)", () => {
   const T0 = 1_000_000_000;
-  test("supervision deadlines: terminal → done; started waits; never-started flips at 5:00; settle deadline at 8:30 < claim TTL", () => {
+  test("supervision: terminal → done; started waits (server lease owns wedged); never-started flips at 5:00", () => {
     expect(
       verificationJobSupervision({ state: "reported", claimedAtMs: T0, started: true }, T0 + 999_999),
     ).toBe("done");
@@ -368,7 +299,7 @@ describe("T7 — a claimed verification job can never expire silently (Mục 8, 
       verificationJobSupervision({ state: "expired", claimedAtMs: T0, started: false }, T0),
     ).toBe("done");
     expect(
-      verificationJobSupervision({ state: "claimed", claimedAtMs: T0, started: true }, T0 + VERIFICATION_JOB_SETTLE_FAIL_MS - 1),
+      verificationJobSupervision({ state: "claimed", claimedAtMs: T0, started: true }, T0 + 510_000),
     ).toBe("wait");
     expect(
       verificationJobSupervision({ state: "claimed", claimedAtMs: T0, started: false }, T0 + VERIFICATION_JOB_NOT_STARTED_FAIL_MS - 1),
@@ -376,17 +307,19 @@ describe("T7 — a claimed verification job can never expire silently (Mục 8, 
     expect(
       verificationJobSupervision({ state: "claimed", claimedAtMs: T0, started: false }, T0 + VERIFICATION_JOB_NOT_STARTED_FAIL_MS),
     ).toBe("fail_editor_not_open");
+    // Build 80 (ruling step 5): no tab-fabricated settle
+    // deadline — a started wedged run waits; the server
+    // lease sweep reclaims it.
     expect(
-      verificationJobSupervision({ state: "claimed", claimedAtMs: T0, started: true }, T0 + VERIFICATION_JOB_SETTLE_FAIL_MS),
-    ).toBe("fail_settle_timeout");
-    expect(VERIFICATION_JOB_SETTLE_FAIL_MS).toBeLessThan(600_000);
+      verificationJobSupervision({ state: "claimed", claimedAtMs: T0, started: true }, T0 + 3_600_000),
+    ).toBe("wait");
   });
 
   test("App supervises the claimed job and adopts orphans", () => {
     expect(appSrc).toContain("autoJobWatchRef");
     expect(appSrc).toContain("verificationJobSupervision(");
     expect(appSrc).toContain('"editor_not_open"');
-    expect(appSrc).toContain('"settle_timeout"');
+    expect(appSrc).not.toContain('"settle_timeout"');
     expect(appSrc).toContain("listVerificationJobs");
     expect(appSrc).toContain("onAutoJobStarted={(jobId)");
   });

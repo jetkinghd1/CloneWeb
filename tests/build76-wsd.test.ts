@@ -63,6 +63,6 @@ describe("Build 76 · WS-D — one legal line per footer (rendered)", () => {
       expect(html.length).toBeGreaterThan(0);
       expect(copyrightCount(html)).toBe(1);
       expect(html).toContain("© 2026,");
-    });
+    }, 60_000); // real-draft build: explicit timeout (Build 80 EXIT hygiene)
   }
 });
