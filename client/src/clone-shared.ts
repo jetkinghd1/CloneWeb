@@ -1605,142 +1605,89 @@ export function isFreshAnalysisLanding(
   return age >= -60_000 && age <= FRESH_LANDING_WINDOW_MS;
 }
 
-export async function pollForRecoveredAnalysis<
-  T extends AnalysisSummaryLite,
->(opts: {
-  url: string;
-  baseline: { maxId: number; startedAt: number } | null;
-  list: () => Promise<readonly T[]>;
+// Build 80 (ruling step 2): the paste tab follows ONE
+// server status point — the analysis job record — instead
+// of guessing from history. The server completes the job
+// (READY + draftId / FAILED + error) whether or not the
+// original browser response survived; the tab renders the
+// server truth and never invents an outcome: still running
+// at the follow cap is reported as still running with its
+// stage, never as a fabricated "chưa lưu" failure. Poll
+// 1.5s backing off to 4s (ruling).
+export interface AnalysisJobFollowResult {
+  outcome: "completed" | "failed" | "still_running" | "cancelled";
+  analysisId: number | null;
+  stage: string;
+  errorMessage: string;
+  polls: number;
+}
+
+export async function followAnalysisJobStatus(opts: {
+  fetchStatus: () => Promise<AnalysisJobLite | null>;
   maxPolls?: number;
-  delayMs?: number;
   sleep?: (ms: number) => Promise<void>;
   isCancelled?: () => boolean;
-  // Optional run-lifecycle fetcher: when supplied, each tick asks
-  // the server how THIS run ended before scanning the history — a
-  // failed job stops the wait immediately with the failing stage,
-  // and a completed job's saved analysisId counts as found even
-  // before the history list reflects it. Without it the behaviour
-  // is exactly the original history-only poll.
-  job?: () => Promise<AnalysisJobLite | null>;
-}): Promise<{
-  found: T | null;
-  polls: number;
-  jobFailed: { stage: string; errorMessage: string } | null;
-}> {
-  const maxPolls = opts.maxPolls ?? 48;
-  const delayMs = opts.delayMs ?? 5000;
+}): Promise<AnalysisJobFollowResult> {
+  const maxPolls = opts.maxPolls ?? 180;
   const sleep =
     opts.sleep ??
     ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
-  let polls = 0;
-  while (polls < maxPolls) {
-    if (opts.isCancelled?.()) return { found: null, polls, jobFailed: null };
+  let delayMs = 1_500;
+  let last: AnalysisJobLite | null = null;
+  for (let polls = 1; polls <= maxPolls; polls += 1) {
+    if (opts.isCancelled?.()) {
+      return {
+        outcome: "cancelled",
+        analysisId: null,
+        stage: last?.stage ?? "",
+        errorMessage: "",
+        polls,
+      };
+    }
     await sleep(delayMs);
-    if (opts.isCancelled?.()) return { found: null, polls, jobFailed: null };
-    polls += 1;
-    // While a job record says this run is STILL RUNNING, a history
-    // row for the URL is not the run's result: analyzeUrl saves an
-    // early row BEFORE the media mirror (crash protection), and
-    // that row still carries the pre-mirror draft — source-CDN
-    // links everywhere, the pre-mirror gate verdict (score 0),
-    // no step statuses. Accepting it mid-run handed the user an
-    // unmirrored clone that was never refreshed when the final
-    // save landed (production, 2026-11-28: the user's Local
-    // Preview export shipped from exactly that state — 37 source
-    // URLs, gate score 0 — while the saved draft 67 was fully
-    // mirrored at score 81). So with a job fetcher present, the
-    // history shortcut only applies when there is NO job record
-    // (legacy runs) — a live record gates the wait until it turns
-    // terminal.
-    let jobRunning = false;
-    if (opts.job) {
-      let job: AnalysisJobLite | null = null;
-      try {
-        job = await opts.job();
-      } catch {
-        // Skip this tick, like a failed history poll: a failed job
-        // fetch is not evidence about the run.
-        continue;
-      }
-      let captureFlowRecord = false;
-      if (job?.status === "failed") {
-        // Build 77 (WS-2): a "failed" record whose message
-        // is the CAPTURE_REQUIRED sentinel is a capturing
-        // run mis-recorded by older code — never surface it
-        // as this run's failure. The sentinel path saved no
-        // early row (the throw precedes the pipeline), so
-        // the history scan below stays valid: the capture
-        // flow's own saved row is this run's landing.
-        if (!isCaptureRequiredMessage(job.errorMessage)) {
-          return {
-            found: null,
-            polls,
-            jobFailed: { stage: job.stage, errorMessage: job.errorMessage },
-          };
-        }
-        captureFlowRecord = true;
-      }
-      // Build 79: a record still in the capturing stage is
-      // the same shape in its honest form — the draft is
-      // built by the capture flow (possibly in another tab)
-      // and saved through buildDraftFromVault, never through
-      // this run's pipeline, so no early row exists and the
-      // history scan is the landing detector. Gating on it
-      // blinded the poller for the full window while the
-      // saved draft sat in history (aervena, stamp 78:
-      // draft 266 saved at +86s, false timeout at 5 min).
-      if (job?.status === "running" && job.stage === "capturing") {
-        captureFlowRecord = true;
-      }
-      if (
-        job &&
-        (job.status === "completed" ||
-          job.status === "completed_with_warnings") &&
-        job.analysisId != null
-      ) {
-        return {
-          found: {
-            id: job.analysisId,
-            url: opts.url,
-            createdAt: new Date().toISOString(),
-          } as T,
-          polls,
-          jobFailed: null,
-        };
-      }
-      jobRunning = job != null && !captureFlowRecord;
-    }
-    if (jobRunning) continue;
+    delayMs = Math.min(4_000, Math.round(delayMs * 1.4));
+    let job: AnalysisJobLite | null = null;
     try {
-      const rows = await opts.list();
-      const found = findRecoveredAnalysis(rows, opts.url, opts.baseline);
-      if (found) return { found, polls, jobFailed: null };
+      job = await opts.fetchStatus();
     } catch {
-      // Keep waiting: a failed poll is not evidence about the run.
+      // A failed status read says nothing about the run.
+      continue;
+    }
+    if (!job) continue;
+    last = job;
+    if (
+      (job.status === "completed" ||
+        job.status === "completed_with_warnings") &&
+      job.analysisId != null
+    ) {
+      return {
+        outcome: "completed",
+        analysisId: job.analysisId,
+        stage: job.stage,
+        errorMessage: "",
+        polls,
+      };
+    }
+    if (
+      job.status === "failed" &&
+      !isCaptureRequiredMessage(job.errorMessage)
+    ) {
+      return {
+        outcome: "failed",
+        analysisId: null,
+        stage: job.stage,
+        errorMessage: job.errorMessage,
+        polls,
+      };
     }
   }
-  // Build 79: final reconciliation before any timeout
-  // verdict — one last history check by URL. A draft saved
-  // during the window (by any tab, through any path) is the
-  // landing; the timeout message must never claim "chưa
-  // thấy bản phân tích được lưu" over a row that exists.
-  if (!opts.isCancelled?.()) {
-    try {
-      const rows = await opts.list();
-      const found = findRecoveredAnalysis(rows, opts.url, opts.baseline);
-      if (found) return { found, polls, jobFailed: null };
-    } catch {
-      // The timeout verdict stands on the polls already made.
-    }
-  }
-  return { found: null, polls, jobFailed: null };
-}
-
-// The honest error shown when the wait window passes with no row:
-// it states how long the user actually waited.
-export function recoveryTimeoutMessage(waitedMs: number): string {
-  const mins = Math.max(1, Math.round(waitedMs / 60_000));
-  return `Đã chờ ${mins} phút nhưng vẫn chưa thấy bản phân tích của link này được lưu — máy chủ có thể vẫn đang xử lý, hoặc lượt chạy đã lỗi thật. Đợi thêm ít phút rồi tải lại trang: nếu phân tích đã xong, bản clone sẽ tự hiện trong mục “Các trang đã clone” bên dưới; nếu vẫn không có, hãy bấm Phân tích lại.`;
+  return {
+    outcome: "still_running",
+    analysisId: null,
+    stage: last?.stage ?? "",
+    errorMessage: "",
+    polls: maxPolls,
+  };
 }
 
 // The labels the cloned PAGE itself shows for the buy-box controls,
@@ -5177,13 +5124,11 @@ export function applyBrandReplacement(form: CloneForm): BrandReplacementResult {
 // claimed-but-unsettled state. The supervisor is that owner;
 // this pure decision function is its brain (unit-tested).
 export const VERIFICATION_JOB_NOT_STARTED_FAIL_MS = 5 * 60_000;
-export const VERIFICATION_JOB_SETTLE_FAIL_MS = 510_000; // 8.5 min < 10 min claim TTL
 
 export type VerificationJobSupervisionDecision =
   | "done"
   | "wait"
-  | "fail_editor_not_open"
-  | "fail_settle_timeout";
+  | "fail_editor_not_open";
 
 /** Build 50 (A2): the report-save retry ladder. A completed
  *  run's report is stashed in a local outbox BEFORE the first
@@ -5232,9 +5177,10 @@ export function verificationJobSupervision(
   if (!input.started && age >= VERIFICATION_JOB_NOT_STARTED_FAIL_MS) {
     return "fail_editor_not_open";
   }
-  if (age >= VERIFICATION_JOB_SETTLE_FAIL_MS) {
-    return "fail_settle_timeout";
-  }
+  // Build 80 (ruling step 5): no tab-fabricated settle
+  // deadline. A started run that wedges stops heartbeating
+  // and the SERVER lease sweep requeues/fails it — the tab
+  // only reports what it observed (editor never opened).
   return "wait";
 }
 

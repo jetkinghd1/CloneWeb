@@ -35,7 +35,7 @@ import {
 import {
   isCaptureRequiredMessage,
   parseCaptureFailure,
-  pollForRecoveredAnalysis,
+  followAnalysisJobStatus,
 } from "../client/src/clone-shared";
 
 const db = new Database("app.db", { readonly: true });
@@ -298,45 +298,44 @@ describe("Build 77 WS-2 — phase machine honesty", () => {
     expect(isCaptureRequiredMessage("")).toBe(false);
   });
 
-  test("recovery poll: a CAPTURE_REQUIRED 'failed' record never surfaces as a failure", async () => {
+  // Build 80 (ruling step 2): the history-guessing poller
+  // is deleted; the status follower carries the same
+  // sentinel honesty — a CAPTURE_REQUIRED record is a phase
+  // signal, never a failure verdict.
+  test("status follower: a CAPTURE_REQUIRED 'failed' record never surfaces as a failure", async () => {
     let tick = 0;
-    const res = await pollForRecoveredAnalysis({
-      url: "https://unknown-store.example/products/widget-pro",
-      baseline: { maxId: 0, startedAt: Date.now() },
-      list: async () => {
-        tick += 1;
-        return tick >= 3
-          ? [{ id: 42, url: "https://unknown-store.example/products/widget-pro", createdAt: new Date().toISOString() } as any]
-          : [];
-      },
-      job: async () => ({
-        status: "failed",
-        stage: "init",
-        errorMessage: "CAPTURE_REQUIRED:7: Trang này chưa có bản chụp trong Vault",
-        analysisId: null,
-      }),
+    const res = await followAnalysisJobStatus({
       sleep: async () => {},
       maxPolls: 6,
+      fetchStatus: async () => {
+        tick += 1;
+        return tick >= 3
+          ? { status: "completed", stage: "done", errorMessage: "", analysisId: 42 }
+          : {
+              status: "failed",
+              stage: "init",
+              errorMessage: "CAPTURE_REQUIRED:7: Trang này chưa có bản chụp trong Vault",
+              analysisId: null,
+            };
+      },
     });
-    expect(res.jobFailed).toBeNull();
-    expect(res.found?.id).toBe(42);
+    expect(res.outcome).toBe("completed");
+    expect(res.analysisId).toBe(42);
   });
 
-  test("recovery poll: a REAL failure still surfaces with its stage", async () => {
-    const res = await pollForRecoveredAnalysis({
-      url: "https://unknown-store.example/products/widget-pro",
-      baseline: { maxId: 0, startedAt: Date.now() },
-      list: async () => [],
-      job: async () => ({
+  test("status follower: a REAL failure still surfaces with its stage", async () => {
+    const res = await followAnalysisJobStatus({
+      sleep: async () => {},
+      maxPolls: 3,
+      fetchStatus: async () => ({
         status: "failed",
         stage: "mirror",
         errorMessage: "mirror blew up",
         analysisId: null,
       }),
-      sleep: async () => {},
-      maxPolls: 3,
     });
-    expect(res.jobFailed?.stage).toBe("mirror");
+    expect(res.outcome).toBe("failed");
+    expect(res.stage).toBe("mirror");
   });
 
   test("parseCaptureFailure: a build drop names the stage, code and units", () => {

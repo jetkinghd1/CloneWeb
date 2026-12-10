@@ -39,6 +39,7 @@ import {
   type BridgeFailureCode,
   type CompanionChannel,
 } from "./bridge-transport";
+import { waitForInteractiveLane } from "./lane";
 import {
   evaluateRoleBoxGeometry,
   sourceSectionAppSlotEvidence,
@@ -4900,6 +4901,9 @@ export async function fetchBridgeTelemetry(
   fetchImpl: BridgeFetch = defaultBridgeFetch,
   companion: CompanionChannel | null = windowCompanionChannel,
 ): Promise<CloneProbeTelemetry | null> {
+  // Build 80 (ruling step 4): background lane — defer to
+  // an in-flight interactive canvas push (bounded).
+  await waitForInteractiveLane();
   const r = await bridgeCall({
     base,
     path: `/telemetry/${encodeURIComponent(runId)}`,

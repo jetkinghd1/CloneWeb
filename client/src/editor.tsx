@@ -160,6 +160,11 @@ import {
 } from "./ratchet-info";
 import { buildVerificationFiles } from "./verification-probe";
 import { type AutoVerificationJobRef } from "./bridge-transport";
+
+// Build 80 (ruling step 3): hard cap for one auto-
+// verification run (90s/job; steps inside are bounded
+// individually — push abort, telemetry poll windows).
+const VERIFICATION_RUN_CAP_MS = 90_000;
 import { api } from "./api";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
@@ -3289,6 +3294,23 @@ export function EditorView({
     if (autoJobRef.current === autoVerifyJob.id) return;
     autoJobRef.current = autoVerifyJob.id;
     const jobId = autoVerifyJob.id;
+    const attemptId = autoVerifyJob.attemptId ?? null;
+    const attemptArg = attemptId ? { attemptId } : {};
+    // Build 80 (ruling step 3): heartbeat the claim lease
+    // every 8s for the life of this run. The heartbeat
+    // lives HERE, in the run — editor unmount or a wedged
+    // run stops it, the 30s lease lapses, and the server
+    // sweep requeues the job instead of it dying silently.
+    const heartbeat = attemptId
+      ? setInterval(() => {
+          void api
+            .heartbeatVerificationJob({ jobId, attemptId })
+            .catch(() => {});
+        }, 8_000)
+      : null;
+    const stopHeartbeat = () => {
+      if (heartbeat) clearInterval(heartbeat);
+    };
     setShowVerifyPanel(true);
     setAutoJobNote("Đang chạy việc kiểm chứng tự động…");
     // If a manual run is in flight, wait for it instead of
@@ -3305,8 +3327,13 @@ export function EditorView({
           setTimeout(tryRun, 3000);
           return;
         }
+        stopHeartbeat();
         void api
-          .requeueVerificationJob({ jobId, reason: "editor_busy" })
+          .requeueVerificationJob({
+            jobId,
+            reason: "editor_busy",
+            ...attemptArg,
+          })
           .catch(() => {});
         setAutoJobNote(
           "Editor đang bận đo lượt khác — việc kiểm chứng đã quay lại hàng chờ (editor_busy), sẽ tự chạy khi editor rảnh.",
@@ -3319,8 +3346,32 @@ export function EditorView({
       // inside that path must not strand the job) fails the
       // job honestly instead of leaving it claimed forever.
       let outcomeSeen = false;
+      // Build 80 (ruling step 3): hard per-job cap. A run
+      // that outlives it is settled run_timeout (attempt-
+      // fenced) and the heartbeat stops, so the queue moves
+      // within the lease window instead of parking behind a
+      // wedged run; a late outcome from the capped run is
+      // ignored (outcomeSeen already true).
+      const capTimer = setTimeout(() => {
+        if (outcomeSeen) return;
+        outcomeSeen = true;
+        stopHeartbeat();
+        void api
+          .failVerificationJob({
+            jobId,
+            reason: "run_timeout",
+            ...attemptArg,
+          })
+          .catch(() => {});
+        setAutoJobNote(
+          "Việc kiểm chứng tự động vượt trần thời gian chạy — đã báo run_timeout và nhả hàng chờ.",
+        );
+      }, VERIFICATION_RUN_CAP_MS);
       void runVerification(true, (outcome) => {
+      if (outcomeSeen) return;
       outcomeSeen = true;
+      clearTimeout(capTimer);
+      stopHeartbeat();
       void (async () => {
         // Settle with proof (Mục 8): a settle counts only when
         // the server answers { ok: true }. A refusal ({ok:false}
@@ -3347,6 +3398,7 @@ export function EditorView({
                 const r = await api.completeVerificationJob({
                   jobId,
                   reportId,
+                  ...attemptArg,
                 });
                 return r.ok === true;
               }
@@ -3364,12 +3416,14 @@ export function EditorView({
               const r = await api.failVerificationJob({
                 jobId,
                 reason: unsaved ? "report_unsaved_local_only" : "report_missing",
+                ...attemptArg,
               });
               return r.ok === true;
             }
             const r = await api.failVerificationJob({
               jobId,
               reason: outcome.reason ?? "unknown",
+              ...attemptArg,
             });
             return r.ok === true;
           } catch {
@@ -3395,8 +3449,15 @@ export function EditorView({
       })();
       }).catch(() => {
         if (outcomeSeen) return;
+        outcomeSeen = true;
+        clearTimeout(capTimer);
+        stopHeartbeat();
         void api
-          .failVerificationJob({ jobId, reason: "run_exception" })
+          .failVerificationJob({
+            jobId,
+            reason: "run_exception",
+            ...attemptArg,
+          })
           .catch(() => {});
         setAutoJobNote(
           "Việc kiểm chứng tự động lỗi ngoại lệ — đã báo thất bại trung thực (run_exception), hàng chờ không bị kẹt.",

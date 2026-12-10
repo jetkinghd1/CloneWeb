@@ -29,6 +29,7 @@
 //   bridge under the shell's CSP).
 
 import { bytesToBase64 } from "@hatch/space-sdk/client";
+import { withInteractiveLane } from "./lane";
 import {
   uploadFilesViaCompanion,
   windowCompanionChannel,
@@ -412,8 +413,25 @@ async function boundedBridgeFetch(
 
 /** Push the canvas package to the bridge. Direct POST first
  *  (works outside the shell); on refusal, the Companion session
- *  upload — the same two-lane shape as the verification push. */
+ *  upload — the same two-lane shape as the verification push.
+ *  Build 80 (ruling step 4): the push runs in the
+ *  INTERACTIVE lane — background verification bridge reads
+ *  defer to it, so opening the editor never queues behind
+ *  a running verification. */
 export async function pushCanvasPackage(
+  files: LocalPreviewFile[],
+  opts: {
+    canvasId: string;
+    openTab?: boolean;
+    base?: string;
+    companion?: CompanionChannel | null;
+    directTimeoutMs?: number;
+  },
+): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
+  return withInteractiveLane(() => pushCanvasPackageInner(files, opts));
+}
+
+async function pushCanvasPackageInner(
   files: LocalPreviewFile[],
   opts: {
     canvasId: string;

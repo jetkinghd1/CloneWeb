@@ -28,8 +28,7 @@ import {
   findRecoveredAnalysis,
   isUnconfirmedResultError,
   modulesFromDetected,
-  pollForRecoveredAnalysis,
-  recoveryTimeoutMessage,
+  followAnalysisJobStatus,
 } from "../client/src/clone-shared";
 import { EditorView } from "../client/src/editor";
 
@@ -250,66 +249,53 @@ describe("client recovery — could-not-confirm is not an analysis error", () =>
     expect(isUnconfirmedResultError("Link không hợp lệ.")).toBe(false);
   });
 
-  test("the poll finds the row once the server saves it, a few ticks in", async () => {
-    const startedAt = Date.now();
+  // Build 80 (ruling step 2): the history-guessing poller
+  // and its tab-invented timeout message are deleted; the
+  // tab follows the server status point.
+  test("the follower lands once the server record completes, a few ticks in", async () => {
     let calls = 0;
-    const { found, polls } = await pollForRecoveredAnalysis({
-      url: URL,
-      baseline: { maxId: 10, startedAt },
+    const res = await followAnalysisJobStatus({
       sleep: async () => {},
-      list: async () => {
+      fetchStatus: async () => {
         calls += 1;
-        if (calls < 3) return [];
-        return [
-          {
-            id: 11,
-            url: URL,
-            createdAt: new Date(startedAt + 60_000).toISOString(),
-          },
-        ];
+        return calls < 3
+          ? { status: "running", stage: "mirror", errorMessage: "", analysisId: null }
+          : { status: "completed", stage: "done", errorMessage: "", analysisId: 11 };
       },
     });
-    expect(found?.id).toBe(11);
-    expect(polls).toBe(3);
+    expect(res.outcome).toBe("completed");
+    expect(res.analysisId).toBe(11);
+    expect(res.polls).toBe(3);
   });
 
-  test("failed polls do not stop the wait", async () => {
-    const startedAt = Date.now();
+  test("failed status reads do not stop the wait", async () => {
     let calls = 0;
-    const { found } = await pollForRecoveredAnalysis({
-      url: URL,
-      baseline: { maxId: 0, startedAt },
+    const res = await followAnalysisJobStatus({
       sleep: async () => {},
-      list: async () => {
+      fetchStatus: async () => {
         calls += 1;
-        if (calls < 3) throw new Error("history read failed");
-        return [
-          {
-            id: 5,
-            url: URL,
-            createdAt: new Date(startedAt + 30_000).toISOString(),
-          },
-        ];
+        if (calls < 3) throw new Error("status read failed");
+        return { status: "completed", stage: "done", errorMessage: "", analysisId: 5 };
       },
     });
-    expect(found?.id).toBe(5);
+    expect(res.outcome).toBe("completed");
+    expect(res.analysisId).toBe(5);
   });
 
-  test("no row ever → the wait ends and the timeout message states the duration", async () => {
-    const { found, polls } = await pollForRecoveredAnalysis({
-      url: URL,
-      baseline: { maxId: 10, startedAt: Date.now() },
+  test("never completes → still_running with the server stage, no fabricated timeout", async () => {
+    const res = await followAnalysisJobStatus({
       maxPolls: 3,
       sleep: async () => {},
-      list: async () => [
-        // Only an OLDER clone of the same page exists — it must
-        // never be accepted as this run's result.
-        { id: 9, url: URL, createdAt: new Date(Date.now() - 3_600_000).toISOString() },
-      ],
+      fetchStatus: async () => ({
+        status: "running",
+        stage: "capturing",
+        errorMessage: "",
+        analysisId: null,
+      }),
     });
-    expect(found).toBeNull();
-    expect(polls).toBe(3);
-    expect(recoveryTimeoutMessage(4 * 60_000)).toContain("Đã chờ 4 phút");
+    expect(res.outcome).toBe("still_running");
+    expect(res.stage).toBe("capturing");
+    expect(res.polls).toBe(3);
   });
 
   test("findRecoveredAnalysis enforces the baseline window", () => {
@@ -332,8 +318,8 @@ describe("client recovery — could-not-confirm is not an analysis error", () =>
 
   test("App routes unconfirmed errors into recovery, never the error line", () => {
     expect(appSrc).toContain("isUnconfirmedResultError(message)");
-    expect(appSrc).toContain("pollForRecoveredAnalysis({");
-    expect(appSrc).toContain("recoveryTimeoutMessage(Date.now() - startedAt)");
+    expect(appSrc).toContain("followAnalysisJobStatus({");
+    expect(appSrc).not.toContain("recoveryTimeoutMessage");
   });
 });
 
