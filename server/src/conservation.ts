@@ -39,10 +39,19 @@ export interface ConservationUnit {
 }
 
 export interface ConservationEntry extends ConservationUnit {
-  disposition: "EMITTED" | "EXEMPT_CONTRACT" | "DROPPED";
+  disposition: "EMITTED" | "EXEMPT_CONTRACT" | "DROPPED" | "UNRESOLVED";
   /** The draft construct carrying the unit, or the exemption
    *  reason, or why nothing carries it. */
   detail: string;
+  /** Build 77 (hotfix, Gemini ruling 2026-12-10): the
+   *  structured reason when disposition is UNRESOLVED —
+   *  INSUFFICIENT_ITEMS / MISSING_MEDIA_OR_TIMING /
+   *  UNANCHORED_FRAGMENT. Sufficiency is judged on the RAW
+   *  manifest witness (see evaluateCapabilitySufficiency):
+   *  a capture whose raw witness carries renderable items
+   *  can never hide behind UNRESOLVED — it EMITS or it
+   *  DROPPED-hard-fails. */
+  reason?: string;
 }
 
 export class ConservationError extends Error {
@@ -62,11 +71,187 @@ const TIMER_TEXT =
  *  leaf changing, never marquee motion. */
 const BARE_NUMBER = /^\d{1,4}$/;
 
+/** Build 77 (hotfix): the wider timer vocabulary the
+ *  SUFFICIENCY judge uses — a seconds leaf in another
+ *  locale ("33 SEG") is still a timer leaf, never a
+ *  marquee message; and a number + short unit word
+ *  ("33 SEG", "12 MIN") is a timer leaf whatever the
+ *  unit's language. */
+const TIMERISH =
+  /\b\d{1,2}:\d{2}(?::\d{2})?\b|\b\d+\s*(?:HRS?|MINS?|SECS?|SEGS?|DAYS?|HORAS?)\b/i;
+const NUMBER_UNIT_LEAF = /^\d{1,4}\s*[A-Za-zÀ-ÿ]{1,6}$/;
+
+function isMarqueeMessage(text: string): boolean {
+  const t = text.trim();
+  return (
+    t.length >= 4 &&
+    /[A-Za-zÀ-ÿ]/.test(t) &&
+    !TIMERISH.test(t) &&
+    !NUMBER_UNIT_LEAF.test(t) &&
+    !BARE_NUMBER.test(t)
+  );
+}
+
+/** Build 77: the geometry-track witness — a wide, short
+ *  measured parent whose children TILE horizontally and
+ *  REPEAT their texts (the loop copies every seamless
+ *  marquee ships). Pure structure: no class names, no
+ *  page vocabulary. Returns the distinct item texts in
+ *  document order. */
+export function geometryTrackItems(
+  map: GeoLike[],
+): { items: string[]; parentNid: number | null } {
+  const byParent = new Map<number, GeoLike[]>();
+  for (const e of map) {
+    if (typeof e.parentNid !== "number") continue;
+    const arr = byParent.get(e.parentNid) ?? [];
+    arr.push(e);
+    byParent.set(e.parentNid, arr);
+  }
+  const byNid = new Map<number, GeoLike>();
+  for (const e of map) if (typeof e.nid === "number") byNid.set(e.nid, e);
+  for (const [parentNid, kids] of byParent) {
+    const parent = byNid.get(parentNid);
+    const rect = parent?.rect;
+    if (!rect || (rect[2] ?? 0) < 600 || (rect[3] ?? 0) <= 0 || (rect[3] ?? 0) > 160)
+      continue;
+    const texts = kids
+      .map((k) => (k.text ?? "").trim())
+      .filter((t) => t.length >= 3 && t.length <= 120);
+    if (texts.length < 4) continue;
+    const counts = new Map<string, number>();
+    for (const t of texts) counts.set(t, (counts.get(t) ?? 0) + 1);
+    const distinct = [...counts.keys()];
+    const hasLoopCopy = [...counts.values()].some((c) => c >= 2);
+    if (distinct.length >= 2 && hasLoopCopy) {
+      return { items: distinct.slice(0, 8), parentNid };
+    }
+  }
+  return { items: [], parentNid: null };
+}
+
+/** Build 77: every marquee item the RAW capture witness
+ *  carries, across all channels, with its grounding. The
+ *  sufficiency judge and the assembler's synthesis both
+ *  read THIS — the extractor cannot relabel its way out:
+ *  items present here force emission or a hard fail. */
+export function marqueeWitnessItems(payload: VaultPayload): {
+  items: string[];
+  grounded: boolean;
+  channels: string[];
+} {
+  const channels: string[] = [];
+  // Channel 1: the companion's observed strips (live
+  // observation IS the grounding).
+  const observed: string[] = [];
+  for (const s of payload.marqueeStrips ?? []) {
+    for (const part of s.split("•")) {
+      const t = part.trim();
+      if (t && !observed.includes(t)) observed.push(t);
+    }
+  }
+  if (observed.length > 0) channels.push("companion_manifest");
+  if (observed.length >= 2) {
+    return { items: observed.slice(0, 8), grounded: true, channels };
+  }
+  // Channel 2: the geometry track (grounded by the
+  // parent's measured box).
+  const map = (payload.elementGeometryMap ?? []) as GeoLike[];
+  const track = geometryTrackItems(map);
+  if (track.items.length > 0) channels.push("geometry_track");
+  if (track.items.length >= 2) {
+    return { items: track.items, grounded: true, channels };
+  }
+  // Channel 3: tick rotation — one node cycling REAL
+  // messages (timer leaves are not messages).
+  const ticks = (payload.tickDeltas ?? []) as (TickLike & { nid?: number })[];
+  const byNode = new Map<number, Set<string>>();
+  for (const d of ticks) {
+    if (typeof d.nid !== "number") continue;
+    for (const t of [d.t0 ?? "", d.t1 ?? ""]) {
+      if (!isMarqueeMessage(t)) continue;
+      const set = byNode.get(d.nid) ?? new Set<string>();
+      set.add(t.trim());
+      byNode.set(d.nid, set);
+    }
+  }
+  for (const [nid, set] of byNode) {
+    if (set.size < 2) continue;
+    channels.push("tick_rotation");
+    const node = map.find((e) => e.nid === nid);
+    const grounded = !!node?.rect && (node.rect[2] ?? 0) > 0;
+    return { items: [...set].slice(0, 8), grounded, channels };
+  }
+  // No channel produced a renderable item set: report
+  // whatever partial items exist (for the reason text).
+  return {
+    items: observed.length > 0 ? observed : track.items,
+    grounded: false,
+    channels,
+  };
+}
+
+export type UnresolvedReason =
+  | "INSUFFICIENT_ITEMS"
+  | "MISSING_MEDIA_OR_TIMING"
+  | "UNANCHORED_FRAGMENT";
+
+/** Build 77 (Gemini ruling Q1): is the RAW witness for
+ *  this capability unit sufficient to demand emission?
+ *  Sufficient = grounded (a measured box or a bound
+ *  anchor) AND a renderable payload (marquee: >=2 items;
+ *  countdown: a readable timing; video: a media source
+ *  or poster). */
+export function evaluateCapabilitySufficiency(
+  payload: VaultPayload,
+  unitId: string,
+): { sufficient: boolean; reason?: UnresolvedReason } {
+  if (unitId === "capability_marquee") {
+    const w = marqueeWitnessItems(payload);
+    if (w.items.length < 2) {
+      return { sufficient: false, reason: "INSUFFICIENT_ITEMS" };
+    }
+    if (!w.grounded) {
+      return { sufficient: false, reason: "UNANCHORED_FRAGMENT" };
+    }
+    return { sufficient: true };
+  }
+  if (unitId === "capability_countdown") {
+    const cd = payload.countdown;
+    const readings = [cd?.textAt0 ?? "", cd?.textAt1200 ?? ""];
+    if (readings.some((r) => TIMERISH.test(r))) return { sufficient: true };
+    const markupText = (payload.renderedHtml ?? "")
+      .replace(/<script[\s\S]*?<\/script>/gi, " ")
+      .replace(/<style[\s\S]*?<\/style>/gi, " ")
+      .replace(/<[^>]+>/g, " ");
+    if (TIMERISH.test(markupText)) return { sufficient: true };
+    const map = (payload.elementGeometryMap ?? []) as GeoLike[];
+    if (map.some((e) => TIMERISH.test((e.text ?? "").trim()) && (e.text ?? "").trim().length <= 48))
+      return { sufficient: true };
+    return { sufficient: false, reason: "MISSING_MEDIA_OR_TIMING" };
+  }
+  if (unitId === "capability_video") {
+    const vids = (payload.videos ?? []) as { src?: string; poster?: string }[];
+    if (vids.some((v) => (v.src ?? "").trim() || (v.poster ?? "").trim()))
+      return { sufficient: true };
+    const map = (payload.elementGeometryMap ?? []) as GeoLike[];
+    if (map.some((e) => e.tag === "VIDEO" && (e.src ?? "").trim()))
+      return { sufficient: true };
+    return { sufficient: false, reason: "MISSING_MEDIA_OR_TIMING" };
+  }
+  return { sufficient: true };
+}
+
 /** The payload's geometry/tick arrays are untyped at the
  *  Vault boundary; the manifest reads only these fields. */
 interface GeoLike {
+  nid?: number;
+  parentNid?: number;
   tag?: string;
+  cls?: string;
+  sec?: string;
   text?: string;
+  src?: string;
   rect?: number[] | null;
   styles?: { position?: string };
 }
@@ -241,7 +426,12 @@ export function buildConservationManifest(
   const observedStrips = (payload.marqueeStrips ?? []).filter(
     (s) => s.trim().length > 0,
   );
-  if (motion.length > 0 || observedStrips.length > 0) {
+  // Build 77: the geometry-track witness — a marquee in
+  // a custom wrapper outside every class vocabulary still
+  // paints a wide track of repeating item children in the
+  // geometry map (ruling Q2 iii).
+  const geoTrack = geometryTrackItems(map);
+  if (motion.length > 0 || observedStrips.length > 0 || geoTrack.items.length >= 2) {
     units.push({
       id: "capability_marquee",
       kind: "capability",
@@ -253,12 +443,16 @@ export function buildConservationManifest(
         observedStrips.length > 0
           ? `${observedStrips.length} companion-observed strip(s)`
           : "",
+        geoTrack.items.length >= 2
+          ? `geometry track with ${geoTrack.items.length} distinct repeating item(s)`
+          : "",
       ]
         .filter(Boolean)
         .join(" + "),
       sources: [
         ...(motion.length > 0 ? ["tick_motion"] : []),
         ...(observedStrips.length > 0 ? ["companion_manifest"] : []),
+        ...(geoTrack.items.length >= 2 ? ["geometry_track"] : []),
       ],
     });
   }
@@ -453,12 +647,43 @@ function draftCarriesFooter(draft: FormDraft): boolean {
   );
 }
 
-/** Disposition every manifest unit against a built draft. */
+/** Disposition every manifest unit against a built draft.
+ *  Build 77: when the RAW payload is supplied, a capability
+ *  unit (marquee / countdown / video) that the draft did
+ *  not emit is adjudicated by witness sufficiency first —
+ *  insufficient witness → UNRESOLVED + structured reason
+ *  (no hard fail, no fabricated construct); sufficient
+ *  witness → DROPPED keeps its teeth. Without a payload
+ *  (legacy stored-draft evaluation) DROPPED semantics are
+ *  unchanged. */
 export function evaluateConservationLedger(
   units: ConservationUnit[],
   draft: FormDraft,
+  payload?: VaultPayload,
 ): ConservationEntry[] {
   const detected = draft.detectedSections ?? [];
+  const adjudicate = (
+    unit: ConservationUnit,
+    detail: string,
+  ): ConservationEntry => {
+    if (
+      payload &&
+      (unit.id === "capability_marquee" ||
+        unit.id === "capability_countdown" ||
+        unit.id === "capability_video")
+    ) {
+      const s = evaluateCapabilitySufficiency(payload, unit.id);
+      if (!s.sufficient) {
+        return {
+          ...unit,
+          disposition: "UNRESOLVED",
+          reason: s.reason,
+          detail: `UNRESOLVED ${s.reason}: ${detail} — the raw capture witness is insufficient to demand emission`,
+        };
+      }
+    }
+    return { ...unit, disposition: "DROPPED", detail };
+  };
   return units.map((u): ConservationEntry => {
     const base = { ...u };
     switch (u.id) {
@@ -508,11 +733,10 @@ export function evaluateConservationLedger(
               disposition: "EMITTED",
               detail: `countdown construct (tier ${draft.countdownRenderTier ?? 0})`,
             }
-          : {
-              ...base,
-              disposition: "DROPPED",
-              detail: "countdown detected in the capture but no countdown construct in the draft",
-            };
+          : adjudicate(
+              u,
+              "countdown detected in the capture but no countdown construct in the draft",
+            );
       case "capability_marquee":
         return detected.includes("trust_marquee") ||
           (draft.trustItems ?? []).length > 0 ||
@@ -522,11 +746,10 @@ export function evaluateConservationLedger(
               disposition: "EMITTED",
               detail: "marquee construct / trust strip in the draft",
             }
-          : {
-              ...base,
-              disposition: "DROPPED",
-              detail: "marquee motion in the capture but no marquee construct in the draft",
-            };
+          : adjudicate(
+              u,
+              "marquee motion in the capture but no marquee construct in the draft",
+            );
       case "capability_video": {
         const slotVideo = (draft.preservedSections ?? []).some((s) =>
           (s.mediaSlots ?? []).some((m) => m.kind === "video"),
@@ -541,11 +764,10 @@ export function evaluateConservationLedger(
                 ? "video media slot in a preserved section"
                 : "video-bearing construct detected",
             }
-          : {
-              ...base,
-              disposition: "DROPPED",
-              detail: "painted video in the capture but no video construct in the draft",
-            };
+          : adjudicate(
+              u,
+              "painted video in the capture but no video construct in the draft",
+            );
       }
       case "capability_dialog_trigger": {
         const chartBody =

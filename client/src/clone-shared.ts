@@ -1479,6 +1479,91 @@ export interface AnalysisJobLite {
   analysisId: number | null;
 }
 
+// Build 77 (WS-2): the auto-ingestion sentinel. A run whose
+// job record carries it is CAPTURING, not failed — the
+// message is a precondition signal ("no Vault capture yet,
+// one is queued"), and it must never render as a red
+// analysis error while the capture flow is active. (Rows
+// recorded by pre-Build-77 code carry status "failed" with
+// this message; the guard below keeps their display honest
+// without a data migration.)
+export function isCaptureRequiredMessage(message: string): boolean {
+  return /^CAPTURE_REQUIRED:\d+:/.test((message ?? "").trim());
+}
+
+// Build 77 (WS-2): the capture failure the recovery card
+// renders — a specific {stage, code, message, unitIds}
+// parsed from the job's recorded failReason, replacing the
+// dead-end generic error on this path.
+export interface CaptureFailure {
+  stage: "capturing" | "building_draft";
+  code: string;
+  message: string;
+  unitIds: string[];
+}
+
+export function parseCaptureFailure(
+  failReason: string,
+  jobState?: string,
+): CaptureFailure {
+  const reason = (failReason ?? "").trim();
+  if (jobState === "expired") {
+    return {
+      stage: "capturing",
+      code: "EXPIRED",
+      message:
+        reason ||
+        "Hàng chờ chụp đã hết hạn (30 phút không có máy nào nhận việc).",
+      unitIds: [],
+    };
+  }
+  if (reason.startsWith("build_failed:")) {
+    const detail = reason.slice("build_failed:".length).trim();
+    const dropped = /DROPPED[^:]*:\s*(.+)$/.exec(detail);
+    if (dropped) {
+      const unitIds = (dropped[1] ?? "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      return {
+        stage: "building_draft",
+        code: "CONSERVATION_DROPPED",
+        message: detail,
+        unitIds,
+      };
+    }
+    return {
+      stage: "building_draft",
+      code: "BUILD_FAILED",
+      message: detail || "Dựng bản clone thất bại.",
+      unitIds: [],
+    };
+  }
+  if (reason === "companion_absent" || reason.includes("needs_companion")) {
+    return {
+      stage: "capturing",
+      code: "NEEDS_COMPANION",
+      message:
+        "Chưa thấy Companion: hãy mở Chrome có Companion, hệ thống sẽ tự chụp tiếp.",
+      unitIds: [],
+    };
+  }
+  if (reason.startsWith("sync_channel_error")) {
+    return {
+      stage: "capturing",
+      code: "SYNC_CHANNEL_ERROR",
+      message: reason,
+      unitIds: [],
+    };
+  }
+  return {
+    stage: "capturing",
+    code: reason ? reason.split(":")[0]!.toUpperCase().slice(0, 40) : "CAPTURE_FAILED",
+    message: reason || "Chụp tự động thất bại, không rõ lý do.",
+    unitIds: [],
+  };
+}
+
 // True only when a result arriving late still belongs to the run
 // the UI is currently waiting on: both ids present and equal. A
 // superseded run's success/error (race: run A still in flight when
@@ -1577,12 +1662,23 @@ export async function pollForRecoveredAnalysis<
         // fetch is not evidence about the run.
         continue;
       }
+      let sentinelMisrecord = false;
       if (job?.status === "failed") {
-        return {
-          found: null,
-          polls,
-          jobFailed: { stage: job.stage, errorMessage: job.errorMessage },
-        };
+        // Build 77 (WS-2): a "failed" record whose message
+        // is the CAPTURE_REQUIRED sentinel is a capturing
+        // run mis-recorded by older code — never surface it
+        // as this run's failure. The sentinel path saved no
+        // early row (the throw precedes the pipeline), so
+        // the history scan below stays valid: the capture
+        // flow's own saved row is this run's landing.
+        if (!isCaptureRequiredMessage(job.errorMessage)) {
+          return {
+            found: null,
+            polls,
+            jobFailed: { stage: job.stage, errorMessage: job.errorMessage },
+          };
+        }
+        sentinelMisrecord = true;
       }
       if (
         job &&
@@ -1600,7 +1696,7 @@ export async function pollForRecoveredAnalysis<
           jobFailed: null,
         };
       }
-      jobRunning = job != null;
+      jobRunning = job != null && !sentinelMisrecord;
     }
     if (jobRunning) continue;
     try {
