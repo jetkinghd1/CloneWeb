@@ -127,7 +127,7 @@ export interface ProbeVideo {
  *  to 380x768. Raw facts only — verdicts live in
  *  buildMobileChecks. */
 export interface ProbeMobileFacts {
-  viewport: { w: number; h: number };
+  viewport: { w: number; h: number; hostW?: number };
   videosInDom: number;
   videosPainted: number;
   phase1Videos: number;
@@ -176,6 +176,12 @@ export interface CloneProbeTelemetry {
    *  Absent on pre-Build-75 probes. */
   phase2Status?: string | null;
   mobile?: ProbeMobileFacts | null;
+  /** Build 77 (WS-4): the frame's own inner size at post
+   *  time plus the host window's inner width — the runner
+   *  admission gate's facts. Absent on pre-B77 probes; the
+   *  gate treats a missing reading as a mismatch (a live
+   *  run must prove its measurement basis). */
+  viewport?: { w: number; h: number; hostW?: number } | null;
   /** Build 65 (WS3): desktop page-wide Y-projection
    *  dead-space fact (largest internal gap of the merged
    *  painted-leaf interval union). */
@@ -1390,6 +1396,79 @@ export type UnverifiedReason =
   // evaluation ABORTS (VERIFY_ABORTED). A verification-plane
   // defect, never a product failure.
   | "viewport_mismatch";
+
+/** Build 77 (WS-4, Gemini ruling 2026-12-10): the Stage-3
+ *  viewport admission gate. The clone must be measured inside
+ *  the Stage3ViewportFrame at the capture's own viewport; a
+ *  frame that converged to the wrong inner width (or an entry
+ *  path that rendered full-bleed at the host's width — the
+ *  CloudSole 2560-vs-1454 escape) makes every geometry fact in
+ *  the run meaningless. The runner consults this gate BEFORE
+ *  check #1: a mismatch aborts the RUN as an infrastructure
+ *  event (INFRA_ABORTED / VIEWPORT_LOCK_MISMATCH) — it is
+ *  never recorded as a verdict or as geometry data, and no
+ *  proportional scaling is ever applied to rescue it. */
+export type ViewportAdmission =
+  | { ok: true }
+  | {
+      ok: false;
+      status: "INFRA_ABORTED";
+      code: "VIEWPORT_LOCK_MISMATCH";
+      expected: number | null;
+      actual: number | null;
+      hostInnerWidth: number | null;
+    };
+
+export function viewportAdmissionGate(input: {
+  targetW: number | null;
+  telemetry: CloneProbeTelemetry | null;
+}): ViewportAdmission {
+  const actual =
+    typeof input.telemetry?.viewport?.w === "number" &&
+    input.telemetry.viewport.w > 0
+      ? input.telemetry.viewport.w
+      : null;
+  const hostInnerWidth =
+    typeof input.telemetry?.viewport?.hostW === "number" &&
+    input.telemetry.viewport.hostW > 0
+      ? input.telemetry.viewport.hostW
+      : null;
+  if (input.targetW == null || !(input.targetW > 0)) {
+    return {
+      ok: false,
+      status: "INFRA_ABORTED",
+      code: "VIEWPORT_LOCK_MISMATCH",
+      expected: null,
+      actual,
+      hostInnerWidth,
+    };
+  }
+  if (actual == null || Math.abs(actual - input.targetW) > 2) {
+    return {
+      ok: false,
+      status: "INFRA_ABORTED",
+      code: "VIEWPORT_LOCK_MISMATCH",
+      expected: input.targetW,
+      actual,
+      hostInnerWidth,
+    };
+  }
+  return { ok: true };
+}
+
+/** The settle-reason string for a viewport admission abort —
+ *  one line, machine-parseable, carrying the ruling's
+ *  {expected, actual, hostInnerWidth} payload. */
+export function viewportLockMismatchReason(
+  gate: Extract<ViewportAdmission, { ok: false }>,
+): string {
+  return (
+    `infra_aborted: ${gate.code} ` +
+    `expected=${gate.expected ?? "none"} ` +
+    `actual=${gate.actual ?? "none"} ` +
+    `host=${gate.hostInnerWidth ?? "none"}`
+  );
+}
 
 /** Transport failure code → panel reason code (same fact, the
  *  panel's vocabulary). */

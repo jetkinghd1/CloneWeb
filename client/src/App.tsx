@@ -41,6 +41,11 @@ type Draft, type ModuleState,
   UNKNOWN_ACCENT_HEX,
   confirmMediaSrcFor,
 } from "./clone-shared";
+import {
+  ClaimLoopController,
+  CLAIM_LOOP_TICK_MS,
+  CLAIM_WATCHDOG_MS,
+} from "./claim-loop";
 import { type ExportOptions } from "./export";
 import { EditorView } from "./editor";
 import {
@@ -1987,17 +1992,69 @@ export function App() {
         releaseClaimGate();
       }
     };
-    void poll();
-    const t = setInterval(() => {
-      void poll();
+    // Build 77 (WS-3): the poll now runs INSIDE the
+    // claim-loop controller — app-root owned, leader-elected
+    // across tabs, every cycle try/catch/finally-wrapped,
+    // with a watchdog that force-recovers a silent loop
+    // (wedged run, dead interval) within one 30s cycle
+    // instead of letting queued jobs expire unclaimed.
+    let machineId = "unknown-machine";
+    try {
+      machineId =
+        window.localStorage.getItem("csp-machine-id") ?? "";
+      if (!machineId) {
+        machineId = `machine-${Math.random().toString(36).slice(2, 10)}`;
+        window.localStorage.setItem("csp-machine-id", machineId);
+      }
+    } catch {
+      // Storage unavailable — tabs degrade to per-tab ids.
+    }
+    const controller = new ClaimLoopController<{ id: number }>({
+      tabId: `tab-${Math.random().toString(36).slice(2, 10)}`,
+      machineId,
+      storage: window.localStorage,
+      channel:
+        typeof BroadcastChannel !== "undefined"
+          ? new BroadcastChannel("csp-claim-loop")
+          : null,
+      now: () => Date.now(),
+      claim: async () => {
+        const before = autoJobHandledRef.current;
+        await poll();
+        const id = autoJobHandledRef.current;
+        return id != null && id !== before ? { id } : null;
+      },
+      run: (job) =>
+        new Promise<void>((resolve) => {
+          const startedAt = Date.now();
+          const iv = setInterval(() => {
+            const w = autoJobWatchRef.current;
+            if (
+              !w ||
+              w.jobId !== job.id ||
+              Date.now() - startedAt > 600_000
+            ) {
+              clearInterval(iv);
+              resolve();
+            }
+          }, 2_000);
+        }),
+    });
+    void controller.tick();
+    const tickT = setInterval(() => {
+      void controller.tick();
+    }, CLAIM_LOOP_TICK_MS);
+    const watchT = setInterval(() => {
+      void controller.watchdog();
       // Build 51 (A2): the report outbox flush rides the
       // claim-loop tick — recovery no longer waits for an
       // editor mount (jobs 51/52/62 expired unsaved).
       void flushReportOutbox();
-    }, 30_000);
+    }, CLAIM_WATCHDOG_MS);
     return () => {
       stopped = true;
-      clearInterval(t);
+      clearInterval(tickT);
+      clearInterval(watchT);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

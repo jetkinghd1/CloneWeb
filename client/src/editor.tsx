@@ -142,6 +142,8 @@ import {
   captureAppCanvasDiagnostics,
   checkBridgeCapabilities,
   computeVerificationReport,
+  viewportAdmissionGate,
+  viewportLockMismatchReason,
   fetchBridgeManifest,
   fetchBridgeTelemetry,
   pushVerificationToBridge,
@@ -3133,6 +3135,28 @@ export function EditorView({
           viewport?: { w?: number; h?: number };
         } | null
       )?.viewport;
+      // Build 77 (WS-4): no captured viewport = no lockable
+      // measurement basis. The old fallback rendered the
+      // package full-bleed at the host's width and measured
+      // it as if it were the capture's basis (the CloudSole
+      // 2560-vs-1454 escape) — the run now aborts as an
+      // infrastructure event instead of producing geometry.
+      if (!manifestVp?.w || !manifestVp?.h) {
+        const reason = viewportLockMismatchReason({
+          ok: false,
+          status: "INFRA_ABORTED",
+          code: "VIEWPORT_LOCK_MISMATCH",
+          expected: null,
+          actual: null,
+          hostInnerWidth:
+            typeof window !== "undefined" ? window.innerWidth : null,
+        });
+        onSettled?.({ measured: false, reason });
+        setExportMsg(
+          `Kiểm chứng: bản chụp không ghi viewport — không khoá được khung đo, lượt chạy bị huỷ hạ tầng (${reason}).`,
+        );
+        return;
+      }
       const files = buildVerificationFiles(
         built.files,
         runId,
@@ -3189,6 +3213,25 @@ export function EditorView({
           await new Promise((r) => setTimeout(r, 1000));
           const later = await fetchBridgeTelemetry(runId);
           if (later) telemetry = later;
+        }
+      }
+      // Build 77 (WS-4): the admission gate — BEFORE check
+      // #1. Telemetry measured at a frame width that is not
+      // the capture's (±2px) is an infrastructure event: the
+      // run aborts INFRA_ABORTED and NO report is computed,
+      // so wrong-basis geometry can never enter a verdict.
+      if (telemetry) {
+        const admission = viewportAdmissionGate({
+          targetW: manifestVp.w,
+          telemetry,
+        });
+        if (!admission.ok) {
+          const reason = viewportLockMismatchReason(admission);
+          onSettled?.({ measured: false, reason });
+          setExportMsg(
+            `Kiểm chứng: khung đo lệch viewport của bản chụp — lượt chạy bị huỷ hạ tầng (${reason}).`,
+          );
+          return;
         }
       }
       const report = computeVerificationReport({
@@ -3271,7 +3314,13 @@ export function EditorView({
         return;
       }
       onAutoJobStarted?.(jobId);
+      // Build 77 (WS-3): a rejection escaping runVerification
+      // (its own catch calls the settle callback — a throw
+      // inside that path must not strand the job) fails the
+      // job honestly instead of leaving it claimed forever.
+      let outcomeSeen = false;
       void runVerification(true, (outcome) => {
+      outcomeSeen = true;
       void (async () => {
         // Settle with proof (Mục 8): a settle counts only when
         // the server answers { ok: true }. A refusal ({ok:false}
@@ -3344,6 +3393,14 @@ export function EditorView({
           );
         }
       })();
+      }).catch(() => {
+        if (outcomeSeen) return;
+        void api
+          .failVerificationJob({ jobId, reason: "run_exception" })
+          .catch(() => {});
+        setAutoJobNote(
+          "Việc kiểm chứng tự động lỗi ngoại lệ — đã báo thất bại trung thực (run_exception), hàng chờ không bị kẹt.",
+        );
       });
     };
     tryRun();
