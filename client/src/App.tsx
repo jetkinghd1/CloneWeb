@@ -70,6 +70,15 @@ import {
 
 const FIELDS = actionFields<typeof Actions>();
 
+// Build 79: bounds on the claim poll's waits (see poll()).
+// The arbiter wait stays under the claim loop's 35s
+// staleness threshold so a busy holder never looks like a
+// dead leader; the claim call bound keeps a hung request
+// from parking the loop (orphan adoption recovers a claim
+// that lands late).
+const CLAIM_ACQUIRE_WAIT_MS = 25_000;
+const CLAIM_CALL_TIMEOUT_MS = 15_000;
+
 const inputCls =
   "min-w-0 w-full rounded-lg border border-[var(--border)] bg-[var(--surface-alt)] px-3 py-2 text-[15px] text-[var(--text)] placeholder:text-[#5b6672] focus:border-[var(--accent)] focus:outline-none";
 const labelCls =
@@ -1944,14 +1953,46 @@ export function App() {
       // backoff), exactly as before.
       claimGateRef.current = true;
       try {
-        const release = await acquireWork("verification");
+        // Build 79: the arbiter wait is BOUNDED. Parking
+        // inside the claim callback behind a busy (or dead)
+        // holder froze the claim-loop heartbeat, leaked
+        // claimGateRef, and left queued jobs unclaimed for
+        // 40+ minutes (stamp 78, jobs 162–166) even after
+        // the WS-3 watchdog recovered the loop. Standing
+        // down keeps the job queued server-side — exactly
+        // the arbiter's design — and the next tick retries.
+        const acquirePromise = acquireWork("verification");
+        const release = await Promise.race([
+          acquirePromise,
+          new Promise<null>((resolve) =>
+            setTimeout(() => resolve(null), CLAIM_ACQUIRE_WAIT_MS),
+          ),
+        ]);
+        if (!release) {
+          // Granted later into the void: release immediately
+          // so the slot never leaks to a ghost waiter.
+          void acquirePromise.then((rel) => rel());
+          claimGateRef.current = false;
+          return;
+        }
         if (stopped) {
           release();
           claimGateRef.current = false;
           return;
         }
         claimReleaseRef.current = release;
-        const r = await api.claimVerificationJobFromPage({});
+        const r = await Promise.race([
+          api.claimVerificationJobFromPage({}),
+          new Promise<null>((resolve) =>
+            setTimeout(() => resolve(null), CLAIM_CALL_TIMEOUT_MS),
+          ),
+        ]);
+        if (!r) {
+          // The claim may still land server-side; orphan
+          // adoption picks it up on a later tick.
+          releaseClaimGate();
+          return;
+        }
         if (stopped) return;
         if (r.job) {
           handleJob(r.job);
@@ -2098,27 +2139,37 @@ export function App() {
           return;
         }
         if (decision === "fail_editor_not_open" || decision === "fail_settle_timeout") {
-          if (decision === "fail_editor_not_open") {
-            // Build 51 (Step 5): the editor never opened —
-            // the controlling tab vanished or never took the
-            // job. That is an interrupted attempt, not a
-            // product failure: the job returns to the queue
-            // (retryable by any tab) with the reason
-            // recorded, instead of a terminal fail.
-            await api
-              .requeueVerificationJob({
+          // Build 79: the watch and gate are released only
+          // when the settle actually lands. Swallowing a
+          // failed settle and clearing anyway turned job 160
+          // into a silent claim-TTL expiry with an empty
+          // reason; keeping the watch retries the settle on
+          // the next tick, and a job that reaches a terminal
+          // state meanwhile exits through the done path.
+          let settled = false;
+          try {
+            if (decision === "fail_editor_not_open") {
+              // Build 51 (Step 5): the editor never opened —
+              // the controlling tab vanished or never took the
+              // job. That is an interrupted attempt, not a
+              // product failure: the job returns to the queue
+              // (retryable by any tab) with the reason
+              // recorded, instead of a terminal fail.
+              await api.requeueVerificationJob({
                 jobId: watch.jobId,
                 reason: "editor_not_open",
-              })
-              .catch(() => {});
-          } else {
-            await api
-              .failVerificationJob({
+              });
+            } else {
+              await api.failVerificationJob({
                 jobId: watch.jobId,
                 reason: "settle_timeout",
-              })
-              .catch(() => {});
+              });
+            }
+            settled = true;
+          } catch {
+            settled = false;
           }
+          if (!settled) return;
           autoJobWatchRef.current = null;
           if (claimGateJobIdRef.current === watch.jobId) releaseClaimGate();
           nextClaimAfterRef.current = 0;
