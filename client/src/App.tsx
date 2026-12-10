@@ -29,7 +29,9 @@ layoutSummaryVi,
 modulesFromDetected,
 normalizeHex,
 normalizeUrlForCompare,
+parseCaptureFailure,
 pollForRecoveredAnalysis,
+type CaptureFailure,
 recoveryTimeoutMessage,
 shouldApplyRunResult,
 removeAt,
@@ -1279,6 +1281,43 @@ export function App() {
     jobId: number;
     url: string;
   } | null>(null);
+  // Build 77 (WS-2): the FAILED_WITH_REASON phase — a
+  // capture job that settled failed/expired renders as a
+  // recovery card with the specific parsed reason and
+  // actions (Retry Build / Inspect Capture / Paste
+  // Another URL), never a generic dead-end error.
+  const [captureFailure, setCaptureFailure] = useState<
+    (CaptureFailure & {
+      jobId: number;
+      url: string;
+      captureId: number | null;
+    }) | null
+  >(null);
+  const [captureFailureInspect, setCaptureFailureInspect] =
+    useState(false);
+  const [captureRetrying, setCaptureRetrying] = useState(false);
+
+  async function retryCaptureBuild() {
+    if (!captureFailure || captureRetrying) return;
+    setCaptureRetrying(true);
+    try {
+      const built = await api.buildDraftFromVault({
+        url: captureFailure.url,
+      });
+      const full = await api.getAnalysis({ id: built.id });
+      setCaptureFailure(null);
+      applyFreshAnalysis(full);
+    } catch (e) {
+      setCaptureFailure({
+        ...captureFailure,
+        ...parseCaptureFailure(
+          `build_failed: ${e instanceof Error ? e.message : String(e)}`,
+        ),
+      });
+    } finally {
+      setCaptureRetrying(false);
+    }
+  }
   // Recovery state: a full analysis (fetch + extraction) regularly
   // takes longer than the action transport waits for a response, so
   // the call can come back "could not confirm the result" while the
@@ -1737,12 +1776,17 @@ export function App() {
         }
       })();
     } else if (job.state === "failed" || job.state === "expired") {
+      // Build 77 (WS-2): FAILED_WITH_REASON — the recovery
+      // card carries the parsed {stage, code, message,
+      // unitIds} plus the capture identity, with actions.
+      const parsed = parseCaptureFailure(job.failReason, job.state);
       setCaptureWait(null);
-      setAnalyzeError(
-        job.state === "expired"
-          ? "Hàng chờ chụp đã hết hạn (30 phút không có máy nào nhận). Dán lại link để xếp hàng lại."
-          : `Chụp tự động thất bại: ${job.failReason || "không rõ lý do"}. Dán lại link để thử lại.`,
-      );
+      setCaptureFailure({
+        ...parsed,
+        jobId: job.id,
+        url: job.url,
+        captureId: job.vaultCaptureId ?? null,
+      });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [captureWaitPoll.data, captureWait]);
@@ -2095,6 +2139,7 @@ export function App() {
     }
     setUrlError("");
     setAnalyzeError("");
+    setCaptureFailure(null);
     const runId = createAnalyzeRunId();
     activeRunIdRef.current = runId;
     stopAnalyzeRecovery();
@@ -2446,6 +2491,68 @@ export function App() {
               >
                 Huỷ chờ
               </button>
+            </div>
+          )}
+          {captureFailure && (
+            <div
+              className="mt-3 rounded-lg border border-[var(--danger)] bg-[#2a0e0e] p-3 text-sm"
+              role="alert"
+            >
+              <p className="font-bold text-[#fca5a5]">
+                {captureFailure.stage === "building_draft"
+                  ? "⚠ Đã chụp xong nhưng dựng bản clone thất bại"
+                  : "⚠ Chụp trang tự động thất bại"}
+              </p>
+              <p className="mt-1 text-[var(--dim)]">
+                Khâu:{" "}
+                {captureFailure.stage === "building_draft"
+                  ? "Dựng bản clone từ bản chụp"
+                  : "Chụp trang"}{" "}
+                · Mã lỗi: {captureFailure.code}
+              </p>
+              <p className="mt-1 text-[var(--dim)]">{captureFailure.message}</p>
+              {captureFailure.unitIds.length > 0 && (
+                <p className="mt-1 text-[var(--dim)]">
+                  Phần bị ảnh hưởng: {captureFailure.unitIds.join(", ")}
+                </p>
+              )}
+              {captureFailureInspect && (
+                <p className="mt-1 text-[var(--dim)]">
+                  Việc chụp #{captureFailure.jobId} ·{" "}
+                  {captureFailure.captureId != null
+                    ? `Bản chụp trong Vault #${captureFailure.captureId}`
+                    : "Chưa có bản chụp nào trong Vault cho link này"}{" "}
+                  · {captureFailure.url}
+                </p>
+              )}
+              <div className="mt-2 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => void retryCaptureBuild()}
+                  disabled={captureRetrying}
+                  className="rounded-lg bg-[#7f1d1d] px-3 py-1.5 font-display font-bold text-[#fecaca] hover:bg-[#991b1b] disabled:opacity-60"
+                >
+                  {captureRetrying ? "Đang dựng lại…" : "Thử dựng lại"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCaptureFailureInspect((v) => !v)}
+                  className="rounded-lg bg-[#1e3a5f] px-3 py-1.5 font-display font-bold text-[#bfdbfe] hover:bg-[#274b7a]"
+                >
+                  Xem bản chụp
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCaptureFailure(null);
+                    setUrlInput("");
+                    document.getElementById("analyze-url")?.focus();
+                  }}
+                  className="rounded-lg bg-[#1e3a5f] px-3 py-1.5 font-display font-bold text-[#bfdbfe] hover:bg-[#274b7a]"
+                >
+                  Dán link khác
+                </button>
+              </div>
             </div>
           )}
           {lastAnalysis && !analyze.isPending && !analyzeRecovering && lastAnalysis.partial && (

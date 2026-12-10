@@ -71,6 +71,7 @@ import {
   assertConservation,
   buildConservationManifest,
   evaluateConservationLedger,
+  marqueeWitnessItems,
 } from "./conservation";
 import {
   countdownSentinel,
@@ -908,6 +909,11 @@ export const formDraftSchema = z.object({
         sources: z.array(z.string()).default([]),
         disposition: z.string(),
         detail: z.string(),
+        // Build 77: the structured UNRESOLVED reason
+        // (INSUFFICIENT_ITEMS / MISSING_MEDIA_OR_TIMING /
+        // UNANCHORED_FRAGMENT) when disposition is
+        // UNRESOLVED.
+        reason: z.string().optional(),
       }),
     )
     .default([]),
@@ -4559,6 +4565,95 @@ export interface MarqueeStrip {
   offset: number;
 }
 
+/** Build 77: classes the page's own CSS animates with a
+ *  horizontal translateX keyframe loop (the animated-track
+ *  channel). Reads <style> text only; class naming is the
+ *  theme's own and never matched against a vocabulary. */
+function animatedTrackClasses(html: string): Set<string> {
+  const classes = new Set<string>();
+  const styleText = [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)]
+    .map((m) => m[1] ?? "")
+    .join("\n");
+  if (!styleText) return classes;
+  const loopNames = new Set<string>();
+  for (const m of styleText.matchAll(
+    /@(?:-webkit-)?keyframes\s+([\w-]+)\s*\{([\s\S]{0,800}?)\}\s*\}/g,
+  )) {
+    if (/translateX/i.test(m[2] ?? "")) loopNames.add(m[1] ?? "");
+  }
+  if (loopNames.size === 0) return classes;
+  for (const m of styleText.matchAll(/\.([a-zA-Z0-9_-]+)[^{]*\{([^}]*)\}/g)) {
+    const body = m[2] ?? "";
+    const anim = /animation(?:-name)?\s*:\s*([^;]+)/.exec(body);
+    if (!anim) continue;
+    const value = anim[1] ?? "";
+    if (
+      !/\binfinite\b/.test(value) &&
+      !/animation-iteration-count\s*:\s*infinite/.test(body)
+    )
+      continue;
+    for (const name of loopNames) {
+      if (name && new RegExp(`\\b${name}\\b`).test(value)) {
+        classes.add(m[1] ?? "");
+        break;
+      }
+    }
+  }
+  return classes;
+}
+
+/** Build 77: item hits from animated tracks — the direct
+ *  children of any element carrying an animated-track
+ *  class, read with a depth-tracking scan (children may
+ *  carry nested icon/text subtrees). */
+function animatedTrackHits(
+  html: string,
+  noCss: string,
+): { offset: number; text: string }[] {
+  const trackClasses = animatedTrackClasses(html);
+  if (trackClasses.size === 0) return [];
+  const hits: { offset: number; text: string }[] = [];
+  const openRe = /<([a-z0-9]+)[^>]*?class=(?:"([^"]*)"|'([^']*)')[^>]*>/gi;
+  for (const m of noCss.matchAll(openRe)) {
+    const cls = (m[2] ?? m[3] ?? "").split(/\s+/);
+    if (!cls.some((c) => trackClasses.has(c))) continue;
+    const scanStart = (m.index ?? 0) + m[0].length;
+    const slice = noCss.slice(scanStart, scanStart + 24000);
+    const tagRe = /<(\/?)([a-z0-9]+)(?:\s[^>]*)?>/gi;
+    let depth = 1;
+    let childStart = -1;
+    let childOffset = -1;
+    let tm: RegExpExecArray | null;
+    while ((tm = tagRe.exec(slice)) !== null) {
+      const closing = tm[1] === "/";
+      const tag = (tm[2] ?? "").toLowerCase();
+      if (!closing) {
+        const isVoid = /^(?:img|br|hr|input|meta|link|source)$/.test(tag);
+        if (depth === 1 && !isVoid) {
+          childStart = tm.index + tm[0].length;
+          childOffset = scanStart + tm.index;
+        }
+        if (!isVoid) depth += 1;
+      } else {
+        depth -= 1;
+        if (depth === 1 && childStart >= 0) {
+          const inner = slice.slice(childStart, tm.index);
+          const text = htmlToText(inner)
+            .split("\n")
+            .map((s) => s.trim())
+            .find((s) => s.length > 0);
+          if (text && text.length >= 3 && text.length <= 120) {
+            hits.push({ offset: childOffset, text });
+          }
+          childStart = -1;
+        }
+        if (depth <= 0) break;
+      }
+    }
+  }
+  return hits;
+}
+
 export function extractMarqueeStrips(html: string): MarqueeStrip[] {
   if (!html) return [];
   // Blank style/script first: the ticker's CSS rules mention the
@@ -4584,7 +4679,7 @@ export function extractMarqueeStrips(html: string): MarqueeStrip[] {
   const hits: { offset: number; text: string }[] = [];
   for (const m of noCss.matchAll(openRe)) {
     const cls = m[2] ?? m[3] ?? "";
-    const familyInClass = /(?:ticker|marquee|announcement)/i.test(cls);
+    const familyInClass = /(?:ticker|marquee|announcement|scrolling)/i.test(cls);
     const itemInClass =
       /__(?:item|message)\b/i.test(cls) || /(?:--|-|\s)item\b/i.test(cls);
     const dataItem = /\bdata-marquee-item\b/i.test(m[0]);
@@ -4601,6 +4696,18 @@ export function extractMarqueeStrips(html: string): MarqueeStrip[] {
     if (!text || text.length > 120 || text.length < 3) continue;
     hits.push({ offset: m.index ?? 0, text });
   }
+  // Build 77 (hotfix, ruling Q2 i): the ANIMATED-TRACK
+  // channel — the extractor capability pass. A marquee
+  // whose classes belong to NO known family is still a
+  // marquee when the page's own CSS animates its track
+  // with a horizontal translateX keyframe loop: read the
+  // CSS contract (any theme naming), find the elements
+  // carrying an animated-track class, and read their
+  // direct children as items. The mutation control in
+  // tests/build77-hotfix proves the channel is the CSS
+  // contract, not the class names: the same markup with
+  // no animation extracts nothing.
+  hits.push(...animatedTrackHits(html, noCss));
   if (hits.length === 0) return [];
   // Cluster by offset: one strip's items repeat every few hundred
   // chars (the loop copies); distinct strips sit far apart.
@@ -15504,6 +15611,17 @@ export function captureJobTransitionAllowed(
   return (CAPTURE_JOB_TRANSITIONS[from] ?? []).includes(to);
 }
 
+/** Build 77 (WS-2): the analyzeUrl auto-ingestion
+ *  sentinel — thrown when a pasted URL has no usable Vault
+ *  capture and a capture job was queued instead. It is a
+ *  phase signal for the client (switch to the capture
+ *  card), never an analysis failure. */
+export function isCaptureRequiredError(e: unknown): boolean {
+  return (
+    e instanceof Error && e.message.startsWith("CAPTURE_REQUIRED:")
+  );
+}
+
 export const captureJobView = z.object({
   id: z.number(),
   url: z.string(),
@@ -15522,6 +15640,10 @@ export const captureJobView = z.object({
   createdAt: z.string(),
   claimedAt: z.string().nullable(),
   expiresAt: z.string(),
+  // Build 77 (WS-2): the Vault capture row this job's URL
+  // resolves to (the recovery card's Inspect Capture
+  // target); attached by getCaptureJob, null elsewhere.
+  vaultCaptureId: z.number().nullable().default(null),
 });
 
 type CaptureJobRow = typeof schema.captureJobs.$inferSelect;
@@ -15539,6 +15661,7 @@ export function captureJobToView(
     createdAt: row.createdAt.toISOString(),
     claimedAt: row.claimedAt ? row.claimedAt.toISOString() : null,
     expiresAt: row.expiresAt.toISOString(),
+    vaultCaptureId: null,
   };
 }
 
@@ -16370,6 +16493,31 @@ export function draftFromVaultPayload(
       .filter(Boolean)
       .slice(0, 8);
   }
+  // Build 77 (hotfix, ruling Q2 ii): Assembler
+  // Manifest-Evidence Synthesis — the conservation
+  // manifest witnessed a marquee (geometry track / tick
+  // rotation) and the witness carries >= 2 renderable
+  // items, but extraction and the observed-strip
+  // recovery both produced nothing (the construct lives
+  // in a wrapper outside every extraction channel).
+  // Synthesize the standard marquee construct from the
+  // normalized witness items; the Build 74 guarantee
+  // below mounts the trust_marquee module for them, and
+  // the ledger adjudicates EMITTED vs UNRESOLVED from
+  // the same witness — synthesis never invents items
+  // the witness does not carry.
+  if (
+    (draft.marqueeItems ?? []).length === 0 &&
+    conservationUnits.some((u) => u.id === "capability_marquee")
+  ) {
+    const witness = marqueeWitnessItems(payloadIn);
+    if (witness.items.length >= 2 && witness.grounded) {
+      draft.marqueeItems = witness.items.slice(0, 8);
+      if ((draft.marqueeStrips ?? []).length === 0) {
+        draft.marqueeStrips = [{ items: [...draft.marqueeItems] }];
+      }
+    }
+  }
   // Build 74 (EXIT adjudication): marquee content without
   // the module is unrenderable — the assembled-DOM
   // conservation gate (WS1) hard-fails the package when IR
@@ -16565,6 +16713,7 @@ export function draftFromVaultPayload(
   const conservationEntries = evaluateConservationLedger(
     conservationUnits,
     draft,
+    payloadIn,
   );
   draft.conservationLedger = conservationEntries;
   // Build 65 (WS3): stamp each preserved section's painted
@@ -21111,6 +21260,23 @@ export const Actions = {
         });
         return result;
       } catch (e) {
+        // Build 77 (WS-2, ruling Q3): CAPTURE_REQUIRED is
+        // a PHASE, not a failure — the capture job is
+        // queued and the flow continues on the capture
+        // card. Recording the run as failed/init made the
+        // recovery poller render a red "Phân tích thất bại
+        // ở khâu init: CAPTURE_REQUIRED..." while the
+        // capture proceeded normally (Voralu, 2026-12-10).
+        // The run stays RUNNING at stage "capturing" until
+        // the capture flow settles it.
+        if (isCaptureRequiredError(e)) {
+          await updateAnalysisJob({
+            status: "running",
+            stage: "capturing",
+            errorMessage: "",
+          });
+          throw e;
+        }
         await updateAnalysisJob({
           status: "failed",
           stage: currentStage,
@@ -22468,7 +22634,19 @@ export const Actions = {
         .where(eq(schema.captureJobs.id, args.jobId))
         .limit(1);
       const job = rows[0];
-      return { job: job ? captureJobToView(job, new Date()) : null };
+      if (!job) return { job: null };
+      const view = captureJobToView(job, new Date());
+      // Build 77 (WS-2): attach the Vault capture this
+      // job's URL resolves to, so the waiting/recovery UI
+      // can name and inspect the actual capture.
+      const vrows = await db
+        .select({ id: schema.captureVault.id })
+        .from(schema.captureVault)
+        .where(eq(schema.captureVault.url, job.url))
+        .orderBy(desc(schema.captureVault.capturedAt))
+        .limit(1);
+      view.vaultCaptureId = vrows[0]?.id ?? null;
+      return { job: view };
     },
   }),
 
