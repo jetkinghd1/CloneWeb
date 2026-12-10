@@ -51,22 +51,34 @@ function pinnedPayload(id: number) {
   return parseVaultPayload(row.payload_json)!;
 }
 
-/** The production merge (buildDraftFromVault): the
- *  companion manifest's marquee strips ride the payload. */
+/** Build 76 (WS-H · W-UNIT): the companion-observed
+ *  marquee strips are PINNED TEST DATA, no longer read
+ *  from the live source_manifests row. That row is
+ *  production state — a later re-Sync overwrote the
+ *  CloudSole manifest with a 2026-12-03 capture carrying
+ *  marqueeStrips: [], and these tests went red on the
+ *  live tree without any code change (the DB-drift
+ *  failure class). The strips below are the strips as
+ *  observed at Build 64, when this file was written
+ *  against them (the surviving record of their content
+ *  is this file's own assertions — an item containing
+ *  "PAIRS SOLD"); the machinery under test (unit
+ *  derivation, DROPPED verdicts, marquee recovery) is
+ *  unchanged. The production merge (buildDraftFromVault)
+ *  still reads the live manifest — only the TEST's copy
+ *  of the observation is pinned. */
+const PINNED_STRIPS: Record<number, string[]> = {
+  3: ["PAIRS SOLD"],
+};
+
+/** The production merge (buildDraftFromVault), with the
+ *  pinned observation above: the companion manifest's
+ *  marquee strips ride the payload. */
 function mergedPayload(id: number) {
   const payload = pinnedPayload(id);
-  const db = new Database("app.db", { readonly: true });
-  const row = db
-    .query("SELECT manifest_json FROM source_manifests WHERE url = ?")
-    .get(payload.url) as { manifest_json: string } | null;
-  db.close();
-  if (row) {
-    const man = JSON.parse(row.manifest_json) as {
-      marqueeStrips?: string[];
-    };
-    if (Array.isArray(man.marqueeStrips)) {
-      payload.marqueeStrips = man.marqueeStrips;
-    }
+  const strips = PINNED_STRIPS[id];
+  if (Array.isArray(strips)) {
+    payload.marqueeStrips = strips;
   }
   return payload;
 }

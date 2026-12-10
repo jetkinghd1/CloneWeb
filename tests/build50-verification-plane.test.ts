@@ -364,13 +364,19 @@ describe("Build 50 · B1/B4/B5 — the REAL FeetyFirst vault rebuild", () => {
       expect(d.sectionDomOrder?.["product_details"]).toBe(0);
       expect(d.sectionSourceIds?.["product_details"]).toContain("__main");
       // B4: the posture multicolumn's per-item titles differ.
-      const multi = (d.preservedSections ?? []).find((p) => p.regionId === "region-30");
+      // Build 76 (WS-G): region ids are positional — the
+      // coverage inventory now also registers FeetyFirst's
+      // header-group announcement section, shifting later
+      // ids by one (posture region-30 -> region-31,
+      // Judge.me region-39 -> region-40).
+      const multi = (d.preservedSections ?? []).find((p) => p.regionId === "region-31");
       const titles = (multi?.blocks?.[0]?.items ?? [])
         .map((it) => Object.values(it.values).find((v) => /Posture|Energized|Personalized|Simple/.test(v)))
         .filter(Boolean);
       expect(new Set(titles).size).toBe(4);
-      // B5: region-39 is stamped as the Judge.me shell.
-      const r39 = (d.preservedSections ?? []).find((p) => p.regionId === "region-39");
+      // B5: region-40 (was 39 before Build 76 WS-G) is
+      // stamped as the Judge.me shell.
+      const r39 = (d.preservedSections ?? []).find((p) => p.regionId === "region-40");
       expect(r39?.appWidget).toBe("Judge.me");
     },
     60_000,

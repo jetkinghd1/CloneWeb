@@ -139,6 +139,11 @@ export interface ProbeMobileFacts {
     activeRight: number;
     textOverflow: boolean;
   }[];
+  /** Build 76 (WS-A): slide elements present in the
+   *  mobile DOM — the non-vacuity denominator: slides
+   *  present but zero rails measured is a FAIL, never a
+   *  vacuous pass. Absent on pre-Build-76 probes. */
+  slidesInDom?: number;
   proseMinWidth: number | null;
   /** Build 65 (WS3): narrowest table first-cell width
    *  (comparison label column; floor 140px). */
@@ -832,6 +837,28 @@ export function evaluateContentProvenance(
   let checked = 0;
   let unverifiedSections = 0;
   const failed: { section: string; text: string }[] = [];
+  // Build 76 (WS-E): page-level pools. Modeled modules
+  // AGGREGATE copy across source sections (the
+  // announcement bar carries the ticker's sale text; the
+  // buy box carries the tagline another section owns),
+  // and preserved constructs render NESTED inside a host
+  // section (Mirel's FAQ inside main) — the probe credits
+  // those texts to the host section, whose own pool does
+  // not hold them. Provenance guards FABRICATED copy, not
+  // placement (coverage/order gates own placement): a
+  // text that exists verbatim in ANY source section's
+  // pool, no more times page-wide than the source has
+  // it page-wide, is the source's own copy — credited.
+  // Fabrication still fails: invented text is in NO pool.
+  const pagePool = Object.values(pools).join(" ");
+  const clonePageCounts = new Map<string, number>();
+  for (const sec of sections) {
+    for (const raw of sec.texts) {
+      const n = norm(raw);
+      if (n.length < 12 || isDynamic(n, raw)) continue;
+      clonePageCounts.set(n, (clonePageCounts.get(n) ?? 0) + 1);
+    }
+  }
   for (const sec of sections) {
     const pool = pools[sec.id];
     if (!pool) {
@@ -857,7 +884,16 @@ export function evaluateContentProvenance(
         }
         const words = n.split(" ").filter(Boolean);
         const hit = words.filter((w) => poolWords.has(w)).length;
-        return words.length === 0 || hit / words.length >= 0.9;
+        if (words.length === 0 || hit / words.length >= 0.9) return true;
+        // WS-E page-level credit (see above): verbatim
+        // in another section's pool, multiplicity held
+        // page-wide.
+        if (pagePool.includes(n)) {
+          return (
+            (clonePageCounts.get(n) ?? 0) <= countOccurrences(pagePool, n)
+          );
+        }
+        return false;
       })();
       if (!traced) failed.push({ section: sec.id, text: raw });
     }
@@ -886,6 +922,44 @@ export function evaluateContentProvenance(
     }
   }
   return { checked, failed, unverifiedSections };
+}
+
+/** Build 76 (WS-C): shape validation for Companion
+ *  marquee-strip samples (see the deriveManifestFields
+ *  call site). Drops samples that are CSS debris or a
+ *  countdown readout; dedupes exact repeats. Real ticker
+ *  text — repeated items, emoji, prices — passes. */
+export function sanitizeMarqueeStripSamples(
+  strips: string[],
+): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const s of strips) {
+    if (typeof s !== "string") continue;
+    const t = s.trim();
+    if (!t) continue;
+    // CSS rule debris: a <style> subtree's text swallowed
+    // into the sample (braces, or a known CSS property
+    // declaration — plain copy with a colon is not CSS).
+    if (
+      /[{}]/.test(t) ||
+      /(?:display|position|font-family|font-size|align-items|justify-content|background-color|flex-direction)\s*:/i.test(t)
+    )
+      continue;
+    // A full H:M:S countdown readout is a timer, not a
+    // ticker strip.
+    if (
+      /\d+\s*(?:hrs|hours)\b/i.test(t) &&
+      /\d+\s*(?:mins|minutes)\b/i.test(t) &&
+      /\d+\s*(?:secs|seconds)\b/i.test(t)
+    )
+      continue;
+    const key = t.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(t);
+  }
+  return out;
 }
 
 export function deriveManifestFields(
@@ -1030,6 +1104,25 @@ export function deriveManifestFields(
     }
   } catch {
     // As above: no pools, the gate reports UNVERIFIED.
+  }
+  // Build 76 (WS-C, corrected at EXIT): the Companion's
+  // strip samples are an evidence channel and need SHAPE
+  // validation, not presence trust. Mirel's stored
+  // manifest carried TWO "strips": the real ticker plus
+  // the countdown bar its sampler swallowed whole —
+  // style-element text and all ("The Offer Ends In:
+  // 01Hrs : 07Mins : 49Secs .mirel-timer{display:flex;
+  // …}") — so parity_marquee failed source 2 vs clone 1
+  // at stamp 75 against a clone that rendered the one
+  // real strip. A sample is a strip only if it carries
+  // no CSS rule debris (braces / declaration text) and
+  // is not a full H:M:S countdown readout. (The first
+  // WS-C attempt deduped extractMarqueeStrips by item
+  // set — wrong layer: repeated strips with identical
+  // items are distinct page positions and must stay
+  // modelled; reverted at EXIT on the analyzer fixture.)
+  if (Array.isArray(out.marqueeStrips)) {
+    out.marqueeStrips = sanitizeMarqueeStripSamples(out.marqueeStrips);
   }
   // Build 75 (WS4, ruling J.3): ticker DOM evidence when
   // the strip scan recorded nothing.
@@ -1200,6 +1293,17 @@ export function deriveManifestFields(
     if (g && out.gallery) {
       out.gallery = {
         ...out.gallery,
+        // Build 76 (WS-C): `present` is re-derived with
+        // the count. The stored record's present flag
+        // belongs to the same stale era as its count
+        // (Mirel: stored present=false / countVia "none"
+        // while the geometry derivation reads 8 slides
+        // in the buy-box scope) — leaving it stale made
+        // parity_gallery hard-FAIL a clone whose gallery
+        // the source genuinely has. The derivation only
+        // returns a count when scoped slides exist, so
+        // a returned count IS presence.
+        present: g.slideCount > 0,
         slideCount: g.slideCount,
         countVia: g.countVia,
         derivedVia: GALLERY_DERIVATION_VERSION,
@@ -3055,10 +3159,23 @@ export function buildMobileChecks(
     });
   }
   // --- active card containment --------------------------------
+  // Build 76 (WS-A) non-vacuity guard: a page whose DOM
+  // carries slides but from which the probe measured
+  // ZERO rails FAILs — on stamp 75 the Stepprs mobile
+  // carousels were blank stacks, no scroller existed to
+  // measure, and this check passed vacuously at 0 rails.
   const badRail = m.rails.find(
     (r) => r.activeLeft < 8 || r.activeRight > 372 || r.textOverflow,
   );
-  if (badRail) {
+  if ((m.slidesInDom ?? 0) > 0 && m.rails.length === 0) {
+    out.push({
+      id: "mobile_active_card_containment",
+      label: "Mobile · thẻ active của rail nằm trong [8, 372], chữ không tràn",
+      state: "VERIFIED_FAIL",
+      evidence: `${m.slidesInDom} slide trong DOM ở 380px nhưng đo được 0 rail — rail không hình thành (kiểm chứng không được rỗng)`,
+      needsCodeFix: true,
+    });
+  } else if (badRail) {
     out.push({
       id: "mobile_active_card_containment",
       label: "Mobile · thẻ active của rail nằm trong [8, 372], chữ không tràn",
@@ -3585,6 +3702,27 @@ function computeParityChecks(
     const cloneFaq = sumKind(cloneAccRegions, "faq");
     const srcDis = sumKind(srcAccRegions, "disclosure");
     const cloneDis = sumKind(cloneAccRegions, "disclosure");
+    // Build 76 (WS-C): source FAQ pairs whose clone
+    // counterpart has no answer body (see the branch
+    // below). Computed once, used once.
+    const missingAnswers = (() => {
+      // Only an empty SOURCE pair list vacates the
+      // assertion. An empty CLONE pair list against a
+      // non-empty source means every answer body is
+      // missing — the find below flags them all.
+      if ((manifest.faqPairs?.length ?? 0) === 0) return [];
+      const norm = (s: string) =>
+        s.toLowerCase().replace(/\s+/g, " ").trim();
+      return (manifest.faqPairs ?? []).filter((sp) => {
+        const cp = (t.faqPairs ?? []).find(
+          (c) =>
+            norm(c.q) === norm(sp.q) ||
+            norm(c.q).includes(norm(sp.q).slice(0, 40)) ||
+            norm(sp.q).includes(norm(c.q).slice(0, 40)),
+        );
+        return !cp || (cp.a ?? "").trim().length < 15;
+      });
+    })();
     if (srcFaq + srcDis === 0 && cloneFaq + cloneDis === 0) {
       out.push({ id: "parity_accordion", label: "Parity · accordion", state: "UNVERIFIED", reason: "vacuous_both_absent", evidence: "Cả hai đều không có accordion — bỏ qua, không tính đạt" });
     } else if (srcFaq !== cloneFaq) {
@@ -3608,6 +3746,19 @@ function computeParityChecks(
         state: "UNVERIFIED",
         reason: "count_scope_mismatch",
         evidence: `FAQ khớp (${srcFaq} mục) nhưng nguồn còn ${srcDis} mục disclosure ở vùng clone không render — thuộc phạm vi coverage, chưa kết luận ở parity accordion`,
+      });
+    } else if (missingAnswers.length > 0) {
+      // Build 76 (WS-C): item COUNTS pairing is not
+      // enough — every source FAQ pair must have a clone
+      // pair whose ANSWER BODY is present (>= 15 chars,
+      // the source derivation's own floor). On stamp 75
+      // Mirel counted 4/4 while the served page showed
+      // questions with no answer bodies at all.
+      out.push({
+        id: "parity_accordion",
+        label: "Parity · accordion",
+        state: "VERIFIED_FAIL",
+        evidence: `FAQ đếm khớp ${srcFaq} mục nhưng ${missingAnswers.length} câu hỏi không có thân câu trả lời ở clone (đầu tiên: “${(missingAnswers[0]?.q ?? "").slice(0, 60)}”) — pairing phải khẳng định cả answer-body, không chỉ số mục`,
       });
     } else {
       out.push({

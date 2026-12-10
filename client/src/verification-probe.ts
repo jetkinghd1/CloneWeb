@@ -569,6 +569,13 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
     });
     // Collect the scrollable rails first (synchronous),
     // then visit each with a settle before measuring it.
+    // Build 76 (WS-A): entries are {node, kids} — a
+    // TRANSLATING rail (Splide/Slick: an overflow-hidden
+    // window over a wider flex list) is not a scroller,
+    // so the scroller scan never saw it and the
+    // containment check passed vacuously at 0 rails
+    // (stamp 75). Window constructs are collected with
+    // their slide children as the measured kids.
     let railEls: any[] = [];
     chain = chain.then(function () {
       try {
@@ -589,7 +596,33 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
               const kr = k.getBoundingClientRect();
               return kr.width >= 60 && kr.height >= 40;
             });
-          if (kids.length >= 2) railEls.push(el);
+          if (kids.length >= 2) railEls.push({ node: el, kids: null });
+        });
+        const sizedKids = function (list: any) {
+          return Array.prototype.slice
+            .call(list.children || [])
+            .filter(function (k: any) {
+              if (/--clone|cloned/.test(String(k.className || "")))
+                return false;
+              const kr = k.getBoundingClientRect();
+              return kr.width >= 60 && kr.height >= 40;
+            });
+        };
+        doc
+          .querySelectorAll(".splide__track")
+          .forEach(function (track: any) {
+            if (railEls.length >= 6) return;
+            const list = track.querySelector(".splide__list");
+            if (!list) return;
+            const kids = sizedKids(list);
+            if (kids.length >= 2) railEls.push({ node: track, kids });
+          });
+        doc.querySelectorAll(".slick-list").forEach(function (win2: any) {
+          if (railEls.length >= 6) return;
+          const track = win2.querySelector(".slick-track");
+          if (!track) return;
+          const kids = sizedKids(track);
+          if (kids.length >= 2) railEls.push({ node: win2, kids });
         });
       } catch (e) {}
     });
@@ -611,7 +644,8 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
     // above), not at build time.
     chain = chain.then(function () {
       let sub: any = Promise.resolve();
-      for (const rail of railEls) {
+      for (const entry of railEls) {
+        const rail = entry.node;
         sub = sub
           .then(function () {
             try {
@@ -621,12 +655,14 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
           })
           .then(function () {
             try {
-              const kids = Array.prototype.slice
-                .call(rail.children || [])
-                .filter(function (k: any) {
-                  const kr = k.getBoundingClientRect();
-                  return kr.width >= 60 && kr.height >= 40;
-                });
+              const kids =
+                entry.kids ||
+                Array.prototype.slice
+                  .call(rail.children || [])
+                  .filter(function (k: any) {
+                    const kr = k.getBoundingClientRect();
+                    return kr.width >= 60 && kr.height >= 40;
+                  });
               // The active card: the first card intersecting
               // the rail's visible window.
               const railRect = rail.getBoundingClientRect();
@@ -674,6 +710,11 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
     return chain.then(function () {
       facts.viewport = { w: win.innerWidth || 0, h: vh };
       try {
+        // Build 76 (WS-A): the slide census — the
+        // non-vacuity denominator for the rail checks.
+        facts.slidesInDom = doc.querySelectorAll(
+          ".splide__slide:not(.splide__slide--clone), .slick-slide:not(.slick-cloned), .swiper-slide, .slider__slide",
+        ).length;
         const vids = Array.prototype.slice.call(doc.querySelectorAll("video"));
         facts.videosInDom = vids.length;
         for (const v of vids) {
@@ -1057,6 +1098,20 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
               // a leaf inside any [data-csp-app-slot]
               // subtree is app chrome, never source copy.
               if (el.closest && el.closest("[data-csp-app-slot]")) continue;
+              // Build 76 (WS-E): nearest-root attribution.
+              // Section roots NEST in the clone DOM (the
+              // FAQ section inside the buy-box part's
+              // __main root): a flat querySelectorAll walk
+              // credited the same leaf to EVERY ancestor
+              // root, so one rendered question counted
+              // twice page-wide and failed multiplicity
+              // against its own source pool (Mirel). A
+              // leaf belongs to its NEAREST section root.
+              if (
+                el.closest &&
+                el.closest("[data-source-section-id]") !== sec
+              )
+                continue;
               const tag = (el.tagName || "").toLowerCase();
               if (tag === "script" || tag === "style" || tag === "svg" || tag === "path") continue;
               const txt = String(el.textContent || "").replace(/\s+/g, " ").trim();
@@ -2330,7 +2385,11 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
                   var isMedia =
                     cel.tagName === "IMG" ||
                     cel.tagName === "VIDEO" ||
-                    cel.tagName === "PICTURE";
+                    cel.tagName === "PICTURE" ||
+                    // Build 76 (WS-C): inline SVG is a
+                    // paintable carrier (wave dividers);
+                    // its DOM tagName is lowercase "svg".
+                    cel.tagName === "svg";
                   var hasText =
                     String(cel.textContent || "").replace(/\s+/g, " ").trim()
                       .length >= 4;
@@ -2760,8 +2819,47 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
               if (n.children && n.children.length > 0) continue;
               const cs = w.getComputedStyle(n);
               if (cs.display === "none" || cs.visibility === "hidden") continue;
-              const lr = n.getBoundingClientRect();
-              if (lr.width < 4 || lr.height < 4) continue;
+              const lr0 = n.getBoundingClientRect();
+              if (lr0.width < 4 || lr0.height < 4) continue;
+              // Build 76 (WS-B): clip the leaf to its
+              // overflow-clipping ancestors (up to the
+              // section root) — off-window rail slides
+              // are not painted mass (same rule as
+              // measureRoleBoxes' paintSpan).
+              let cl = -Infinity;
+              let cr = Infinity;
+              let ct = -Infinity;
+              let cb = Infinity;
+              let anc: any = n.parentElement;
+              while (anc && anc !== root.parentElement) {
+                try {
+                  const acs = w.getComputedStyle(anc);
+                  const ox = acs.overflowX || acs.overflow || "visible";
+                  const oy = acs.overflowY || acs.overflow || "visible";
+                  const clipV = (v: string) =>
+                    v === "hidden" || v === "clip" || v === "auto" || v === "scroll";
+                  if (clipV(ox) || clipV(oy)) {
+                    const ar = anc.getBoundingClientRect();
+                    if (clipV(ox)) {
+                      if (ar.left > cl) cl = ar.left;
+                      if (ar.right < cr) cr = ar.right;
+                    }
+                    if (clipV(oy)) {
+                      if (ar.top > ct) ct = ar.top;
+                      if (ar.bottom < cb) cb = ar.bottom;
+                    }
+                  }
+                } catch (e) {}
+                if (anc === root) break;
+                anc = anc.parentElement;
+              }
+              const lr = {
+                left: Math.max(lr0.left, cl),
+                right: Math.min(lr0.right, cr),
+                top: Math.max(lr0.top, ct),
+                bottom: Math.min(lr0.bottom, cb),
+              };
+              if (lr.right - lr.left < 4 || lr.bottom - lr.top < 4) continue;
               if (lr.left < l) l = lr.left;
               if (lr.right > r) r = lr.right;
               if (lr.top < t) t = lr.top;

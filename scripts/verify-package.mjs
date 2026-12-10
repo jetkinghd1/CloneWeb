@@ -185,7 +185,33 @@ for (const [pat, url] of pages) {
           if (cs.display === "none" || cs.visibility === "hidden") continue;
           if (cs.position === "absolute" || cs.position === "fixed") continue;
           const r = d.getBoundingClientRect();
-          if (r.height > 0 && r.bottom > maxBottom) maxBottom = r.bottom;
+          if (r.height === 0) continue;
+          // Build 76 (EXIT adjudication): PAINT bounds,
+          // not raw geometry. A descendant inside an
+          // <svg> paints only within the svg's own box
+          // (the svg element is itself measured as a
+          // descendant), and a descendant under an
+          // overflow-clipping ancestor paints only
+          // within that ancestor's box — the same clip
+          // principle as the WS-B span measurement.
+          // Steppillow's wave divider (real SVG since
+          // WS-C) has <g> geometry 97px past its 60px
+          // section while painting nothing outside it;
+          // the un-clipped rule flagged the geometry,
+          // not a spill.
+          let bound = Infinity;
+          if (d.ownerSVGElement) bound = Math.min(bound, d.ownerSVGElement.getBoundingClientRect().bottom);
+          let anc = d.parentElement;
+          while (anc && anc !== sec) {
+            const acs = getComputedStyle(anc);
+            if (acs.overflowY === "hidden" || acs.overflowY === "clip") {
+              bound = Math.min(bound, anc.getBoundingClientRect().bottom);
+              break;
+            }
+            anc = anc.parentElement;
+          }
+          const effBottom = Math.min(r.bottom, bound);
+          if (effBottom > maxBottom) maxBottom = effBottom;
         }
         const over = maxBottom - sr.bottom;
         if (over > 4) bad.push(`${sec.id || "?"}+${Math.round(over)}px`);

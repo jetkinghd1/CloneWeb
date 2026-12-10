@@ -621,6 +621,29 @@
   // (first items, ~160 chars) so parity compares real content,
   // not two blind booleans.
   var marqueeCache = null;
+  // Build 76 (WS-C): text of an element WITHOUT its
+  // <style>/<script> subtrees — textContent swallows CSS
+  // rule text whole (Mirel's countdown bar sampled as
+  // "… .mirel-timer{display:flex;…}"), and a full H:M:S
+  // readout is a timer, never a ticker strip. The
+  // manifest plane sanitizes the same shapes
+  // (sanitizeMarqueeStripSamples) for stored captures.
+  function stripVisibleText(el) {
+    var clone = el.cloneNode(true);
+    clone
+      .querySelectorAll("style, script")
+      .forEach(function (n) {
+        n.remove();
+      });
+    return String(clone.textContent || "").replace(/\s+/g, " ").trim();
+  }
+  function isCountdownReadout(t) {
+    return (
+      /\d+\s*(?:hrs|hours)\b/i.test(t) &&
+      /\d+\s*(?:mins|minutes)\b/i.test(t) &&
+      /\d+\s*(?:secs|seconds)\b/i.test(t)
+    );
+  }
   function captureMarquee() {
     if (marqueeCache) return marqueeCache;
     var strips = [];
@@ -634,7 +657,7 @@
       var items = el.querySelectorAll(
         "[class*='__item'], [class*='__message'], [data-marquee-item]",
       );
-      var text = String(el.textContent || "").replace(/\s+/g, " ").trim();
+      var text = stripVisibleText(el);
       if (items.length < 2 && text.length < 30) return;
       // Outermost candidate wins: skip elements nested inside
       // an already-recorded strip.
@@ -650,12 +673,13 @@
       if (items.length > 0) {
         var parts = [];
         for (var i = 0; i < Math.min(items.length, 8); i++) {
-          parts.push(String(items[i].textContent || "").replace(/\s+/g, " ").trim());
+          parts.push(stripVisibleText(items[i]));
         }
         sample = parts.join(" • ");
       } else {
         sample = text;
       }
+      if (isCountdownReadout(sample)) return;
       sample = sample.slice(0, 160);
       if (sample && !seen[sample]) {
         seen[sample] = true;

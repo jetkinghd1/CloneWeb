@@ -345,24 +345,62 @@ export function measureRoleBoxes(doc: any): RoleBoxSection[] {
       // the geometry adapter's selector engine has no
       // universal selector (it returned 0 there, silently
       // vacating every source-side span).
-      const walkLeaves = (node: any): void => {
+      // Build 76 (WS-B): leaf boxes are CLIPPED by their
+      // overflow-clipping ancestors before they enter
+      // the span. A rail's off-window slides are not
+      // painted mass: unclipped, the source span of a
+      // rail section measured its track extending right
+      // from rest while the clone's measured its track
+      // translated left — the layoutFrame mu "inversion"
+      // on all four benchmark stores was the two rails'
+      // rest states, not the sections' formations.
+      const clipOf = (el: any): any => {
+        try {
+          const cs = doc.defaultView.getComputedStyle(el);
+          const ox = cs.overflowX || cs.overflow || "visible";
+          const oy = cs.overflowY || cs.overflow || "visible";
+          const c = (v: string): boolean =>
+            v === "hidden" || v === "clip" || v === "auto" || v === "scroll";
+          return { x: c(ox), y: c(oy) };
+        } catch (e) {
+          return { x: false, y: false };
+        }
+      };
+      const walkLeaves = (node: any, clip: any): void => {
         const kids = node.children || [];
         for (let li = 0; li < kids.length; li++) {
           const el = kids[li];
           if (el.children && el.children.length > 0) {
-            walkLeaves(el);
+            const cc = clipOf(el);
+            const er = rect(el);
+            walkLeaves(el, {
+              l: cc.x ? Math.max(clip.l, er.left) : clip.l,
+              r: cc.x ? Math.min(clip.r, er.right) : clip.r,
+              t: cc.y ? Math.max(clip.t, er.top) : clip.t,
+              b: cc.y ? Math.min(clip.b, er.bottom) : clip.b,
+            });
             continue;
           }
           if (!visible(el)) continue;
-          const lr = rect(el);
-          if (lr.width < 4 || lr.height < 4) continue;
-          if (lr.top < leafTop) leafTop = lr.top;
-          if (lr.bottom > leafBottom) leafBottom = lr.bottom;
-          if (lr.left < leafLeft) leafLeft = lr.left;
-          if (lr.right > leafRight) leafRight = lr.right;
+          const lr0 = rect(el);
+          const l = Math.max(lr0.left, clip.l);
+          const r = Math.min(lr0.right, clip.r);
+          const t = Math.max(lr0.top, clip.t);
+          const b = Math.min(lr0.bottom, clip.b);
+          if (r - l < 4 || b - t < 4) continue;
+          if (t < leafTop) leafTop = t;
+          if (b > leafBottom) leafBottom = b;
+          if (l < leafLeft) leafLeft = l;
+          if (r > leafRight) leafRight = r;
         }
       };
-      walkLeaves(sec);
+      const secClip = clipOf(sec);
+      walkLeaves(sec, {
+        l: secClip.x ? sr.left : -Infinity,
+        r: secClip.x ? sr.right : Infinity,
+        t: secClip.y ? sr.top : -Infinity,
+        b: secClip.y ? sr.bottom : Infinity,
+      });
       if (leafTop !== Infinity) {
         rb.paintSpan = {
           boxTop: Math.round(sr.top + sy),

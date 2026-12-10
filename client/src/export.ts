@@ -1979,9 +1979,20 @@ function substitutePreservedSettings(
  *  the source's own prev/next buttons to scroll exactly one
  *  card stride. Plain page APIs only (never setAttribute),
  *  anchored on document.currentScript per the §10 rule. */
-const PRESERVED_SLIDER_CSS = (scopeId: string) =>
+export const PRESERVED_SLIDER_CSS = (scopeId: string) =>
   `#${scopeId} .splide__track,#${scopeId} .swiper-wrapper,#${scopeId} .flickity-viewport{scrollbar-width:none}` +
-  `#${scopeId} .splide__track::-webkit-scrollbar,#${scopeId} .swiper-wrapper::-webkit-scrollbar{display:none}`;
+  `#${scopeId} .splide__track::-webkit-scrollbar,#${scopeId} .swiper-wrapper::-webkit-scrollbar{display:none}` +
+  // Build 76 (WS-A): the Slick formation — the track is
+  // a flex row (its slides keep their captured widths,
+  // so the visible count emerges from the source's own
+  // sizing) and the list is the scroll window. Without
+  // this the frozen capture formation (block track,
+  // translate3d offset) stacked every slide at one
+  // off-screen x (Mirel stamp 75: visible 3 -> 0).
+  `#${scopeId} .slick-track{display:flex;flex-direction:row;align-items:stretch}` +
+  `#${scopeId} .slick-slide{flex:0 0 auto;height:auto;min-height:0}` +
+  `#${scopeId} .slick-list{scrollbar-width:none}` +
+  `#${scopeId} .slick-list::-webkit-scrollbar{display:none}`;
 const PRESERVED_GENERIC_SLIDER_CSS = (scopeId: string) =>
   `#${scopeId} .csp-snap-track{scrollbar-width:none}` +
   `#${scopeId} .csp-snap-track::-webkit-scrollbar{display:none}`;
@@ -1996,7 +2007,7 @@ const PRESERVED_GENERIC_SLIDER_CSS = (scopeId: string) =>
  *  prev/next buttons (never buttons inside the cards). When
  *  nothing overflows it is a no-op. */
 const PRESERVED_GENERIC_SLIDER_SCRIPT = `<script>(function(){var s=document.currentScript;var root=s&&s.parentElement;if(!root)return;var cands=root.querySelectorAll('[class*="slider" i],[class*="carousel" i],[class*="rail" i],[class*="track" i]');var track=null;for(var ci=0;ci<cands.length;ci++){var c=cands[ci];if(c.children.length>=2&&c.scrollWidth>c.clientWidth+8){track=c;break;}}if(!track){var all=root.querySelectorAll("div,ul,section");for(var ai=0;ai<all.length;ai++){var a=all[ai];if(a.children.length>=2&&a.scrollWidth>a.clientWidth+8){track=a;break;}}}if(!track)return;track.classList.add("csp-snap-track");track.style.overflowX="auto";track.style.scrollSnapType="x mandatory";var kids=track.children;for(var i=0;i<kids.length;i++){kids[i].style.scrollSnapAlign="start";}function stride(){if(kids.length>1){var d=kids[1].offsetLeft-kids[0].offsetLeft;if(d>0)return d;}return kids.length?kids[0].offsetWidth:track.clientWidth;}function wire(dir,re){var bs=root.querySelectorAll("button,a");for(var j=0;j<bs.length;j++){var b=bs[j];if(track.contains(b))continue;var tag=(b.getAttribute("aria-label")||"")+" "+(b.className&&b.className.baseVal!==undefined?"":String(b.className||""));if(re.test(tag)){(function(btn){btn.addEventListener("click",function(ev){ev.preventDefault();track.scrollBy({left:dir*stride(),behavior:"smooth"});});})(b);}}}wire(-1,/prev|previous|arrow-left|chevron-left/i);wire(1,/next|arrow-right|chevron-right/i);})();</script>`;
-const PRESERVED_SLIDER_SCRIPT = `<script>(function(){var s=document.currentScript;var root=s&&s.parentElement;if(!root)return;var track=root.querySelector(".splide__track,.swiper-wrapper,.flickity-viewport");if(!track)return;var list=track.querySelector(".splide__list")||track;track.style.transform="";list.style.transform="";track.style.overflowX="auto";track.style.scrollSnapType="x mandatory";var kids=list.children;for(var i=0;i<kids.length;i++){kids[i].style.scrollSnapAlign="start";}function stride(){if(kids.length>1){var d=kids[1].offsetLeft-kids[0].offsetLeft;if(d>0)return d;}return kids.length?kids[0].offsetWidth:track.clientWidth;}function wire(sel,dir){var bs=root.querySelectorAll(sel);for(var j=0;j<bs.length;j++){(function(b){b.addEventListener("click",function(ev){ev.preventDefault();track.scrollBy({left:dir*stride(),behavior:"smooth"});});})(bs[j]);}}wire(".splide__arrow--prev,.swiper-button-prev",-1);wire(".splide__arrow--next,.swiper-button-next",1);})();</script>`;
+export const PRESERVED_SLIDER_SCRIPT = `<script>(function(){var s=document.currentScript;var root=s&&s.parentElement;if(!root)return;var slick=root.querySelector(".slick-track");if(slick){var win=slick.parentElement;if(win){slick.style.transform="";win.style.overflowX="auto";win.style.scrollSnapType="x mandatory";var sk=slick.children;for(var i2=0;i2<sk.length;i2++){sk[i2].style.scrollSnapAlign="start";}var stride2=function(){if(sk.length>1){var d=sk[1].offsetLeft-sk[0].offsetLeft;if(d>0)return d;}return sk.length?sk[0].offsetWidth:win.clientWidth;};var wire2=function(sel,dir){var bs=root.querySelectorAll(sel);for(var j2=0;j2<bs.length;j2++){(function(b){b.addEventListener("click",function(ev){ev.preventDefault();win.scrollBy({left:dir*stride2(),behavior:"smooth"});});})(bs[j2]);}};wire2(".slick-prev",-1);wire2(".slick-next",1);}return;}var track=root.querySelector(".splide__track,.swiper-wrapper,.flickity-viewport");if(!track)return;var list=track.querySelector(".splide__list")||track;track.style.transform="";list.style.transform="";track.style.overflowX="auto";track.style.scrollSnapType="x mandatory";var kids=list.children;for(var i=0;i<kids.length;i++){kids[i].style.scrollSnapAlign="start";}function stride(){if(kids.length>1){var d=kids[1].offsetLeft-kids[0].offsetLeft;if(d>0)return d;}return kids.length?kids[0].offsetWidth:track.clientWidth;}function wire(sel,dir){var bs=root.querySelectorAll(sel);for(var j=0;j<bs.length;j++){(function(b){b.addEventListener("click",function(ev){ev.preventDefault();track.scrollBy({left:dir*stride(),behavior:"smooth"});});})(bs[j]);}}wire(".splide__arrow--prev,.swiper-button-prev",-1);wire(".splide__arrow--next,.swiper-button-next",1);})();</script>`;
 
 // Preserved media wiring (Handoff 3B): a preserved section's
 // own <video> elements keep their source markup, but the
@@ -2075,7 +2086,13 @@ const CAROUSEL_CSS = (
     const minimal =
       `#${scopeId} splide-component{display:block}` +
       `#${scopeId} .splide__track{overflow:hidden}` +
-      `#${scopeId} .splide__list{transition:transform .5s ease;will-change:transform}` +
+      // Build 76 (WS-A): the construct guarantees the
+      // list's box model itself (a flex row) — on stamp
+      // 75 the list's formation depended on the theme's
+      // own CSS surviving into the clone, and where it
+      // didn't the slides stacked as a block list under
+      // the translating script (blank carousel zones).
+      `#${scopeId} .splide__list{display:flex;flex-direction:row;margin:0;padding:0;list-style:none;transition:transform .5s ease;will-change:transform}` +
       `#${scopeId} .splide__pagination{list-style:none}`;
     // Build 62 (WS-C): a self-formed track's inline styles
     // are the DESKTOP formation frozen at capture (Stepprs
@@ -3250,6 +3267,36 @@ export function stripProseInlineBoxes(html: string): string {
   });
 }
 
+/** Build 76 (WS-A): the Dawn slider-component
+ *  formation. A preserved section whose list carries
+ *  slider semantics (a <slider-component>, a `.slider`
+ *  list, `.slider__slide` items) is a scroll-snap rail
+ *  at the breakpoint its own classes name
+ *  (slider--tablet <= 989px, slider--mobile <= 749px);
+ *  Dawn's component-slider.css is a linked theme sheet
+ *  that never distills into the clone, so without this
+ *  belt the rail renders as a stacked grid (FeetyFirst
+ *  Difference, stamp 75). Slide width follows the
+ *  section's own grid--peek marker (Dawn's formation:
+ *  full column minus the peek) — no store values. */
+export function sliderFormationCss(scopeId: string, html: string): string {
+  if (
+    !/slider__slide/.test(html) &&
+    !/<slider-component\b/.test(html) &&
+    !/class="[^"]*\bslider\b/.test(html)
+  )
+    return "";
+  const peek = /grid--peek/.test(html);
+  const slideW = peek ? "calc(100% - 3rem)" : "100%";
+  const block = (bp: number) =>
+    `@media (max-width: ${bp}px){#${scopeId} .slider{display:flex!important;flex-wrap:nowrap!important;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none}#${scopeId} .slider::-webkit-scrollbar{display:none}#${scopeId} .slider__slide{flex:0 0 ${slideW}!important;max-width:${slideW};scroll-snap-align:start}}`;
+  let out = "";
+  if (/slider--tablet/.test(html) || /<slider-component\b/.test(html))
+    out += block(989);
+  if (/slider--mobile/.test(html)) out += block(749);
+  return out ? `<style>${out}</style>` : "";
+}
+
 export function sectionShellCss(
   scopeId: string,
   prose: boolean,
@@ -3370,6 +3417,28 @@ export function applyCarouselRestGuard(
   return html
     .replace(/data-autoplay\s*=\s*"true"/gi, 'data-autoplay="false"')
     .replace(/data-autoplay\s*=\s*'true'/gi, "data-autoplay='false'");
+}
+
+/** Build 76 (WS-A): Slick's dot controls carry
+ *  library-generated aria-labels ("N of M") frozen at
+ *  capture — on Mirel they read "1 of 2"…"5 of 2" for
+ *  five slides (the library miscounted its own pages
+ *  at capture time). The labels are runtime state, not
+ *  content: re-derive them from the section's real
+ *  slide count (non-clone slides) so the pagination
+ *  count equals the slide count in the clone. */
+export function fixSlickDotLabels(html: string): string {
+  if (!/slick-slide-control/.test(html)) return html;
+  const slides =
+    (html.match(/class="[^"]*\bslick-slide\b(?!-)[^"]*"/g) ?? []).filter(
+      (c) => !/slick-cloned/.test(c),
+    ).length || 0;
+  if (slides === 0) return html;
+  let n = 0;
+  return html.replace(
+    /(<[^>]*id="slick-slide-control\d+"[^>]*aria-label=")\d+ of \d+(")/g,
+    (_m, a: string, b: string) => `${a}${++n} of ${slides}${b}`,
+  );
 }
 
 export function preservedSectionHtml(
@@ -3537,7 +3606,7 @@ export function preservedSectionHtml(
   // Build 50 (S7): Material ligature text becomes the
   // recreated SVG icon — never the literal word.
   html = replaceMaterialLigatures(html);
-  const isLibrarySlider = /splide|swiper|flickity/i.test(html);
+  const isLibrarySlider = /splide|swiper|flickity|slick/i.test(html);
   // Build 56 (G-CAROUSEL): a measured Splide carousel takes
   // the vanilla construct (window geometry + wired nav +
   // measured autoplay); other library sliders keep the
@@ -3571,6 +3640,7 @@ export function preservedSectionHtml(
     /multicolumn-list/.test(html) && !/\.multicolumn-list\s*\{[^}]*display\s*:/.test(css)
       ? `<style>#${scopeId} .multicolumn-list{display:flex;flex-wrap:wrap;gap:24px;list-style:none;margin:0;padding:0}#${scopeId} .multicolumn-list__item{flex:1 1 0;min-width:160px}</style>`
       : "";
+  const sliderBelt = sliderFormationCss(scopeId, html);
   // Build 56 (G-COMPONENT-CSS): the multicolumn card IMAGE
   // WRAPPER's formation, recreated from the section's
   // measured geometry (multicolumnBelt IR) when the
@@ -3655,10 +3725,28 @@ export function preservedSectionHtml(
   // (b) img fill: fires only when the distilled CSS has no
   // .media>img/picture/video child rule at all.
   const hasMediaEls = /card__media|class="[^"]*\bmedia\b/.test(html);
-  const cssHasRatioRule =
-    /(?:^|[}])\s*[^{}]*?(?:\.media|\.ratio|card__media)[^{}]*?\{[^}]*?(?:padding-bottom|padding-top|aspect-ratio)\s*:/.test(
-      css,
-    );
+  // Build 76 (WS-A): rule-by-rule scan — a media-family
+  // selector (`.media`, BEM `.banner__media`,
+  // `.card__media`, `.ratio`) carrying a ratio-forming
+  // declaration. The old single regex both missed BEM
+  // classes (literal `\.media`) and could not cross
+  // @media block braces, so it missed the Dawn banner's
+  // own `.banner__media::before{padding-bottom:100%}`
+  // spacer and the belt formed the ratio a second time
+  // on the element itself — Mirel's banners rendered at
+  // exactly 2x their frame height on stamp 75.
+  const cssHasRatioRule = (() => {
+    const ruleRe = /([^{}]+)\{([^{}]*)\}/g;
+    let m: RegExpExecArray | null;
+    while ((m = ruleRe.exec(css))) {
+      if (
+        /(?:padding-bottom|padding-top|aspect-ratio)\s*:/.test(m[2]!) &&
+        /(?:\.[\w-]*media\b|\.ratio\b)/.test(m[1]!)
+      )
+        return true;
+    }
+    return false;
+  })();
   const cssHasMediaFill = /\.media\s*>\s*(?:img|picture|video)/.test(css);
   const dawnMediaBelt = !hasMediaEls
     ? ""
@@ -3689,6 +3777,7 @@ export function preservedSectionHtml(
   // same normalization the Liquid export applies.
   html = applyVideoPlaybackContract(html);
   html = applyCarouselRestGuard(html, p.autoplayVerified === true);
+  html = fixSlickDotLabels(html);
   // Build 65 (WS1): boolean-state attributes with ="false"
   // values are REMOVED (presence alone activates them in
   // HTML — the last-item-wins rest-state corruption).
@@ -3702,7 +3791,7 @@ export function preservedSectionHtml(
     opts?.restState && /\/cart\/add|product-form/i.test(html)
       ? ` data-csp-rest="${esc(JSON.stringify(opts.restState))}"`
       : "";
-  return `<div class="csp-preserved-scope${proseShell ? " csp-prose-shell" : ""}" id="${scopeId}" data-preserved-section="${esc(p.id)}" data-csp-module="${esc(moduleAttr)}"${srcSecAttr}${remAttr}${restAttr}>${sectionShellCss(scopeId, proseShell, { spanPx: p.spanPx, spanRho: p.spanRho, flattenSelectors: p.mobileFlatten, hasTable: /<table\b/i.test(html) , split2Col: p.split2Col })}${css.trim() ? `<style>${css}</style>` : ""}${surfaceBelt}${buttonBelt}${multicolumnBelt}${multicolumnWrapperBelt}${multicolumnInfoPadBelt}${multicolumnCardBgBelt}${structuralBelts}${cardFrameCss(scopeId, p, html)}${iconBarBeltCss(scopeId, p)}${cardRailBeltCss(scopeId, p)}${mediaStoryBeltCss(scopeId, p)}${mediaFitBeltCss(scopeId, p.mediaFitBelt)}${stripBeltCss(scopeId, p, html)}${accordionBeltCss(scopeId, p, html, css)}${dawnMediaBelt}<style>${preservedOverflowGuardCss(scopeId)}</style>${isLibrarySlider && !carouselCfg ? `<style>${PRESERVED_SLIDER_CSS(scopeId)}</style>` : ""}${carouselCfg ? `<style>${CAROUSEL_CSS(scopeId, carouselCfg, slideSelfFormed(html))}</style>` : ""}${isGenericSlider ? `<style>${PRESERVED_GENERIC_SLIDER_CSS(scopeId)}</style>` : ""}${html}${carouselCfg ? CAROUSEL_SCRIPT : isLibrarySlider ? PRESERVED_SLIDER_SCRIPT : ""}${isGenericSlider ? PRESERVED_GENERIC_SLIDER_SCRIPT : ""}${hasPlayableMedia ? PRESERVED_MEDIA_SCRIPT : ""}${sectionHasDisclosureGroup(html) ? PRESERVED_DISCLOSURE_SCRIPT : ""}${sectionHasModal(html) ? PRESERVED_MODAL_SCRIPT : ""}${sectionHasVariantGallery(html) ? VARIANT_GALLERY_SCRIPT : ""}${needsFontFallback ? PRESERVED_FONT_FALLBACK_SCRIPT : ""}${isBar ? ANNOUNCEMENT_HYDRATION_SCRIPT : ""}</div>`;
+  return `<div class="csp-preserved-scope${proseShell ? " csp-prose-shell" : ""}" id="${scopeId}" data-preserved-section="${esc(p.id)}" data-csp-module="${esc(moduleAttr)}"${srcSecAttr}${remAttr}${restAttr}>${sectionShellCss(scopeId, proseShell, { spanPx: p.spanPx, spanRho: p.spanRho, flattenSelectors: p.mobileFlatten, hasTable: /<table\b/i.test(html) , split2Col: p.split2Col })}${css.trim() ? `<style>${css}</style>` : ""}${surfaceBelt}${buttonBelt}${multicolumnBelt}${sliderBelt}${multicolumnWrapperBelt}${multicolumnInfoPadBelt}${multicolumnCardBgBelt}${structuralBelts}${cardFrameCss(scopeId, p, html)}${iconBarBeltCss(scopeId, p)}${cardRailBeltCss(scopeId, p)}${mediaStoryBeltCss(scopeId, p)}${mediaFitBeltCss(scopeId, p.mediaFitBelt)}${stripBeltCss(scopeId, p, html)}${accordionBeltCss(scopeId, p, html, css)}${dawnMediaBelt}<style>${preservedOverflowGuardCss(scopeId)}</style>${isLibrarySlider && !carouselCfg ? `<style>${PRESERVED_SLIDER_CSS(scopeId)}</style>` : ""}${carouselCfg ? `<style>${CAROUSEL_CSS(scopeId, carouselCfg, slideSelfFormed(html))}</style>` : ""}${isGenericSlider ? `<style>${PRESERVED_GENERIC_SLIDER_CSS(scopeId)}</style>` : ""}${html}${carouselCfg ? CAROUSEL_SCRIPT : isLibrarySlider ? PRESERVED_SLIDER_SCRIPT : ""}${isGenericSlider ? PRESERVED_GENERIC_SLIDER_SCRIPT : ""}${hasPlayableMedia ? PRESERVED_MEDIA_SCRIPT : ""}${sectionHasDisclosureGroup(html) ? PRESERVED_DISCLOSURE_SCRIPT : ""}${sectionHasModal(html) ? PRESERVED_MODAL_SCRIPT : ""}${sectionHasVariantGallery(html) ? VARIANT_GALLERY_SCRIPT : ""}${needsFontFallback ? PRESERVED_FONT_FALLBACK_SCRIPT : ""}${isBar ? ANNOUNCEMENT_HYDRATION_SCRIPT : ""}</div>`;
 }
 
 /** Build 48 (B1): the captured flow as ENTRIES — generic
@@ -4298,7 +4387,19 @@ export function sectionHtml(
             )
             .join("")}</div>`
         : "";
-      const copyHtml = `<p style="color:#8b96a3;font-size:13px;margin:16px 0 0">© ${esc(form.brand || "Brand")}</p>${(form.footerLegalText ?? "").trim() ? `<p style="color:#8b96a3;font-size:12px;margin:6px 0 0">${esc((form.footerLegalText ?? "").trim())}</p>` : ""}`;
+      // Build 76 (WS-D): the footer's legal line is the
+      // EXTRACTED one. The generated "© brand" line is a
+      // fallback for drafts with no extracted legal text
+      // — when the extracted line exists it already
+      // carries the ©, and rendering both printed two
+      // legal lines on FeetyFirst/Steppillow (stamp 75;
+      // the Build 75 dedupe cleaned the extracted text
+      // itself, but the duplication lived HERE, in the
+      // renderer, one layer below it).
+      const legalLine = (form.footerLegalText ?? "").trim();
+      const copyHtml = legalLine
+        ? `<p style="color:#8b96a3;font-size:12px;margin:16px 0 0">${esc(legalLine)}</p>`
+        : `<p style="color:#8b96a3;font-size:13px;margin:16px 0 0">© ${esc(form.brand || "Brand")}</p>`;
       if (split) {
         const pads = form.footerNewsPads;
         return (

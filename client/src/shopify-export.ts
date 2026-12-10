@@ -75,6 +75,9 @@ import {
   VARIANT_GALLERY_SCRIPT,
   PRESERVED_DISCLOSURE_SCRIPT,
   PRESERVED_MODAL_SCRIPT,
+  PRESERVED_SLIDER_CSS,
+  PRESERVED_SLIDER_SCRIPT,
+  sliderFormationCss,
   sectionHasDisclosureGroup,
   sectionHasModal,
   isProseDominantSection,
@@ -92,6 +95,7 @@ import {
   renderSectionRoot,
   stampInheritedModuleRoots,
   applyCarouselRestGuard,
+  fixSlickDotLabels,
   normalizeMoneyPairValue,
   wireCapturedCtas,
   guardTableCellImages,
@@ -1108,7 +1112,7 @@ function preservedSectionLiquid(
           const minimal =
             `#${scope} splide-component{display:block}` +
             `#${scope} .splide__track{overflow:hidden}` +
-            `#${scope} .splide__list{transition:transform .5s ease;will-change:transform}` +
+            `#${scope} .splide__list{display:flex;flex-direction:row;margin:0;padding:0;list-style:none;transition:transform .5s ease;will-change:transform}` +
             `#${scope} .splide__pagination{list-style:none}`;
           // Build 62 (WS-C): identical mobile re-formation
           // as the preview surface (shared helper).
@@ -1136,6 +1140,18 @@ function preservedSectionLiquid(
       })()
     : "";
   const carouselScript = p.carousel ? CAROUSEL_SCRIPT_LIQUID : "";
+  // Build 76 (WS-A): an UNMEASURED library slider gets
+  // the same snap formation on this surface as the
+  // preview emits (previously Liquid shipped no slider
+  // formation at all for these sections).
+  const isLibrarySliderLiquid =
+    !p.carousel && /splide|swiper|flickity|slick/i.test(cleanHtml);
+  const sliderCssLiquid = isLibrarySliderLiquid
+    ? PRESERVED_SLIDER_CSS(`csp-sec-${p.id}`)
+    : "";
+  const sliderScriptLiquid = isLibrarySliderLiquid
+    ? PRESERVED_SLIDER_SCRIPT
+    : "";
   const variantGalleryScript = sectionHasVariantGallery(cleanHtml) ? VARIANT_GALLERY_SCRIPT : "";
   const disclosureScript = sectionHasDisclosureGroup(cleanHtml) ? PRESERVED_DISCLOSURE_SCRIPT : "";
   const modalScript = sectionHasModal(cleanHtml) ? PRESERVED_MODAL_SCRIPT : "";
@@ -1153,6 +1169,12 @@ function preservedSectionLiquid(
   const iconBarCssText = iconBarBeltCss(`csp-sec-${p.id}`, p);
   const stripBeltCssText = stripBeltCss(`csp-sec-${p.id}`, p, cleanHtml);
   const accordionBeltCssText = accordionBeltCss(`csp-sec-${p.id}`, p, cleanHtml, cleanCss);
+  // Build 76 (WS-A): the Dawn slider formation belt,
+  // same helper as the preview surface.
+  const sliderBeltCssText = sliderFormationCss(
+    `csp-sec-${p.id}`,
+    cleanHtml,
+  ).replace(/^<style>|<\/style>$/g, "");
   // Build 56 (G-COMPONENT-CSS): the multicolumn wrapper
   // formation belt, same construct as the preview surface.
   const multicolumnWrapperCss =
@@ -1188,6 +1210,7 @@ function preservedSectionLiquid(
   // Build 75 (WS3): carousel rest guard, identical to the
   // preview surface.
   cleanHtml = applyCarouselRestGuard(cleanHtml, p.autoplayVerified === true);
+  cleanHtml = fixSlickDotLabels(cleanHtml);
   // Build 65 (WS1): boolean-state normalization, identical
   // to the preview surface.
   cleanHtml = normalizeBooleanStateAttrs(cleanHtml);
@@ -1197,8 +1220,8 @@ function preservedSectionLiquid(
   if (proseShell) cleanHtml = stripProseInlineBoxes(cleanHtml);
   const shellCssText = sectionShellCss(`csp-sec-${p.id}`, proseShell, { spanPx: p.spanPx, spanRho: p.spanRho, flattenSelectors: p.mobileFlatten, hasTable: /<table\b/i.test(cleanHtml) , split2Col: p.split2Col }).replace(/^<style>|<\/style>$/g, "");
   const liquid = `<div class="csp-preserved-scope${proseShell ? " csp-prose-shell" : ""}" id="csp-sec-${p.id}" data-preserved-section="${p.id}"${remAttr}>
-<style>${shellCssText}${cleanCss.trim() || shellCssText ? "\n" : ""}${cleanCss}${cleanCss.trim() ? "\n" : ""}${guard}${carouselCss ? `\n${carouselCss}` : ""}${multicolumnWrapperCss ? `\n${multicolumnWrapperCss}` : ""}${multicolumnInfoPadCss ? `\n${multicolumnInfoPadCss}` : ""}${multicolumnCardBgCss ? `\n${multicolumnCardBgCss}` : ""}${structuralCss ? `\n${structuralCss.replace(/^<style>|<\/style>$/g, "")}` : ""}${cardFrameCssText ? `\n${cardFrameCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}${iconBarCssText ? `\n${iconBarCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}${cardRailCssText ? `\n${cardRailCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}${mediaStoryCssText ? `\n${mediaStoryCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}${mediaFitCssText ? `\n${mediaFitCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}${stripBeltCssText ? `\n${stripBeltCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}${accordionBeltCssText ? `\n${accordionBeltCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}</style>
-${cleanHtml}${carouselScript}${disclosureScript}${modalScript}${variantGalleryScript}
+<style>${shellCssText}${cleanCss.trim() || shellCssText ? "\n" : ""}${cleanCss}${cleanCss.trim() ? "\n" : ""}${guard}${carouselCss ? `\n${carouselCss}` : ""}${sliderCssLiquid ? `\n${sliderCssLiquid}` : ""}${multicolumnWrapperCss ? `\n${multicolumnWrapperCss}` : ""}${multicolumnInfoPadCss ? `\n${multicolumnInfoPadCss}` : ""}${multicolumnCardBgCss ? `\n${multicolumnCardBgCss}` : ""}${structuralCss ? `\n${structuralCss.replace(/^<style>|<\/style>$/g, "")}` : ""}${cardFrameCssText ? `\n${cardFrameCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}${iconBarCssText ? `\n${iconBarCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}${cardRailCssText ? `\n${cardRailCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}${mediaStoryCssText ? `\n${mediaStoryCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}${mediaFitCssText ? `\n${mediaFitCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}${stripBeltCssText ? `\n${stripBeltCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}${accordionBeltCssText ? `\n${accordionBeltCssText.replace(/^<style>|<\/style>$/g, "")}` : ""}${sliderBeltCssText ? `\n${sliderBeltCssText}` : ""}</style>
+${cleanHtml}${carouselScript}${sliderScriptLiquid}${disclosureScript}${modalScript}${variantGalleryScript}
 </div>
 ${schemaJson(schema)}`;
   return { liquid, blocks, blockOrder };
