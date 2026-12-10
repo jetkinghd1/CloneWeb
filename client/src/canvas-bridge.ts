@@ -389,6 +389,27 @@ export interface CanvasEventRecord {
   };
 }
 
+/** Build 79: every shell-side direct bridge fetch is
+ *  abort-bounded. An unbounded fetch against a stalled
+ *  bridge (busy serving a verification push) hung the
+ *  editor on "Đang đẩy bản clone lên cầu nối…" forever —
+ *  the Companion fallback only ran on rejection, never on
+ *  hang. Abort turns a hang into the rejection the fallback
+ *  already handles. */
+async function boundedBridgeFetch(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+): Promise<Response> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: ctrl.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Push the canvas package to the bridge. Direct POST first
  *  (works outside the shell); on refusal, the Companion session
  *  upload — the same two-lane shape as the verification push. */
@@ -399,21 +420,26 @@ export async function pushCanvasPackage(
     openTab?: boolean;
     base?: string;
     companion?: CompanionChannel | null;
+    directTimeoutMs?: number;
   },
 ): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
   const base = opts.base ?? LOCAL_PREVIEW_BRIDGE_BASE;
   try {
-    const res = await fetch(`${base}/canvas`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        openTab: opts.openTab === true,
-        files: files.map((f) => ({
-          path: f.path,
-          base64: bytesToBase64(f.data),
-        })),
-      }),
-    });
+    const res = await boundedBridgeFetch(
+      `${base}/canvas`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          openTab: opts.openTab === true,
+          files: files.map((f) => ({
+            path: f.path,
+            base64: bytesToBase64(f.data),
+          })),
+        }),
+      },
+      opts.directTimeoutMs ?? 20_000,
+    );
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const body = (await res.json().catch(() => null)) as {
       ok?: boolean;
@@ -451,11 +477,15 @@ export async function postCanvasState(
 ): Promise<boolean> {
   const base = opts.base ?? LOCAL_PREVIEW_BRIDGE_BASE;
   try {
-    const res = await fetch(`${base}/canvas-state`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ canvasId, state }),
-    });
+    const res = await boundedBridgeFetch(
+      `${base}/canvas-state`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ canvasId, state }),
+      },
+      5_000,
+    );
     if (res.ok) return true;
     throw new Error(`HTTP ${res.status}`);
   } catch {
@@ -487,8 +517,10 @@ export async function pollCanvasEvents(
     return { events: b.events, lastSeq: b.lastSeq ?? since };
   };
   try {
-    const res = await fetch(
+    const res = await boundedBridgeFetch(
       `${base}/canvas-events/${encodeURIComponent(canvasId)}?since=${since}`,
+      {},
+      5_000,
     );
     if (res.ok) {
       const parsed = parse(await res.json().catch(() => null));
