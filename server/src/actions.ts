@@ -15722,6 +15722,57 @@ export async function claimOldestCaptureJob(
   return { id: pick.id, url: pick.url };
 }
 
+/** Build 79: settle the analyze-run records waiting on the
+ *  capture flow for this URL. analyzeUrl records the run as
+ *  {status:"running", stage:"capturing"} when it queues the
+ *  capture (Build 77 WS-2), but nothing ever closed that
+ *  record when the capture flow finished — the paste tab's
+ *  recovery poller read "running" forever and timed out over
+ *  a saved draft (aervena, stamp 78: job 109 unsettled,
+ *  draft 266 in history). Completion is a server-record
+ *  fact: whichever tab claimed/built, the record settles
+ *  here so every tab reconciles from it. Best-effort: job
+ *  bookkeeping never fails the build. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function settleCapturingAnalysisJobs(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  db: any,
+  url: string,
+  outcome:
+    | { ok: true; analysisId: number }
+    | { ok: false; errorMessage: string },
+): Promise<void> {
+  try {
+    await db
+      .update(schema.analysisJobs)
+      .set(
+        outcome.ok
+          ? {
+              status: "completed",
+              stage: "done",
+              analysisId: outcome.analysisId,
+              errorMessage: "",
+              updatedAt: new Date(),
+            }
+          : {
+              status: "failed",
+              stage: "capturing",
+              errorMessage: outcome.errorMessage.slice(0, 500),
+              updatedAt: new Date(),
+            },
+      )
+      .where(
+        and(
+          eq(schema.analysisJobs.url, url),
+          eq(schema.analysisJobs.status, "running"),
+          eq(schema.analysisJobs.stage, "capturing"),
+        ),
+      );
+  } catch {
+    // Best-effort: the draft/capture outcome already landed.
+  }
+}
+
 /** Enqueue-or-reuse: a live job for the same URL is returned
  *  instead of stacking a duplicate (one URL = one capture in
  *  flight). Returns the job id. */
@@ -22615,6 +22666,22 @@ export const Actions = {
           ),
         )
         .returning({ id: schema.captureJobs.id });
+      // Build 79: the analyze run waiting on this capture
+      // settles with it (ready -> completed + analysisId,
+      // failed -> failed + reason), so no tab's poller waits
+      // on a record that will never move. needs_companion_
+      // capture is NOT terminal — the run stays capturing.
+      if (updated[0] && args.to === "ready" && args.analysisId) {
+        await settleCapturingAnalysisJobs(db, job.url, {
+          ok: true,
+          analysisId: args.analysisId,
+        });
+      } else if (updated[0] && args.to === "failed") {
+        await settleCapturingAnalysisJobs(db, job.url, {
+          ok: false,
+          errorMessage: (args.reason ?? "capture_failed").slice(0, 500),
+        });
+      }
       return { ok: !!updated[0], state: args.to };
     },
   }),
@@ -23594,6 +23661,15 @@ export const Actions = {
         .returning({ id: schema.analyses.id });
       const id = inserted[0]?.id;
       if (id == null) throw new Error("Không lưu được bản phân tích từ Vault.");
+      // Build 79: a vault build IS the completion of any
+      // analyze run waiting in the capturing stage for this
+      // URL (auto-ingestion, recovery-card Retry Build, or a
+      // direct build) — settle its record so every tab's
+      // poller lands from the server fact.
+      await settleCapturingAnalysisJobs(db, args.url, {
+        ok: true,
+        analysisId: id,
+      });
       ctx.invalidateQueries();
       return { id, url: args.url, pageTitle, source: "html" as const, draft };
     },

@@ -1662,7 +1662,7 @@ export async function pollForRecoveredAnalysis<
         // fetch is not evidence about the run.
         continue;
       }
-      let sentinelMisrecord = false;
+      let captureFlowRecord = false;
       if (job?.status === "failed") {
         // Build 77 (WS-2): a "failed" record whose message
         // is the CAPTURE_REQUIRED sentinel is a capturing
@@ -1678,7 +1678,19 @@ export async function pollForRecoveredAnalysis<
             jobFailed: { stage: job.stage, errorMessage: job.errorMessage },
           };
         }
-        sentinelMisrecord = true;
+        captureFlowRecord = true;
+      }
+      // Build 79: a record still in the capturing stage is
+      // the same shape in its honest form — the draft is
+      // built by the capture flow (possibly in another tab)
+      // and saved through buildDraftFromVault, never through
+      // this run's pipeline, so no early row exists and the
+      // history scan is the landing detector. Gating on it
+      // blinded the poller for the full window while the
+      // saved draft sat in history (aervena, stamp 78:
+      // draft 266 saved at +86s, false timeout at 5 min).
+      if (job?.status === "running" && job.stage === "capturing") {
+        captureFlowRecord = true;
       }
       if (
         job &&
@@ -1696,7 +1708,7 @@ export async function pollForRecoveredAnalysis<
           jobFailed: null,
         };
       }
-      jobRunning = job != null && !sentinelMisrecord;
+      jobRunning = job != null && !captureFlowRecord;
     }
     if (jobRunning) continue;
     try {
@@ -1705,6 +1717,20 @@ export async function pollForRecoveredAnalysis<
       if (found) return { found, polls, jobFailed: null };
     } catch {
       // Keep waiting: a failed poll is not evidence about the run.
+    }
+  }
+  // Build 79: final reconciliation before any timeout
+  // verdict — one last history check by URL. A draft saved
+  // during the window (by any tab, through any path) is the
+  // landing; the timeout message must never claim "chưa
+  // thấy bản phân tích được lưu" over a row that exists.
+  if (!opts.isCancelled?.()) {
+    try {
+      const rows = await opts.list();
+      const found = findRecoveredAnalysis(rows, opts.url, opts.baseline);
+      if (found) return { found, polls, jobFailed: null };
+    } catch {
+      // The timeout verdict stands on the polls already made.
     }
   }
   return { found: null, polls, jobFailed: null };
