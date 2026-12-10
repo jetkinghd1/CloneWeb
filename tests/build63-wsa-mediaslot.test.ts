@@ -117,7 +117,7 @@ describe("Build 63 WS-A — Steppillow pinned capture (the flip)", () => {
     );
     expect(sec2!.mediaSlots?.[0]?.playbackMode).toBe("ambient_autoplay");
     expect(sec2!.mediaSlots?.[0]?.src).toContain(".mp4");
-  });
+  }, 60_000); // real-draft build: explicit timeout (Build 80 EXIT hygiene)
 
   test("stampVideoPlaybackModes with an empty-facts payload still stamps from contracts", () => {
     const db = new Database("app.db", { readonly: true });

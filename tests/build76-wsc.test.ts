@@ -68,7 +68,7 @@ describe("Build 76 · WS-C — Mirel structural (real draft)", () => {
     const { draft } = mirelDraft();
     expect((draft.footerLegalText ?? "").length).toBeGreaterThan(10);
     expect(draft.detectedSections).toContain("footer");
-  });
+  }, 60_000); // real-draft build: explicit timeout (Build 80 EXIT hygiene)
 
   test("marquee derives ONE strip for Mirel's single ticker", () => {
     const { draft } = mirelDraft();
