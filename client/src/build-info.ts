@@ -2,4 +2,4 @@
 // BUILD_ID = "<build-number> · <git-short-sha>" (§7b rule 10).
 export const BUILD_NUMBER = 76;
 export const BUILD_SHA = "2c6f95d";
-export const BUILD_ID = "76 · 2c6f95d";
+export const BUILD_ID = "77 · b949c51";
