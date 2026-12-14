@@ -19,7 +19,7 @@
 // nằm trong verifier. Lỗi tầng code/renderer mang nhãn
 // needs_code_fix và KHÔNG thử lại lúc runtime.
 
-import { bytesToBase64 } from "@hatch/space-sdk/client";
+import { bytesToBase64 } from "./local-client";
 
 import {
   currencySymbol,

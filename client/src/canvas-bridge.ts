@@ -28,7 +28,7 @@
 //   commands as fallback: the app document cannot fetch the
 //   bridge under the shell's CSP).
 
-import { bytesToBase64 } from "@hatch/space-sdk/client";
+import { bytesToBase64 } from "./local-client";
 import { withInteractiveLane } from "./lane";
 import {
   uploadFilesViaCompanion,

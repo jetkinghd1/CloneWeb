@@ -4,7 +4,7 @@
 // pinned here with a fake Companion channel that plays the
 // service worker + bridge session protocol in memory.
 import { describe, expect, test } from "bun:test";
-import { bytesToBase64 } from "@hatch/space-sdk/client";
+import { bytesToBase64 } from "../client/src/local-client";
 
 const base64ToBytes = (b64: string) =>
   new Uint8Array(Buffer.from(b64, "base64"));

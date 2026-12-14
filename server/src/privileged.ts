@@ -19,7 +19,7 @@ import {
   definePrivilegedContracts,
   definePrivilegedHandlers,
   z,
-} from "@hatch/space-sdk";
+} from "./contracts";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import {

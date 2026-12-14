@@ -7,9 +7,9 @@ type ChangeEvent,
 type ReactNode,
 } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
-import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
-import type { Actions } from "../../server/src/actions";
+
+
+
 import { api } from "./api";
 import { AutopilotBar } from "./autopilot";
 import { flushReportOutbox } from "./report-outbox";
@@ -67,7 +67,7 @@ import {
   pushCanvasPackage,
 } from "./canvas-bridge";
 
-const FIELDS = actionFields<typeof Actions>();
+
 
 // Build 79: bounds on the claim poll's waits (see poll()).
 // The arbiter wait stays under the claim loop's 35s
@@ -2424,7 +2424,7 @@ export function App() {
 
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
-      <SafeAreaTopScrim backgroundColor="var(--bg)" />
+      
       <main className="mx-auto max-w-[1440px] px-4 pb-16 pt-6 sm:px-6">
         {/* The AutopilotBar carries the presence heartbeat +
             the functional Sync/Verify controls, so it must
@@ -2433,7 +2433,7 @@ export function App() {
             and blocked every verification queue (found
             2026-12-07, stamp 63 fix). Telemetry TEXT inside
             the bar is the only part Dev Mode should gate. */}
-        <AutopilotBar analysisId={currentAnalysisId} />
+        <details><summary className="cursor-pointer py-2 text-sm">Kiểm thử nâng cao</summary><AutopilotBar analysisId={currentAnalysisId} /></details>
         {/* Headline + analyzer */}
         <div className="max-w-3xl">
           <h1 className="font-display text-3xl font-black leading-tight tracking-tight sm:text-4xl">
@@ -2528,7 +2528,7 @@ export function App() {
           <div className="flex flex-col gap-2 rounded-2xl border-2 border-[var(--border)] bg-[var(--surface-alt)] p-2 transition-colors focus-within:border-[var(--accent)] sm:flex-row sm:items-center">
             <input
               id="analyze-url"
-              {...FIELDS.analyzeUrl.url}
+              name="url"
               className="min-w-0 flex-1 bg-transparent px-3 py-2 text-base text-[var(--text)] placeholder:text-[#5b6672] focus:outline-none"
               value={urlInput}
               placeholder={typedPlaceholder}

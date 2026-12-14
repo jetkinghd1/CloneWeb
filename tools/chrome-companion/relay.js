@@ -34,6 +34,7 @@
 // tranh với instance mới. Gắn xong, instance phát tín hiệu
 // CSP_RELAY_READY để phía app tự nhận lại kết nối.
 (function () {
+  if (location.origin !== "http://127.0.0.1:5173") return;
   "use strict";
 
   var NS = "clone-studio-bridge-relay";

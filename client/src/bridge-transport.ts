@@ -19,7 +19,7 @@
 //   BRIDGE_NOT_RUNNING          Companion reached, bridge down
 //   BRIDGE_UPLOAD_FAILED        bridge refused the upload
 //   BRIDGE_TRANSPORT_INTERRUPTED the relay died mid-upload
-import { bytesToBase64 } from "@hatch/space-sdk/client";
+import { bytesToBase64 } from "./local-client";
 
 export type BridgeFailureCode =
   | "CSP_BLOCKED_NO_COMPANION"

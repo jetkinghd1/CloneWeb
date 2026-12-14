@@ -13,9 +13,9 @@ import {
   z,
   type ActionsModule,
   type Ctx,
-} from "@hatch/space-sdk";
+} from "./contracts";
 import { and, asc, desc, eq } from "drizzle-orm";
-import { privileged } from "@space/privileged";
+import { privileged } from "./privileged";
 import * as schema from "./schema";
 import {
   JOB_LEASE_MS,

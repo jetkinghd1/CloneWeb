@@ -227,7 +227,7 @@ chrome.runtime.onInstalled.addListener(function (details) {
     return;
   }
   chrome.tabs.query(
-    { url: ["https://muse.ai/*", "https://*.muse.ai/*"] },
+    { url: ["http://127.0.0.1/*"] },
     function (tabs) {
       if (chrome.runtime.lastError || !tabs) return;
       for (var i = 0; i < tabs.length; i++) {

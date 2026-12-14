@@ -111,3 +111,15 @@ Full protocol: `docs/agents/handoff-protocol.md`. Binding summary:
   - **Class B (Build-Spawned Audit Findings — deferrable):** Non-telemetry defects surfaced during Build N's audit. Before Stage 3, Owner must either approve them into one pre-verify fix batch or mark them `OWNER_DEFERRED -> Build N+1` (with 1-line reason). Main may never defer silently.
   - **Class C (Independent Backlog):** Items already assigned to future builds or unrelated stores never enter Build N's manifest and never block Stage 3.
 - **Immutable Builds After Stage 3:** Stage 3 never reopens Build N. Passing items close as `FIXED` (and lock into Frozen-Parts); failed or newly spotted defects route directly to Build N+1's batch queue. If Stage 3 evidence is corrupted, mark Build N `VERIFY_ABORTED` and ship a fresh build stamp (Build N+1).
+
+## 13. Codex–AGY Coordination (85/15 Split)
+- **Codex (85%)** — Primary executor: receives task, analyses, plans, writes code directly, runs tests, and self-repairs (leveraging Codex quota). Codex owns the full development loop.
+- **AGY via CLI (15%)** — Narrow specialist role: do NOT use AGY for bulk code generation. Invoke AGY at most **once**, at the final step, to:
+  - Review the git diff for logic depth or subtle bugs
+  - Deep-dive a failure after **Codex has attempted repair twice and still not passed**
+  - Prefer **Neon** model for hard bug/logic analysis, **Hydrogen** for review/optimisation (if CLI supports model selection)
+- **Fallback:** If AGY quota exhausted or CLI errors, Codex escalates internal reasoning (high-reasoning mode) to finish the task.
+- **Safety invariants (unchanged):**
+  - Single-writer lock: only one agent writes code at any moment
+  - Never lower test standards to achieve PASS
+  - Telegram approval required before any complex/architectural change

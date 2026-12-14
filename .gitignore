@@ -35,3 +35,7 @@ verify-output/
 # OS / editor noise
 .DS_Store
 *.log
+
+app.db.pre-seed-*
+blobs.pre-seed-*/
+handover-data/

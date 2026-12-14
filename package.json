@@ -1,12 +1,13 @@
 {
-  "name": "hatch-ts-space-clone-studio-pro",
+  "name": "clone-studio-local",
   "private": true,
   "type": "module",
   "packageManager": "bun@1.3.10",
   "scripts": {
     "typecheck": "bun x tsc --noEmit -p client/tsconfig.json && bun x tsc --noEmit -p server/tsconfig.json",
     "test": "bun test tests/",
-    "build": "bun run build:server && bun run build:client",
+    "start": "bun server/src/local.ts",
+    "build": "bun run stamp && bun run build:server && bun run build:client",
     "build:server": "cd server && bun build ./src/actions.ts --target=bun --outfile=./dist/actions.js",
     "build:client": "bun ./client/build.mjs",
     "verify": "bun scripts/lease-guard.mjs && bun run verify:unit && bun run verify:oracle && bun run verify:roundtrip && bun run verify:ui && bun run verify:tick && bun run verify:intro && bun run verify:ambient && bun run verify:single && bun run verify:probe && bun run verify:calibrations && bun run verify:wizard && bun run verify:settle && bun run verify:layout && bun run verify:rolebox && bun run verify:preservation && npm run verify:freeze && bun run verify:canvasbridge && bun run verify:package && bun run verify:mobile",
@@ -39,7 +40,7 @@
     "handover:return": "bun HANDOVER/handover-return.ts"
   },
   "dependencies": {
-    "@hatch/space-sdk": "file:./vendor/space-sdk.tgz",
+    "bun-plugin-tailwind": "0.0.15",
     "@monaco-editor/react": "4.7.0",
     "@tanstack/react-query": "5.100.10",
     "dompurify": "^3.5.0",

@@ -49,7 +49,7 @@ const COMMANDS = [
 describe("companion manifest", () => {
   test("service worker registered; bridge host permission held", () => {
     expect(manifest.background?.service_worker).toBe("sw.js");
-    expect(manifest.host_permissions).toContain("http://127.0.0.1:4173/*");
+    expect(manifest.host_permissions).toEqual(["http://127.0.0.1/*"]);
     // 1.6.0 (2026-12-01, G1): capture.js records real marquee
     // signals (strip count + per-strip text samples) into the
     // Source Behavior Manifest so parity compares content, not
@@ -155,8 +155,8 @@ describe("companion manifest", () => {
     // access to the shell origins (which also lets tabs.query
     // filter by those URLs — no broad "tabs" permission).
     expect(manifest.permissions).toContain("scripting");
-    expect(manifest.host_permissions).toContain("https://muse.ai/*");
-    expect(manifest.host_permissions).toContain("https://*.muse.ai/*");
+    expect(manifest.host_permissions).toContain("http://127.0.0.1/*");
+    expect(manifest.host_permissions.join(" ")).not.toContain("muse.ai");
     expect(manifest.permissions).not.toContain("tabs");
   });
 
@@ -167,7 +167,7 @@ describe("companion manifest", () => {
     expect(relay).toBeDefined();
     expect(relay!.all_frames).toBe(true);
     expect(relay!.match_origin_as_fallback).toBe(true);
-    expect(relay!.matches.join(" ")).toContain("muse.ai");
+    expect(relay!.matches).toEqual(["http://127.0.0.1/*"]);
     // The behavior-capture script keeps its own broad entry.
     const capture = manifest.content_scripts.find((c) =>
       c.js.includes("capture.js"),

@@ -161,9 +161,7 @@ describe("page claim channel — contract pins (2026-11-28 redesign)", () => {
     // job-claim ban above is unchanged (still no /actions use).
     expect(manifest.permissions).toEqual(["activeTab", "scripting"]);
     expect(manifest.host_permissions).toEqual([
-      "http://127.0.0.1:4173/*",
-      "https://muse.ai/*",
-      "https://*.muse.ai/*",
+      "http://127.0.0.1/*",
     ]);
   });
 

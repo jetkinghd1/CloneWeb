@@ -13,7 +13,7 @@
 // and saving the template JSON there applies its order / blocks
 // back onto the editor state (applyShopifyTemplateToState).
 
-import { bytesToBase64 } from "@hatch/space-sdk/client";
+import { bytesToBase64 } from "./local-client";
 import { api } from "./api";
 import {
   bridgeCall,
