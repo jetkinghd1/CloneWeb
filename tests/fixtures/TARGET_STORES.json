@@ -1,0 +1,58 @@
+[
+  {
+    "id": "pagefly-demo",
+    "name": "PageFly Demo Store",
+    "url": "https://pagefly-demo.myshopify.com/products/demo-product",
+    "type": "pagefly",
+    "priority": 1,
+    "notes": "Official PageFly demo — captures pf-* custom elements, section structure"
+  },
+  {
+    "id": "gempages-demo",
+    "name": "GemPages Demo Store",
+    "url": "https://gempages-demo.myshopify.com/products/demo-product",
+    "type": "gempages",
+    "priority": 1,
+    "notes": "Official GemPages demo — captures gem-* elements, grid system"
+  },
+  {
+    "id": "shogun-demo",
+    "name": "Shogun Demo Store",
+    "url": "https://shogun-demo.myshopify.com/products/demo-product",
+    "type": "shogun",
+    "priority": 2,
+    "notes": "Shogun page builder — custom elements, lazy-load patterns"
+  },
+  {
+    "id": "sticky-atc-store",
+    "name": "Store with Sticky ATC + Countdown",
+    "url": "https://example-sticky.myshopify.com/products/demo",
+    "type": "custom",
+    "priority": 1,
+    "notes": "Tests sticky add-to-cart bar + countdown app block interaction"
+  },
+  {
+    "id": "variant-swatches-store",
+    "name": "Complex Variant Picker (Swatches + Dropdown)",
+    "url": "https://example-variants.myshopify.com/products/demo",
+    "type": "custom",
+    "priority": 2,
+    "notes": "Color swatches, size dropdown, radio buttons — tests all picker types"
+  },
+  {
+    "id": "lazy-load-store",
+    "name": "Heavy Lazy-Load Page",
+    "url": "https://example-lazy.myshopify.com/products/demo",
+    "type": "custom",
+    "priority": 2,
+    "notes": "Native loading=lazy + IntersectionObserver data-src — tests scroll capture"
+  },
+  {
+    "id": "popup-heavy-store",
+    "name": "Popup/Modal Heavy Store",
+    "url": "https://example-popups.myshopify.com/products/demo",
+    "type": "custom",
+    "priority": 3,
+    "notes": "Size chart modal, video popup, age gate, newsletter popup — tests dialog detection"
+  }
+]
