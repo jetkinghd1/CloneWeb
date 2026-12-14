@@ -139,7 +139,7 @@ async function main() {
 
   const results = [];
 
-  // Check if server is running (bridge on 4173)
+  // Check if server is running (preview bridge on 4173)
   const bridgeCheck = run("curl", ["-s", "-o", "/dev/null", "-w", "%{http_code}", "http://127.0.0.1:4173/health"]);
   const bridgeUp = bridgeCheck.stdout.trim() === "200";
 
