@@ -9,5 +9,5 @@ saveTextLockfile = true
 # shared cache would acquire entries the daemon can't overwrite later
 # (ENOTEMPTY on @hatch/space-sdk et al when bun renames the .tmp slot).
 [install.cache]
-dir = ".bun-cache"
+dir = "node_modules/.bun-cache"
 disable = false

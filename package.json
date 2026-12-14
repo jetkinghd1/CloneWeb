@@ -33,10 +33,13 @@
     "verify:preservation": "bun scripts/verify-preservation.mjs",
     "verify:calibrations": "bun scripts/verify-calibrations.mjs",
     "verify:mobile": "bun scripts/verify-mobile-fidelity.mjs",
-    "verify:package": "bun scripts/verify-package.mjs"
+    "verify:package": "bun scripts/verify-package.mjs",
+    "handover:seed": "bun HANDOVER/handover-seed.ts",
+    "handover:verify-pack": "bun HANDOVER/handover-verify-pack.ts",
+    "handover:return": "bun HANDOVER/handover-return.ts"
   },
   "dependencies": {
-    "@hatch/space-sdk": "file:/opt/hatch/skills/spaces/ts-runtime/dist/space-sdk.tgz",
+    "@hatch/space-sdk": "file:./vendor/space-sdk.tgz",
     "@monaco-editor/react": "4.7.0",
     "@tanstack/react-query": "5.100.10",
     "dompurify": "^3.5.0",

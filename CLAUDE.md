@@ -1,3 +1,9 @@
+<!-- CODEX ROUTING — READ FIRST (Codex handover package, stamp 80 · 4082f36)
+You are Codex, working in a LOCAL copy of Clone Studio Pro on the owner's Windows PC.
+1. Read HANDOVER/README.md first: state at 80 · 4082f36, runtime topology, 12-page baseline, laws, task order.
+2. Then read this file and CLAUDE.md in full — they are a byte-identical pair; if your tooling auto-loads only one, open the other explicitly.
+3. Paste HANDOVER/STARTER-PROMPT.md as your first instruction if you have not already.
+-->
 # Project Rules & Architecture (`AGENTS.md` / `CLAUDE.md` — byte-identical pair)
 
 Shopify OS 2.0 Web-Cloning & Visual Page Builder. This file is capped at **150 lines** (Directive 4): a new rule enters only on a 2nd-repeat error or a serious architectural trap, as Symptom → Root Cause → Mandatory Rule, and an obsolete rule leaves in the same edit.
