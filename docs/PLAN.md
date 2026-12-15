@@ -1,5 +1,9 @@
 # @CloneWeb — Kế hoạch Triển khai Toàn bộ (Master Plan)
 
+> [!IMPORTANT]
+> **TÀI LIỆU NÀY ĐÃ ĐƯỢC HỢP NHẤT & HIỆU CHỈNH TẠI [`docs/CODEX_MASTER_PLAN.md`](./CODEX_MASTER_PLAN.md) VÀ THEO DÕI TIẾN ĐỘ TẠI [`docs/CODEX_PROGRESS.md`](./CODEX_PROGRESS.md).**
+> Mọi agent (**VS Code Codex, Hermes, AGY**) lấy [`docs/CODEX_MASTER_PLAN.md`](./CODEX_MASTER_PLAN.md) làm nguồn chuẩn duy nhất (đã bổ sung đầy đủ phạm vi Muse Stamp 80 / Ruling 02 và hủy bỏ việc bắt class-hash `pf-*`/`gem-*`/`shogun-*` ở mục 1.6 bên dưới để tuân thủ Luật 1 của `HANDOVER/README.md`).
+
 **Phiên bản:** 1.0  
 **Ngày lập:** 2026-12-15  
 **Nhánh làm việc:** `auto/overnight-improve` (nền tảng Stamp 80 · `4082f36`)  

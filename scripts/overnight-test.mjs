@@ -17,8 +17,80 @@ const FIXTURES_DIR = join(ROOT, "tests", "fixtures");
 const OUTPUT_DIR = join(ROOT, "docs", "overnight-results");
 const SCREENSHOTS_DIR = join(OUTPUT_DIR, "screenshots");
 
-mkdirSync(OUTPUT_DIR, { recursive: true });
-mkdirSync(SCREENSHOTS_DIR, { recursive: true });
+const APP_ORIGIN = "http://127.0.0.1:5173";
+
+async function callAction(action, args) {
+  const response = await fetch(`${APP_ORIGIN}/actions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: APP_ORIGIN },
+    body: JSON.stringify({ action, args }),
+    signal: AbortSignal.timeout(5 * 60_000),
+  });
+  const result = await response.json();
+  if (!response.ok || result.error) {
+    throw new Error(`${action}: ${result.error || response.status}`);
+  }
+  return result.data;
+}
+
+export async function buildFixturePreviewPackage(fixture) {
+  const { applyDraft, blankForm, modulesFromDetected } = await import("../client/src/clone-shared.ts");
+  const { buildShopifyProject, validateShopifyProject, createServerMediaFetcher } =
+    await import("../client/src/shopify-export.ts");
+  const html = readFileSync(join(FIXTURES_DIR, fixture.htmlFile), "utf8");
+  let url = fixture.url;
+  if (!url) {
+    await new HTMLRewriter().on('link[rel="canonical"]', {
+      element(link) { url ||= link.getAttribute("href"); },
+    }).transform(new Response(html)).text();
+  }
+  // Pasted HTML saves the draft synchronously, without a job or Vault capture.
+  const { id: draftId, draft, url: sourceUrl } = await callAction("analyzePastedHtml", {
+    html, url: url || "",
+  });
+  if (!Number.isInteger(draftId) || !draft) throw new Error("Missing saved draft");
+  const form = applyDraft(blankForm(), draft, sourceUrl);
+  const modules = modulesFromDetected(draft.detectedSections);
+  // Use the same project and validation as exportShopifyZip, before ZIP encoding.
+  const project = buildShopifyProject(form, modules, { showImageFrames: true, showVideoFrame: true });
+  const { errors } = validateShopifyProject(project);
+  if (errors.length) throw new Error(errors.join("\n"));
+  const encoder = new TextEncoder();
+  const files = project.files.map(({ path, content }) => ({ path, data: encoder.encode(content) }));
+  files.push(
+    { path: "config/settings_schema.json", data: encoder.encode("[]") },
+    { path: "config/settings_data.json", data: encoder.encode(JSON.stringify({ current: {} })) },
+  );
+  const fetchMedia = createServerMediaFetcher((url, offset) =>
+    callAction("getLocalPreviewMediaChunk", { url, offset }),
+  );
+  for (const asset of project.assets) {
+    const data = await fetchMedia(asset.fetchUrl);
+    files.push({ path: `assets/${asset.fileName}`, data });
+  }
+  return { files, draftId };
+}
+
+async function pushPreviewToBridge(files, baseUrl = "http://127.0.0.1:4173") {
+  const res = await fetch(`${baseUrl}/preview`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      files: files.map(({ path, data }) => ({
+        path,
+        base64: Buffer.from(data).toString("base64"),
+      })),
+    }),
+  });
+  if (!res.ok) {
+    return { ok: false, error: `Cầu nối trả HTTP ${res.status}` };
+  }
+  const body = await res.json().catch(() => null);
+  if (!body?.ok) {
+    return { ok: false, error: "Cầu nối không xác nhận đã nhận bản xem." };
+  }
+  return { ok: true, url: body.url ?? `${baseUrl}/` };
+}
 
 // ============================================================================
 // Fixture Definitions
@@ -134,6 +206,8 @@ async function analyzeFixture(fixture) {
 // ============================================================================
 
 async function main() {
+  mkdirSync(OUTPUT_DIR, { recursive: true });
+  mkdirSync(SCREENSHOTS_DIR, { recursive: true });
   console.log("🌙 @CloneWeb Overnight Test Suite");
   console.log("==================================\n");
 
@@ -262,7 +336,7 @@ function generateReport(results, outputPath) {
   writeFileSync(outputPath, md);
 }
 
-main().catch(err => {
+if (import.meta.main || process.argv[1] === __filename) main().catch(err => {
   console.error("Fatal error:", err);
   process.exit(1);
 });

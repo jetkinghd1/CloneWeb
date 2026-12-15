@@ -1,5 +1,9 @@
 # @CloneWeb — Mục tiêu Ngắn hạn (Sprint Tuần này)
 
+> [!IMPORTANT]
+> **TÀI LIỆU NÀY ĐÃ ĐƯỢC HỢP NHẤT VÀO [`docs/CODEX_MASTER_PLAN.md`](./CODEX_MASTER_PLAN.md) & SỔ CÁI TIẾN ĐỘ [`docs/CODEX_PROGRESS.md`](./CODEX_PROGRESS.md).**
+> Khi báo cáo tiến độ hoặc thực thi các Giai đoạn `0 → 5`, luôn đọc [`docs/CODEX_MASTER_PLAN.md`](./CODEX_MASTER_PLAN.md) và cập nhật [`docs/CODEX_PROGRESS.md`](./CODEX_PROGRESS.md).
+
 **Thời gian:** 2026-12-15 → 2026-12-21 (Tuần 1)  
 **Nhánh làm việc:** `auto/overnight-improve` (nền tảng Stamp 80 · `4082f36`)  
 **Kế hoạch tổng thể:** [`docs/PLAN.md`](./PLAN.md)  
