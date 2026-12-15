@@ -6,7 +6,7 @@
 
 - **Giai đoạn hiện tại:** `Giai đoạn 0.2`
 - **Cập nhật lần cuối:** `2026-12-15 16:32 +07:00`
-- **Checkpoint gần nhất:** `checkpoint-20261215-1604-pre-master-execution` (`e491b5e`)
+- **Checkpoint gần nhất:** `checkpoint-20261215-1632-phase0-harness-wip` (`ec10173`)
 
 ---
 
@@ -44,3 +44,4 @@
 - 16:04 — 0.1 kiểm tra baseline.
 - 16:10 — 0.1 checkpoint e491b5e, typecheck PASS, baseline 2057 pass / 8 fail. 0.2 bắt đầu.
 - 16:32 — 0.2 còn mở. Test bridge 7/7 assertions, 10 ảnh, 4 BLOCKED, 1 IN_PROGRESS, NO_BASELINE. AGY carbon timeout xác thực (AGY fallback). Build 64 cần bản gốc 230/231/233, thiếu trong cả 3 DB và handover. Chưa đạt điều kiện sang 1.1. Checkpoint tạm phase0-harness-wip.
+- 16:32 — ec10173 lưu kết quả tạm, chuyển cache PowerShell sang thư mục tạm nội bộ. 0.2 vẫn đang làm.
