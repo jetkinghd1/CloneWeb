@@ -3,10 +3,10 @@
 // Overnight automated test runner for @CloneWeb
 // Runs analysis + verification on fixture stores, produces comparison report
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync } from "fs";
-import { join, dirname, basename, extname } from "path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
+import { join, dirname } from "path";
 import { fileURLToPath } from "url";
-import { spawnSync } from "child_process";
+import { acquireVerifyLock } from "./verify-lock.mjs";
 import pixelmatch from "pixelmatch";
 import { PNG } from "pngjs";
 
@@ -33,9 +33,9 @@ async function callAction(action, args) {
   return result.data;
 }
 
-export async function buildFixturePreviewPackage(fixture) {
+export async function buildFixturePreviewPackage(fixture, { preview = false } = {}) {
   const { applyDraft, blankForm, modulesFromDetected } = await import("../client/src/clone-shared.ts");
-  const { buildShopifyProject, validateShopifyProject, createServerMediaFetcher } =
+  const { buildLocalPreviewFiles, buildShopifyProject, validateShopifyProject, createServerMediaFetcher } =
     await import("../client/src/shopify-export.ts");
   const html = readFileSync(join(FIXTURES_DIR, fixture.htmlFile), "utf8");
   let url = fixture.url;
@@ -45,12 +45,25 @@ export async function buildFixturePreviewPackage(fixture) {
     }).transform(new Response(html)).text();
   }
   // Pasted HTML saves the draft synchronously, without a job or Vault capture.
-  const { id: draftId, draft, url: sourceUrl } = await callAction("analyzePastedHtml", {
-    html, url: url || "",
-  });
-  if (!Number.isInteger(draftId) || !draft) throw new Error("Missing saved draft");
+  const online = !preview || await fetch(APP_ORIGIN + "/health", { signal: AbortSignal.timeout(2000) })
+    .then(r => r.json()).then(r => r.app === "clone-studio-local").catch(() => false);
+  const { id: draftId, draft, url: sourceUrl } = online
+    ? await callAction("analyzePastedHtml", { html, url: url || "" })
+    : { id: null, url, draft: (await import("../server/src/actions.ts"))
+        .buildDeterministicDraft(html, url, { inputSource: "pasted_html" }).draft };
+  if ((online && !Number.isInteger(draftId)) || !draft) throw new Error("Missing draft");
   const form = applyDraft(blankForm(), draft, sourceUrl);
   const modules = modulesFromDetected(draft.detectedSections);
+  const opts = { showImageFrames: true, showVideoFrame: true };
+  const fetchMedia = online ? createServerMediaFetcher((url, offset) =>
+    callAction("getLocalPreviewMediaChunk", { url, offset }),
+  ) : undefined;
+  if (preview) {
+    const built = await buildLocalPreviewFiles(form, modules, opts, { sourceUrl }, fetchMedia, { attempts: 1 });
+    if (!built.ok) throw Error(built.errors.join("\n"));
+    return { files: built.files, draftId, partial: draft.partial,
+      missing: built.skipped.length + built.omitted.length + built.unaccounted.length };
+  }
   // Use the same project and validation as exportShopifyZip, before ZIP encoding.
   const project = buildShopifyProject(form, modules, { showImageFrames: true, showVideoFrame: true });
   const { errors } = validateShopifyProject(project);
@@ -61,9 +74,6 @@ export async function buildFixturePreviewPackage(fixture) {
     { path: "config/settings_schema.json", data: encoder.encode("[]") },
     { path: "config/settings_data.json", data: encoder.encode(JSON.stringify({ current: {} })) },
   );
-  const fetchMedia = createServerMediaFetcher((url, offset) =>
-    callAction("getLocalPreviewMediaChunk", { url, offset }),
-  );
   for (const asset of project.assets) {
     const data = await fetchMedia(asset.fetchUrl);
     files.push({ path: `assets/${asset.fileName}`, data });
@@ -71,7 +81,7 @@ export async function buildFixturePreviewPackage(fixture) {
   return { files, draftId };
 }
 
-async function pushPreviewToBridge(files, baseUrl = "http://127.0.0.1:4173") {
+export async function pushPreviewToBridge(files, baseUrl = "http://127.0.0.1:4173") {
   const res = await fetch(`${baseUrl}/preview`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -142,201 +152,118 @@ const FIXTURES = [
 // Helpers
 // ============================================================================
 
-function run(cmd, args, cwd = ROOT) {
-  const res = spawnSync(cmd, args, { cwd, encoding: "utf8", maxBuffer: 50 * 1024 * 1024 });
-  return { stdout: res.stdout?.toString() || "", stderr: res.stderr?.toString() || "", code: res.status ?? 1 };
+export function startPreviewBridge(port = 4173) {
+  let files = new Map();
+  return Bun.serve({
+    hostname: "127.0.0.1", port, maxRequestBodySize: 256 * 1024 ** 2,
+    async fetch(req) {
+      const url = new URL(req.url);
+      if (req.method === "POST" && url.pathname === "/preview") {
+        const payload = await req.json();
+        const next = new Map(payload.files.map(f => [f.path, Buffer.from(f.base64, "base64")]));
+        if (!next.get("index.html")?.length) return new Response(null, { status: 400 });
+        files = next;
+        return Response.json({ ok: true });
+      }
+      const path = decodeURIComponent(url.pathname.slice(1)) || "index.html";
+      const bytes = files.get(path);
+      if (!bytes) return new Response(null, { status: 404 });
+      return new Response(bytes, { headers: {
+        "Content-Type": Bun.file(path).type || "application/octet-stream",
+        "Cache-Control": "no-store",
+      } });
+    },
+  });
 }
 
-function takeScreenshot(url, outputPath, viewport) {
-  const script = `
-    const { chromium } = require('playwright');
-    (async () => {
-      const browser = await chromium.launch({ headless: true });
-      const page = await browser.newPage({ viewport: { width: ${viewport.width}, height: ${viewport.height} } });
-      await page.goto('${url.replace(/'/g, "\\'")}', { waitUntil: 'networkidle', timeout: 60000 });
-      await page.screenshot({ path: '${outputPath.replace(/'/g, "\\'")}', fullPage: true });
-      await browser.close();
-    })();
-  `;
-  const tmp = join(ROOT, "tmp-screenshot.mjs");
-  writeFileSync(tmp, script);
-  const res = run("bun", ["run", tmp]);
-  try { require("fs").unlinkSync(tmp); } catch {}
-  return res.code === 0;
+function compareScreenshot(name, bytes) {
+  const baseline = join(OUTPUT_DIR, "baseline", name);
+  if (!existsSync(baseline)) return "NO_BASELINE";
+  const a = PNG.sync.read(readFileSync(baseline));
+  const b = PNG.sync.read(bytes);
+  if (a.width !== b.width || a.height !== b.height) return "SIZE_CHANGED";
+  const diff = new PNG(a);
+  const count = pixelmatch(a.data, b.data, diff.data, a.width, a.height);
+  if (count) writeFileSync(join(SCREENSHOTS_DIR, "diff-" + name), PNG.sync.write(diff));
+  return count;
 }
 
-function compareImages(img1Path, img2Path, diffPath) {
-  if (!existsSync(img1Path) || !existsSync(img2Path)) return -1;
-  const img1 = PNG.sync.read(readFileSync(img1Path));
-  const img2 = PNG.sync.read(readFileSync(img2Path));
-  const { width, height } = img1.width > img2.width ? img2 : img1;
-  const diff = new PNG({ width, height });
-  const n = pixelmatch(img1.data, img2.data, diff.data, width, height, { threshold: 0.1 });
-  writeFileSync(diffPath, PNG.sync.write(diff));
-  return n;
-}
-
-async function analyzeFixture(fixture) {
-  const htmlPath = join(FIXTURES_DIR, fixture.htmlFile);
-  if (!existsSync(htmlPath)) {
-    return { success: false, errors: [`Missing HTML: ${fixture.htmlFile}`], warnings: [] };
+async function capture(browser, url, viewport, name) {
+  const page = await browser.newPage({ viewport });
+  const errors = new Set();
+  try {
+    page.on("console", msg => { if (msg.type() === "error") errors.add(msg.text()); });
+    page.on("pageerror", err => errors.add(err.message));
+    await page.route("**/*", route => new URL(route.request().url()).origin === new URL(url).origin
+      ? route.continue() : route.abort());
+    const response = await page.goto(url, { waitUntil: "domcontentloaded" });
+    if (!response?.ok()) throw Error("Preview HTTP " + response?.status());
+    await page.evaluate(async () => {
+      for (let y = 0; y < document.body.scrollHeight; y += innerHeight) {
+        scrollTo(0, y);
+        await new Promise(resolve => requestAnimationFrame(resolve));
+      }
+      scrollTo(0, 0);
+      await document.fonts.ready;
+      await Promise.all([...document.images].map(img => {
+        img.loading = "eager";
+        return img.decode().catch(() => {});
+      }));
+    });
+    const bytes = await page.screenshot({ path: join(SCREENSHOTS_DIR, name), fullPage: true });
+    const stats = await page.evaluate(() => ({
+      broken: [...document.images].filter(img => !img.complete || !img.naturalWidth).length,
+      leak: /\[\[csp-|\{\{|\{%|\bundefined\b|\bNaN\b|\[object Object\]/.test(document.body.innerText),
+      empty: !document.body.innerText.trim() && !document.images.length,
+    }));
+    return { ...stats, errors: [...errors], diff: compareScreenshot(name, bytes) };
+  } finally {
+    await page.close();
   }
-
-  // Use the local server's analyzeUrl via a direct call
-  // For now, we'll simulate by checking if the server can process the fixture
-  // In real run, this would POST to the running server or call the analyzer directly
-
-  const errors = [];
-  const warnings = [];
-
-  // Quick validation: check HTML has expected markers
-  const html = readFileSync(htmlPath, "utf8");
-  if (!html.includes("shopify-section") && !html.includes("data-shopify-section")) {
-    warnings.push("No Shopify section markers found — may be non-Shopify page");
-  }
-  if (!html.includes("/products/") && !html.includes("ProductInfo")) {
-    warnings.push("No product JSON endpoint reference found");
-  }
-
-  return { success: true, errors, warnings };
 }
-
-// ============================================================================
-// Main Test Runner
-// ============================================================================
 
 async function main() {
-  mkdirSync(OUTPUT_DIR, { recursive: true });
   mkdirSync(SCREENSHOTS_DIR, { recursive: true });
-  console.log("🌙 @CloneWeb Overnight Test Suite");
-  console.log("==================================\n");
-
-  const results = [];
-
-  // Check if server is running (preview bridge on 4173)
-  const bridgeCheck = run("curl", ["-s", "-o", "/dev/null", "-w", "%{http_code}", "http://127.0.0.1:4173/health"]);
-  const bridgeUp = bridgeCheck.stdout.trim() === "200";
-
-  if (!bridgeUp) {
-    console.log("⚠️  Local Preview bridge (127.0.0.1:4173) not responding.");
-    console.log("    Screenshots will be skipped. Start with: bun run start\n");
-  }
-
-  for (const fixture of FIXTURES) {
-    console.log(`\n📦 Testing: ${fixture.name} (${fixture.id})`);
-    console.log(`   Type: ${fixture.type} | Features: ${fixture.features.join(", ")}`);
-
-    const analysis = await analyzeFixture(fixture);
-
-    if (!analysis.success) {
-      console.log(`   ❌ Analysis failed: ${analysis.errors.join(", ")}`);
-      results.push({ fixture, analysis, screenshots: {}, diffs: {} });
-      continue;
+  const release = await acquireVerifyLock("overnight");
+  let bridge, browser;
+  const report = ["# Overnight " + new Date().toISOString()];
+  try {
+    try { bridge = startPreviewBridge(); }
+    catch (err) {
+      if (err.code !== "EADDRINUSE") throw err;
+      bridge = startPreviewBridge(0);
     }
-
-    console.log(`   ✅ Fixture valid`);
-    if (analysis.warnings.length) {
-      analysis.warnings.forEach(w => console.log(`   ⚠️  ${w}`));
-    }
-
-    // Screenshots (if bridge is up)
-    const screenshots = {};
-    const diffs = {};
-
-    if (bridgeUp) {
-      const desktopPath = join(SCREENSHOTS_DIR, `${fixture.id}-desktop.png`);
-      const mobilePath = join(SCREENSHOTS_DIR, `${fixture.id}-mobile.png`);
-
-      console.log("   📸 Capturing Desktop (1280px)...");
-      if (takeScreenshot("http://127.0.0.1:4173", desktopPath, { width: 1280, height: 900 })) {
-        screenshots.desktop = desktopPath;
-        console.log("   ✅ Desktop captured");
-      } else {
-        console.log("   ❌ Desktop capture failed");
+    const { chromium } = await import("playwright");
+    browser = await chromium.launch({ headless: true });
+    for (const fixture of FIXTURES) {
+      const rows = [];
+      let blocked = false;
+      try {
+        const pkg = await buildFixturePreviewPackage(fixture, { preview: true });
+        const pushed = await pushPreviewToBridge(pkg.files, bridge.url.origin);
+        if (!pushed.ok) throw Error(pushed.error);
+        blocked = pkg.partial || pkg.missing > 0;
+        rows.push("Draft " + (pkg.draftId ?? "in-memory") + ", missing media " + pkg.missing);
+        for (const [device, width, height] of [["desktop",1280,900],["mobile",375,800]]) {
+          const name = fixture.id + "-" + device + ".png";
+          const s = await capture(browser, pushed.url, { width, height }, name);
+          blocked ||= Boolean(s.broken || s.leak || s.empty || s.errors.length);
+          rows.push("[" + device + "](screenshots/" + name + ") " + JSON.stringify(s));
+        }
+      } catch (err) {
+        blocked = true;
+        rows.push(err.message);
       }
-
-      console.log("   📸 Capturing Mobile (375px)...");
-      if (takeScreenshot("http://127.0.0.1:4173", mobilePath, { width: 375, height: 800 })) {
-        screenshots.mobile = mobilePath;
-        console.log("   ✅ Mobile captured");
-      } else {
-        console.log("   ❌ Mobile capture failed");
-      }
+      if (blocked) process.exitCode = 1;
+      const heading = "## " + fixture.name + " — SHIP_STATUS " + (blocked ? "BLOCKED" : "IN_PROGRESS");
+      console.log(heading, rows[0]);
+      report.push(heading, ...rows);
+      writeFileSync(join(OUTPUT_DIR, "OVERNIGHT_TEST_RESULTS.md"), report.join("\n\n") + "\n");
     }
-
-    results.push({ fixture, analysis, screenshots, diffs });
+  } finally {
+    try { await browser?.close(); }
+    finally { bridge?.stop(true); release(); }
   }
-
-  // Generate report
-  const reportPath = join(OUTPUT_DIR, "OVERNIGHT_TEST_RESULTS.md");
-  generateReport(results, reportPath);
-
-  console.log(`\n📊 Report written to: ${reportPath}`);
-  console.log("🌙 Overnight test complete.");
 }
 
-function generateReport(results, outputPath) {
-  const now = new Date().toISOString();
-  const passed = results.filter(r => r.analysis.success).length;
-  const failed = results.filter(r => !r.analysis.success).length;
-  const withScreenshots = results.filter(r => r.screenshots.desktop || r.screenshots.mobile).length;
-
-  let md = `# @CloneWeb Overnight Test Results\n\n`;
-  md += `**Run:** ${now}  \n`;
-  md += `**Branch:** auto/overnight-improve  \n`;
-  md += `**Fixtures tested:** ${results.length} (${passed} ok, ${failed} failed)  \n`;
-  md += `**Screenshots captured:** ${withScreenshots}  \n\n`;
-
-  md += `## Summary\n\n`;
-  md += `| Fixture | Type | Features | Analysis | Desktop | Mobile |\n`;
-  md += `|---------|------|----------|----------|---------|--------|\n`;
-
-  for (const r of results) {
-    const f = r.fixture;
-    const analysisStatus = r.analysis.success ? "✅" : "❌";
-    const desktopStatus = r.screenshots.desktop ? "✅" : "❌";
-    const mobileStatus = r.screenshots.mobile ? "✅" : "❌";
-    md += `| ${f.name} | ${f.type} | ${f.features.join(", ")} | ${analysisStatus} | ${desktopStatus} | ${mobileStatus} |\n`;
-  }
-
-  md += `\n## Detailed Findings\n\n`;
-
-  for (const r of results) {
-    const f = r.fixture;
-    md += `### ${f.name} (${f.id})\n\n`;
-    md += `**Type:** ${f.type}  \n`;
-    md += `**Expected Features:** ${f.features.join(", ")}  \n`;
-    md += `**Analysis:** ${r.analysis.success ? "PASS" : "FAIL"}  \n`;
-
-    if (r.analysis.errors.length) {
-      md += `**Errors:**\n`;
-      r.analysis.errors.forEach(e => md += `- ❌ ${e}\n`);
-    }
-    if (r.analysis.warnings.length) {
-      md += `**Warnings:**\n`;
-      r.analysis.warnings.forEach(w => md += `- ⚠️ ${w}\n`);
-    }
-
-    if (r.screenshots.desktop) {
-      md += `**Desktop Screenshot:** ![Desktop](${r.screenshots.desktop.replace(ROOT + "/", "")})  \n`;
-    }
-    if (r.screenshots.mobile) {
-      md += `**Mobile Screenshot:** ![Mobile](${r.screenshots.mobile.replace(ROOT + "/", "")})  \n`;
-    }
-
-    md += `\n`;
-  }
-
-  md += `## Recommendations\n\n`;
-  md += `1. **Enable Local Preview bridge** before next run for screenshots\n`;
-  md += `2. **Add PageFly/GemPages fixtures** — capture via Companion\n`;
-  md += `3. **Implement headless Playwright capture** to remove bridge dependency\n`;
-  md += `4. **Prioritize component plugins** per audit: countdown → gallery → builder detectors\n`;
-
-  writeFileSync(outputPath, md);
-}
-
-if (import.meta.main || process.argv[1] === __filename) main().catch(err => {
-  console.error("Fatal error:", err);
-  process.exit(1);
-});
+if (import.meta.main) await main();
