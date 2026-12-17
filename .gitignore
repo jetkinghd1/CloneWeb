@@ -39,3 +39,4 @@ verify-output/
 app.db.pre-seed-*
 blobs.pre-seed-*/
 handover-data/
+docs/overnight-results/

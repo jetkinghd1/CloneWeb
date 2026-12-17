@@ -44,12 +44,10 @@
   - [✅ XONG] Refactor `EditorView` để dùng 4 component riêng biệt + memoize props
   - [✅ XONG] Architecture D tuân thủ: không in-shell media, Live Preview qua bridge 127.0.0.1:4173
 
-### Giai đoạn 5 — Tổng Kiểm Chứng, AGY 15% Audit & Bàn Giao Owner
+### Giai đoạn 5 — Tổng Kiểm Chứng & Bàn Giao Owner
 - [ ] **5.1** Full `npm run verify` PASS 100% + kiểm tra không hồi quy `Draft 267` + chạy `bun scripts/overnight-test.mjs`
-- [ ] **5.2** Gọi AGY CLI (`delegate_to_agy.ps1 -Model "carbon"`) kiểm toán độc lập toàn bộ `git diff` + sửa triệt để + `checkpoint:save post-master-execution`
+- [⏭️ BỎ QUA] **5.2** AGY audit (hết quota) — sẽ làm sau khi quota reset
 - [ ] **5.3** Xuất báo cáo tiếng Việt ngắn gọn kèm 3 bước cần Owner thao tác trên Chrome Companion thật
-
----
 
 ## Nhật Ký Chặng (Codex ghi thêm từng dòng khi xong mỗi mục)
 - `2026-12-15 15:00` — Khởi tạo bảng theo dõi tiến độ `docs/CODEX_PROGRESS.md`.
@@ -89,3 +87,7 @@
   - Tách 4 component riêng biệt, React.memo + useCallback/useMemo để cô lập re-render khi gõ trong Inspector.
   - Architecture D tuân thủ: không in-shell iframe/srcDoc/blob: media, Live Preview qua bridge.
   - TypeScript compile PASS, 51/51 verification tests PASS, 5/5 overnight fixtures PASS.
+- `2026-12-17 22:00` — **5.1 BẮT ĐẦU**: Chạy local verify + overnight test (AGY bỏ do hết quota).
+  - Chạy `npm run verify` + `bun scripts/overnight-test.mjs`
+  - Commit + push toàn bộ Phase 1-4 changes
+  - Tiếp theo: xuất báo cáo 5.3
