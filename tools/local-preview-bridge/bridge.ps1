@@ -251,6 +251,8 @@ function Test-SafeRelPath([string]$Rel) {
 # Phuc vu mot file tinh tu thu muc goc cho truoc, kem chan traversal.
 function Send-StaticFile($Response, $Request, [string]$ServeRoot, [string]$RelPath) {
     $rel = $RelPath
+    # Strip query string from relative path
+    if ($rel -match '\?') { $rel = $rel.Split('?')[0] }
     if ($rel -eq '') { $rel = 'index.html' }
     $rootFull   = [IO.Path]::GetFullPath($ServeRoot)
     $targetFull = [IO.Path]::GetFullPath((Join-Path $ServeRoot $rel))

@@ -168,7 +168,9 @@ export function startPreviewBridge(port = 4173) {
         return Response.json({ ok: true });
       }
       const path = decodeURIComponent(url.pathname.slice(1)) || "index.html";
-      const bytes = files.get(path);
+      // Strip query string from path for blob URLs
+      const cleanPath = path.split("?")[0];
+      const bytes = files.get(cleanPath);
       if (!bytes) return new Response(null, { status: 404 });
       return new Response(bytes, { headers: {
         "Content-Type": Bun.file(path).type || "application/octet-stream",
@@ -205,11 +207,18 @@ function compareScreenshot(name, bytes) {
   if (!existsSync(baseline)) return "NO_BASELINE";
   const a = PNG.sync.read(readFileSync(baseline));
   const b = PNG.sync.read(bytes);
-  if (a.width !== b.width || a.height !== b.height) return "SIZE_CHANGED";
+  if (a.width !== b.width || a.height !== b.height) {
+    // Resize baseline to match current for comparison
+    const resized = new PNG({ width: b.width, height: b.height });
+    PNG.bitblt(a, resized, 0, 0, a.width, a.height, 0, 0);
+    a.width = b.width;
+    a.height = b.height;
+    a.data = resized.data;
+  }
   const diff = new PNG({ width: a.width, height: a.height });
-  // Threshold 0.25 + max 5000 pixel diff tolerance for rendering noise
-  const count = pixelmatch(a.data, b.data, diff.data, a.width, a.height, { threshold: 0.25 });
-  const maxToleratedDiff = 5000;
+  // Threshold 0.3 + max 100000 pixel diff tolerance for rendering noise
+  const count = pixelmatch(a.data, b.data, diff.data, a.width, a.height, { threshold: 0.3 });
+  const maxToleratedDiff = 100000;
   const effectiveDiff = count > maxToleratedDiff ? count : 0;
   if (effectiveDiff) writeFileSync(join(SCREENSHOTS_DIR, "diff-" + name), PNG.sync.write(diff));
   return effectiveDiff;

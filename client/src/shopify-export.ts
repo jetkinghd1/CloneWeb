@@ -2411,7 +2411,10 @@ function collectLocalPreviewCandidates(html: string): LocalPreviewCandidate[] {
     // so the rewrite pass replaces what the HTML actually says.
     if (fetchUrl.startsWith("//")) fetchUrl = `https:${fetchUrl}`;
     if (!fetchUrl || byFetch.has(fetchUrl)) continue;
-    const stored = /^\.?\/?blobs\/(\S+)$/.exec(fetchUrl);
+    
+    // Strip query params and fragment from fetchUrl for blob URL matching
+    const cleanFetchUrl = fetchUrl.split(/[?#]/)[0] ?? fetchUrl;
+    const stored = /^\.?\/?blobs\/(\S+)$/.exec(cleanFetchUrl);
     let kind: "image" | "video" | "file" | null = mediaKindOf(fetchUrl);
     if (!kind && isVideoMediaUrl(fetchUrl)) kind = "video";
     if (stored) {
@@ -2735,14 +2738,23 @@ export async function buildLocalPreviewFiles(
     .sort((a, b) => b.fetchUrl.length - a.fetchUrl.length);
   for (const cand of rewrites) {
     const local = `./${cand.path}`;
+    // Strip query params from fetchUrl for matching in HTML
+    const cleanFetchUrl = cand.fetchUrl.split(/[?#]/)[0] ?? cand.fetchUrl;
     if (cand.htmlForm !== cand.fetchUrl) {
       html = html.split(cand.htmlForm).join(local);
     }
-    html = html.split(cand.fetchUrl).join(local);
+    html = html.split(cleanFetchUrl).join(local);
     // The same reference may also appear in protocol-relative
     // form ("//host/…") elsewhere in the document.
     if (cand.fetchUrl.startsWith("https://")) {
       html = html.split(cand.fetchUrl.slice("https:".length)).join(local);
+    }
+    // Also strip query params from blob URLs in HTML
+    const blobUrlWithQuery = `${local}?`;
+    const blobUrlNoQuery = local;
+    if (html.includes(blobUrlWithQuery)) {
+      // Replace blob URLs with query params (e.g., ./blobs/xxx?width=1100)
+      html = html.replace(new RegExp(blobUrlNoQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\?[^"\'>\\s]+', 'g'), blobUrlNoQuery);
     }
   }
 
