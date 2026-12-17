@@ -1,0 +1,180 @@
+# CloneWeb Verify & Overnight Test
+# Runs on push to main/auto/* branches and daily at 2AM UTC (9AM ICT)
+# Results visible in GitHub Actions tab
+
+name: Verify & Overnight
+
+on:
+  push:
+    branches:
+      - main
+      - 'auto/**'
+  schedule:
+    # Daily at 02:00 UTC = 09:00 ICT (SE Asia)
+    - cron: '0 2 * * *'
+  workflow_dispatch:  # Manual trigger from Actions tab
+
+permissions:
+  contents: read
+  actions: read
+  checks: write
+
+env:
+  # Cache key includes bun lockfile hash for faster installs
+  BUN_VERSION: "1.1.x"
+
+jobs:
+  verify:
+    name: Verify & Overnight
+    runs-on: windows-latest
+    timeout-minutes: 60
+
+    steps:
+      # ---------------------------------------------------------
+      # Checkout
+      # ---------------------------------------------------------
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # Full history for git diff/checkpoint
+
+      # ---------------------------------------------------------
+      # Setup Bun
+      # ---------------------------------------------------------
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v1
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      # ---------------------------------------------------------
+      # Cache node_modules + bun cache
+      # ---------------------------------------------------------
+      - name: Cache dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.bun/install/cache
+            node_modules
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lockb') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+
+      # ---------------------------------------------------------
+      # Install dependencies
+      # ---------------------------------------------------------
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+        working-directory: D:/Codex/@CloneWeb
+
+      # ---------------------------------------------------------
+      # TypeScript typecheck (fast fail)
+      # ---------------------------------------------------------
+      - name: Typecheck
+        run: bunx tsc --noEmit
+        working-directory: D:/Codex/@CloneWeb
+        continue-on-error: false
+
+      # ---------------------------------------------------------
+      # Unit tests (verification.test.ts + others)
+      # ---------------------------------------------------------
+      - name: Run unit tests
+        run: bun test
+        working-directory: D:/Codex/@CloneWeb
+
+      # ---------------------------------------------------------
+      # Full verify (npm run verify)
+      # ---------------------------------------------------------
+      - name: Run full verify
+        run: npm run verify
+        working-directory: D:/Codex/@CloneWeb
+        timeout-minutes: 30
+
+      # ---------------------------------------------------------
+      # Overnight test (5 fixtures, visual diff)
+      # ---------------------------------------------------------
+      - name: Run overnight test
+        run: bun scripts/overnight-test.mjs
+        working-directory: D:/Codex/@CloneWeb
+        timeout-minutes: 30
+        env:
+          # Ensure headless browsers work on CI
+          PLAYWRIGHT_BROWSERS_PATH: 0
+
+      # ---------------------------------------------------------
+      # Upload overnight test artifacts (logs, screenshots)
+      # ---------------------------------------------------------
+      - name: Upload overnight test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: overnight-test-results
+          path: |
+            D:/Codex/@CloneWeb/overnight-results/
+            D:/Codex/@CloneWeb/docs/overnight-results/
+          retention-days: 7
+
+      # ---------------------------------------------------------
+      # Summary comment on PR (if triggered by PR)
+      # ---------------------------------------------------------
+      - name: Post summary to PR
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const path = 'D:/Codex/@CloneWeb/overnight-results/OVERNIGHT_TEST_RESULTS.txt';
+            let body = '## 🌙 Overnight Test Results\n\n';
+            if (fs.existsSync(path)) {
+              body += '```\n' + fs.readFileSync(path, 'utf8') + '\n```';
+            } else {
+              body += 'Results file not found.';
+            }
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: body
+            });
+
+  # ---------------------------------------------------------
+  # AGY Audit (optional - manual trigger only)
+  # ---------------------------------------------------------
+  agy-audit:
+    name: AGY Audit (Manual)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    if: github.event_name == 'workflow_dispatch'
+    needs: verify
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v1
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Install
+        run: bun install --frozen-lockfile
+        working-directory: D:/Codex/@CloneWeb
+
+      # Note: AGY CLI requires Codex auth & delegate_to_agy.ps1
+      # This step documents the manual command to run locally:
+      - name: AGY Audit instructions
+        run: |
+          echo "=========================================="
+          echo "AGY Audit must run locally with Codex auth:"
+          echo "=========================================="
+          echo ""
+          echo "1. Open PowerShell as Administrator"
+          echo "2. cd D:\\Codex\\@CloneWeb"
+          echo "3. .\\delegate_to_agy.ps1 -Model \"carbon\""
+          echo ""
+          echo "After AGY completes:"
+          echo "4. checkpoint:save post-master-execution"
+          echo "5. git push"
+          echo ""
+          echo "See: AGENTS.md §13 for 85/15 coordination rules"
+        shell: pwsh
