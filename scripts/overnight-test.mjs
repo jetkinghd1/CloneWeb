@@ -86,7 +86,7 @@ export async function pushPreviewToBridge(files, baseUrl = "http://127.0.0.1:417
   const res = await fetch(`${baseUrl}/preview`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    signal: AbortSignal.timeout(60_000),
+    signal: AbortSignal.timeout(300_000),
     body: JSON.stringify({
       files: files.map(({ path, data }) => ({
         path,
@@ -157,15 +157,20 @@ const FIXTURES = [
 export function startPreviewBridge(port = 4173) {
   let files = new Map();
   return Bun.serve({
-    hostname: "127.0.0.1", port, maxRequestBodySize: 256 * 1024 ** 2,
+    hostname: "127.0.0.1", port, maxRequestBodySize: 512 * 1024 ** 2,
     async fetch(req) {
       const url = new URL(req.url);
       if (req.method === "POST" && url.pathname === "/preview") {
-        const payload = await req.json();
-        const next = new Map(payload.files.map(f => [f.path, Buffer.from(f.base64, "base64")]));
-        if (!next.get("index.html")?.length) return new Response(null, { status: 400 });
-        files = next;
-        return Response.json({ ok: true });
+        try {
+          const payload = await req.json();
+          const next = new Map(payload.files.map(f => [f.path, Buffer.from(f.base64, "base64")]));
+          if (!next.get("index.html")?.length) return new Response(null, { status: 400 });
+          files = next;
+          return Response.json({ ok: true });
+        } catch (err) {
+          console.error("[BRIDGE ERROR] /preview:", err);
+          return Response.json({ ok: false, error: String(err) }, { status: 500 });
+        }
       }
       const path = decodeURIComponent(url.pathname.slice(1)) || "index.html";
       // Strip query string from path for blob URLs
@@ -304,10 +309,36 @@ async function main() {
       let blocked = false;
       let baselineMissing = false;
       try {
+        console.log(`[DEBUG] Building preview package for ${fixture.id}...`);
         const pkg = await buildFixturePreviewPackage(fixture, { preview: true });
+        console.log(`[DEBUG] Built package for ${fixture.id}: ${pkg.files?.length} files, missing=${pkg.missing}`);
+        console.log(`[DEBUG] Pushing to bridge for ${fixture.id}...`);
         const pushed = await pushPreviewToBridge(pkg.files, bridge.url.origin);
+        console.log(`[DEBUG] Pushed to bridge for ${fixture.id}: ${pushed.ok ? 'ok' : pushed.error}`);
         if (!pushed.ok) throw Error(pushed.error);
+        console.log(`[DEBUG] Waiting for preview for ${fixture.id}...`);
+        await waitForPreview(pushed.url, pkg.files);
+        console.log(`[DEBUG] Preview ready for ${fixture.id}`);
         blocked = Boolean(pkg.partial || pkg.missing > 0);
+        // Debug: print skipped/omitted/unaccounted for mudwtr-home
+        if (fixture.id === "mudwtr-home") {
+          console.log(`[DEBUG] mudwtr-home: draftId=${pkg.draftId}, partial=${pkg.partial}, missing=${pkg.missing}`);
+          console.log(`[DEBUG] pkg files count: ${pkg.files?.length}`);
+          // The build result details are in the meta script in index.html
+          const indexFile = pkg.files.find(f => f.path === "index.html");
+          if (indexFile) {
+            const html = new TextDecoder().decode(indexFile.data);
+            const metaMatch = html.match(/<script id="csp-snapshot-meta" type="application\/json">([\s\S]*?)<\/script>/);
+            if (metaMatch) {
+              try {
+                const meta = JSON.parse(metaMatch[1]);
+                console.log(`[DEBUG] mudwtr-home mediaManifest:`, JSON.stringify(meta.mediaManifest, null, 2));
+              } catch (e) {
+                console.log(`[DEBUG] mudwtr-home: failed to parse meta:`, e.message);
+              }
+            }
+          }
+        }
         rows.push(`Draft ${pkg.draftId ?? "in-memory"}, partial ${Boolean(pkg.partial)}, missing media ${pkg.missing}`);
         await waitForPreview(pushed.url, pkg.files);
         for (const [device, width, height] of [["desktop", 1280, 900], ["mobile", 375, 800]]) {

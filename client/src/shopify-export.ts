@@ -2266,7 +2266,7 @@ export interface LocalPreviewSkipped {
 // they were skip-reported despite a healthy channel. Genuinely
 // dead files still fail fast (server verdicts return at once);
 // the longer budget only extends fetches that truly hang.
-export const LOCAL_PREVIEW_FETCH_TIMEOUT_MS = 30000;
+export const LOCAL_PREVIEW_FETCH_TIMEOUT_MS = 120000;
 export const LOCAL_PREVIEW_FETCH_ATTEMPTS = 2;
 
 function httpStatusOf(err: unknown): number | null {
@@ -2317,7 +2317,7 @@ export interface LocalPreviewMeta {
   gateReport?: unknown;
 }
 
-export const LOCAL_PREVIEW_CAP_BYTES = 150 * 1024 * 1024;
+export const LOCAL_PREVIEW_CAP_BYTES = 300 * 1024 * 1024;
 
 const LOCAL_PREVIEW_README = `MO-XEM — Cách mở bản xem local của Clone Studio Pro
 
@@ -2365,7 +2365,7 @@ export function scanExternalMediaUrls(html: string): string[] {
     out.add(raw);
   };
   for (const m of html.matchAll(
-    /(?:src|poster|href|data-video|data-click-video|data-adapt-poster|data-src)\s*=\s*"([^"]+)"/gi,
+    /(?:src|poster|href|data-video|data-click-video|data-adapt-poster|data-src|content)\s*=\s*"([^"]+)"/gi,
   )) {
     take(m[1] ?? "");
   }
@@ -2383,7 +2383,7 @@ export function scanExternalMediaUrls(html: string): string[] {
 function collectLocalPreviewCandidates(html: string): LocalPreviewCandidate[] {
   const rawForms = new Set<string>();
   const attrRe =
-    /(?:src|poster|data-video|data-click-video|data-adapt-poster|data-src)\s*=\s*"([^"]+)"/g;
+    /(?:src|poster|data-video|data-click-video|data-adapt-poster|data-src|content)\s*=\s*"([^"]+)"/g;
   for (const m of html.matchAll(attrRe)) rawForms.add(m[1] ?? "");
   // srcset candidates join the plan too (item 2): a URL that only
   // appears inside a srcset must be fetched + rewritten like any

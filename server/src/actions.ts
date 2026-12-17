@@ -22182,7 +22182,7 @@ export const Actions = {
       if (/^https?:\/\//i.test(url)) {
         let r;
         try {
-          r = await transportFetch(ctx, url, { timeoutMs: 30000 });
+          r = await transportFetch(ctx, url, { timeoutMs: 120000 });
         } catch (err) {
           return fail(
             null,
