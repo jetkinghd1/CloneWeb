@@ -2360,6 +2360,8 @@ export function scanExternalMediaUrls(html: string): string[] {
     let raw = (rawIn ?? "").replace(/&amp;/g, "&").trim();
     if (!raw || raw.startsWith("data:") || raw.startsWith("blob:")) return;
     if (raw.startsWith("//")) raw = `https:${raw}`;
+    // Also normalize http:// to https:// for consistency
+    if (raw.startsWith("http://")) raw = raw.replace("http://", "https://");
     if (!/^https?:\/\//i.test(raw)) return;
     if (!mediaKindOf(raw)) return;
     out.add(raw);
@@ -2410,6 +2412,8 @@ function collectLocalPreviewCandidates(html: string): LocalPreviewCandidate[] {
     // srcset variants). htmlForm keeps the original "//…" string
     // so the rewrite pass replaces what the HTML actually says.
     if (fetchUrl.startsWith("//")) fetchUrl = `https:${fetchUrl}`;
+    // Also normalize http:// to https:// for consistency with rescan
+    if (fetchUrl.startsWith("http://")) fetchUrl = fetchUrl.replace("http://", "https://");
     if (!fetchUrl || byFetch.has(fetchUrl)) continue;
     
     // Strip query params and fragment from fetchUrl for blob URL matching
@@ -2744,6 +2748,11 @@ export async function buildLocalPreviewFiles(
       html = html.split(cand.htmlForm).join(local);
     }
     html = html.split(cleanFetchUrl).join(local);
+    // Also replace the full fetchUrl (with query params) as it may appear
+    // in meta tags (og:image:secure_url) even when htmlForm was http://
+    if (cand.fetchUrl !== cleanFetchUrl) {
+      html = html.split(cand.fetchUrl).join(local);
+    }
     // The same reference may also appear in protocol-relative
     // form ("//host/…") elsewhere in the document.
     if (cand.fetchUrl.startsWith("https://")) {

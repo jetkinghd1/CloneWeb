@@ -2568,6 +2568,7 @@ interface ShopifyFacts {
 function normalizeMediaUrl(u: string): string {
   const t = u.trim();
   if (t.startsWith("//")) return `https:${t}`;
+  if (t.startsWith("http://")) return t.replace("http://", "https://");
   return t;
 }
 
