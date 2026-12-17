@@ -59,7 +59,6 @@ Bun.serve({hostname:"127.0.0.1",port:5173,idleTimeout:0,async fetch(req,server){
      const row=index.query<{content_type:string},[string]>("SELECT content_type FROM blobs WHERE key=?").get(key);
      if(row)return new Response(Bun.file(objectPath(hash(key))),{headers:{...headers,"Content-Type":row.content_type,"Content-Security-Policy":"default-src 'none'; sandbox","Cross-Origin-Resource-Policy":"same-site"}});
    }
- }
- return new Response(null,{status:404});
-}});
-console.log(origin,BUILD_ID);
+   }
+   return new Response(null,{status:404});
+   }});
