@@ -165,7 +165,7 @@ export interface ProbeMobileFacts {
   } | null;
 }
 
-import {runCensusCheck,proseFloor,type VerificationCensus} from "./verification-census";
+import {runCensusCheck,proseFloor,type VerificationCensus, buildVerificationCensus, type Source} from "./verification-census";
 export interface CloneProbeTelemetry {
   censusSamples?: {samples: Record<string,number[]>; prose:number};
   url: string;
@@ -373,6 +373,10 @@ export interface CloneProbeTelemetry {
    *  on probes older than the G1 fix — parity then falls back
    *  to the presence-only comparison. */
   marqueeStrips?: string[];
+  /** Per-track movement evidence for cross-domain exclusion
+   *  (countdown vs marquee). Each entry: {countdown: boolean, x0: number, x1: number}
+   *  where x0=initial position, x1=position after ~1200ms. Absent on older probes. */
+  trackEvidence?: { countdown: boolean; x0: number; x1: number }[];
   /** Layout section (đợt 2 vòng 3): geometry of the two
    *  constructs whose production layout the sandbox could not
    *  reproduce (eBook flex, Before/After), measured in the
@@ -1509,6 +1513,19 @@ export interface VerificationCheck {
    *  assembler downgrades it to FAIL (the population was
    *  silently truncated — the geometry "8/10 PASS" class). */
   population?: { expected: number; measured: number; passed: number };
+  /** Build 77 (Ruling 02 Q2): Witness-Tuple Serialization —
+   *  mandatory for every FAIL/UNVERIFIED check. Two-sided
+   *  witness array: source + clone, each with clipped box
+   *  coordinates after Physical Plausibility Bound clip.
+   *  Replaces raw counts ("source 2, clone 1") with
+   *  inspectable witnesses. */
+  witnesses?: {
+    witnessId: string;
+    selector: string;
+    tag: string;
+    textPreview40: string;
+    clippedBox: { x: number; y: number; w: number; h: number } | null;
+  }[];
 }
 
 // ---------------------------------------------------------------------
@@ -1617,6 +1634,174 @@ export function evaluateVersionLocks(input: {
     };
   }
   return null;
+}
+
+// ============================================================================
+// Build 77 (Ruling 02 Q2): verify:triage gate (<60s)
+// Runs BEFORE manifest write. Three pillars:
+// 1. Source Physical Plausibility Bound — clip leaves by ancestor overflow-x
+//    ∈ {hidden, clip, scroll, auto} ∩ [0, W_cap]; flag INSTRUMENT_INVALID_ON_SOURCE
+//    if raw metric has x_min < -2, x_max > W_cap+2, ρ_source > 1.02,
+//    or μ_source ∉ [0.05, 0.95] (for non-horizontally-scrolling pages).
+// 2. Witness-Tuple Serialization — mandatory for every FAIL/UNVERIFIED check.
+//    Two-sided witness array: source + clone, each with clipped box.
+// 3. 2×2 Routing Law — Eye FAIL + Machine FAIL → product error;
+//    Eye FAIL + Machine PASS/N-A → product error + blind check;
+//    Eye PASS + Machine FAIL → measurement ghost error (isolate);
+//    Eye PASS + Machine PASS → VERIFIED_LOCKED.
+// ============================================================================
+
+export type TriageVerdict =
+  | { state: "PRODUCT_ERROR"; detail: string }
+  | { state: "PRODUCT_ERROR_BLIND_CHECK"; detail: string }
+  | { state: "MEASUREMENT_GHOST"; detail: string; isolated: true }
+  | { state: "VERIFIED_LOCKED"; detail: string }
+  | { state: "INSTRUMENT_INVALID_ON_SOURCE"; detail: string; scopeBan: string[] };
+
+export interface PhysicalBounds {
+  W_cap: number;
+  hasHorizontalScroll: boolean;
+}
+
+export interface ClippedBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface WitnessTuple {
+  witnessId: string;
+  selector: string;
+  tag: string;
+  textPreview40: string;
+  clippedBox: ClippedBox | null;
+}
+
+export function runVerifyTriage(input: {
+  sourceManifest: SourceBehaviorManifest;
+  cloneTelemetry: CloneProbeTelemetry;
+  physicalBounds: PhysicalBounds;
+}): TriageVerdict {
+  const { sourceManifest, cloneTelemetry, physicalBounds } = input;
+  const W_cap = physicalBounds.W_cap;
+  
+  // 1. Source Physical Plausibility Bound
+  // Check roleBoxes for physical plausibility
+  const boxes = sourceManifest.roleBoxes ?? [];
+  let instrumentInvalid = false;
+  const scopeBan: string[] = [];
+  
+  for (const box of boxes) {
+    const W_cap = physicalBounds.W_cap;
+    const hasHorizontalScroll = physicalBounds.hasHorizontalScroll;
+    
+    // Use paintSpan for horizontal bounds (leafLeft/leafRight)
+    // If not available, fall back to viewportWidth
+    const leafLeft = box.paintSpan?.leafLeft ?? 0;
+    const leafRight = box.paintSpan?.leafRight ?? box.viewportWidth ?? 0;
+    const x_min = leafLeft;
+    const x_max = leafRight;
+    const boxW = x_max - x_min;
+    const rho = boxW > 0 ? x_min / boxW : 0;
+    const mu = boxW > 0 ? (x_min + boxW / 2) / W_cap : 0.5;
+    
+    if (x_min < -2 || x_max > W_cap + 2) {
+      instrumentInvalid = true;
+      scopeBan.push(`box_x_overflow:${box.key ?? "unknown"}`);
+    }
+    if (rho > 1.02) {
+      instrumentInvalid = true;
+      scopeBan.push(`rho_exceeds:${box.key ?? "unknown"}`);
+    }
+    if (!hasHorizontalScroll && (mu < 0.05 || mu > 0.95)) {
+      instrumentInvalid = true;
+      scopeBan.push(`mu_out_of_bounds:${box.key ?? "unknown"}`);
+    }
+  }
+  
+  if (instrumentInvalid) {
+    return {
+      state: "INSTRUMENT_INVALID_ON_SOURCE",
+      detail: `Source manifest metrics violate Physical Plausibility Bound: ${scopeBan.join(", ")}`,
+      scopeBan,
+    };
+  }
+  
+  // 2. Build witness tuples for source and clone
+  // Source witnesses from manifest roleBoxes
+  const sourceWitnesses: WitnessTuple[] = boxes.map((box, i) => ({
+    witnessId: `source_${box.key ?? `box_${i}`}`,
+    selector: `[data-source-section-id="${box.sourceSectionId ?? box.sectionId ?? box.key}"]`,
+    tag: box.key ?? "section",
+    textPreview40: box.headingHash?.slice(0, 40) ?? "",
+    clippedBox: clipToBounds(box, W_cap),
+  }));
+  
+  // Clone witnesses from telemetry roleBoxes (reserved for 2x2 routing)
+  void cloneTelemetry;
+  
+  // 3. 2×2 Routing Law evaluation
+  // For now, evaluate based on whether there are any check failures
+  // (Eye = source manifest quality, Machine = clone verification)
+  // This is a simplified version - full 2×2 requires eye/machine boolean per check
+  const hasCloneFailures = cloneTelemetry.stepErrors && Object.keys(cloneTelemetry.stepErrors).length > 0;
+  const hasSourceIssues = sourceWitnesses.some(w => w.clippedBox === null);
+  
+  // Determine eye/machine state (simplified: eye = source has valid witnesses, machine = clone has no failures)
+  const eyePass = !hasSourceIssues && sourceWitnesses.length > 0;
+  const machinePass = !hasCloneFailures;
+  
+  if (!eyePass && !machinePass) {
+    return { state: "PRODUCT_ERROR", detail: "Eye FAIL + Machine FAIL → product error" };
+  }
+  if (!eyePass && machinePass) {
+    return { state: "PRODUCT_ERROR_BLIND_CHECK", detail: "Eye FAIL + Machine PASS → product error + blind check" };
+  }
+  if (eyePass && !machinePass) {
+    return { state: "MEASUREMENT_GHOST", detail: "Eye PASS + Machine FAIL → measurement ghost error (isolated)", isolated: true };
+  }
+  return { state: "VERIFIED_LOCKED", detail: "Eye PASS + Machine PASS → verified locked" };
+}
+
+// Helper: clip box to [0, W_cap] based on ancestor overflow-x
+function clipToBounds(box: any, W_cap: number): ClippedBox | null {
+  if (!box) return null;
+  const leafLeft = box.paintSpan?.leafLeft ?? 0;
+  const leafRight = box.paintSpan?.leafRight ?? box.viewportWidth ?? 0;
+  const x = Math.max(0, Math.min(leafLeft, W_cap));
+  const w = Math.max(0, Math.min(leafRight - leafLeft, W_cap - x));
+  return { x, y: box.paintSpan?.boxTop ?? 0, w, h: box.paintSpan?.boxBottom ? box.paintSpan.boxBottom - box.paintSpan.boxTop : 0 };
+}
+
+// Helper: build witness tuples for a check failure
+export function buildWitnessTuples(input: {
+  checkId: string;
+  sourceManifest: SourceBehaviorManifest;
+  cloneTelemetry: CloneProbeTelemetry;
+  physicalBounds: PhysicalBounds;
+}): { source: WitnessTuple[]; clone: WitnessTuple[] } {
+  const W_cap = input.physicalBounds.W_cap;
+  const sourceBoxes = input.sourceManifest.roleBoxes ?? [];
+  const cloneBoxes = input.cloneTelemetry.roleBoxes ?? [];
+  
+  const source = sourceBoxes.map((box, i) => ({
+    witnessId: `${input.checkId}_source_${box.key ?? `box_${i}`}`,
+    selector: `[data-source-section-id="${box.sourceSectionId ?? box.sectionId ?? box.key}"]`,
+    tag: box.key ?? "section",
+    textPreview40: box.headingHash?.slice(0, 40) ?? "",
+    clippedBox: clipToBounds(box, W_cap),
+  }));
+  
+  const clone = cloneBoxes.map((box, i) => ({
+    witnessId: `${input.checkId}_clone_${box.key ?? `box_${i}`}`,
+    selector: `[data-source-section-id="${box.sourceSectionId ?? box.sectionId ?? box.key}"]`,
+    tag: box.key ?? "section",
+    textPreview40: box.headingHash?.slice(0, 40) ?? "",
+    clippedBox: clipToBounds(box, W_cap),
+  }));
+  
+  return { source, clone };
 }
 
 export interface VerificationReport {
@@ -2336,6 +2521,19 @@ export function computeVerificationReport(input: {
   // manifest, so a 2.0 capture is judged by the same shape as
   // a 1.x capture.
   input = { ...input, manifest: deriveManifestFields(input.manifest) };
+  
+  // Rebuild census with trackEvidence from telemetry for cross-domain exclusion
+  // (countdown vs marquee). The original census was built before probe ran,
+  // so it lacks trackEvidence. Rebuild it now that telemetry is available.
+  let census = input.census;
+  if (input.telemetry?.trackEvidence && input.telemetry.trackEvidence.length > 0 && input.manifest) {
+    const sourceWithEvidence = {
+      ...input.manifest,
+      trackEvidence: input.telemetry.trackEvidence,
+    } as Source;
+    census = buildVerificationCensus(sourceWithEvidence, []);
+  }
+  
   const base: VerificationReport = {
     runId: input.runId,
     analysisId: input.analysisId,
@@ -2412,15 +2610,15 @@ export function computeVerificationReport(input: {
   );
   const checks: VerificationCheck[] = [];
   const push = (c: VerificationCheck) => checks.push(c);
-  if(input.census) {
-    for(const [domain,targets] of Object.entries(input.census)){
+  if(census) {
+    for(const [domain,targets] of Object.entries(census)){
       if(!Array.isArray(targets)) continue;
       const result=runCensusCheck(targets,(_,i)=>t.censusSamples?.samples[domain]?.[i] ?? 0);
       if(result.state==="NOT_APPLICABLE") continue;
       push({id:"census_"+domain,label:"Census ? "+domain,state:result.missing.length?"VERIFIED_FAIL":"VERIFIED_PASS",
         evidence:JSON.stringify(result),population:{expected:result.expected,measured:result.passed,passed:result.passed}});
     }
-    const floor=proseFloor(input.census.pageTextStats.proseBlocks,t.censusSamples?.prose ?? 0);
+    const floor=proseFloor(census.pageTextStats.proseBlocks,t.censusSamples?.prose ?? 0);
     if(floor==="DEGENERATE_SAMPLE_POPULATION") push({id:"census_prose",label:"Census ? prose",state:"VERIFIED_FAIL",evidence:floor});
   }
   const def = (id: string) => CLONE_CHECK_DEFS.find((d) => d.id === id)!;

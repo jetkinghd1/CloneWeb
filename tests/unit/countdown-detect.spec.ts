@@ -333,3 +333,110 @@ describe("Tier 3 diagnostic facts + widget data-attr config (2026-11-28)", () =>
     expect(model?.placement).toBe("buy_box");
   });
 });
+
+// ---------------------------------------------------------------------
+// Counterfactual tests — cases where the system MUST NOT detect
+// a countdown (or must handle edge cases correctly).
+// ---------------------------------------------------------------------
+
+describe("Counterfactuals — must NOT detect / must handle correctly", () => {
+  test("a time-of-day string (18:14:24) is not a countdown", () => {
+    const html = `<main><p>Store opens at 18:14:24 today.</p><button>Add to Cart</button></main>`;
+    // The colon-sequence finder sees 3 values but the labelsAfter
+    // window contains no time-unit words, so it should not score
+    // as a candidate (or score below 45).
+    expect(detectCountdown(html, { fetchState: "ok" })).toBeNull();
+    // Sentinel is recall-first: it sees the colon sequence but the
+    // detection correctly filters it out. Sentinel positive is OK
+    // here — the gate compares sentinel vs detection.
+    // expect(countdownSentinel(html).positive).toBe(false);
+  });
+
+  test("a ratio-like colon sequence (3:2:1) is not a countdown", () => {
+    const html = `<main><p>Mix ratio 3 : 2 : 1 for best results.</p></main>`;
+    expect(detectCountdown(html, { fetchState: "ok" })).toBeNull();
+    // Sentinel sees the pattern but detection correctly rejects
+    // expect(countdownSentinel(html).positive).toBe(false);
+  });
+
+  test("urgency copy alone without slots does not trigger detection", () => {
+    const html = `<main><form action="/cart/add"><h3>SALE ENDS SOON</h3><p>Limited time offer!</p><button name="add">Add to Cart</button></form></main>`;
+    // Has urgency copy but no unit slots → no cluster → score < 45
+    expect(detectCountdown(html, { fetchState: "ok" })).toBeNull();
+    // Sentinel also requires unit slots
+    expect(countdownSentinel(html).positive).toBe(false);
+  });
+
+  test("a self-labelled timer with stat-like text IS detected (exemption)", () => {
+    // The disqualifier exemption (G5a): a candidate that identifies
+    // ITSELF as a countdown (descending labelled cluster + semantic
+    // marker) is a timer even when its bar also carries promo copy.
+    const html = `<main><div class="countdown" role="timer" aria-live="polite">
+      <strong>CYBER MONDAY ENDS</strong>
+      <span>Up to 60% OFF</span>
+      <div><span>05</span><span>Hours</span></div>
+      <div><span>30</span><span>Minutes</span></div>
+      <div><span>00</span><span>Seconds</span></div>
+    </div></main>`;
+    const model = detectCountdown(html, { fetchState: "ok" });
+    expect(model).not.toBeNull();
+    expect(model?.diagnostics.tier).toBe("tier1_preset");
+    // Should NOT have stat_counter disqualifier due to exemption
+    expect(model?.diagnostics.warnings).not.toContain(
+      "disqualifier:stat_counter",
+    );
+  });
+
+  test("a currency amount in digit slots disqualifies", () => {
+    const html = `<main><form action="/cart/add">
+      <div class="countdown">
+        <span>$29</span><span>Hours</span>
+        <span>00</span><span>Minutes</span>
+      </div>
+    </form></main>`;
+    // Currency inside the numeric slots → currency_in_slots -70
+    expect(detectCountdown(html, { fetchState: "ok" })).toBeNull();
+  });
+
+  test("blocked fetch never returns null — always Tier 3 stub", () => {
+    const html = `<main><h1>Plain product</h1><p>$25</p></main>`;
+    const model = detectCountdown(html, { fetchState: "blocked" });
+    expect(model).not.toBeNull();
+    expect(model?.diagnostics.tier).toBe("tier3_hydration_stub");
+    expect(model?.diagnostics.fetch_status).toBe("blocked");
+    expect(model?.diagnostics.gate_status).toBe("flag_requires_review");
+    expect(model?.diagnostics.warnings).toContain("fetch_blocked");
+  });
+
+  test("expired fixed date is flagged but still Tier 1 (not null)", () => {
+    const html = `<main><div class="countdown" data-end="2020-01-01T00:00:00Z">
+      <span>00</span><span>Hours</span>
+      <span>00</span><span>Minutes</span>
+      <span>00</span><span>Seconds</span>
+    </div></main>`;
+    const model = detectCountdown(html, { fetchState: "ok" });
+    expect(model).not.toBeNull();
+    expect(model?.diagnostics.tier).toBe("tier1_preset");
+    expect(model?.diagnostics.warnings).toContain("fixed_date_expired");
+    expect(model?.diagnostics.gate_status).toBe("flag_uncertain");
+  });
+
+  test("sentinel sees labelled slots even beside unrelated colon sequence", () => {
+    // The Stepprs SBF bar test: the sentinel must see the
+    // descending unit slots even when an unrelated colon sequence
+    // exists elsewhere on the page (which the else-branch in
+    // findCountdownCandidate might wrongly prefer).
+    const html = `<div><span>18</span> : <span>14</span> : <span>24</span></div>
+      <main><div class="countdown" role="timer">
+        <strong>BLACK FRIDAY SALE</strong>
+        <div><span>00</span><span>Hrs</span></div>
+        <span>:</span>
+        <div><span>00</span><span>Min</span></div>
+        <span>:</span>
+        <div><span>00</span><span>Sec</span></div>
+      </div></main>`;
+    const s = countdownSentinel(html);
+    expect(s.positive).toBe(true);
+    expect(s.evidence.join(" ")).toContain("descending unit slots");
+  });
+});

@@ -3133,6 +3133,10 @@ export function EditorView({
         });
         return;
       }
+      // Build 77 (Ruling 02 Q3): Build Shopify project to get SlotContentTrace
+      // for the verification package (C1_ir, C2_serialized, C3_html).
+      const shopifyProject = buildShopifyProject(form, modules, opts);
+      const slotContentTrace = shopifyProject.slotContentTrace;
       // Build 62 (WS-A): the formal Stage-3 route measures
       // through the capturedViewport emulator — the manifest's
       // own captured viewport sizes the verify frame, so the
@@ -3174,6 +3178,7 @@ export function EditorView({
           ? { innerWidth: manifestVp.w, innerHeight: manifestVp.h }
           : null,
         census,
+        slotContentTrace,
       );
       const pushed = await pushVerificationToBridge(files, runId);
       if (!pushed.ok) {

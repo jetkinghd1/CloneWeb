@@ -1190,7 +1190,7 @@ function testimonialsInnerHtml(
   const cards = items
     .map(
       (t) =>
-        `<figure style="flex:0 0 100%;scroll-snap-align:start;background:#fff;border-radius:16px;padding:16px;margin:0;box-sizing:border-box"><div style="display:flex;align-items:center;gap:12px">${t.avatar.trim() ? `<img src="${esc(t.avatar)}" alt="" loading="lazy" draggable="false" style="width:44px;height:44px;border-radius:50%;object-fit:cover">` : `<span style="width:44px;height:44px;border-radius:50%;background:${accent};color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800">${esc((t.name.trim()[0] ?? "?").toUpperCase())}</span>`}<figcaption style="font-weight:700">${esc(t.name)}</figcaption></div><blockquote style="margin:8px 0 0;color:#39424d;line-height:1.55">“${esc(t.text)}”</blockquote></figure>`,
+        `<figure style="flex:0 0 100%;scroll-snap-align:start;background:#fff;border-radius:16px;padding:16px;margin:0;box-sizing:border-box"><div style="display:flex;align-items:center;gap:12px">${t.avatar.trim() ? `<img src="${esc(t.avatar)}" alt="" loading="lazy" draggable="false" style="width:44px;height:44px;aspect-ratio:1/1;border-radius:50%;object-fit:cover">` : `<span style="width:44px;height:44px;aspect-ratio:1/1;border-radius:50%;background:${accent};color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800">${esc((t.name.trim()[0] ?? "?").toUpperCase())}</span>`}<figcaption style="font-weight:700">${esc(t.name)}</figcaption></div><blockquote style="margin:8px 0 0;color:#39424d;line-height:1.55">“${esc(t.text)}”</blockquote></figure>`,
     )
     .join("");
   const dots = items
@@ -1506,7 +1506,7 @@ export function detailsBlockHtml(
     case "benefits": {
       const bens = buyBoxBenefits(form).filter((b) => b.text.trim());
       if (bens.length === 0) return "";
-      return `<ul style="padding-left:0;list-style:none;color:#333;font-size:15px;margin:8px 0">${bens.map((b) => `<li style="margin:5px 0;display:flex;gap:8px;align-items:flex-start">${slotIconHtml(b, { color: "#1c1c1e", filled: false, fallback: "check" })}<span>${esc(b.text)}</span></li>`).join("")}</ul>`;
+      return `<ul style="padding-left:0;list-style:none;color:#333;font-size:15px;margin:8px 0">${bens.map((b, idx) => `<li style="margin:5px 0;display:flex;gap:8px;align-items:flex-start"><span style="flex:0 0 auto;font-weight:700;color:${accent}">${idx + 1}.</span>${slotIconHtml(b, { color: "#1c1c1e", filled: false, fallback: "check" })}<span>${esc(b.text)}</span></li>`).join("")}</ul>`;
     }
     case "colors": {
       const colors = form.colors.filter((c) => c.name.trim());
@@ -3099,7 +3099,10 @@ export function cardRailBeltCss(
  *  (2) Hero collapse: a scroll-scrub stage (section taller
  *  than 2.5 viewports with a video) collapses to a single
  *  ≤85vh contained hero — the measured media box is capped
- *  and its media paints contained, never zoom-cropped. */
+ *  and its media paints contained, never zoom-cropped.
+ *  (3) Build 77 (Ruling 02 Q4): compositionMode-driven layout:
+ *  overlay | prose_only | media_only | split | stack —
+ *  determines how media and text are arranged in the section. */
 export function mediaStoryBeltCss(
   scopeId: string,
   p: PreservedSectionForm,
@@ -3108,18 +3111,90 @@ export function mediaStoryBeltCss(
   if (!b) return "";
   const media = beltClassSelector(b.mediaCls);
   const text = beltClassSelector(b.textCls);
+  const mode = b.compositionMode ?? (b.layout === "split" ? "split" : "stack");
   let css = "";
-  if (media && text) {
-    css +=
-      `@media (max-width:767px){` +
-      `#${scopeId} ${media},#${scopeId} ${text}{width:100%!important;max-width:100%!important;flex:0 0 100%!important}` +
-      `}`;
+  
+  // Build 77 (Ruling 02 Q4): compositionMode-driven CSS
+  switch (mode) {
+    case "overlay": {
+      // CSS Grid 1 vùng: media full-bleed + text overlay tại tâm B_T trong B_M
+      if (media && text) {
+        css +=
+          `#${scopeId} {display:grid;grid-template-areas:"media";}` +
+          `#${scopeId} ${media}{grid-area:media;width:100%;height:100%;object-fit:cover}` +
+          `#${scopeId} ${text}{grid-area:media;display:flex;flex-direction:column;justify-content:center;align-items:center;padding:clamp(24px,5vw,64px);text-align:center;color:#fff;background:linear-gradient(180deg,rgba(0,0,0,.4) 0%,rgba(0,0,0,0) 60%,rgba(0,0,0,.4) 100%)}` +
+          `#${scopeId} ${media} img,#${scopeId} ${media} video{width:100%;height:100%;object-fit:cover}`;
+      }
+      break;
+    }
+    case "prose_only": {
+      // Ép 1 track 1fr, chỉ text
+      if (text) {
+        css +=
+          `#${scopeId} {display:flex;flex-direction:column}` +
+          `#${scopeId} ${text}{width:100%;max-width:100%;flex:1 1 auto}` +
+          `#${scopeId} ${media}{display:none!important}`;
+      }
+      break;
+    }
+    case "media_only": {
+      // Ép 1 track 1fr, chỉ media
+      if (media) {
+        css +=
+          `#${scopeId} {display:flex;flex-direction:column}` +
+          `#${scopeId} ${media}{width:100%;max-width:100%;flex:1 1 auto;object-fit:contain}` +
+          `#${scopeId} ${text}{display:none!important}`;
+      }
+      break;
+    }
+    case "split": {
+      // Split 2 cột hiện tại
+      if (media && text) {
+        const side = b.mediaSide === "left" ? "row" : "row-reverse";
+        const mediaPct = Math.max(10, Math.min(90, b.splitPct));
+        const textPct = 100 - mediaPct;
+        css +=
+          `#${scopeId} {display:flex;flex-direction:${side};flex-wrap:nowrap;gap:0}` +
+          `#${scopeId} ${media}{flex:0 0 ${mediaPct}%;max-width:${mediaPct}%;min-width:0;overflow:hidden}` +
+          `#${scopeId} ${text}{flex:0 0 ${textPct}%;max-width:${textPct}%;min-width:0}` +
+          `#${scopeId} ${media} img,#${scopeId} ${media} video{width:100%;height:100%;object-fit:cover}`;
+      }
+      // Responsive mobile: flatten to stack
+      if (media && text) {
+        css +=
+          `@media (max-width:767px){` +
+          `#${scopeId} {flex-direction:column!important}` +
+          `#${scopeId} ${media},#${scopeId} ${text}{flex:0 0 100%!important;max-width:100%!important;width:100%!important}` +
+          `}`;
+      }
+      break;
+    }
+    case "stack": {
+      // Stack dọc: media trên, text dưới (hoặc ngược)
+      if (media && text) {
+        css +=
+          `#${scopeId} {display:flex;flex-direction:column;flex-wrap:nowrap;gap:clamp(16px,3vw,32px)}` +
+          `#${scopeId} ${media}{width:100%;max-width:100%;flex:0 0 auto}` +
+          `#${scopeId} ${text}{width:100%;max-width:100%;flex:1 1 auto}` +
+          `#${scopeId} ${media} img,#${scopeId} ${media} video{width:100%;height:auto;object-fit:contain}`;
+        // Set order if needed
+        if (b.mediaSide === "top") {
+          css += `#${scopeId} ${media}{order:1}#${scopeId} ${text}{order:2}`;
+        } else {
+          css += `#${scopeId} ${media}{order:2}#${scopeId} ${text}{order:1}`;
+        }
+      }
+      break;
+    }
   }
+  
+  // Hero collapse (applies to split/stack/overlay with media)
   if (b.heroCollapse && media) {
     css +=
       `#${scopeId} ${media}{max-height:85vh!important;overflow:hidden}` +
       `#${scopeId} ${media} img,#${scopeId} ${media} video{width:100%;height:100%;max-height:85vh;object-fit:contain!important}`;
   }
+  
   return css ? `<style>${css}</style>` : "";
 }
 
@@ -5344,7 +5419,7 @@ function buildPreviewParts(
         sectionWrap(
           form,
           "product_details",
-          `${libraryValuesFor(form, "gallery")["sticky_gallery"] !== false ? `<style>@container csp-page (min-width:990px){[data-csp-unit="gallery"]{position:sticky;top:30px}}</style>` : ""}<div style="display:flex;gap:${form.buyBoxSlide?.gapPx ?? 20}px;flex-wrap:wrap"><div data-csp-unit="gallery" style="flex:${form.buyBoxSlide ? `${form.buyBoxSlide.mediaPct} 1 0%` : "1.08"};min-width:260px;align-self:flex-start">${galleryHtml}</div><div data-csp-unit="product_details" style="flex:${form.buyBoxSlide ? `${100 - form.buyBoxSlide.mediaPct} 1 0%` : "1"};min-width:260px">${columnHtml}</div></div>`,
+          `${libraryValuesFor(form, "gallery")["sticky_gallery"] !== false ? `<style>@container csp-page (min-width:990px){[data-csp-unit="gallery"]{position:sticky;top:30px}}</style>` : ""}<style>@media (max-width: 480px){[data-csp-unit="gallery"],[data-csp-unit="product_details"]{flex:1 1 100%!important;min-width:0!important;width:100%!important}}[data-csp-unit="gallery"]{order:1}[data-csp-unit="product_details"]{order:2}</style><div style="display:flex;gap:${form.buyBoxSlide?.gapPx ?? 20}px;flex-wrap:wrap"><div data-csp-unit="gallery" style="flex:${form.buyBoxSlide ? `${form.buyBoxSlide.mediaPct} 1 0%` : "1.08"};min-width:260px;align-self:flex-start">${galleryHtml}</div><div data-csp-unit="product_details" style="flex:${form.buyBoxSlide ? `${100 - form.buyBoxSlide.mediaPct} 1 0%` : "1"};min-width:260px">${columnHtml}</div></div>`,
           form.buyBoxSlide
             ? { containerMaxPx: form.buyBoxSlide.contentW }
             : undefined,

@@ -127,7 +127,7 @@ describe("1 · Shopify OS 2.0 project structure", () => {
     const faq = sectionFile(project, "clone-faq");
     expect(faq).toContain("{% for block in section.blocks %}");
     expect(faq).toContain("{{ block.settings.question }}");
-    expect(faq).toContain("{{ block.settings.answer }}");
+    expect(faq).toContain("{{ block.settings.answer_html }}");
     const feat = sectionFile(project, "clone-features");
     expect(feat).toContain("{% for block in section.blocks %}");
     expect(feat).toContain("{{ block.settings.title }}");

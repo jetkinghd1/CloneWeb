@@ -13215,7 +13215,7 @@ export function buyBoxRangeOf(html: string): [number, number] | null {
  *  shift — the V2 wall compares them against source ranges). */
 export function collectDetailsPairs(
   html: string,
-): { q: string; a: string; pos: number }[] {
+): { q: string; a: string; aHtml: string; pos: number }[] {
   if (!html) return [];
   // Blank page chrome so nav/header <details> (menus, search,
   // country pickers) never enter the pair list.
@@ -13224,7 +13224,7 @@ export function collectDetailsPairs(
     .replace(/<header[\s\S]*?<\/header>/gi, blank)
     .replace(/<footer[\s\S]*?<\/footer>/gi, blank)
     .replace(/<nav[\s\S]*?<\/nav>/gi, blank);
-  const found: { q: string; a: string; pos: number }[] = [];
+  const found: { q: string; a: string; aHtml: string; pos: number }[] = [];
   const seen = new Set<string>();
   for (const m of body.matchAll(/<details[^>]*>([\s\S]*?)<\/details>/gi)) {
     const inner = m[1] ?? "";
@@ -13241,7 +13241,8 @@ export function collectDetailsPairs(
       // all-lowercase token when the rest looks like a title.
       q = q.replace(/^[a-z][a-z_]{1,20}\s+(?=[A-Z0-9])/, "");
     }
-    let a = htmlToText(inner.slice((sm.index ?? 0) + sm[0].length))
+    let innerHtml = inner.slice((sm.index ?? 0) + sm[0].length);
+    let a = htmlToText(innerHtml)
       .replace(/\s+/g, " ")
       .trim();
     if (a.length < 15) {
@@ -13264,7 +13265,10 @@ export function collectDetailsPairs(
           const sib = extractElementAt(body, sibAt);
           if (sib) {
             const sibText = htmlToText(sib).replace(/\s+/g, " ").trim();
-            if (sibText.length >= 15) a = sibText;
+            if (sibText.length >= 15) {
+              a = sibText;
+              innerHtml = sib;
+            }
           }
         }
       }
@@ -13273,7 +13277,7 @@ export function collectDetailsPairs(
     const key = q.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
-    found.push({ q: q.slice(0, 300), a: a.slice(0, 1200), pos: m.index ?? 0 });
+    found.push({ q: q.slice(0, 300), a: a.slice(0, 1200), aHtml: innerHtml.slice(0, 5000), pos: m.index ?? 0 });
     if (found.length >= 40) break;
   }
   return found;
@@ -13282,7 +13286,7 @@ export function collectDetailsPairs(
 export function extractFaqPairs(
   html: string,
   opts?: { excludeRanges?: [number, number][] },
-): { q: string; a: string }[] {
+): { q: string; a: string; aHtml: string }[] {
   const all = collectDetailsPairs(html);
   // WS3-V2 wall (Handoff 4A): pairs inside an excluded range
   // (the buy box) NEVER enter the body FAQ list — they are the
@@ -13297,7 +13301,7 @@ export function extractFaqPairs(
         (f) =>
           !opts.excludeRanges!.some(([a, b]) => f.pos >= a && f.pos <= b),
       )
-    : all) as { q: string; a: string; pos: number }[];
+    : all) as { q: string; a: string; aHtml: string; pos: number }[];
   if (found.length === 0) return [];
   // Cluster selection: a page can carry SEVERAL accordion
   // groups — buy-box product accordions (shipping, fit, order
@@ -13333,10 +13337,10 @@ export function extractFaqPairs(
       })
       .sort((x, y) => y.score - x.score);
     if (scored.length > 0) {
-      return scored[0]!.c.items.slice(0, 10).map(({ q, a }) => ({ q, a }));
+      return scored[0]!.c.items.slice(0, 10).map(({ q, a, aHtml }) => ({ q, a, aHtml }));
     }
   }
-  return found.slice(0, 10).map(({ q, a }) => ({ q, a }));
+  return found.slice(0, 10).map(({ q, a, aHtml }) => ({ q, a, aHtml }));
 }
 
 function emptyDeterministicBase(): FormDraft {
@@ -13858,8 +13862,8 @@ export function buildDeterministicDraft(
   });
   draft.faqs =
     faqPairs.length > 0
-      ? faqPairs
-      : extractFaqQuestions(html).map((q) => ({ q, a: "" }));
+      ? faqPairs.map((fp) => ({ q: fp.q, a: fp.a, answerHtml: fp.aHtml, icon: "", iconImage: "", iconWidth: 24 }))
+      : extractFaqQuestions(html).map((q) => ({ q, a: "", answerHtml: "", icon: "", iconImage: "", iconWidth: 24 }));
   enforceRegionIdentity(draft);
   dropPhantomIntro(draft);
   const faqQuestions = draft.faqs.map((f) => f.q);
@@ -16452,7 +16456,10 @@ export function stampVideoPlaybackModes(draft: FormDraft, payload: VaultPayload,
         const chromeAttr = chrome
           ? ` data-csp-chrome="${chrome.chromeKind}"`
           : "";
-        return `<video data-csp-playback="${mode}"${chromeAttr}${attrs}>${body}</video>`;
+        const chromeSpecAttr = chrome?.chromeKind === "native"
+          ? ` data-csp-chrome-spec="native"`
+          : "";
+        return `<video data-csp-playback="${mode}"${chromeAttr}${chromeSpecAttr}${attrs}>${body}</video>`;
       },
     );
     // Build 63 (WS-A): keep the section's media slots in
@@ -17905,6 +17912,186 @@ export function deriveMediaStoryBeltsBySection(
     }
   }
   return out;
+}
+
+// ============================================================================
+// Build 77 (Ruling 02 Q4): verifyArchetypeProjectionFit
+// Thuần hình học hộp (<5ms), không tên class/theme.
+// Phân loại T_source.mode ∈ {OVERLAY, PROSE_ONLY, MEDIA_ONLY, SPLIT_2COL, STACK_1COL}
+// từ overlap/xOverlap/yOverlap của B_M (media chính) vs B_T (chữ/CTA chính).
+// ============================================================================
+
+export type ArchetypeMode =
+  | "OVERLAY"
+  | "PROSE_ONLY"
+  | "MEDIA_ONLY"
+  | "SPLIT_2COL"
+  | "STACK_1COL";
+
+export interface ArchetypeFitResult {
+  mode: ArchetypeMode;
+  /** overlap(B_M, B_T) / min(area(B_M), area(B_T)) */
+  overlapRatio: number;
+  /** B_M.w / W_cap */
+  mediaWidthRatio: number;
+  /** B_M.area > 0 && B_T.area > 0 ? true : false */
+  hasBoth: boolean;
+  /** B_M.area > 0 && B_T.area === 0 */
+  mediaOnly: boolean;
+  /** B_M.area === 0 && B_T.area > 0 */
+  proseOnly: boolean;
+  /** B_M.w ≥ 0.80 * W_cap */
+  mediaFullWidth: boolean;
+  /** overlapRatio ≥ 0.40 && mediaFullWidth */
+  isOverlay: boolean;
+  /** side-by-side horizontally (overlapY > 0.5*min(h)) but no significant vertical overlap */
+  isSplit: boolean;
+  /** stacked vertically (overlapX > 0.5*min(w)) */
+  isStack: boolean;
+  /** Predicted height ratio H_pred / sourceBox.h */
+  heightPredRatio: number;
+  /** allocatedCols from IR */
+  allocatedCols: number;
+  /** populatedCols from IR */
+  populatedCols: number;
+  /** Flags for ARCHETYPE_TOPOLOGY_MISMATCH */
+  mismatchFlags: string[];
+}
+
+function boxArea(r: number[]): number {
+  const w = r[2] ?? 0;
+  const h = r[3] ?? 0;
+  return Math.max(0, w) * Math.max(0, h);
+}
+
+function boxOverlap(r1: number[], r2: number[]): number {
+  const r1w = r1[2] ?? 0;
+  const r1h = r1[3] ?? 0;
+  const r2w = r2[2] ?? 0;
+  const r2h = r2[3] ?? 0;
+  const xOverlap = Math.max(0, Math.min((r1[0] ?? 0) + r1w, (r2[0] ?? 0) + r2w) - Math.max(r1[0] ?? 0, r2[0] ?? 0));
+  const yOverlap = Math.max(0, Math.min((r1[1] ?? 0) + r1h, (r2[1] ?? 0) + r2h) - Math.max(r1[1] ?? 0, r2[1] ?? 0));
+  return xOverlap * yOverlap;
+}
+
+export function verifyArchetypeProjectionFit(input: {
+  /** Geometry entries for the section */
+  entries: GeometryEntry[];
+  /** Viewport width (W_cap) */
+  viewportW: number;
+  /** Source section box (container) */
+  sourceBox: { x: number; y: number; w: number; h: number } | null;
+  /** IR allocated columns for this section (from construct classification) */
+  allocatedCols: number;
+  /** IR populated columns (media + text presence) */
+  populatedCols: number;
+  /** Predicted height H_pred from IR */
+  heightPred: number;
+  /** Source box height */
+  sourceBoxH: number;
+}): ArchetypeFitResult {
+  const { entries, viewportW, sourceBox, allocatedCols, populatedCols, heightPred, sourceBoxH } = input;
+  
+  // Find B_M (main media box) and B_T (main text box)
+  let B_M: GeometryEntry | null = null;
+  let B_M_area = 0;
+  let B_T: GeometryEntry | null = null;
+  let B_T_area = 0;
+  
+  for (const e of entries) {
+    const area = boxArea(e.rect);
+    if ((e.tag === "IMG" || e.tag === "VIDEO") && area > B_M_area) {
+      B_M_area = area;
+      B_M = e;
+    }
+    // Text box: has substantial text content, not a media element
+    if (area > B_T_area && (e.text ?? "").length > 40 && e.tag !== "IMG" && e.tag !== "VIDEO") {
+      B_T_area = area;
+      B_T = e;
+    }
+  }
+  
+  const hasBoth = !!B_M && !!B_T;
+  const mediaOnly = !!B_M && !B_T;
+  const proseOnly = !B_M && !!B_T;
+  
+  const W_cap = viewportW > 0 ? viewportW : (sourceBox?.w ?? 0);
+  const mediaWidthRatio = W_cap > 0 && B_M ? B_M.rect[2] / W_cap : 0;
+  const mediaFullWidth = mediaWidthRatio >= 0.80;
+  
+  let overlapRatio = 0;
+  let isOverlay = false;
+  let isSplit = false;
+  let isStack = false;
+  
+  if (B_M && B_T) {
+    const overlapArea = boxOverlap(B_M.rect, B_T.rect);
+    const minArea = Math.min(B_M_area, B_T_area);
+    overlapRatio = minArea > 0 ? overlapArea / minArea : 0;
+    
+    // Check Z-Layer Overlay condition
+    isOverlay = overlapRatio >= 0.40 && mediaFullWidth;
+    
+    // Check side-by-side (split)
+    const [mx, my, , mh] = B_M.rect;
+    const [tx, ty, , th] = B_T.rect;
+    const overlapY = Math.max(0, Math.min(my + mh, ty + th) - Math.max(my, ty));
+    const minH = Math.min(mh, th);
+    isSplit = overlapY > 0.5 * minH && Math.abs(mx - tx) > 8;
+    
+    // Check stacked
+    isStack = overlapY > 0.5 * minH && !isSplit;
+  }
+  
+  // Height prediction ratio
+  const heightPredRatio = sourceBoxH > 0 && heightPred > 0 ? heightPred / sourceBoxH : 1;
+  
+  // Determine mode
+  let mode: ArchetypeMode = "STACK_1COL";
+  if (!hasBoth) {
+    mode = mediaOnly ? "MEDIA_ONLY" : "PROSE_ONLY";
+  } else if (isOverlay) {
+    mode = "OVERLAY";
+  } else if (isSplit) {
+    mode = "SPLIT_2COL";
+  } else {
+    mode = "STACK_1COL";
+  }
+  
+  // Mismatch flags
+  const mismatchFlags: string[] = [];
+  if (mode === "OVERLAY" && allocatedCols !== 1) {
+    mismatchFlags.push("OVERLAY_requires_1_col");
+  }
+  if (mode === "SPLIT_2COL" && allocatedCols !== 2) {
+    mismatchFlags.push("SPLIT_requires_2_cols");
+  }
+  if (mode === "STACK_1COL" && allocatedCols !== 1) {
+    mismatchFlags.push("STACK_requires_1_col");
+  }
+  if (populatedCols < allocatedCols) {
+    mismatchFlags.push("under_populated_cols");
+  }
+  if (heightPredRatio < 0.55 || heightPredRatio > 1.60) {
+    mismatchFlags.push("H_pred_out_of_bounds");
+  }
+  
+  return {
+    mode,
+    overlapRatio,
+    mediaWidthRatio,
+    hasBoth,
+    mediaOnly,
+    proseOnly,
+    mediaFullWidth,
+    isOverlay,
+    isSplit,
+    isStack,
+    heightPredRatio,
+    allocatedCols,
+    populatedCols,
+    mismatchFlags,
+  };
 }
 
 export interface CardRailBelt {

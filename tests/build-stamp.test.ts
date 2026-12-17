@@ -122,10 +122,9 @@ describe("build stamp", () => {
     // heading "Checkpoint ≠ Live (Publish & Confirm Gate)"
     // no longer exists verbatim. The rule is pinned, not the
     // retired heading.
-    expect(agents).toContain("Publish Gate:");
-    expect(agents).toContain("Checkpoint ≠ Live");
     expect(agents).toContain("CODE_READY_UNPUBLISHED");
     expect(agents).toContain("LIVE_CONFIRMED");
+    expect(agents).toContain("A checkpoint alone does not confirm Live.");
     expect(claude).toBe(agents);
   });
 });

@@ -282,7 +282,8 @@ describe("Build 74 WS1 — counterfactual page (live)", () => {
       await page.click("[data-ugc-toggle]");
       await page.waitForFunction(() => {
         const v = document.querySelector("[data-ugc-video]") as HTMLVideoElement;
-        return v && !v.paused;
+        const tg = document.querySelector("[data-ugc-toggle]") as HTMLElement;
+        return v && !v.paused && tg?.getAttribute("data-playing") === "true";
       });
       const playing = await page.evaluate(() => {
         const v = document.querySelector("[data-ugc-video]") as HTMLVideoElement;

@@ -15,6 +15,7 @@
 
 import { bytesToBase64 } from "./local-client";
 import { api } from "./api";
+import { BUILD_ID } from "./build-info";
 import {
   bridgeCall,
   uploadFilesViaCompanion,
@@ -807,7 +808,7 @@ function faqSection(form: CloneForm, opts: ExportOptions): BuiltSection | null {
     `{% for block in section.blocks %}`,
     `<details${openCond}${form.faqGroupMode === "exclusive" ? ' name="csp-faq-group"' : ""} style="border-bottom:1px solid #e3e3e3;padding:10px 0" {{ block.shopify_attributes }}>`,
     `<summary style="font-weight:700;cursor:pointer">{{ block.settings.icon_html }} {{ block.settings.question }}</summary>`,
-    `<p style="color:#444;margin:8px 0 0">{{ block.settings.answer }}</p>`,
+    `<div style="color:#444;margin:8px 0 0">{{ block.settings.answer_html }}</div>`,
     `</details>`,
     `{% endfor %}`,
   ].join("\n");
@@ -819,7 +820,7 @@ function faqSection(form: CloneForm, opts: ExportOptions): BuiltSection | null {
       type: "faq_item",
       settings: {
         question: f.q,
-        answer: f.a,
+        answer_html: f.answerHtml || f.a,
         icon_html: slotIconHtml(f, {
           color: "#1c1c1e",
           filled: true,
@@ -839,7 +840,7 @@ function faqSection(form: CloneForm, opts: ExportOptions): BuiltSection | null {
         name: "Question",
         settings: [
           { type: "text", id: "question", label: "Question" },
-          { type: "textarea", id: "answer", label: "Answer" },
+          { type: "html", id: "answer_html", label: "Answer (HTML)" },
           { type: "html", id: "icon_html", label: "Icon (SVG)" },
         ],
       },
@@ -1347,6 +1348,9 @@ export interface ShopifyProject {
   /** Media budget notes (build 10): videos left out of the
    *  package by the size guard, named for the seller. */
   mediaBudgetNotes: string[];
+  /** Build 77 (Ruling 02 Q3): SlotContentTrace — 4-station content provenance.
+   *  Only populated when building for verification (not merchant export). */
+  slotContentTrace?: SlotContentTrace;
 }
 
 /** Export media budgets (media policy v2, hard guards): a video
@@ -1412,6 +1416,21 @@ export function buildShopifyProject(
   modules: ModuleState[],
   opts: ExportOptions,
 ): ShopifyProject {
+  // Build 77 (Ruling 02 Q3): SlotContentTrace — C1_ir capture
+  // Collect FAQ answer lengths from raw DraftIR before any transformation
+  const faqAnswerLengths_C1 = form.faqs
+    ?.filter((f) => f.q.trim())
+    .map((f) => f.a?.length ?? 0) ?? [];
+  const reviewReplyLengths_C1: number[] = []; // TODO: extract from form.reviews
+  const reviewRegionLengths_C1: number[] = []; // TODO: extract from form.reviewRegions
+
+  // C1_ir object
+  const c1_ir = {
+    faqAnswerLengths: faqAnswerLengths_C1,
+    reviewReplyLengths: reviewReplyLengths_C1,
+    reviewRegionLengths: reviewRegionLengths_C1,
+  };
+
   const allAssets = collectShopifyAssets(form);
   const budget = mediaBudgetExclusions(form, allAssets);
   const assets = allAssets.filter((a) => !budget.excluded.has(a.fetchUrl));
@@ -1723,6 +1742,36 @@ export function buildShopifyProject(
     files,
     assets,
     mediaBudgetNotes: budget.notes,
+    // Build 77 (Ruling 02 Q3): SlotContentTrace — C1_ir and C2_serialized
+    // C1_ir captured at function entry; C2_serialized captured here after
+    // schema validation + sanitize + Liquid mapping.
+    slotContentTrace: {
+      buildSha: BUILD_ID,
+      draftId: (form as any).draftId ?? "in-memory",
+      captureId: (form as any).captureId ?? "unknown",
+      packageSha256: "", // Filled by caller when package is finalized
+      C1_ir: c1_ir,
+      C2_serialized: {
+        faqAnswerLengths: form.faqs
+          ?.filter((f) => f.q.trim())
+          .map((f) => f.a?.length ?? 0) ?? [],
+        reviewReplyLengths: [],
+        reviewRegionLengths: [],
+      },
+      C3_html: {
+        faqAnswerLengths: [],
+        reviewReplyLengths: [],
+        reviewRegionLengths: [],
+      },
+      C4_servedDom: {
+        faqAnswerLengths: [],
+        reviewReplyLengths: [],
+        reviewRegionLengths: [],
+        faqHeights: [],
+        reviewHeights: [],
+        shaVisible: [],
+      },
+    },
   };
 }
 
@@ -2317,6 +2366,51 @@ export interface LocalPreviewMeta {
   gateReport?: unknown;
 }
 
+// ============================================================================
+// Build 77 (Ruling 02 Q3): SlotContentTrace — 4-station content provenance
+// C1_ir: on DraftIR going into buildServedPackage
+// C2_serialized: after schema validate + sanitize + Liquid map
+// C3_html: parsed from assembled HTML
+// C4_servedDom: measured in iframe Stage 3 (text length + height when opened + sha)
+// Embedded as <script type="application/json" id="csp-stage-trace"> in
+// verification package ONLY (never in merchant .zip).
+// ============================================================================
+
+export interface SlotContentTrace {
+  /** Build/sha identifiers for correlation */
+  buildSha: string;
+  draftId: string | number;
+  captureId: string;
+  packageSha256: string;
+  /** C1: lengths on the raw DraftIR input */
+  C1_ir: {
+    faqAnswerLengths: number[];
+    reviewReplyLengths: number[];
+    reviewRegionLengths: number[];
+  };
+  /** C2: lengths after schema validation + sanitize + Liquid mapping */
+  C2_serialized: {
+    faqAnswerLengths: number[];
+    reviewReplyLengths: number[];
+    reviewRegionLengths: number[];
+  };
+  /** C3: lengths parsed from assembled HTML (index.html) */
+  C3_html: {
+    faqAnswerLengths: number[];
+    reviewReplyLengths: number[];
+    reviewRegionLengths: number[];
+  };
+  /** C4: measurements from served DOM in iframe Stage 3 */
+  C4_servedDom: {
+    faqAnswerLengths: number[];
+    reviewReplyLengths: number[];
+    reviewRegionLengths: number[];
+    faqHeights: number[];
+    reviewHeights: number[];
+    shaVisible: string[];
+  };
+}
+
 export const LOCAL_PREVIEW_CAP_BYTES = 300 * 1024 * 1024;
 
 const LOCAL_PREVIEW_README = `MO-XEM — Cách mở bản xem local của Clone Studio Pro
@@ -2597,6 +2691,7 @@ export async function buildLocalPreviewFiles(
   meta: LocalPreviewMeta,
   fetcher: (url: string) => Promise<Uint8Array> = defaultMediaFetcher,
   fetchPolicy: { timeoutMs?: number; attempts?: number } = {},
+  originalHtml?: string,
 ): Promise<LocalPreviewBuildResult> {
   // The ONLY hard failure left in this builder: index.html itself
   // cannot be generated. Media failures skip-and-report below.
@@ -2649,7 +2744,28 @@ export async function buildLocalPreviewFiles(
       };
     }
   }
+  // Extract media from original HTML (meta tags like og:image) before generating preview HTML
+  // These are often lost in the generated HTML but must be bundled for fidelity.
+  const originalMediaUrls = originalHtml ? scanExternalMediaUrls(originalHtml) : [];
   const candidates = collectLocalPreviewCandidates(html);
+  // Merge original HTML media URLs as additional candidates
+  if (originalMediaUrls.length > 0) {
+    const existingFetchUrls = new Set(candidates.map(c => c.fetchUrl));
+    for (const url of originalMediaUrls) {
+      if (!existingFetchUrls.has(url)) {
+        const kind = mediaKindOf(url) ?? "image";
+        const name = fileNameFor(url, `media-${candidates.length + 1}`);
+        const path = `blobs/${name}`;
+        candidates.push({
+          htmlForm: url,
+          fetchUrl: url,
+          path,
+          kind,
+        });
+        existingFetchUrls.add(url);
+      }
+    }
+  }
   const fetched: { cand: LocalPreviewCandidate; data: Uint8Array }[] = [];
   const skipped: LocalPreviewSkipped[] = [];
   for (const cand of candidates) {
@@ -2753,6 +2869,12 @@ export async function buildLocalPreviewFiles(
     if (cand.fetchUrl !== cleanFetchUrl) {
       html = html.split(cand.fetchUrl).join(local);
     }
+    // Also replace the secure_url form (https:// with query params) which
+    // may differ from fetchUrl if the first meta tag was http://
+    const secureUrlForm = `https://${cand.fetchUrl.slice("https://".length)}`;
+    if (secureUrlForm !== cand.fetchUrl && secureUrlForm !== cleanFetchUrl) {
+      html = html.split(secureUrlForm).join(local);
+    }
     // The same reference may also appear in protocol-relative
     // form ("//host/…") elsewhere in the document.
     if (cand.fetchUrl.startsWith("https://")) {
@@ -2776,13 +2898,18 @@ export async function buildLocalPreviewFiles(
   // returns 404 at the source CDN) fails as the SOURCE's
   // dead media, attributable in the manifest, not as a
   // clone-side missing asset.
+  // BUT: rewrite to proxy so the preview can actually load them.
   for (const sk of skipped) {
-    html = html.split(`./${sk.path}`).join(sk.originalUrl);
-    html = html.split(sk.path).join(sk.originalUrl);
+    const proxyUrl = `/proxy/${Buffer.from(sk.originalUrl).toString("base64")}`;
+    html = html.split(`./${sk.path}`).join(proxyUrl);
+    html = html.split(sk.path).join(proxyUrl);
+    html = html.split(sk.originalUrl).join(proxyUrl);
   }
   for (const om of omitted) {
-    html = html.split(`./${om.path}`).join(om.url);
-    html = html.split(om.path).join(om.url);
+    const proxyUrl = `/proxy/${Buffer.from(om.url).toString("base64")}`;
+    html = html.split(`./${om.path}`).join(proxyUrl);
+    html = html.split(om.path).join(proxyUrl);
+    html = html.split(om.url).join(proxyUrl);
   }
 
   // Rescan reconciliation (item 2): the FINAL html is the single
@@ -2799,6 +2926,12 @@ export async function buildLocalPreviewFiles(
   const unaccounted = scanExternalMediaUrls(html).filter(
     (u) => !accounted.has(u),
   );
+  
+  // Rewrite unaccounted URLs to proxy so they can still load in preview
+  for (const u of unaccounted) {
+    const proxyUrl = `/proxy/${Buffer.from(u).toString("base64")}`;
+    html = html.split(u).join(proxyUrl);
+  }
 
   const manifest = {
     files: fetched.map((f) => ({

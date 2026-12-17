@@ -194,6 +194,10 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
     // its section at the "absent" defaults — a probe failure must
     // never masquerade as a missing element or a code-fix FAIL.
     stepErrors: {},
+  /** Per-track movement evidence for cross-domain exclusion
+   *  (countdown vs marquee). Each entry: {countdown: boolean, x0: number, x1: number}
+   *  where x0=initial position, x1=position after ~1200ms. */
+  trackEvidence: [],
   };
 
   // Element references held across the two measurement passes
@@ -1238,6 +1242,14 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
             markedCountdown = cd;
             telemetry.countdown.present = true;
             telemetry.countdown.textAt0 = visibleText(cd);
+            // TrackEvidence for cross-domain exclusion (countdown vs marquee)
+            // Record initial x position (x0) for countdown
+            try {
+              const rect = cd.getBoundingClientRect();
+              telemetry.trackEvidence.push({ countdown: true, x0: Math.round(rect.x), x1: 0 });
+            } catch (e) {
+              telemetry.trackEvidence.push({ countdown: true, x0: 0, x1: 0 });
+            }
             // Build 52 (A2): VISIBILITY — a clock that ticks
             // in the DOM but paints invisibly (white digits
             // on a transparent/white surface, zero box,
@@ -1375,6 +1387,7 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
           );
           var seenStrips: any = {};
           var stripTexts: string[] = [];
+          var stripRects: { x0: number; countdown: boolean }[] = [];
           stripEls.forEach(function (el: any) {
             var strip = el.closest
               ? el.closest("[data-marquee-strip]") || el
@@ -1389,6 +1402,15 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
               .trim()
               .slice(0, 120);
             if (txt) stripTexts.push(txt);
+            // TrackEvidence for cross-domain exclusion: record initial x0 for marquee
+            try {
+              const rect = strip.getBoundingClientRect();
+              stripRects.push({ x0: Math.round(rect.x), countdown: false });
+              telemetry.trackEvidence.push({ countdown: false, x0: Math.round(rect.x), x1: 0 });
+            } catch (e) {
+              stripRects.push({ x0: 0, countdown: false });
+              telemetry.trackEvidence.push({ countdown: false, x0: 0, x1: 0 });
+            }
           });
           telemetry.marqueeStrips = stripTexts.slice(0, 8);
           telemetry.marqueePresent = stripTexts.length > 0;
@@ -1680,7 +1702,38 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
               telemetry.countdown.textAt0 !== null &&
               telemetry.countdown.textAt1200 !== null &&
               telemetry.countdown.textAt0 !== telemetry.countdown.textAt1200;
+            // TrackEvidence: record final x position (x1) for countdown
+            try {
+              const rect = cd.getBoundingClientRect();
+              const idx = telemetry.trackEvidence.findIndex((e: any) => e.countdown && e.x1 === 0);
+              if (idx >= 0) telemetry.trackEvidence[idx].x1 = Math.round(rect.x);
+            } catch (e) {}
           }
+        });
+        // marquee-t1: record final x position (x1) for marquee strips
+        step("marquee-t1", function () {
+          var stripEls = doc.querySelectorAll(
+            "[data-marquee-strip], [data-marquee-track], .csp-marquee-track, [data-marquee], [class*='marquee' i]",
+          );
+          var seenStrips: any = {};
+          var idx = 0;
+          stripEls.forEach(function (el: any) {
+            var strip = el.closest
+              ? el.closest("[data-marquee-strip]") || el
+              : el;
+            if (seenStrips[strip.className + "|" + (strip.textContent || "").slice(0, 40)]) return;
+            seenStrips[strip.className + "|" + (strip.textContent || "").slice(0, 40)] = true;
+            // Update x1 for this marquee track
+            try {
+              const rect = strip.getBoundingClientRect();
+              // Simple approach: update the next unmatched marquee evidence
+              const nextIdx = telemetry.trackEvidence.findIndex(
+                (e: any) => !e.countdown && e.x1 === 0
+              );
+              if (nextIdx >= 0) telemetry.trackEvidence[nextIdx].x1 = Math.round(rect.x);
+            } catch (e) {}
+            idx++;
+          });
         });
         // Gallery interaction. The clone's gallery marks the
         // active pagination control with the "on" CLASS (CSS
@@ -3026,6 +3079,7 @@ export function buildVerificationFiles(
   bridgeBase: string,
   capturedViewport?: { innerWidth: number; innerHeight: number } | null,
   census?: import('./verification-census').VerificationCensus,
+  slotContentTrace?: import('./shopify-export').SlotContentTrace,
 ): LocalPreviewFile[] {
   const enc = new TextEncoder();
   const dec = new TextDecoder();
@@ -3037,9 +3091,14 @@ export function buildVerificationFiles(
     return files.map((f) => {
       if (f.path !== "index.html") return f;
       const html = dec.decode(f.data);
+      let injected = injectVerificationProbe(html, runId, bridgeBase, census);
+      if (slotContentTrace) {
+        const traceScript = `<script id="csp-stage-trace" type="application/json">${JSON.stringify(slotContentTrace).replace(/</g, "\\u003c")}</script>`;
+        injected = injected.replace("</head>", `${traceScript}\n</head>`);
+      }
       return {
         path: f.path,
-        data: enc.encode(injectVerificationProbe(html, runId, bridgeBase, census)),
+        data: enc.encode(injected),
       };
     });
   }
@@ -3058,9 +3117,14 @@ export function buildVerificationFiles(
   const moved: LocalPreviewFile[] = files.map((f) => {
     if (f.path !== "index.html") return { path: `pkg/${f.path}`, data: f.data };
     const html = dec.decode(f.data);
+    let injected = injectVerificationProbe(html, runId, bridgeBase, census);
+    if (slotContentTrace) {
+      const traceScript = `<script id="csp-stage-trace" type="application/json">${JSON.stringify(slotContentTrace).replace(/</g, "\\u003c")}</script>`;
+      injected = injected.replace("</head>", `${traceScript}\n</head>`);
+    }
     return {
       path: "pkg/index.html",
-      data: enc.encode(injectVerificationProbe(html, runId, bridgeBase, census)),
+      data: enc.encode(injected),
     };
   });
   moved.push({

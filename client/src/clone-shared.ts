@@ -226,6 +226,11 @@ export interface PreservedSectionForm {
     mediaCls: string;
     textCls: string;
     mediaSrc: string;
+    /** Build 77 (Ruling 02 Q4): composition mode for the
+     *  media_story construct — controls how media and text
+     *  are arranged in the layout. Determined by
+     *  verifyArchetypeProjectionFit at analysis time. */
+    compositionMode?: "overlay" | "prose_only" | "media_only" | "split" | "stack";
   } | null;
   /** Build 63 (WS-B): the callout_badge mediaFit belt —
    *  see deriveMediaFitBelts in server/src/actions.ts. */
@@ -1001,6 +1006,7 @@ export interface CloneForm {
   faqs: {
     q: string;
     a: string;
+    answerHtml?: string;
     icon: string;
     iconImage: string;
     iconWidth: number;
@@ -1805,10 +1811,11 @@ export function featureItem(
   };
 }
 
-export function faqItem(q = "", a = ""): CloneForm["faqs"][number] {
+export function faqItem(q = "", a = "", answerHtml = ""): CloneForm["faqs"][number] {
   return {
     q,
     a,
+    answerHtml,
     icon: defaultIconFor(`${q} ${a}`),
     iconImage: "",
     iconWidth: 24,

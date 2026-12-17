@@ -298,7 +298,16 @@ export function applyVideoPlaybackContract(html: string): string {
       // Build 74 (UGC controls ruling): a custom-chrome
       // click-to-play video NEVER gains native controls —
       // its measured toggle/timeline is the chrome.
-      kept.push(["preload", "metadata"]);
+      // EXCEPTION: if the chrome spec says "native", we keep
+      // native controls. Custom chrome means we have our own
+      // toggle/timeline, so we suppress native controls.
+      // But if the chrome spec says "native", we keep controls.
+      const chromeSpec = attrs.find(([k]) => k === "data-csp-chrome-spec")?.[1];
+      if (chromeSpec === "native") {
+        kept.push(["controls", null], ["preload", "metadata"]);
+      } else {
+        kept.push(["preload", "metadata"]);
+      }
     } else {
       kept.push(["controls", null], ["preload", "metadata"]);
     }
