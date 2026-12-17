@@ -1,6 +1,6 @@
 # Simulation Drift — known traps
 
-Full text of the §7b rules, moved verbatim from `AGENTS.md` §7b during the 2026-11-28 slimming. `AGENTS.md` §7b keeps only the rule titles + one-line summaries.
+This file records regression rules for changes that affect user-visible rendered output.
 
 ### 7b. Simulation Drift — verification discipline (adopted 2026-11-27, extraction-fidelity round, verify-green at 616 tests)
 

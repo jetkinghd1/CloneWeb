@@ -9,7 +9,7 @@ and numbered when you need an answer from him.
 
 First, read in full:
 1. `HANDOVER/README.md` — state, topology, 12-page baseline, laws, task order.
-2. `AGENTS.md` and `CLAUDE.md` (byte-identical pair — open both explicitly).
+2. The project rule file your tool loads (`AGENTS.md` or `CLAUDE.md`, byte-identical).
 3. `DATA-PLAN.md`.
 4. The skills under `.agents/skills/` and any skill docs the README/AGENTS point to.
 5. `HANDOVER/rulings/` — 01 execution plane, 02 census/triage/SlotContentTrace/archetype,

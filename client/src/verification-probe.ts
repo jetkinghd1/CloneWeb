@@ -1074,6 +1074,28 @@ function verificationProbeMain(measureRoleBoxesFn?: any, parityProbeScanFn?: any
               break;
             }
           }
+          if (cfg.census) {
+            const area = (node: Element | undefined) => {
+              if (!node || !node.checkVisibility({opacityProperty:true,visibilityProperty:true})) return 0;
+              const box = node.getBoundingClientRect();
+              return box.width * box.height;
+            };
+            const samples: Record<string,number[]> = {};
+            const selectors: Record<string,string> = {
+              sections:"[data-source-section-id]", rails:"[data-gallery-track],[data-reviews-track],[data-uc-track],[data-ugc-track]",
+              videos:"video", galleries:"[data-gallery-track]", disclosures:"details > summary",
+              marquees:"[data-marquee-strip]", countdowns:"[data-countdown]", stickyBars:"[data-sticky-bar],[data-sticky-atc]"
+            };
+            for (const [domain, selector] of Object.entries(selectors)) {
+              const nodes = Array.from(document.querySelectorAll(selector));
+              samples[domain] = cfg.census[domain].map((id:string,i:number)=>{
+                if(domain!=="sections" && domain!=="rails") return area(nodes[i]);
+                const index = nodes.findIndex(n=>n.closest("[data-source-section-id]")?.getAttribute("data-source-section-id")===id);
+                return index<0 ? 0 : area(nodes.splice(index,1)[0]);
+              });
+            }
+            telemetry.censusSamples = {samples, prose:Array.from(document.querySelectorAll("p")).filter(n=>n.innerText.trim() && area(n)>0).length};
+          }
           telemetry.restState = {
             tierIndex,
             radioChecked,
@@ -2959,8 +2981,9 @@ export function injectVerificationProbe(
   html: string,
   runId: string,
   bridgeBase: string,
+  census?: import('./verification-census').VerificationCensus,
 ): string {
-  const configJson = JSON.stringify({ runId, bridgeBase }).replace(
+  const configJson = JSON.stringify({ runId, bridgeBase, census }).replace(
     /</g,
     "\\u003c",
   );
@@ -3002,6 +3025,7 @@ export function buildVerificationFiles(
   runId: string,
   bridgeBase: string,
   capturedViewport?: { innerWidth: number; innerHeight: number } | null,
+  census?: import('./verification-census').VerificationCensus,
 ): LocalPreviewFile[] {
   const enc = new TextEncoder();
   const dec = new TextDecoder();
@@ -3015,7 +3039,7 @@ export function buildVerificationFiles(
       const html = dec.decode(f.data);
       return {
         path: f.path,
-        data: enc.encode(injectVerificationProbe(html, runId, bridgeBase)),
+        data: enc.encode(injectVerificationProbe(html, runId, bridgeBase, census)),
       };
     });
   }
@@ -3036,7 +3060,7 @@ export function buildVerificationFiles(
     const html = dec.decode(f.data);
     return {
       path: "pkg/index.html",
-      data: enc.encode(injectVerificationProbe(html, runId, bridgeBase)),
+      data: enc.encode(injectVerificationProbe(html, runId, bridgeBase, census)),
     };
   });
   moved.push({

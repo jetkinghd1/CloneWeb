@@ -1,6 +1,6 @@
 # UI & Editor Specifications — full spec
 
-Moved verbatim from `AGENTS.md` §3 during the 2026-11-28 slimming. `AGENTS.md` §3 keeps only the summary; this file is the complete pixel/size spec.
+This file contains the detailed editor layout and sizing specification.
 
 ## 3. UI & Editor Specifications
 

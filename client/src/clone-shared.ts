@@ -990,6 +990,7 @@ export interface CloneForm {
   cloneabilityVerdict?: string;
   cloneabilityTriggers?: string[];
   // Capture Vault provenance (Build 43, WS2), carried from the draft.
+  conservationLedger?: Draft['conservationLedger'];
   vaultCaptureId?: number;
   vaultCapturedAt?: string;
   /** Build 75 (WS1): the vault capture's viewport, when
@@ -4222,6 +4223,7 @@ export function applyDraft(form: CloneForm, draft: Draft, url: string): CloneFor
       draft.cloneabilityVerdict ?? base.cloneabilityVerdict,
     cloneabilityTriggers:
       draft.cloneabilityTriggers ?? base.cloneabilityTriggers,
+    conservationLedger: draft.conservationLedger ?? [],
     vaultCaptureId: draft.vaultCaptureId ?? base.vaultCaptureId,
     vaultCapturedAt: draft.vaultCapturedAt ?? base.vaultCapturedAt,
     vaultCapturedViewport:

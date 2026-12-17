@@ -1,0 +1,1 @@
+Chỉ tạo file HANDOVER/DONE.flag chứa chữ OK rồi dừng, không sửa file nào khác.

@@ -10,8 +10,10 @@ name: Nightly Clone Test
 
 on:
   schedule:
-    - cron: '0 2 * * *'   # 02:00 UTC daily
-    - cron: '0 14 * * *'  # 14:00 UTC daily
+    - cron: '0 0 * * *'   # 00:00 UTC daily (07:00 Vietnam)
+    - cron: '0 6 * * *'   # 06:00 UTC daily (13:00 Vietnam)
+    - cron: '0 12 * * *'  # 12:00 UTC daily (19:00 Vietnam)
+    - cron: '0 18 * * *'  # 18:00 UTC daily (01:00 Vietnam)
   workflow_dispatch:      # Manual trigger
 
 permissions:
@@ -98,17 +100,21 @@ jobs:
 # Save as: setup-cron.ps1 and run as Administrator
 
 # $action = New-ScheduledTaskAction -Execute 'bun' -Argument 'scripts/overnight-test.mjs' -WorkingDirectory 'D:\Codex\@CloneWeb'
-# $trigger1 = New-ScheduledTaskTrigger -Daily -At 02:00
-# $trigger2 = New-ScheduledTaskTrigger -Daily -At 14:00
+# $trigger1 = New-ScheduledTaskTrigger -Daily -At 00:00
+# $trigger2 = New-ScheduledTaskTrigger -Daily -At 06:00
+# $trigger3 = New-ScheduledTaskTrigger -Daily -At 12:00
+# $trigger4 = New-ScheduledTaskTrigger -Daily -At 18:00
 # $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
-# Register-ScheduledTask -TaskName 'CloneWeb Overnight Test' -Action $action -Trigger $trigger1,$trigger2 -Settings $settings -Description 'Runs @CloneWeb overnight test suite twice daily'
+# Register-ScheduledTask -TaskName 'CloneWeb Overnight Test' -Action $action -Trigger $trigger1,$trigger2,$trigger3,$trigger4 -Settings $settings -Description 'Runs @CloneWeb overnight test suite four times daily (every 6 hours)'
 
 ---
 ## Linux/macOS Cron Version (Self-Hosted)
 # Add to crontab: crontab -e
 
-# 0 2 * * * cd /path/to/@CloneWeb && /usr/local/bin/bun scripts/overnight-test.mjs >> /var/log/cloneweb-overnight.log 2>&1
-# 0 14 * * * cd /path/to/@CloneWeb && /usr/local/bin/bun scripts/overnight-test.mjs >> /var/log/cloneweb-overnight.log 2>&1
+# 0 0 * * * cd /path/to/@CloneWeb && /usr/local/bin/bun scripts/overnight-test.mjs >> /var/log/cloneweb-overnight.log 2>&1
+# 0 6 * * * cd /path/to/@CloneWeb && /usr/local/bin/bun scripts/overnight-test.mjs >> /var/log/cloneweb-overnight.log 2>&1
+# 0 12 * * * cd /path/to/@CloneWeb && /usr/local/bin/bun scripts/overnight-test.mjs >> /var/log/cloneweb-overnight.log 2>&1
+# 0 18 * * * cd /path/to/@CloneWeb && /usr/local/bin/bun scripts/overnight-test.mjs >> /var/log/cloneweb-overnight.log 2>&1
 
 ---
 ## Required Secrets (GitHub) / Environment Variables (Self-Hosted)
@@ -141,11 +147,12 @@ jobs:
 
 | Frequency | Use Case |
 |-----------|----------|
-| 2×/day (02:00, 14:00 UTC) | Default — catches regressions within 12h |
+| 4×/day (00:00, 06:00, 12:00, 18:00 UTC) | **Current** — catches regressions within 6h, max coverage |
 | 3×/day (02:00, 10:00, 18:00 UTC) | High-churn periods (active development) |
+| 2×/day (02:00, 14:00 UTC) | Default — catches regressions within 12h |
 | 1×/day (02:00 UTC) | Low-activity periods |
 
-**Start with 2×/day.** Increase if you're actively fixing component plugins.
+**Current: 4×/day (every 6 hours).** Adjust based on quota/bridge contention.
 
 ---
 ## Safety Guards (Already in Code)

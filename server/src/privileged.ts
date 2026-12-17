@@ -85,9 +85,8 @@ export const privileged = definePrivilegedContracts({
   // so the export fetches stored media through the server: the
   // action decodes the "./blobs/<token>" URL to its key, and this
   // handler reads the object file from the blob store on disk.
-  // The store's object_id is sha256(key) hex (verified against
-  // blobs/index.sqlite), so no index lookup is needed and the
-  // derived path is traversal-proof by construction (hex only).
+  // Use the blob index for object identity and the recorded MIME type.
+  // Older unindexed objects use the SHA-256 of the key.
   readBlobChunk: {
     request: z.object({
       token: z.string().min(1).max(4096),
@@ -425,7 +424,23 @@ export const privilegedHandlers = definePrivilegedHandlers(privileged, {
       return empty;
     }
     if (!key || key.includes("\0")) return empty;
-    const objectId = createHash("sha256").update(key).digest("hex");
+    type BlobMetadata = { object_id: string | null; content_type: string };
+    let metadata: BlobMetadata | null = null;
+    const indexPath = join("blobs", "index.sqlite");
+    if (await Bun.file(indexPath).exists()) {
+      const { Database } = await import("bun:sqlite");
+      const db = new Database(indexPath, { readonly: true });
+      try {
+        metadata = db.query<BlobMetadata, [string]>(
+          "SELECT object_id, content_type FROM blobs WHERE key = ?",
+        ).get(key);
+      } finally {
+        db.close();
+      }
+    }
+    const objectId = metadata?.object_id ?? createHash("sha256").update(key).digest("hex");
+    if (!/^[a-f0-9]{64}$/.test(objectId)) return empty;
+    const contentType = metadata?.content_type || blobContentTypeForKey(key);
     const file = join("blobs", "objects", objectId.slice(0, 2), objectId);
     let fh;
     try {
@@ -444,7 +459,7 @@ export const privilegedHandlers = definePrivilegedHandlers(privileged, {
           found: true,
           totalSize: stat.size,
           chunkBytes: 0,
-          contentType: blobContentTypeForKey(key),
+          contentType,
           chunkBase64: "",
         };
       }
@@ -454,7 +469,7 @@ export const privilegedHandlers = definePrivilegedHandlers(privileged, {
         found: true,
         totalSize: stat.size,
         chunkBytes: bytesRead,
-        contentType: blobContentTypeForKey(key),
+        contentType,
         chunkBase64: buf.subarray(0, bytesRead).toString("base64"),
       };
     } catch {

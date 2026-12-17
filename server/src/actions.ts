@@ -20990,7 +20990,7 @@ export const Actions = {
                     return;
                   }
                   const ct = res.contentType;
-                  let buf = new Uint8Array(res.body);
+          let buf: Uint8Array = new Uint8Array(res.body);
                   const maxBytes = mirrorMaxBytes(t.kind, t.url, ct);
                   if (buf.byteLength === 0 || buf.byteLength > maxBytes) {
                     results.set(t.url, null);
@@ -22146,7 +22146,12 @@ export const Actions = {
         done: true,
         reason,
       });
-      const stored = /^\.?\/?blobs\/(\S+)$/.exec(args.url.trim());
+      const url = args.url.trim();
+      const storedPath = url.replace(
+        /^https?:\/\/(?:127\.0\.0\.1|localhost):(?:4173\/(?:canvas\/)?|5173\/)/i,
+        "/",
+      );
+      const stored = /^(?:\.\/|\/)?blobs\/([\w-]+)(?:[?#].*)?$/.exec(storedPath);
       if (stored) {
         let r;
         try {
@@ -22174,10 +22179,10 @@ export const Actions = {
           reason: "",
         };
       }
-      if (/^https?:\/\//i.test(args.url)) {
+      if (/^https?:\/\//i.test(url)) {
         let r;
         try {
-          r = await transportFetch(ctx, args.url, { timeoutMs: 30000 });
+          r = await transportFetch(ctx, url, { timeoutMs: 30000 });
         } catch (err) {
           return fail(
             null,

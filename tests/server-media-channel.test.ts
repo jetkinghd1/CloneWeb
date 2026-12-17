@@ -5,9 +5,8 @@
 // the production app shell while the same files rendered fine in
 // the editor canvas. Stored media is therefore read through the
 // server: the privileged host handler resolves a "./blobs/<token>"
-// URL to its object file (object_id = sha256(key) hex, the blob
-// store's own layout — verified against blobs/index.sqlite) and
-// returns byte chunks. This test writes a synthetic object into
+// URL to its object file and returns byte chunks. This test
+// writes a legacy, unindexed object into
 // the real store layout, reads it back in chunks through the
 // actual handler, and cleans up after itself.
 
@@ -15,7 +14,9 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { privilegedHandlers } from "../server/src/privileged";
+import { privileged, privilegedHandlers } from "../server/src/privileged";
+import { Actions } from "../server/src/actions";
+import type { Ctx } from "../server/src/contracts";
 
 type ReadBlobChunk = (args: {
   token: string;
@@ -49,6 +50,26 @@ afterAll(() => {
 });
 
 describe("privileged readBlobChunk", () => {
+  test("the preview action resolves a bridge blob URL through the store", async () => {
+    const action = Actions.getLocalPreviewMediaChunk;
+    const ctx = {
+      executePrivileged: async (contract: unknown, args: Parameters<ReadBlobChunk>[0]) => {
+        expect(contract).toBe(privileged.readBlobChunk);
+        return readBlobChunk(args);
+      },
+    } as Ctx;
+    const offset = 1000;
+    const result = await action.handler(ctx, {
+      url: `http://127.0.0.1:4173/canvas/blobs/${token}?v=1#t=0`,
+      offset,
+    });
+    expect(result.ok).toBe(true);
+    expect(result.contentType).toBe("image/jpeg");
+    expect(result.totalSize).toBe(body.length);
+    expect(result.done).toBe(true);
+    expect(Buffer.from(result.chunkBase64, "base64")).toEqual(Buffer.from(body.subarray(offset)));
+  });
+
   test("reads a stored blob back in chunks, byte-exact, with its content type", async () => {
     const parts: Buffer[] = [];
     let offset = 0;

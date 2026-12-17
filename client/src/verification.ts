@@ -165,7 +165,9 @@ export interface ProbeMobileFacts {
   } | null;
 }
 
+import {runCensusCheck,proseFloor,type VerificationCensus} from "./verification-census";
 export interface CloneProbeTelemetry {
+  censusSamples?: {samples: Record<string,number[]>; prose:number};
   url: string;
   capturedAt: string;
   /** Build 64 (WS1c): "pending" = Phase 1 posted, the
@@ -2311,6 +2313,7 @@ export function computeVerificationReport(input: {
   analysisId: number | null;
   sourceUrl: string;
   bridgeOnline: boolean;
+  census?: VerificationCensus;
   telemetry: CloneProbeTelemetry | null;
   /** Why telemetry is missing when the bridge answered but no
    *  telemetry arrived in time. */
@@ -2409,6 +2412,17 @@ export function computeVerificationReport(input: {
   );
   const checks: VerificationCheck[] = [];
   const push = (c: VerificationCheck) => checks.push(c);
+  if(input.census) {
+    for(const [domain,targets] of Object.entries(input.census)){
+      if(!Array.isArray(targets)) continue;
+      const result=runCensusCheck(targets,(_,i)=>t.censusSamples?.samples[domain]?.[i] ?? 0);
+      if(result.state==="NOT_APPLICABLE") continue;
+      push({id:"census_"+domain,label:"Census ? "+domain,state:result.missing.length?"VERIFIED_FAIL":"VERIFIED_PASS",
+        evidence:JSON.stringify(result),population:{expected:result.expected,measured:result.passed,passed:result.passed}});
+    }
+    const floor=proseFloor(input.census.pageTextStats.proseBlocks,t.censusSamples?.prose ?? 0);
+    if(floor==="DEGENERATE_SAMPLE_POPULATION") push({id:"census_prose",label:"Census ? prose",state:"VERIFIED_FAIL",evidence:floor});
+  }
   const def = (id: string) => CLONE_CHECK_DEFS.find((d) => d.id === id)!;
   // A section whose probe measurement threw is UNVERIFIED with
   // reason probe_error — its "absent" defaults are not evidence

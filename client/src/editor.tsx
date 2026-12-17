@@ -141,6 +141,7 @@ import {
 import {
   captureAppCanvasDiagnostics,
   checkBridgeCapabilities,
+  deriveManifestFields,
   computeVerificationReport,
   viewportAdmissionGate,
   viewportLockMismatchReason,
@@ -158,6 +159,7 @@ import {
   RATCHET_LOCKED_SECTIONS,
   RATCHET_OPEN_DEFECTS,
 } from "./ratchet-info";
+import { buildVerificationCensus } from "./verification-census";
 import { buildVerificationFiles } from "./verification-probe";
 import { type AutoVerificationJobRef } from "./bridge-transport";
 
@@ -3162,6 +3164,8 @@ export function EditorView({
         );
         return;
       }
+      const pinned = deriveManifestFields(manifest);
+      const census = pinned ? buildVerificationCensus(pinned, form.conservationLedger) : undefined;
       const files = buildVerificationFiles(
         built.files,
         runId,
@@ -3169,6 +3173,7 @@ export function EditorView({
         manifestVp && manifestVp.w && manifestVp.h
           ? { innerWidth: manifestVp.w, innerHeight: manifestVp.h }
           : null,
+        census,
       );
       const pushed = await pushVerificationToBridge(files, runId);
       if (!pushed.ok) {
@@ -3244,6 +3249,7 @@ export function EditorView({
         analysisId: analysisId ?? null,
         sourceUrl,
         bridgeOnline: true,
+        census,
         telemetry,
         telemetryMissingReason: "telemetry_timeout",
         manifest,

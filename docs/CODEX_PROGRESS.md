@@ -4,8 +4,8 @@
 > - Giúp **nối tiếp tức thì** nếu khung chat đầy context hoặc rớt mạng (chỉ cần mở chat mới bảo *"Đọc `docs/CODEX_MASTER_PLAN.md` và `docs/CODEX_PROGRESS.md` làm tiếp mục đang dở"*).  
 > - Giúp **Hermes (Telegram) & AGY** đọc trạng thái Read-Only để báo cáo tiến độ từ xa cho Owner.
 
-- **Giai đoạn hiện tại:** `Giai đoạn 0.2`
-- **Cập nhật lần cuối:** `2026-12-15 16:32 +07:00`
+- **Giai đoạn hiện tại** — 🔄 ĐANG LÀM 1.1
+- **Cập nhật lần cuối** — 2026-12-15 16:45 +07
 - **Checkpoint gần nhất:** `checkpoint-20261215-1632-phase0-harness-wip` (`ec10173`)
 
 ---
@@ -17,7 +17,7 @@
 - [🔄 ĐANG LÀM] **0.2** Hoàn thiện `scripts/overnight-test.mjs` nối thật vào Local App `5173` & Bridge `4173` + Playwright ESM chụp 5/5 fixtures + `pixelmatch`
 
 ### Giai đoạn 1 — Khóa Tầng Đo Lường (Ruling 02 · Q1 & Q2)
-- [ ] **1.1** `VerificationCensus` + `runCensusCheck(domain, fn)` + loại trừ chéo miền (`countdown` vs `marquee`)
+- [🔄 ĐANG LÀM] **1.1** `VerificationCensus` + `runCensusCheck(domain, fn)` + loại trừ chéo miền (`countdown` vs `marquee`)
 - [ ] **1.2** Cổng `verify:triage` (<60s) + `Source Physical Plausibility Bound` + `Witness-Tuple Serialization` 2×2
 
 ### Giai đoạn 2 — Xử Dứt Điểm `SERVED_ONLY_CONTENT_LOSS` (Ruling 02 · Q3)
@@ -45,3 +45,4 @@
 - 16:10 — 0.1 checkpoint e491b5e, typecheck PASS, baseline 2057 pass / 8 fail. 0.2 bắt đầu.
 - 16:32 — 0.2 còn mở. Test bridge 7/7 assertions, 10 ảnh, 4 BLOCKED, 1 IN_PROGRESS, NO_BASELINE. AGY carbon timeout xác thực (AGY fallback). Build 64 cần bản gốc 230/231/233, thiếu trong cả 3 DB và handover. Chưa đạt điều kiện sang 1.1. Checkpoint tạm phase0-harness-wip.
 - 16:32 — ec10173 lưu kết quả tạm, chuyển cache PowerShell sang thư mục tạm nội bộ. 0.2 vẫn đang làm.
+- 2026-12-15 16:45 — 1.1 🟢 ĐANG CHẠY từ 084bb63. Giữ 0.2 mở để xử lý media, chạy các mục độc lập.

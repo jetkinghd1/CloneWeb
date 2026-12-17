@@ -79,9 +79,12 @@
 # Tuong thich Windows PowerShell 5.1 (khong dung cu phap pwsh 7).
 # =====================================================================
 
+param(
+  [int]$Port = 4173
+)
+
 $ErrorActionPreference = 'Stop'
 
-$Port    = 4173
 $BaseUrl = "http://127.0.0.1:$Port/"
 $Root    = Join-Path $env:LOCALAPPDATA 'CloneStudioPreview\current'
 $VerifyRoot = Join-Path $env:LOCALAPPDATA 'CloneStudioPreview\verify'

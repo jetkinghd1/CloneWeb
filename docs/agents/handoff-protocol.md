@@ -1,7 +1,7 @@
 # Multi-Chat Handoff Protocol — Clone Studio Pro
 
 Adopted with the Architectural Reset (user-approved 2026-12-02). This document holds the
-operational detail behind §11 of `AGENTS.md` / `CLAUDE.md`. The summary in §11 is binding;
+operational detail behind the workflow rules in `AGENTS.md` and `CLAUDE.md`.
 this file is the working reference for formats and gates.
 
 ## Roles
@@ -110,3 +110,15 @@ A new rule enters `AGENTS.md`/`CLAUDE.md` (kept byte-identical, ≤150 lines) on
 error repeats (2nd occurrence or later) or is a serious architectural trap, formatted
 Symptom → Root Cause → Mandatory Rule. Side chats PROPOSE rules in their reports; Main writes
 them. One-off errors and typos get no rule.
+
+## Codex and AGY
+
+- **Codex (85%)** — Primary executor: receives task, analyses, plans, writes code directly, runs tests, and self-repairs (leveraging Codex quota). Codex owns the full development loop.
+- **AGY via CLI (15%)** — Narrow specialist role: do NOT use AGY for bulk code generation. Invoke AGY at most **once**, at the final step, to:
+  - Review the git diff for logic depth or subtle bugs
+  - Deep-dive a failure after **Codex has attempted repair twice and still not passed**
+  - Prefer **Neon** model for hard bug/logic analysis, **Hydrogen** for review/optimisation (if CLI supports model selection)
+- **Fallback:** If AGY quota exhausted or CLI errors, Codex escalates internal reasoning (high-reasoning mode) to finish the task.
+- Use the agy-worker skill and its delegate_to_agy.ps1 wrapper. Run an audit in read-only mode while Codex holds the writer lock.
+
+Use the [Stage 3 runbook](../qa/stage-3.md) for release readiness and the [checkpoint guide](git-checkpoint.md) before tagging a shared tree.
